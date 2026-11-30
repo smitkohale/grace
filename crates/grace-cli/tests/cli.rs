@@ -213,3 +213,128 @@ fn serve_requires_token_and_local_host() {
     let _ = child.wait();
     drop(reader);
 }
+
+/// A project folder (with `&` and a space in its name) holding an AGENTS.md.
+fn project_with_agents(home: &FakeHome) -> PathBuf {
+    let project = home.home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        project.join("AGENTS.md"),
+        "# Agents\r\n\r\n- Spec: docs/SPEC.md\r\n- [R1] Use pnpm, never npm.\r\n- [R2] Never edit migrations/.\r\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("CLAUDE.md"),
+        "- [R3] Write tests first.\n- [R1] Clash with AGENTS.md.\n",
+    )
+    .unwrap();
+    project
+}
+
+fn run(command: &mut Command) -> (bool, String, String) {
+    let output = command.output().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn init_imports_rules_from_agents_md_and_claude_md() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    let (ok, out, err) = run(home.grace().args(["init", "--project"]).arg(&project));
+    assert!(ok, "{err}");
+    assert!(out.contains("4 rules"), "{out}");
+    assert!(out.contains("R1  Use pnpm, never npm."), "{out}");
+    assert!(out.contains("R3  Write tests first."), "{out}");
+    // A clashing ID gets the next free one instead of overwriting R1.
+    assert!(out.contains("R4  Clash with AGENTS.md."), "{out}");
+    let keep = fs::read_to_string(project.join(".grace/keep.toml")).unwrap();
+    assert!(keep.contains("project = \"Maple & Moss\""), "{keep}");
+
+    let (ok, out, _) = run(home.grace().args(["init", "--project"]).arg(&project));
+    assert!(ok);
+    assert!(out.contains("already has rules"), "{out}");
+}
+
+#[test]
+fn keep_add_decide_and_list() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "Keep secrets out of logs.",
+            "--pin",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "Added R5: Keep secrets out of logs.");
+    let (ok, out, _) = run(home
+        .grace()
+        .args(["decide", "Use PostgreSQL, not MySQL.", "--project"])
+        .arg(&project));
+    assert!(ok);
+    assert_eq!(out.trim(), "Recorded D1: Use PostgreSQL, not MySQL.");
+
+    let (ok, out, _) = run(home
+        .grace()
+        .args(["keep", "list", "--json", "--project"])
+        .arg(&project));
+    assert!(ok);
+    let rules: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(rules.as_array().unwrap().len(), 5);
+    assert_eq!(rules[4]["id"], "R5");
+    assert_eq!(rules[4]["pinned"], true);
+
+    let (ok, out, _) = run(home
+        .grace()
+        .args(["keep", "list", "--project"])
+        .arg(&project));
+    assert!(ok);
+    assert!(
+        out.contains("R5  Keep secrets out of logs. (pinned)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn keep_sync_previews_without_touching_agents_md() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+    let before = fs::read(project.join("AGENTS.md")).unwrap();
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["keep", "sync", "--project"])
+        .arg(&project));
+    assert!(ok, "{err}");
+    assert!(out.contains("<!-- grace:begin"), "{out}");
+    assert!(out.contains("- [R4] Clash with AGENTS.md."), "{out}");
+    assert_eq!(
+        fs::read(project.join("AGENTS.md")).unwrap(),
+        before,
+        "sync must only preview for now"
+    );
+}
+
+#[test]
+fn keep_commands_explain_a_project_without_rules() {
+    let home = fake_home();
+    let project = home.home.join("Projects").join("Empty");
+    fs::create_dir_all(&project).unwrap();
+    let (ok, _, err) = run(home
+        .grace()
+        .args(["keep", "add", "Anything.", "--project"])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("grace init"), "{err}");
+}

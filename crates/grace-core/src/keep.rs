@@ -1,0 +1,609 @@
+//! Project rules and decisions (spec §8.1, "Keep"). They live in
+//! `<project>/.grace/keep.toml`, which people normally change in the app. Anyone
+//! editing it by hand keeps their comments and layout (toml_edit). Grace writes
+//! the rules into a managed block in AGENTS.md, so every agent that reads
+//! AGENTS.md gets them.
+
+use anyhow::{Context, Result, bail};
+use regex::Regex;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+
+/// Opens Grace's block in AGENTS.md. Matching uses only `<!-- grace:begin`, so
+/// a reworded note after it still counts.
+pub const BLOCK_BEGIN: &str =
+    "<!-- grace:begin (managed by Grace; edit rules in the Grace app or .grace/keep.toml) -->";
+pub const BLOCK_END: &str = "<!-- grace:end -->";
+const BEGIN_PREFIX: &str = "<!-- grace:begin";
+const HEADER: &str =
+    "# Project rules and decisions for Grace. Change them in the Grace app, or here.\n";
+
+static RULE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^R[0-9]+$").unwrap());
+static DECISION_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^D[0-9]+$").unwrap());
+static LIST_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:[-*+]|[0-9]+[.)])\s+(.+?)\s*$").unwrap());
+static ID_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\[(R[0-9]+)\]\s*(.*)$").unwrap());
+static TASK_BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[[ xX]\](\s|$)").unwrap());
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rule {
+    pub id: String,
+    pub text: String,
+    /// Re-sent after compaction (from M2); a lost pinned rule notifies.
+    pub pinned: bool,
+    /// Path globs the rule covers; empty means the whole project.
+    pub applies_to: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Decision {
+    pub id: String,
+    pub date: Option<String>,
+    pub text: String,
+}
+
+/// A rule found in an existing instruction file, before the user confirms it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportedRule {
+    /// The file's own ID, such as `R7` from `- [R7] …`.
+    pub id: Option<String>,
+    pub text: String,
+}
+
+/// One project's `.grace/keep.toml`.
+pub struct Keep {
+    path: PathBuf,
+    doc: DocumentMut,
+    is_new: bool,
+}
+
+impl Keep {
+    pub fn path_for(project: &Path) -> PathBuf {
+        project.join(".grace").join("keep.toml")
+    }
+
+    /// The project's rules file, or `None` when it has none yet.
+    pub fn load(project: &Path) -> Result<Option<Keep>> {
+        let path = Self::path_for(project);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(err).with_context(|| format!("couldn't read {}", path.display()));
+            }
+        };
+        let doc = text
+            .parse::<DocumentMut>()
+            .with_context(|| format!("{} isn't valid TOML", path.display()))?;
+        Ok(Some(Keep {
+            path,
+            doc,
+            is_new: false,
+        }))
+    }
+
+    /// A new, unsaved rules file for a project.
+    pub fn create(project: &Path, name: &str) -> Keep {
+        let mut doc = DocumentMut::new();
+        doc["version"] = value(1);
+        doc["project"] = value(name);
+        Keep {
+            path: Self::path_for(project),
+            doc,
+            is_new: true,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn project(&self) -> Option<String> {
+        self.doc
+            .get("project")
+            .and_then(Item::as_str)
+            .map(String::from)
+    }
+
+    /// The rules, checked: every rule needs an `R<n>` ID of its own and some words.
+    pub fn rules(&self) -> Result<Vec<Rule>> {
+        let mut seen = HashSet::new();
+        let mut rules = Vec::new();
+        for table in self.tables("rules")? {
+            let id = self.checked_id(table, &RULE_ID, "rule", "R1, R2", &mut seen)?;
+            let text = self.checked_text(table, &id)?;
+            let pinned = table.get("pinned").and_then(Item::as_bool).unwrap_or(false);
+            let applies_to = table
+                .get("applies_to")
+                .and_then(Item::as_array)
+                .map(|globs| {
+                    globs
+                        .iter()
+                        .filter_map(|glob| glob.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            rules.push(Rule {
+                id,
+                text,
+                pinned,
+                applies_to,
+            });
+        }
+        Ok(rules)
+    }
+
+    pub fn decisions(&self) -> Result<Vec<Decision>> {
+        let mut seen = HashSet::new();
+        let mut decisions = Vec::new();
+        for table in self.tables("decisions")? {
+            let id = self.checked_id(table, &DECISION_ID, "decision", "D1, D2", &mut seen)?;
+            let text = self.checked_text(table, &id)?;
+            let date = table.get("date").and_then(|item| {
+                item.as_datetime()
+                    .map(ToString::to_string)
+                    .or_else(|| item.as_str().map(String::from))
+            });
+            decisions.push(Decision { id, date, text });
+        }
+        Ok(decisions)
+    }
+
+    /// Adds a rule with the next free ID and returns that ID.
+    pub fn add_rule(&mut self, text: &str, pinned: bool) -> Result<String> {
+        let text = normalize(text, "rule")?;
+        let ids: Vec<String> = self.rules()?.into_iter().map(|rule| rule.id).collect();
+        let id = next_id("R", &ids);
+        self.push_rule(&id, &text, pinned)?;
+        Ok(id)
+    }
+
+    /// Adds a rule keeping the ID it already had (when importing).
+    pub fn add_rule_with_id(&mut self, id: &str, text: &str, pinned: bool) -> Result<()> {
+        if !RULE_ID.is_match(id) {
+            bail!("{id:?} isn't a rule ID. Rule IDs look like R1, R2 and so on.");
+        }
+        let text = normalize(text, "rule")?;
+        if self.rules()?.iter().any(|rule| rule.id == id) {
+            bail!(
+                "{id} is already used in {}. Pick another ID.",
+                self.path.display()
+            );
+        }
+        self.push_rule(id, &text, pinned)
+    }
+
+    /// Records a decision (date as `YYYY-MM-DD`) and returns its new ID.
+    pub fn add_decision(&mut self, text: &str, date: &str) -> Result<String> {
+        let text = normalize(text, "decision")?;
+        let date: toml_edit::Datetime = date
+            .parse()
+            .with_context(|| format!("{date:?} isn't a date like 2026-11-30"))?;
+        let ids: Vec<String> = self
+            .decisions()?
+            .into_iter()
+            .map(|decision| decision.id)
+            .collect();
+        let id = next_id("D", &ids);
+        let mut table = Table::new();
+        table["id"] = value(&id);
+        table["date"] = value(date);
+        table["text"] = value(text);
+        self.array("decisions")?.push(table);
+        Ok(id)
+    }
+
+    /// Writes the file, creating `.grace/` if needed.
+    pub fn save(&self) -> Result<()> {
+        let dir = self.path.parent().context("the rules file has no folder")?;
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("couldn't create {}", dir.display()))?;
+        let mut text = self.doc.to_string();
+        if self.is_new {
+            text.insert_str(0, HEADER);
+        }
+        let temp = self.path.with_extension("toml.tmp");
+        std::fs::write(&temp, text)
+            .with_context(|| format!("couldn't write {}", temp.display()))?;
+        std::fs::rename(&temp, &self.path)
+            .with_context(|| format!("couldn't save {}", self.path.display()))
+    }
+
+    fn tables(&self, key: &str) -> Result<Vec<&Table>> {
+        match self.doc.get(key) {
+            None => Ok(Vec::new()),
+            Some(item) => match item.as_array_of_tables() {
+                Some(array) => Ok(array.iter().collect()),
+                None => bail!(
+                    "`{key}` in {} must be a list of [[{key}]] tables",
+                    self.path.display()
+                ),
+            },
+        }
+    }
+
+    fn array(&mut self, key: &str) -> Result<&mut ArrayOfTables> {
+        let path = self.path.display().to_string();
+        self.doc
+            .entry(key)
+            .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
+            .as_array_of_tables_mut()
+            .with_context(|| format!("`{key}` in {path} must be a list of [[{key}]] tables"))
+    }
+
+    fn push_rule(&mut self, id: &str, text: &str, pinned: bool) -> Result<()> {
+        let mut table = Table::new();
+        table["id"] = value(id);
+        table["text"] = value(text);
+        if pinned {
+            table["pinned"] = value(true);
+        }
+        self.array("rules")?.push(table);
+        Ok(())
+    }
+
+    fn checked_id(
+        &self,
+        table: &Table,
+        pattern: &Regex,
+        what: &str,
+        example: &str,
+        seen: &mut HashSet<String>,
+    ) -> Result<String> {
+        let path = self.path.display();
+        let Some(id) = table.get("id").and_then(Item::as_str) else {
+            bail!("A {what} in {path} has no ID. Give it one, like {example}.");
+        };
+        if !pattern.is_match(id) {
+            bail!("{id:?} in {path} isn't a {what} ID. They look like {example} and so on.");
+        }
+        if !seen.insert(id.to_string()) {
+            bail!("{id} appears twice in {path}. Give one of them a new ID.");
+        }
+        Ok(id.to_string())
+    }
+
+    fn checked_text(&self, table: &Table, id: &str) -> Result<String> {
+        match table.get("text").and_then(Item::as_str).map(str::trim) {
+            Some(text) if !text.is_empty() => Ok(text.to_string()),
+            _ => bail!("{id} in {} has no text.", self.path.display()),
+        }
+    }
+}
+
+/// One line of plain words, without Grace's markers in it.
+fn normalize(text: &str, what: &str) -> Result<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        bail!("A {what} needs some words.");
+    }
+    if text.contains(BEGIN_PREFIX) || text.contains(BLOCK_END) {
+        bail!("A {what} can't contain Grace's block markers.");
+    }
+    Ok(text)
+}
+
+fn next_id(prefix: &str, ids: &[String]) -> String {
+    let highest = ids
+        .iter()
+        .filter_map(|id| id.strip_prefix(prefix)?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{prefix}{}", highest + 1)
+}
+
+/// Rules written as list items in an instruction file. When some items carry
+/// IDs (`[R1]`), only those are returned: the other bullets are usually notes.
+pub fn import_rules(markdown: &str) -> Vec<ImportedRule> {
+    let mut items: Vec<ImportedRule> = Vec::new();
+    let (mut in_fence, mut in_block) = (false, false);
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if trimmed.starts_with(BEGIN_PREFIX) {
+            in_block = true;
+            continue;
+        }
+        if in_block {
+            in_block = !trimmed.starts_with(BLOCK_END);
+            continue;
+        }
+        let Some(item) = LIST_ITEM.captures(line) else {
+            continue;
+        };
+        let text = item[1].trim();
+        if TASK_BOX.is_match(text) {
+            continue;
+        }
+        let (id, text) = match ID_PREFIX.captures(text) {
+            Some(found) => (Some(found[1].to_string()), found[2].trim().to_string()),
+            None => (None, text.to_string()),
+        };
+        if text.is_empty() || items.iter().any(|known| known.text == text) {
+            continue;
+        }
+        items.push(ImportedRule { id, text });
+    }
+    if items.iter().any(|item| item.id.is_some()) {
+        items.retain(|item| item.id.is_some());
+    }
+    items
+}
+
+/// Grace's block, with `\n` line endings.
+pub fn render_block(rules: &[Rule]) -> String {
+    let mut lines = vec![BLOCK_BEGIN.to_string(), "## Project rules".to_string()];
+    lines.extend(
+        rules
+            .iter()
+            .map(|rule| format!("- [{}] {}", rule.id, rule.text)),
+    );
+    lines.push(BLOCK_END.to_string());
+    lines.join("\n")
+}
+
+/// AGENTS.md with Grace's block set to these rules. Text outside the markers
+/// is kept byte for byte, and so are the file's line endings.
+pub fn apply_block(existing: Option<&str>, rules: &[Rule]) -> Result<String> {
+    let Some(text) = existing else {
+        return Ok(format!("{}\n", render_block(rules)));
+    };
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let block = render_block(rules).replace('\n', newline);
+    match (text.find(BEGIN_PREFIX), text.find(BLOCK_END)) {
+        (Some(start), Some(end)) if end > start => {
+            let end = end + BLOCK_END.len();
+            Ok(format!("{}{block}{}", &text[..start], &text[end..]))
+        }
+        (None, None) => {
+            let mut out = text.to_string();
+            if !out.is_empty() {
+                if !out.ends_with('\n') {
+                    out.push_str(newline);
+                }
+                out.push_str(newline);
+            }
+            out.push_str(&block);
+            out.push_str(newline);
+            Ok(out)
+        }
+        (Some(_), _) => bail!(
+            "The file has Grace's start marker but no end marker ({BLOCK_END}) after it. Fix or remove the marker, then try again."
+        ),
+        (None, Some(_)) => bail!(
+            "The file has Grace's end marker ({BLOCK_END}) but no start marker. Fix or remove it, then try again."
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(id: &str, text: &str) -> Rule {
+        Rule {
+            id: id.into(),
+            text: text.into(),
+            pinned: false,
+            applies_to: vec![],
+        }
+    }
+
+    fn project() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn a_project_without_rules_has_no_file() {
+        let dir = project();
+        assert!(Keep::load(dir.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn new_rules_get_the_next_free_ids_and_survive_a_save() {
+        let dir = project();
+        let mut keep = Keep::create(dir.path(), "Maple & Moss");
+        assert_eq!(keep.add_rule("Use pnpm, never npm.", true).unwrap(), "R1");
+        assert_eq!(
+            keep.add_rule("  Never edit files in\nmigrations/.  ", false)
+                .unwrap(),
+            "R2"
+        );
+        assert_eq!(
+            keep.add_decision("Use PostgreSQL, not MySQL.", "2026-11-26")
+                .unwrap(),
+            "D1"
+        );
+        keep.save().unwrap();
+
+        let text = std::fs::read_to_string(Keep::path_for(dir.path())).unwrap();
+        insta::assert_snapshot!(text);
+
+        let keep = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(keep.project().as_deref(), Some("Maple & Moss"));
+        assert_eq!(
+            keep.rules().unwrap(),
+            vec![
+                Rule {
+                    pinned: true,
+                    ..rule("R1", "Use pnpm, never npm.")
+                },
+                rule("R2", "Never edit files in migrations/."),
+            ]
+        );
+        assert_eq!(
+            keep.decisions().unwrap(),
+            vec![Decision {
+                id: "D1".into(),
+                date: Some("2026-11-26".into()),
+                text: "Use PostgreSQL, not MySQL.".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn hand_edits_comments_and_unknown_keys_survive() {
+        let dir = project();
+        let path = Keep::path_for(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = "# Our rules. Ask before changing.\nversion = 1\nproject = \"app\"\n\n[[rules]]\nid = \"R3\"   # the important one\ntext = \"Use pnpm.\"\napplies_to = [\"src/**\"]\ncheck = { type = \"bash_forbid\", pattern = 'npm install' }\n";
+        std::fs::write(&path, original).unwrap();
+
+        let mut keep = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            keep.rules().unwrap()[0].applies_to,
+            vec!["src/**".to_string()]
+        );
+        assert_eq!(keep.add_rule("Write tests first.", false).unwrap(), "R4");
+        keep.save().unwrap();
+
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.starts_with(original),
+            "the existing text changed:\n{saved}"
+        );
+        assert!(saved.contains("Write tests first."));
+    }
+
+    #[test]
+    fn broken_rules_are_explained_in_plain_words() {
+        let dir = project();
+        let path = Keep::path_for(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "[[rules]]\nid = \"R1\"\ntext = \"A\"\n[[rules]]\nid = \"R1\"\ntext = \"B\"\n",
+        )
+        .unwrap();
+        let err = Keep::load(dir.path())
+            .unwrap()
+            .unwrap()
+            .rules()
+            .unwrap_err();
+        assert!(err.to_string().contains("R1 appears twice"), "{err}");
+
+        std::fs::write(&path, "[[rules]]\nid = \"rule one\"\ntext = \"A\"\n").unwrap();
+        let err = Keep::load(dir.path())
+            .unwrap()
+            .unwrap()
+            .rules()
+            .unwrap_err();
+        assert!(err.to_string().contains("\"rule one\""), "{err}");
+
+        let mut keep = Keep::create(dir.path(), "app");
+        assert!(keep.add_rule("   ", false).is_err());
+        assert!(keep.add_rule(BLOCK_END, false).is_err());
+        keep.add_rule_with_id("R7", "Keep it.", false).unwrap();
+        assert!(keep.add_rule_with_id("R7", "Again.", false).is_err());
+        assert_eq!(keep.add_rule("Next.", false).unwrap(), "R8");
+    }
+
+    #[test]
+    fn imports_rules_with_ids_when_the_file_has_them() {
+        let markdown = "# AGENTS.md\n\n- Spec: `docs/GRACE_SPEC.md`\n\n## Rules\n\n- [R1] Read `docs/STATUS.md` first.\n- [R2] Build only the current milestone.\n  More words on the next line are ignored.\n\n```text\n- [R9] not a rule, just an example\n```\n";
+        assert_eq!(
+            import_rules(markdown),
+            vec![
+                ImportedRule {
+                    id: Some("R1".into()),
+                    text: "Read `docs/STATUS.md` first.".into()
+                },
+                ImportedRule {
+                    id: Some("R2".into()),
+                    text: "Build only the current milestone.".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_every_list_item_when_none_has_an_id() {
+        let markdown = "Notes\r\n\r\n* Use pnpm, never npm.\r\n1. Never edit migrations/.\r\n- [ ] a task, not a rule\r\n- Use pnpm, never npm.\r\n";
+        assert_eq!(
+            import_rules(markdown),
+            vec![
+                ImportedRule {
+                    id: None,
+                    text: "Use pnpm, never npm.".into()
+                },
+                ImportedRule {
+                    id: None,
+                    text: "Never edit migrations/.".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn import_skips_graces_own_block() {
+        let markdown = format!(
+            "- [R1] Mine.\n{BLOCK_BEGIN}\n## Project rules\n- [R2] From Grace.\n{BLOCK_END}\n"
+        );
+        assert_eq!(
+            import_rules(&markdown),
+            vec![ImportedRule {
+                id: Some("R1".into()),
+                text: "Mine.".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn renders_the_block() {
+        let block = render_block(&[
+            rule("R1", "Use pnpm, never npm."),
+            rule("R2", "Never edit migrations/."),
+        ]);
+        assert_eq!(
+            block,
+            format!(
+                "{BLOCK_BEGIN}\n## Project rules\n- [R1] Use pnpm, never npm.\n- [R2] Never edit migrations/.\n{BLOCK_END}"
+            )
+        );
+    }
+
+    #[test]
+    fn adds_the_block_to_a_new_or_existing_file_and_is_idempotent() {
+        let rules = [rule("R1", "Use pnpm.")];
+        let created = apply_block(None, &rules).unwrap();
+        assert_eq!(created, format!("{}\n", render_block(&rules)));
+
+        let existing = "# My agents\n\nBe nice.";
+        let once = apply_block(Some(existing), &rules).unwrap();
+        assert!(once.starts_with("# My agents\n\nBe nice.\n\n"), "{once}");
+        assert_eq!(apply_block(Some(&once), &rules).unwrap(), once);
+    }
+
+    #[test]
+    fn replaces_only_what_is_between_the_markers() {
+        let before = "Intro  \r\n";
+        let after = "\r\nOutro with trailing spaces   \r\n";
+        let file =
+            format!("{before}<!-- grace:begin old note -->\r\n- [R1] Old.\r\n{BLOCK_END}{after}");
+        let updated = apply_block(Some(&file), &[rule("R1", "New.")]).unwrap();
+        assert_eq!(
+            updated,
+            format!(
+                "{before}{BLOCK_BEGIN}\r\n## Project rules\r\n- [R1] New.\r\n{BLOCK_END}{after}"
+            )
+        );
+    }
+
+    #[test]
+    fn refuses_to_guess_when_a_marker_is_missing() {
+        let file = format!("Intro\n{BLOCK_BEGIN}\n- [R1] Old.\n");
+        let err = apply_block(Some(&file), &[rule("R1", "New.")]).unwrap_err();
+        assert!(err.to_string().contains(BLOCK_END), "{err}");
+    }
+}

@@ -1,6 +1,6 @@
 # Status
 
-**Current milestone:** M0, Foundation (plan approved 2026-11-27; in progress, task list in `docs/plans/m0.md`)
+**Current milestone:** M1, Rules and delivery check (plan approved 2026-11-30; task list in `docs/plans/m1.md`). M0 closes with the maintainer's install test and mascot review.
 **Last session:** 2026-11-27
 
 ## Done

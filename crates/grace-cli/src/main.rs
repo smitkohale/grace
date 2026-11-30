@@ -3,6 +3,7 @@
 
 mod assets;
 mod output;
+mod rules;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -12,6 +13,7 @@ use grace_core::config::Config;
 use grace_core::discover::{self, DiscoveryEnv};
 use grace_core::scan;
 use grace_core::store::{SessionQuery, Store};
+use std::path::PathBuf;
 use std::process::{Command as Process, ExitCode};
 
 #[derive(Parser)]
@@ -66,6 +68,55 @@ enum Command {
         #[arg(long = "allow-origin")]
         allow_origin: Vec<String>,
     },
+    /// Set up project rules in .grace/keep.toml, importing them from AGENTS.md and CLAUDE.md.
+    Init {
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Add, list or sync project rules.
+    Keep {
+        #[command(subcommand)]
+        action: KeepAction,
+    },
+    /// Record a project decision, such as \"Use PostgreSQL, not MySQL\".
+    Decide {
+        /// The decision, in plain words.
+        text: String,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeepAction {
+    /// Add a rule in plain words.
+    Add {
+        /// The rule, such as \"Use pnpm, never npm.\"
+        text: String,
+        /// Re-send this rule after compaction and notify when it's lost.
+        #[arg(long)]
+        pin: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// List the project's rules.
+    List {
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Show the rules block Grace keeps in AGENTS.md.
+    Sync {
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -85,14 +136,27 @@ fn main() -> ExitCode {
             token,
             allow_origin,
         } => serve(port, open, token, allow_origin),
+        Command::Init { project } => rules::project_dir(project).and_then(|dir| rules::init(&dir)),
+        Command::Keep { action } => match action {
+            KeepAction::Add { text, pin, project } => {
+                rules::project_dir(project).and_then(|dir| rules::add(&dir, &text, pin))
+            }
+            KeepAction::List { json, project } => {
+                rules::project_dir(project).and_then(|dir| rules::list(&dir, json))
+            }
+            KeepAction::Sync { project } => {
+                rules::project_dir(project).and_then(|dir| rules::sync(&dir))
+            }
+        },
+        Command::Decide { text, project } => {
+            rules::project_dir(project).and_then(|dir| rules::decide(&dir, &text))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("Grace couldn't finish: {err:#}");
-            eprintln!(
-                "Your data is safe: Grace only reads your sessions. Try again, or run `grace doctor` to check your setup."
-            );
+            eprintln!("Your data is safe. Try again, or run `grace doctor` to check your setup.");
             ExitCode::FAILURE
         }
     }

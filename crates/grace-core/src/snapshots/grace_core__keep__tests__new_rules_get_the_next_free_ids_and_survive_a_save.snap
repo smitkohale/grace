@@ -1,0 +1,21 @@
+---
+source: crates/grace-core/src/keep.rs
+expression: text
+---
+# Project rules and decisions for Grace. Change them in the Grace app, or here.
+version = 1
+project = "Maple & Moss"
+
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+pinned = true
+
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+
+[[decisions]]
+id = "D1"
+date = 2026-11-26
+text = "Use PostgreSQL, not MySQL."
