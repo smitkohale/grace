@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-04. M2's Tasks 1–5 and 8 are done. The hook spike found that a refusal takes about 0.1 s end to end, over the plan's 100 ms gate, so Task 6 waits for the maintainer's answer (Open questions). The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-04. M2's Tasks 1–5 and 8 are done. The hook spike found that a refusal takes about 0.1 s end to end. The maintainer accepted that, so Task 6, Grace's hook, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -26,6 +26,7 @@
   - the leaf logo on the website and README only, with the app icon from Grace's head;
   - small boxy arms, hidden at rest.
   - See `docs/adr/0001-stack-mascot-free.md`.
+- **Grace's own hook, though a refusal takes about 0.1 s** (maintainer, 2026-12-04). The hook spike measured p50 107 ms and p95 175 ms end to end, over the M2 plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Claude Code's deny rules would skip that cost, but they can't refuse in the rule's words, check text or "run this first", or count blocks. The hook only runs for the tools a block covers, in projects with a block.
 
 ## Discovery findings (2026-11-27)
 
@@ -173,7 +174,7 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - **Evidence:** the two race tests in `crates/grace-core/tests/store.rs` failed with "database is locked", then passed five runs in a row. They now run in every `cargo test`. Fresh `grace serve` starts lost their scan 0 times in 20, down from 9.
 - **Task 2, the hook spike: done.** One real Claude Code session (2.1.334, the desktop app) in a throwaway project.
   - Hooks run through Git Bash, a quoted path with spaces works, and the desktop app reads `.claude/settings.local.json`. Refusals held in default, accept-edits and auto modes.
-  - Grace's own time is 1.8 ms (p95), but a refusal takes about 0.1 s end to end (p95 175 ms). Claude Code starts each hook through Git Bash and then handles its reply. That's over the plan's 100 ms gate, so it waits for the maintainer.
+  - Grace's own time is 1.8 ms (p95), but a refusal takes about 0.1 s end to end (p95 175 ms). Claude Code starts each hook through Git Bash and then handles its reply. That's over the plan's 100 ms gate, and the maintainer said go ahead.
   - The findings are under Task 2 in the plan and in spec §9.
 - **Task 3, parser v3: done.** Tool calls, user messages and tool results keep their line's byte offset, so Grace reads a whole command back from the transcript instead of its first 160 characters. Every session is read again once after the update. 100 MB still parses in under a second (0.92 s).
 - **Task 4, checks on rules: done.** A rule can carry a check that Grace tests without AI: a command (Bash or PowerShell), edits in a folder, text written into files, or "run this first".
@@ -226,4 +227,3 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - When to apply for free Windows signing (after the first public releases).
-- **The hook's round trip** (M2 Task 2): on this machine a refusal takes about 0.1 s end to end (p50 107 ms, p95 175 ms), over the plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Go ahead with Grace's own hook in Task 6?
