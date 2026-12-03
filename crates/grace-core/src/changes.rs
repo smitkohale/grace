@@ -350,10 +350,7 @@ fn without_graces_part(structural: &Structural, path: &Path, text: &str) -> Resu
             let mut keep = Keep::parse(path, text)?;
             Ok(keep.remove_decision(id)?.then(|| keep.to_text()))
         }
-        Structural::RemoveClaudeHooks => bail!(
-            "Grace can't take its hooks out of {} yet, so it changed nothing.",
-            path.display()
-        ),
+        Structural::RemoveClaudeHooks => crate::claude_settings::without_grace_hooks(text),
     }
 }
 

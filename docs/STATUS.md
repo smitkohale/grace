@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-04. M2's Tasks 1–6 and 8 are done. Grace's hook refuses blocked tool calls; Task 7, adding it to Claude Code's settings, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-04. M2's Tasks 1–8 are done. Grace's hook refuses blocked tool calls and can be added to Claude Code's settings with undo. Task 9, finding breaks, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -189,7 +189,11 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - When something inside Grace goes wrong, the call goes ahead and the reason goes to the hook log (`~/.grace/logs`, kept 30 days).
   - Grace's own time is 5.9 ms at p95, within the 30 ms budget.
   - `grace hook self-test` sends a sample call for each block through the hook and checks that it's refused.
-  - Nothing installs the hook yet: Task 7 adds it to Claude Code's settings.
+- **Task 7, Claude Code's settings and the CLI on disk: done.**
+  - Grace adds its hook entries to `.claude/settings.local.json` and keeps everything else in the file as it was. Undo takes out only Grace's entries, even after Claude Code has saved new permissions there.
+  - The hook runs Grace's own copy of the CLI in `~/.grace/bin`. Updating that copy works on Windows while a hook is running it.
+  - `grace hook remove --all` takes Grace's hooks out of every project, for the Windows uninstaller. `grace hook self-test` now tests the entry as Claude Code would run it.
+  - Nothing turns a block on yet: the Block switch comes with the screens (Task 12).
 - **Task 8, the verdicts: done** (built before Tasks 6–7, which wait for the spike).
   - With no AI, Grace decides why a rule broke from what Claude Code received just before it acted: never loaded, lost at a context change or in a hand-off, cut short, overridden, safety check didn't fire, or ignored.
   - Each verdict has one sentence, a confidence with its reasons, and the transcript lines it rests on. For example: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."

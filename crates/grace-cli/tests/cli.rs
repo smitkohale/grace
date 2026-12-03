@@ -1,5 +1,8 @@
 //! The `grace` binary against a fake home folder (with a space in its name).
 
+use grace_core::changes::{self, Structural};
+use grace_core::claude_settings::{self, HookPlan};
+use grace_core::store::Store;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -635,10 +638,30 @@ fn hook_prints_claude_codes_deny_json() {
     );
 }
 
+/// Grace's hooks in the project's Claude Code settings, running this build.
+fn install_hooks(project: &Path, matcher: &str) -> String {
+    let plan = HookPlan {
+        pre_tool_use: Some(matcher.into()),
+        session_start_compact: true,
+    };
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    let text = claude_settings::with_grace_hooks(None, grace, &plan)
+        .unwrap()
+        .unwrap();
+    let path = claude_settings::settings_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, &text).unwrap();
+    text
+}
+
 #[test]
 fn self_test_fails_when_a_block_is_off() {
     let home = fake_home();
     let project = project_with_blocks(&home);
+    install_hooks(
+        &project,
+        "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit",
+    );
     let (ok, out, err) = run(home
         .grace()
         .args(["hook", "self-test", "--project"])
@@ -661,4 +684,120 @@ fn self_test_fails_when_a_block_is_off() {
     let out = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{out}");
     assert!(out.contains("R1") && out.contains("R2"), "{out}");
+}
+
+#[test]
+fn self_test_follows_the_installed_entry() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let self_test = || {
+        let output = home
+            .grace()
+            .args(["hook", "self-test", "--project"])
+            .arg(&project)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    };
+    // Not in Claude Code's settings: no block can refuse anything.
+    let (code, out) = self_test();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("R1  let through"), "{out}");
+    assert!(
+        out.contains("Grace's hook isn't in Claude Code's settings for this project."),
+        "{out}"
+    );
+
+    // Installed for commands only: an edit never reaches the hook.
+    install_hooks(&project, "Bash|PowerShell");
+    let (code, out) = self_test();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("R1  refused"), "{out}");
+    assert!(out.contains("R2  let through"), "{out}");
+    assert!(
+        out.contains("Claude Code doesn't run Grace's hook for Edit calls in this project."),
+        "{out}"
+    );
+}
+
+#[test]
+fn hook_remove_previews_then_removes() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let path = claude_settings::settings_path(&project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let theirs =
+        "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(pnpm test)\"\n    ]\n  }\n}\n";
+    let plan = HookPlan {
+        pre_tool_use: Some("Bash|PowerShell".into()),
+        session_start_compact: true,
+    };
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    let with = claude_settings::with_grace_hooks(Some(theirs), grace, &plan)
+        .unwrap()
+        .unwrap();
+    fs::write(&path, &with).unwrap();
+    let remove = |yes: bool| {
+        let mut command = home.grace();
+        command.args(["hook", "remove", "--project"]).arg(&project);
+        if yes {
+            command.arg("--yes");
+        }
+        run(&mut command)
+    };
+
+    let (ok, out, err) = remove(false);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("Nothing was changed."), "{out}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), with);
+
+    let (ok, out, err) = remove(true);
+    assert!(ok, "{out}{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+    assert!(out.contains("grace undo"), "{out}");
+
+    let (ok, out, err) = remove(true);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("Grace's hooks aren't in"), "{out}");
+}
+
+#[test]
+fn hook_remove_all_finds_projects_from_the_change_history() {
+    let home = fake_home();
+    let maple = project_with_blocks(&home);
+    let fern = home.home.join("Projects").join("Fern");
+    fs::create_dir_all(&fern).unwrap();
+    let plan = HookPlan {
+        pre_tool_use: Some("Bash|PowerShell".into()),
+        session_start_compact: false,
+    };
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    {
+        let mut store = Store::open(&home.grace_home.join("grace.db")).unwrap();
+        for project in [&maple, &fern] {
+            let path = claude_settings::settings_path(project);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = claude_settings::with_grace_hooks(None, grace, &plan)
+                .unwrap()
+                .unwrap();
+            let write = changes::Write {
+                path: &path,
+                contents: &text,
+                summary: "Added Grace's hook to Claude Code",
+                group: None,
+                structural: Some(Structural::RemoveClaudeHooks),
+            };
+            changes::write(&mut store, &home.grace_home, &write).unwrap();
+        }
+    }
+
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(ok, "{out}{err}");
+    for project in [&maple, &fern] {
+        let path = claude_settings::settings_path(project);
+        assert_eq!(fs::read_to_string(path).unwrap(), "{}\n", "{out}");
+    }
 }

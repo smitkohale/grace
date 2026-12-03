@@ -556,21 +556,23 @@ pub fn with_agents_import(claude_md: &str) -> Option<String> {
     if claude_md.contains("@AGENTS.md") {
         return None;
     }
-    let newline = if claude_md.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut out = claude_md.to_string();
+    Some(append_line(claude_md, "@AGENTS.md"))
+}
+
+/// `text` with `line` added at the end after a blank line, in the file's own
+/// line endings. Undo's `RemoveLine` takes both out again.
+pub(crate) fn append_line(text: &str, line: &str) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = text.to_string();
     if !out.is_empty() {
         if !out.ends_with('\n') {
             out.push_str(newline);
         }
         out.push_str(newline);
     }
-    out.push_str("@AGENTS.md");
+    out.push_str(line);
     out.push_str(newline);
-    Some(out)
+    out
 }
 
 /// Grace's block, with `\n` line endings. Decisions get their own section,

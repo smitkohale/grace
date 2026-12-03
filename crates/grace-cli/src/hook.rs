@@ -2,11 +2,14 @@
 //! compaction, and a test that each block works.
 
 use crate::rules;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
+use grace_core::changes;
+use grace_core::claude_settings;
 use grace_core::hook::{self, HookInput};
 use grace_core::paths;
+use grace_core::store::Store;
 use std::ffi::OsStr;
-use std::io::{self, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::PathBuf;
 
 /// Answers one Claude Code hook call: `pre-tool-use` or `session-start`.
@@ -36,9 +39,10 @@ pub fn claude_code(event: &OsStr) {
     }
 }
 
-/// Sends a sample call for each rule with Block on through `command` (by
-/// default this grace's own hook) and prints what happened. `Ok(false)` when
-/// a block let its call through or couldn't be tested.
+/// Sends a sample call for each rule with Block on through `command`, by
+/// default the hook in the project's Claude Code settings, and prints what
+/// happened. `Ok(false)` when a block let its call through or couldn't be
+/// tested.
 pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool> {
     let folder = rules::project_dir(project)?;
     let project = hook::find_project(&folder).ok_or_else(|| {
@@ -47,18 +51,11 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
             folder.display()
         )
     })?;
-    let command = if command.is_empty() {
-        let grace = std::env::current_exe().context("couldn't tell where grace is")?;
-        vec![
-            grace.to_string_lossy().into_owned(),
-            "hook".into(),
-            "claude-code".into(),
-            "pre-tool-use".into(),
-        ]
+    let results = if command.is_empty() {
+        claude_settings::self_test(&project)?
     } else {
-        command
+        hook::self_test(&project, &command)?
     };
-    let results = hook::self_test(&project, &command)?;
     if results.is_empty() {
         println!("No rule has Block on, so there's nothing to test.");
         return Ok(true);
@@ -97,4 +94,101 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
         println!("To repair Grace's hook, turn Block off and on again for {ids} in Grace.");
     }
     Ok(refused == results.len())
+}
+
+/// Takes Grace's hooks out of Claude Code's settings: the project's, or
+/// with `all`, every project's that Grace's change history names. Without
+/// `yes` it only shows what it would change.
+pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
+    let files: Vec<PathBuf> = if all {
+        let (store, _) = rules::open_store()?;
+        settings_files(&store)?
+    } else {
+        let folder = rules::project_dir(project)?;
+        let project = hook::find_project(&folder).unwrap_or(folder);
+        vec![claude_settings::settings_path(&project)]
+    };
+    let mut planned = Vec::new();
+    let mut failed = 0;
+    for path in files {
+        let current = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => {
+                eprintln!("Couldn't read {}: {err}", path.display());
+                failed += 1;
+                continue;
+            }
+        };
+        match claude_settings::without_grace_hooks(&current) {
+            Ok(Some(after)) => planned.push((path, after)),
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("Couldn't change {}: {err}", path.display());
+                failed += 1;
+            }
+        }
+    }
+    if planned.is_empty() && failed == 0 {
+        match all {
+            true => println!("Grace's hooks aren't in any project's Claude Code settings."),
+            false => println!("Grace's hooks aren't in this project's Claude Code settings."),
+        }
+        return Ok(());
+    }
+    if !yes {
+        if !planned.is_empty() {
+            println!("Grace would take its hooks out of:");
+            for (path, _) in &planned {
+                println!("  {}", path.display());
+            }
+            println!(
+                "Nothing was changed. Run again with --yes to remove them; you can undo it later."
+            );
+        }
+    } else if !planned.is_empty() {
+        let (mut store, grace_home) = rules::open_store()?;
+        let summary = "Took Grace's hooks out of Claude Code";
+        let group = changes::begin_group(&store, summary)?;
+        for (path, after) in &planned {
+            let write = changes::Write {
+                path,
+                contents: after,
+                summary,
+                group: Some(group),
+                structural: None,
+            };
+            if let Some(change) = changes::write(&mut store, &grace_home, &write)? {
+                println!(
+                    "Took Grace's hooks out of {}. Undo with `grace undo {}`.",
+                    path.display(),
+                    change.id
+                );
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} settings files couldn't be changed; the rest were.");
+    }
+    Ok(())
+}
+
+/// The Claude Code settings files Grace has written to, from its change
+/// history, oldest first.
+fn settings_files(store: &Store) -> Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for change in changes::list(store)?.into_iter().rev() {
+        let path = PathBuf::from(&change.path);
+        let is_settings = path
+            .file_name()
+            .is_some_and(|name| name == "settings.local.json")
+            && path
+                .parent()
+                .and_then(|folder| folder.file_name())
+                .is_some_and(|name| name == ".claude");
+        if is_settings && !files.contains(&path) {
+            files.push(path);
+        }
+    }
+    Ok(files)
 }

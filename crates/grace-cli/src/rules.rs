@@ -231,7 +231,7 @@ pub fn undo(id: i64) -> Result<()> {
     Ok(())
 }
 
-fn open_store() -> Result<(Store, PathBuf)> {
+pub(crate) fn open_store() -> Result<(Store, PathBuf)> {
     let grace_home = grace_core::paths::grace_home();
     let store = Store::open(&grace_home.join("grace.db"))?;
     Ok((store, grace_home))

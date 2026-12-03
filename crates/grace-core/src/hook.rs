@@ -129,6 +129,8 @@ pub fn reply_json(reply: &Reply, event: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SelfTestResult {
     pub rule_id: String,
+    /// The sample call's tool, such as `Bash`; empty when there's no sample.
+    pub tool: String,
     pub sample: String,
     pub refused: bool,
     pub message: String,
@@ -151,6 +153,7 @@ pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResul
             else {
                 return SelfTestResult {
                     rule_id,
+                    tool: String::new(),
                     sample: String::new(),
                     refused: false,
                     message: "Grace couldn't make a sample call from this check, so it can't show the block works.".into(),
@@ -165,6 +168,7 @@ pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResul
             let (refused, message) = run_hook(command, &input, &home.0);
             SelfTestResult {
                 rule_id,
+                tool: tool.to_string(),
                 sample,
                 refused,
                 message,

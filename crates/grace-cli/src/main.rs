@@ -127,9 +127,22 @@ enum HookAction {
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
-        /// The hook command to test (default: this grace's own hook).
+        /// The hook command to test (default: the one in Claude Code's settings).
         #[arg(last = true, value_name = "COMMAND")]
         command: Vec<String>,
+    },
+    /// Take Grace's hooks out of Claude Code's settings. Shows what would
+    /// change; --yes changes it, and you can undo it later.
+    Remove {
+        /// Every project Grace added its hooks to.
+        #[arg(long, conflicts_with = "project")]
+        all: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Make the change.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -221,6 +234,7 @@ fn main() -> ExitCode {
                 Ok(())
             }
             HookAction::SelfTest { .. } => unreachable!("handled above"),
+            HookAction::Remove { all, project, yes } => hook::remove(all, project, yes),
         },
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
