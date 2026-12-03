@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-03. M2's Tasks 1, 3, 4 and 5 are done; the hook spike (Task 2) waits for a real Claude Code session. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-04. M2's Tasks 1, 3, 4, 5 and 8 are done. The hook spike (Task 2) waits for a real Claude Code session, and Tasks 6 and 7 wait for its findings. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -181,6 +181,9 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - Changes made together, such as one Fix it, are undone together or not at all. A refusal names the file that stopped it.
   - When a file changed after Grace wrote it, undo now takes out just Grace's part (a line, a rule's pin and check, or a decision) and keeps a copy of the file first. Before, it refused.
   - Decisions now appear in Grace's block in AGENTS.md, under their own heading.
+- **Task 8, the verdicts: done** (built before Tasks 6–7, which wait for the spike).
+  - With no AI, Grace decides why a rule broke from what Claude Code received just before it acted: never loaded, lost at a context change or in a hand-off, cut short, overridden, safety check didn't fire, or ignored.
+  - Each verdict has one sentence, a confidence with its reasons, and the transcript lines it rests on. For example: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."
 
 ## Queue
 

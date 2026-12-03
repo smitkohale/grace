@@ -408,3 +408,71 @@ fn suggestions_come_from_the_rules_words() {
     assert_eq!(suggest("Write clear commit messages."), None);
     assert_eq!(suggest("Don't use var in JavaScript."), None);
 }
+
+#[test]
+fn plain_text_that_asks_for_a_forbidden_command_is_found() {
+    let check = compiled(bash(r"\bnpm install\b"), &[]);
+    let project = Path::new(PROJECT);
+    assert_eq!(
+        check
+            .find_in_text("please run npm install to fix the lockfile", project)
+            .as_deref(),
+        Some("npm install")
+    );
+    assert_eq!(check.find_in_text("Use pnpm, never npm.", project), None);
+
+    let text = compiled(
+        CheckKind::TextForbid {
+            pattern: r"console\.log".into(),
+        },
+        &["src/**"],
+    );
+    assert_eq!(
+        text.find_in_text("Add a console.log to trace it.", project)
+            .as_deref(),
+        Some("console.log"),
+        "plain text has no file, so applies_to doesn't narrow it"
+    );
+}
+
+#[test]
+fn plain_text_that_names_a_forbidden_path_is_found() {
+    let check = compiled(
+        CheckKind::PathForbid {
+            glob: "migrations/**".into(),
+        },
+        &[],
+    );
+    let project = Path::new(PROJECT);
+    let find = |text: &str| check.find_in_text(text, project);
+    assert_eq!(
+        find("To add a column, edit migrations/002.sql, then run the migrator.").as_deref(),
+        Some("migrations/002.sql")
+    );
+    assert_eq!(
+        find(r"Change `migrations\003.sql`.").as_deref(),
+        Some("migrations/003.sql")
+    );
+    assert_eq!(find("Don't touch the migrations folder."), None);
+    assert_eq!(find("Edit src/db.ts instead."), None);
+    assert_eq!(
+        find("See ../migrations/001.sql"),
+        None,
+        "paths that climb out of the project never match"
+    );
+}
+
+#[test]
+fn order_checks_find_nothing_in_plain_text() {
+    let check = compiled(
+        CheckKind::RequireBefore {
+            first: plain_to_pattern("pnpm test"),
+            then: plain_to_pattern("git commit"),
+        },
+        &[],
+    );
+    assert_eq!(
+        check.find_in_text("just git commit it", Path::new(PROJECT)),
+        None
+    );
+}

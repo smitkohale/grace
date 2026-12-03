@@ -155,6 +155,25 @@ impl Compiled {
             }
         }
     }
+
+    /// Where plain text (a message, a tool result, an instruction file) asks
+    /// for what this check forbids: the part matching a command or text
+    /// pattern, or a path-like word that matches the glob, relative to
+    /// `project`. Order checks need a run of calls, so they find nothing here.
+    pub fn find_in_text(&self, text: &str, project: &Path) -> Option<String> {
+        match &self.kind {
+            Kind::Command(pattern) | Kind::Text(pattern) => {
+                pattern.find(text).map(|m| m.as_str().to_string())
+            }
+            Kind::Path(glob) => text
+                .split(|c: char| c.is_whitespace() || "\"'`()[]<>{},;".contains(c))
+                .map(|word| word.trim_end_matches(['.', ':', '!', '?']))
+                .filter(|word| word.contains(['/', '\\', '.']))
+                .filter_map(|word| relative_path(project, word))
+                .find(|path| !path.is_empty() && glob.is_match(path)),
+            Kind::Order { .. } => None,
+        }
+    }
 }
 
 fn matched(part: &str) -> Matched {

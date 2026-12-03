@@ -21,6 +21,7 @@ pub mod redact;
 pub mod scan;
 pub mod store;
 pub mod timefmt;
+pub mod verdict;
 
 pub use event::{Boundary, BoundaryKind, Event, EventKind, ToolId};
 pub use redact::{Redactor, one_line, prefix_chars, truncate_chars};
