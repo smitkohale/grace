@@ -196,11 +196,35 @@ fn crlf_matches_lf() {
     let dir = tempfile::tempdir().unwrap();
     let lf = fs::read_to_string(fixture("basic.jsonl")).unwrap();
     let path = dir.path().join("crlf.jsonl");
-    fs::write(&path, lf.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
+    let crlf = lf.replace("\r\n", "\n").replace('\n', "\r\n");
+    fs::write(&path, &crlf).unwrap();
     let a = parse(&fixture("basic.jsonl"));
     let b = parse(&path);
-    assert_eq!(a.events, b.events);
+    // Offsets are byte positions in each file, so only they may differ.
+    assert_eq!(without_offsets(&a.events), without_offsets(&b.events));
     assert_eq!(a.boundaries, b.boundaries);
+    for event in &b.events {
+        if let Some(offset) = event.detail["offset"].as_u64() {
+            let offset = offset as usize;
+            assert!(
+                offset == 0 || crlf.as_bytes()[offset - 1] == b'\n',
+                "offset {offset} starts a line"
+            );
+        }
+    }
+}
+
+fn without_offsets(events: &[Event]) -> Vec<Event> {
+    events
+        .iter()
+        .cloned()
+        .map(|mut event| {
+            if let Some(detail) = event.detail.as_object_mut() {
+                detail.remove("offset");
+            }
+            event
+        })
+        .collect()
 }
 
 #[test]

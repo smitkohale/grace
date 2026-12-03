@@ -3,10 +3,12 @@
 //! demand, by line or byte offset:
 //! - instruction files Claude Code loaded (`instructions` attachments);
 //! - the messages of a request, rebuilt from its `base`, `keep` and `tail`
-//!   blob hashes, using the blob index the scan keeps.
+//!   blob hashes, using the blob index the scan keeps;
+//! - tool calls, user messages and tool results in full, from the byte offset
+//!   the scan stores with each (parser v3).
 //!
-//! Nothing read here is stored or shown unredacted: the delivery check only
-//! compares it with rule text.
+//! Nothing read here is stored or shown unredacted: the delivery check and the
+//! rule checks only compare it with rule text and patterns.
 
 use crate::store::Store;
 use anyhow::{Context, Result, bail};
@@ -23,6 +25,27 @@ use std::path::PathBuf;
 pub struct Message {
     pub role: String,
     pub text: String,
+    /// The transcript line holding its copy.
+    pub line_no: u64,
+}
+
+/// A tool call's name and full input, as the model sent it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ToolInput {
+    pub name: String,
+    pub input: Value,
+}
+
+/// A tool call the scan stored, and where its line starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallRef {
+    pub seq: u64,
+    pub line_no: u64,
+    pub turn: Option<u32>,
+    pub ts: Option<String>,
+    pub tool: String,
+    pub tool_use_id: String,
+    pub offset: u64,
 }
 
 /// A request's messages that the transcript keeps a copy of. Claude Code
@@ -129,15 +152,15 @@ pub fn request_messages(
     let mut messages = Vec::with_capacity(hashes.len());
     let mut unavailable = 0;
     for hash in hashes {
-        let offset: Option<i64> = store
+        let blob: Option<(i64, i64)> = store
             .conn()
             .query_row(
-                "SELECT offset FROM blobs WHERE session_ref = ?1 AND hash = ?2",
+                "SELECT offset, line_no FROM blobs WHERE session_ref = ?1 AND hash = ?2",
                 rusqlite::params![session_ref, hash],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some(offset) = offset else {
+        let Some((offset, line_no)) = blob else {
             unavailable += 1;
             continue;
         };
@@ -150,12 +173,104 @@ pub fn request_messages(
                 .unwrap_or("unknown")
                 .to_string(),
             text: text_of(&entry["message"]["content"]),
+            line_no: line_no as u64,
         });
     }
     Ok(RequestMessages {
         messages,
         unavailable,
     })
+}
+
+/// The tool calls stored after `after_seq` (all of them for `None`), in order.
+pub fn calls_after(
+    store: &Store,
+    session_ref: i64,
+    after_seq: Option<u64>,
+) -> Result<Vec<CallRef>> {
+    let mut statement = store.conn().prepare(
+        "SELECT seq, line_no, turn, ts, detail FROM events
+         WHERE session_ref = ?1 AND kind = 'tool_call' AND seq > ?2 ORDER BY seq",
+    )?;
+    let after = after_seq.map_or(-1, |seq| seq as i64);
+    let rows = statement.query_map(rusqlite::params![session_ref, after], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut calls = Vec::new();
+    for row in rows {
+        let (seq, line_no, turn, ts, detail) = row?;
+        let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+        // Stored by an older parser: the session is read again on the next scan.
+        let Some(offset) = detail["offset"].as_u64() else {
+            continue;
+        };
+        calls.push(CallRef {
+            seq: seq as u64,
+            line_no: line_no as u64,
+            turn: turn.and_then(|t| u32::try_from(t).ok()),
+            ts,
+            tool: detail["tool"].as_str().unwrap_or_default().to_string(),
+            tool_use_id: detail["tool_use_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            offset,
+        });
+    }
+    Ok(calls)
+}
+
+/// The transcript entry whose line starts at `offset`.
+pub fn entry_at(store: &Store, session_ref: i64, offset: u64) -> Result<Value> {
+    let file = source_file(store, session_ref)?;
+    let line = read_line_at(&file, offset)?;
+    serde_json::from_str(&line).with_context(|| {
+        format!(
+            "the line at byte {offset} of {} isn't valid JSON",
+            file.display()
+        )
+    })
+}
+
+/// The call `tool_use_id` in an assistant entry, if the entry holds it.
+pub fn tool_input(entry: &Value, tool_use_id: &str) -> Option<ToolInput> {
+    let block = entry["message"]["content"]
+        .as_array()?
+        .iter()
+        .find(|block| block["type"] == "tool_use" && block["id"] == tool_use_id)?;
+    Some(ToolInput {
+        name: block["name"].as_str()?.to_string(),
+        input: block["input"].clone(),
+    })
+}
+
+/// A user entry's own words: its text, without tool results.
+pub fn user_text(entry: &Value) -> String {
+    match &entry["message"]["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The text of the result for `tool_use_id`, if the entry holds it.
+pub fn tool_result_text(entry: &Value, tool_use_id: &str) -> Option<String> {
+    entry["message"]["content"]
+        .as_array()?
+        .iter()
+        .find(|block| block["type"] == "tool_result" && block["tool_use_id"] == tool_use_id)
+        .map(|block| text_of(&block["content"]))
 }
 
 struct Record {

@@ -198,6 +198,19 @@ fn parser_upgrade_rereads_sessions() {
     assert_eq!(s.event_count(), 17, "re-read from the start, not appended");
 }
 
+/// Parser v3 stores where each tool call's line starts, so sessions read by
+/// version 2 must be read again.
+#[test]
+fn older_parser_state_is_reparsed() {
+    let mut s = setup();
+    fs::write(&s.file, fixture_text("basic.jsonl")).unwrap();
+    let old: Vec<Box<dyn Adapter>> = vec![Box::new(Versioned(ClaudeCode::new(s.root.clone()), 2))];
+    scan(&mut s.store, &old, &Redactor::default(), &mut |_| {}).unwrap();
+    let report = s.run();
+    assert_eq!((report.parsed, report.skipped), (1, 0));
+    assert_eq!(s.event_count(), 17, "re-read from the start, not appended");
+}
+
 #[test]
 fn unknown_types_are_recorded_as_drift() {
     let mut s = setup();
