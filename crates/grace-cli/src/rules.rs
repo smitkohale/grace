@@ -2,8 +2,9 @@
 //! command line (spec §8.1). The app is the main way in; these are for power
 //! users and automation.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use grace_core::changes;
+use grace_core::checks::{Check, CheckKind, Compiled};
 use grace_core::keep::{self, Keep};
 use grace_core::store::Store;
 use std::path::{Path, PathBuf};
@@ -73,16 +74,59 @@ pub fn init(project: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn add(project: &Path, text: &str, pin: bool) -> Result<()> {
+/// Adds a rule, with a watched check when `check` is given (`KIND=VALUE`).
+/// Nothing is saved unless both the rule and its check are good.
+pub fn add(project: &Path, text: &str, pin: bool, check: Option<&str>) -> Result<()> {
+    let check = check.map(parse_check).transpose()?;
     let mut keep = existing(project)?;
     let id = keep.add_rule(text, pin)?;
+    if let Some(check) = &check {
+        keep.set_check(&id, Some(check))?;
+    }
     keep.save()?;
     let rule = keep.rules()?.into_iter().find(|rule| rule.id == id);
     println!(
         "Added {id}: {}",
         rule.map(|rule| rule.text).unwrap_or_default()
     );
+    if check.is_some() {
+        println!(
+            "Grace will look for breaks of {id} in every scan. To block them before they run, turn on Block in the Grace app."
+        );
+    }
     Ok(())
+}
+
+const CHECK_FORMS: &str = "A check looks like bash_forbid=PATTERN, path_forbid=GLOB, text_forbid=PATTERN or require_before=FIRST => THEN.";
+
+/// `KIND=VALUE` from the command line, as a watched check.
+fn parse_check(text: &str) -> Result<Check> {
+    let Some((kind, value)) = text.split_once('=') else {
+        bail!("{text:?} isn't a check. {CHECK_FORMS}");
+    };
+    let value = value.trim().to_string();
+    let kind = match kind.trim() {
+        "bash_forbid" => CheckKind::BashForbid { pattern: value },
+        "path_forbid" => CheckKind::PathForbid { glob: value },
+        "text_forbid" => CheckKind::TextForbid { pattern: value },
+        "require_before" => {
+            let Some((first, then)) = value.split_once("=>") else {
+                bail!(
+                    "require_before needs both commands, like require_before=pnpm test => git commit."
+                );
+            };
+            CheckKind::RequireBefore {
+                first: first.trim().to_string(),
+                then: then.trim().to_string(),
+            }
+        }
+        other => bail!("{other:?} isn't a kind of check. {CHECK_FORMS}"),
+    };
+    let check = Check { kind, block: false };
+    Compiled::new(&check, &[]).map_err(|err| {
+        anyhow!("That check has a pattern Grace can't read: {err}. Nothing was added.")
+    })?;
+    Ok(check)
 }
 
 pub fn decide(project: &Path, text: &str) -> Result<()> {

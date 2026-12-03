@@ -118,6 +118,11 @@ enum KeepAction {
         /// Re-send this rule after compaction and notify when it's lost.
         #[arg(long)]
         pin: bool,
+        /// What counts as breaking the rule, watched in every scan:
+        /// bash_forbid=PATTERN, path_forbid=GLOB, text_forbid=PATTERN or
+        /// require_before=FIRST => THEN. Blocking is turned on in the app.
+        #[arg(long, value_name = "KIND=VALUE")]
+        check: Option<String>,
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
@@ -179,9 +184,13 @@ fn main() -> ExitCode {
         } => serve(port, open, token, allow_origin),
         Command::Init { project } => rules::project_dir(project).and_then(|dir| rules::init(&dir)),
         Command::Keep { action } => match action {
-            KeepAction::Add { text, pin, project } => {
-                rules::project_dir(project).and_then(|dir| rules::add(&dir, &text, pin))
-            }
+            KeepAction::Add {
+                text,
+                pin,
+                check,
+                project,
+            } => rules::project_dir(project)
+                .and_then(|dir| rules::add(&dir, &text, pin, check.as_deref())),
             KeepAction::List { json, project } => {
                 rules::project_dir(project).and_then(|dir| rules::list(&dir, json))
             }

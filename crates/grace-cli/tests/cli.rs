@@ -1,6 +1,6 @@
 //! The `grace` binary against a fake home folder (with a space in its name).
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -302,6 +302,92 @@ fn keep_add_decide_and_list() {
     assert!(
         out.contains("R5  Keep secrets out of logs. (pinned)"),
         "{out}"
+    );
+}
+
+#[test]
+fn keep_add_with_a_watched_check() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "Never install with npm.",
+            "--check",
+            r"bash_forbid=\bnpm install\b",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{err}");
+    assert!(
+        out.starts_with("Added R5: Never install with npm."),
+        "{out}"
+    );
+    let (ok, _, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "Run pnpm test before git commit.",
+            "--check",
+            r"require_before=\bpnpm test\b => \bgit commit\b",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{err}");
+
+    let (ok, out, _) = run(home
+        .grace()
+        .args(["keep", "list", "--json", "--project"])
+        .arg(&project));
+    assert!(ok);
+    let rules: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        rules[4]["check"],
+        json!({ "type": "bash_forbid", "pattern": r"\bnpm install\b", "block": false })
+    );
+    assert_eq!(
+        rules[5]["check"],
+        json!({ "type": "require_before", "first": r"\bpnpm test\b", "then": r"\bgit commit\b", "block": false })
+    );
+    let keep = fs::read_to_string(project.join(".grace/keep.toml")).unwrap();
+    assert!(keep.contains(r"pattern = '\bnpm install\b'"), "{keep}");
+}
+
+#[test]
+fn keep_add_refuses_a_bad_check_in_plain_words() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+    let before = fs::read(project.join(".grace/keep.toml")).unwrap();
+
+    let (ok, _, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "A.",
+            "--check",
+            "bash_forbid=(npm",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("can't read") && err.contains("(npm"), "{err}");
+    let (ok, _, err) = run(home
+        .grace()
+        .args(["keep", "add", "A.", "--check", "npm install", "--project"])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("bash_forbid="), "{err}");
+    assert_eq!(
+        fs::read(project.join(".grace/keep.toml")).unwrap(),
+        before,
+        "nothing is saved"
     );
 }
 

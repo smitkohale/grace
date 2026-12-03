@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-03. Full handoff (decisions, code map, open items, where to continue): `docs/HANDOFF.md`. A later session that day found why the rules-flow end-to-end test sometimes fails: a database race, now Queue item 5.
+**Last session:** 2026-12-03. M2's Tasks 1, 3 and 4 are done; the hook spike (Task 2) waits for a real Claude Code session. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -171,6 +171,12 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - **What it broke:** on a first run of `grace serve`, the scan could lose to the first screen request, store nothing, and the project never appeared (CI's failure on `2ba459b`). In the desktop app, two scans at once could fail a round without telling anyone.
   - **Fix:** every transaction takes the write lock as it begins (`BEGIN IMMEDIATE`), and the switch to WAL mode retries while SQLite reports busy. Migrations re-read the schema version once they hold the write lock, and run in one transaction. The busy timeout went from 5 to 15 s, since one session's parse can hold the lock for up to 10 s.
   - **Evidence:** the two race tests in `crates/grace-core/tests/store.rs` failed with "database is locked", then passed five runs in a row. They now run in every `cargo test`. Fresh `grace serve` starts lost their scan 0 times in 20, down from 9.
+- **Task 2, the hook spike: ready, waiting for a real Claude Code session** (the maintainer's, or one started with the maintainer's OK). The prototype takes 2.6 ms of its own time (p95).
+- **Task 3, parser v3: done.** Tool calls, user messages and tool results keep their line's byte offset, so Grace reads a whole command back from the transcript instead of its first 160 characters. Every session is read again once after the update. 100 MB still parses in under a second (0.92 s).
+- **Task 4, checks on rules: done.** A rule can carry a check that Grace tests without AI: a command (Bash or PowerShell), edits in a folder, text written into files, or "run this first".
+  - `grace keep add "…" --check KIND=VALUE` adds a watched check. A pattern Grace can't read is explained in one line.
+  - Grace suggests a check from the rule's own words: "Use pnpm, never npm." gives "commands containing `npm`".
+  - New dependency `globset` (with `bstr`), both under MIT-allowed licenses. The CLI is 8.03 MB on Windows; globset and the new code add about 155 KB of it.
 
 ## Queue
 

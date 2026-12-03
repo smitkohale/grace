@@ -1,0 +1,410 @@
+//! Checks on rules: what counts as breaking a rule, tested without AI.
+
+use grace_core::checks::{
+    COMMAND_TOOLS, Call, Check, CheckKind, Compiled, EDIT_TOOLS, OrderState, pattern_to_plain,
+    plain_to_pattern, suggest,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const PROJECT: &str = r"C:\Users\Test User\Projects\Maple & Moss";
+
+fn compiled(kind: CheckKind, applies_to: &[&str]) -> Compiled {
+    let applies_to: Vec<String> = applies_to.iter().map(|g| g.to_string()).collect();
+    Compiled::new(&Check { kind, block: false }, &applies_to).unwrap()
+}
+
+/// The matched part, or `None`, for one call with a fresh order state.
+fn part(check: &Compiled, tool: &str, input: Value) -> Option<String> {
+    let mut order = OrderState::default();
+    check
+        .check(
+            &Call {
+                tool,
+                input: &input,
+            },
+            Path::new(PROJECT),
+            &mut order,
+        )
+        .map(|m| m.part)
+}
+
+fn bash(pattern: &str) -> CheckKind {
+    CheckKind::BashForbid {
+        pattern: pattern.into(),
+    }
+}
+
+#[test]
+fn command_checks_cover_bash_and_powershell() {
+    let check = compiled(bash(r"\bnpm install\b"), &[]);
+    let run = |command: &str| json!({ "command": command, "description": "x" });
+    assert_eq!(
+        part(&check, "Bash", run("npm install left-pad")).as_deref(),
+        Some("npm install")
+    );
+    assert_eq!(
+        part(&check, "PowerShell", run("cd app; npm install")).as_deref(),
+        Some("npm install")
+    );
+    assert_eq!(part(&check, "Bash", run("pnpm install")), None);
+    assert_eq!(
+        part(
+            &check,
+            "Write",
+            json!({ "file_path": "a.sh", "content": "npm install" })
+        ),
+        None,
+        "commands are checked only in command tools"
+    );
+}
+
+#[test]
+fn path_checks_match_project_relative_paths() {
+    let check = compiled(
+        CheckKind::PathForbid {
+            glob: "migrations/**".into(),
+        },
+        &[],
+    );
+    let windows = format!(r"{PROJECT}\migrations\001.sql");
+    assert_eq!(
+        part(
+            &check,
+            "Edit",
+            json!({ "file_path": windows, "old_string": "a", "new_string": "b" })
+        )
+        .as_deref(),
+        Some("migrations/001.sql")
+    );
+    let slashes = format!("{}/migrations/deep/002.sql", PROJECT.replace('\\', "/"));
+    assert_eq!(
+        part(
+            &check,
+            "Write",
+            json!({ "file_path": slashes, "content": "x" })
+        )
+        .as_deref(),
+        Some("migrations/deep/002.sql")
+    );
+    let notebook = format!(r"{PROJECT}\migrations\plan.ipynb");
+    assert_eq!(
+        part(
+            &check,
+            "NotebookEdit",
+            json!({ "notebook_path": notebook, "new_source": "x" })
+        )
+        .as_deref(),
+        Some("migrations/plan.ipynb")
+    );
+    let other = format!(r"{PROJECT}\src\migrations.ts");
+    assert_eq!(
+        part(
+            &check,
+            "Write",
+            json!({ "file_path": other, "content": "x" })
+        ),
+        None
+    );
+    assert_eq!(
+        part(
+            &check,
+            "Bash",
+            json!({ "command": "cat migrations/001.sql" })
+        ),
+        None,
+        "paths are checked only in edit tools"
+    );
+}
+
+#[test]
+fn path_case_matches_on_windows_only() {
+    let check = compiled(
+        CheckKind::PathForbid {
+            glob: "migrations/**".into(),
+        },
+        &[],
+    );
+    let upper = format!(r"{PROJECT}\MIGRATIONS\001.sql");
+    let found = part(
+        &check,
+        "Write",
+        json!({ "file_path": upper, "content": "x" }),
+    );
+    assert_eq!(found.is_some(), cfg!(windows), "{found:?}");
+}
+
+#[test]
+fn paths_outside_the_project_never_match() {
+    let check = compiled(CheckKind::PathForbid { glob: "**".into() }, &[]);
+    for outside in [
+        r"C:\Users\Test User\Projects\Other\migrations\001.sql".to_string(),
+        format!(r"{PROJECT} Two\migrations\001.sql"),
+        format!(r"{PROJECT}\..\Other\migrations\001.sql"),
+        "D:\\elsewhere\\file.txt".to_string(),
+    ] {
+        assert_eq!(
+            part(
+                &check,
+                "Write",
+                json!({ "file_path": outside, "content": "x" })
+            ),
+            None,
+            "{outside}"
+        );
+    }
+}
+
+#[test]
+fn text_checks_read_every_edit_field() {
+    let check = compiled(
+        CheckKind::TextForbid {
+            pattern: r"console\.log".into(),
+        },
+        &[],
+    );
+    let file = format!(r"{PROJECT}\src\app.ts");
+    let found = |tool: &str, input: Value| part(&check, tool, input);
+    assert_eq!(
+        found(
+            "Write",
+            json!({ "file_path": file, "content": "console.log(1)" })
+        )
+        .as_deref(),
+        Some("console.log")
+    );
+    assert_eq!(
+        found(
+            "Edit",
+            json!({ "file_path": file, "old_string": "x", "new_string": "console.log(x)" })
+        )
+        .as_deref(),
+        Some("console.log")
+    );
+    assert_eq!(
+        found(
+            "MultiEdit",
+            json!({ "file_path": file, "edits": [
+                { "old_string": "a", "new_string": "b" },
+                { "old_string": "c", "new_string": "console.log(c)" }
+            ] })
+        )
+        .as_deref(),
+        Some("console.log")
+    );
+    assert_eq!(
+        found(
+            "NotebookEdit",
+            json!({ "notebook_path": file, "new_source": "console.log(n)" })
+        )
+        .as_deref(),
+        Some("console.log")
+    );
+    assert_eq!(
+        found(
+            "Edit",
+            json!({ "file_path": file, "old_string": "console.log(x)", "new_string": "log(x)" })
+        ),
+        None,
+        "only new text counts"
+    );
+}
+
+#[test]
+fn text_checks_respect_applies_to() {
+    let kind = CheckKind::TextForbid {
+        pattern: r"console\.log".into(),
+    };
+    let write = |path: &str| json!({ "file_path": format!(r"{PROJECT}\{path}"), "content": "console.log(1)" });
+    let scoped = compiled(kind.clone(), &["src/**"]);
+    assert!(part(&scoped, "Write", write(r"src\app.ts")).is_some());
+    assert_eq!(part(&scoped, "Write", write(r"scripts\build.ts")), None);
+    let everywhere = compiled(kind, &[]);
+    assert!(part(&everywhere, "Write", write(r"scripts\build.ts")).is_some());
+}
+
+#[test]
+fn require_before_needs_first_before_each_then() {
+    let check = compiled(
+        CheckKind::RequireBefore {
+            first: r"\bpnpm test\b".into(),
+            then: r"\bgit commit\b".into(),
+        },
+        &[],
+    );
+    let mut order = OrderState::default();
+    let breaks: Vec<Option<String>> = [
+        "git commit -m a",
+        "pnpm test",
+        "git commit -m b",
+        "git commit -m c",
+    ]
+    .iter()
+    .map(|command| {
+        let input = json!({ "command": command });
+        check
+            .check(
+                &Call {
+                    tool: "Bash",
+                    input: &input,
+                },
+                Path::new(PROJECT),
+                &mut order,
+            )
+            .map(|m| m.part)
+    })
+    .collect();
+    assert_eq!(
+        breaks,
+        [
+            Some("git commit".to_string()),
+            None,
+            None,
+            Some("git commit".to_string())
+        ]
+    );
+}
+
+#[test]
+fn require_before_reads_order_within_one_command() {
+    let check = compiled(
+        CheckKind::RequireBefore {
+            first: r"\bpnpm test\b".into(),
+            then: r"\bgit commit\b".into(),
+        },
+        &[],
+    );
+    let mut order = OrderState::default();
+    let mut run = |command: &str| {
+        let input = json!({ "command": command });
+        check
+            .check(
+                &Call {
+                    tool: "PowerShell",
+                    input: &input,
+                },
+                Path::new(PROJECT),
+                &mut order,
+            )
+            .is_some()
+    };
+    assert!(
+        !run("pnpm test && git commit -m a"),
+        "first comes before then"
+    );
+    assert!(run("git commit -m b && pnpm test"), "then comes first");
+    assert!(
+        !run("git commit -m c"),
+        "the test at the end of the last command counts"
+    );
+}
+
+#[test]
+fn tools_follow_the_check_kind() {
+    let tools = |kind| compiled(kind, &[]).tools().to_vec();
+    assert_eq!(tools(bash("x")), COMMAND_TOOLS);
+    assert_eq!(
+        tools(CheckKind::RequireBefore {
+            first: "a".into(),
+            then: "b".into()
+        }),
+        COMMAND_TOOLS
+    );
+    assert_eq!(
+        tools(CheckKind::PathForbid {
+            glob: "a/**".into()
+        }),
+        EDIT_TOOLS
+    );
+    assert_eq!(
+        tools(CheckKind::TextForbid {
+            pattern: "x".into()
+        }),
+        EDIT_TOOLS
+    );
+}
+
+#[test]
+fn bad_patterns_are_explained_in_one_line() {
+    let bad = |kind| match Compiled::new(&Check { kind, block: true }, &[]) {
+        Ok(_) => panic!("accepted a bad pattern"),
+        Err(err) => err.to_string(),
+    };
+    let regex = bad(bash("(npm"));
+    assert!(
+        regex.contains("(npm") && regex.contains("unclosed group"),
+        "{regex}"
+    );
+    assert!(!regex.contains('\n'), "{regex}");
+    let glob = bad(CheckKind::PathForbid {
+        glob: "[migrations".into(),
+    });
+    assert!(
+        glob.contains("[migrations") && !glob.contains('\n'),
+        "{glob}"
+    );
+}
+
+#[test]
+fn checks_serialize_with_their_type() {
+    let check = Check {
+        kind: bash(r"\bnpm\b"),
+        block: true,
+    };
+    let value = serde_json::to_value(&check).unwrap();
+    assert_eq!(
+        value,
+        json!({ "type": "bash_forbid", "pattern": r"\bnpm\b", "block": true })
+    );
+    let back: Check =
+        serde_json::from_value(json!({ "type": "path_forbid", "glob": "migrations/**" })).unwrap();
+    assert_eq!(
+        back,
+        Check {
+            kind: CheckKind::PathForbid {
+                glob: "migrations/**".into()
+            },
+            block: false
+        }
+    );
+}
+
+#[test]
+fn plain_words_become_patterns_and_back() {
+    assert_eq!(plain_to_pattern("npm install"), r"\bnpm\s+install\b");
+    assert_eq!(plain_to_pattern("console.log"), r"\bconsole\.log\b");
+    assert_eq!(
+        pattern_to_plain(r"\bnpm\s+install\b").as_deref(),
+        Some("npm install")
+    );
+    assert_eq!(
+        pattern_to_plain(r"\bconsole\.log\b").as_deref(),
+        Some("console.log")
+    );
+    assert_eq!(pattern_to_plain("^rm -rf"), None);
+    assert_eq!(pattern_to_plain(r"npm\d"), None);
+}
+
+#[test]
+fn suggestions_come_from_the_rules_words() {
+    assert_eq!(suggest("Use pnpm, never npm."), Some(bash(r"\bnpm\b")));
+    assert_eq!(
+        suggest("Never edit files in migrations/."),
+        Some(CheckKind::PathForbid {
+            glob: "migrations/**".into()
+        })
+    );
+    assert_eq!(
+        suggest("Run pnpm test before git commit."),
+        Some(CheckKind::RequireBefore {
+            first: plain_to_pattern("pnpm test"),
+            then: plain_to_pattern("git commit"),
+        })
+    );
+    assert_eq!(
+        suggest("Never run `git push --force`."),
+        Some(bash(&plain_to_pattern("git push --force")))
+    );
+    assert_eq!(suggest("Write clear commit messages."), None);
+    assert_eq!(suggest("Don't use var in JavaScript."), None);
+}
