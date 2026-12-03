@@ -203,3 +203,139 @@ fn open_store() -> Result<(Store, PathBuf)> {
     let store = Store::open(&grace_home.join("grace.db"))?;
     Ok((store, grace_home))
 }
+
+/// Checks a session against the project's rules (spec §8.2). Returns whether a
+/// pinned rule was lost after the latest context change, for the exit code.
+pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<bool> {
+    use grace_core::Redactor;
+    use grace_core::config::Config;
+    use grace_core::discover::DiscoveryEnv;
+    use grace_core::manifest::{self as check, Status};
+    use grace_core::scan;
+    use grace_core::store::SessionQuery;
+
+    let keep = existing(project)?;
+    let rules = keep.rules()?;
+    let env = DiscoveryEnv::from_system();
+    let config = Config::load(&env.grace_home)?;
+    let mut store = Store::open(&env.grace_home.join("grace.db"))?;
+    let adapters = scan::adapters_for(&config, &env);
+    scan::scan(
+        &mut store,
+        &adapters,
+        &Redactor::new(config.redact_emails),
+        &mut |_| {},
+    )?;
+
+    let rows = store.list_sessions(&SessionQuery {
+        limit: 10_000,
+        ..SessionQuery::default()
+    })?;
+    let row = match &session {
+        Some(wanted) => rows
+            .into_iter()
+            .find(|row| &row.session_id == wanted || &row.id.to_string() == wanted),
+        None => {
+            let wanted = comparable(
+                &project
+                    .canonicalize()
+                    .unwrap_or_else(|_| project.to_path_buf())
+                    .display()
+                    .to_string(),
+            );
+            rows.into_iter().find(|row| {
+                row.project_path.as_deref().map(comparable).as_deref() == Some(wanted.as_str())
+            })
+        }
+    };
+    let Some(row) = row else {
+        bail!(
+            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
+            if session.is_some() {
+                " with that ID"
+            } else {
+                " for this project"
+            }
+        );
+    };
+    let found = check::check_session(&store, row.id, &rules, Some(project))?;
+    check::save(&store, &found)?;
+    let lost: Vec<String> = found
+        .pinned_lost()
+        .iter()
+        .map(|d| d.rule_id.clone())
+        .collect();
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&found)?);
+        return Ok(!lost.is_empty());
+    }
+    let title = row.title.as_deref().unwrap_or("Untitled session");
+    println!(
+        "{title}: {} context {}, checked against {} {}",
+        found.checks.len(),
+        if found.checks.len() == 1 {
+            "change"
+        } else {
+            "changes"
+        },
+        rules.len(),
+        if rules.len() == 1 { "rule" } else { "rules" },
+    );
+    if let Some(note) = &found.shadowing {
+        println!("{note}");
+    }
+    for c in &found.checks {
+        let label = match c.kind.as_str() {
+            "session_start" => "Session started",
+            "compaction" => "Context compacted",
+            "resume" => "Continued from an earlier session",
+            "model_switch" => "Model changed",
+            "handoff" => "Handed off",
+            other => other,
+        };
+        match c.request_line {
+            None => println!(
+                "\n{label} (line {}): not checked yet, no request after it",
+                c.line_no
+            ),
+            Some(request) => {
+                let loaded = if c.files_loaded.is_empty() {
+                    String::new()
+                } else {
+                    format!("; loaded {}", c.files_loaded.join(", "))
+                };
+                println!(
+                    "\n{label} (line {}): first request at line {request}{loaded}",
+                    c.line_no
+                );
+            }
+        }
+        for d in &c.deliveries {
+            let status = match d.status {
+                Status::Reached => "reached",
+                Status::CutShort => "cut short",
+                Status::Changed => "changed",
+                Status::Lost => "lost",
+            };
+            let pin = if d.pinned { " (pinned)" } else { "" };
+            println!("  {}  {status}{pin}", d.rule_id);
+        }
+    }
+    if !lost.is_empty() {
+        println!(
+            "\nPinned {} lost after the latest context change: {}.",
+            if lost.len() == 1 { "rule" } else { "rules" },
+            lost.join(", ")
+        );
+    }
+    Ok(!lost.is_empty())
+}
+
+/// A path written for comparing: forward slashes, lowercase, no trailing slash.
+fn comparable(path: &str) -> String {
+    path.trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}

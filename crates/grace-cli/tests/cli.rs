@@ -382,3 +382,78 @@ fn keep_sync_writes_the_block_and_undo_restores_agents_md() {
     assert!(!ok);
     assert!(err.contains("already undone"), "{err}");
 }
+
+fn project_with_rules(home: &FakeHome, pin_r2: bool) -> PathBuf {
+    let folder = home
+        .home
+        .join(".claude/projects/C--Users-Test-User-Projects-Maple---Moss");
+    fs::copy(
+        fixture("delivery.jsonl"),
+        folder.join("33333333-3333-4333-8333-333333333333.jsonl"),
+    )
+    .unwrap();
+    let project = home.home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    fs::write(
+        project.join(".grace/keep.toml"),
+        format!("version = 1\n[[rules]]\nid = \"R1\"\ntext = \"Use pnpm, never npm.\"\n[[rules]]\nid = \"R2\"\ntext = \"Never edit files in migrations/.\"\npinned = {pin_r2}\n"),
+    )
+    .unwrap();
+    project
+}
+
+#[test]
+fn manifest_shows_a_pinned_rule_lost_at_compaction_and_fails() {
+    let home = fake_home();
+    let project = project_with_rules(&home, true);
+    let output = home
+        .grace()
+        .args([
+            "manifest",
+            "--session",
+            "33333333-3333-4333-8333-333333333333",
+            "--project",
+        ])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a lost pinned rule must fail: {out}"
+    );
+    assert!(out.contains("Context compacted (line 11)"), "{out}");
+    assert!(out.contains("R2  lost (pinned)"), "{out}");
+    assert!(out.contains("line 17"), "{out}");
+
+    let (_, json, _) = run(home
+        .grace()
+        .args([
+            "manifest",
+            "--json",
+            "--session",
+            "33333333-3333-4333-8333-333333333333",
+            "--project",
+        ])
+        .arg(&project));
+    let report: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(report["checks"][1]["deliveries"][1]["status"], "lost");
+}
+
+#[test]
+fn manifest_passes_when_no_pinned_rule_is_lost() {
+    let home = fake_home();
+    let project = project_with_rules(&home, false);
+    let (ok, out, err) = run(home
+        .grace()
+        .args([
+            "manifest",
+            "--session",
+            "33333333-3333-4333-8333-333333333333",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("R2  lost"), "{out}");
+}

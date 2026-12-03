@@ -12,6 +12,7 @@ pub mod event;
 pub mod evidence;
 pub mod fingerprint;
 pub mod keep;
+pub mod manifest;
 pub mod paths;
 pub mod redact;
 pub mod scan;

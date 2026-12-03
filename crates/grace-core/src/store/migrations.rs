@@ -98,4 +98,17 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_ref, hash)
     ) WITHOUT ROWID;
     ",
+    // v4 (M1): delivery check results, per rule and context change.
+    r"
+    CREATE TABLE rule_deliveries (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        boundary_idx INTEGER NOT NULL,
+        rule_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        line_no INTEGER NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY (session_ref, boundary_idx, rule_id)
+    ) WITHOUT ROWID;
+    ",
 ];

@@ -79,6 +79,19 @@ enum Command {
         #[command(subcommand)]
         action: KeepAction,
     },
+    /// Check that every rule reached Claude Code after each context change.
+    /// Exits with 1 when a pinned rule was lost, so it works in CI.
+    Manifest {
+        /// A session ID from `grace sessions` (default: this project's latest).
+        #[arg(long)]
+        session: Option<String>,
+        /// Print JSON instead of a report.
+        #[arg(long)]
+        json: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
     /// List the changes Grace made to your files, newest first.
     Changes,
     /// Put a file back the way it was before one of Grace's changes.
@@ -131,7 +144,25 @@ enum KeepAction {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Command::Manifest {
+        session,
+        json,
+        project,
+    } = cli.command
+    {
+        return match rules::project_dir(project)
+            .and_then(|dir| rules::manifest(&dir, session, json))
+        {
+            Ok(false) => ExitCode::SUCCESS,
+            Ok(true) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let result = match cli.command {
+        Command::Manifest { .. } => unreachable!("handled above"),
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
             project,
