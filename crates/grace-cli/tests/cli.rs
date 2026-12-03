@@ -543,3 +543,122 @@ fn manifest_passes_when_no_pinned_rule_is_lost() {
     assert!(ok, "{out}{err}");
     assert!(out.contains("R2  lost"), "{out}");
 }
+
+fn project_with_blocks(home: &FakeHome) -> PathBuf {
+    let project = home.home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    fs::write(
+        project.join(".grace/keep.toml"),
+        r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b', block = true }
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+check = { type = "path_forbid", glob = "migrations/**", block = true }
+"#,
+    )
+    .unwrap();
+    project
+}
+
+/// Runs `grace hook claude-code EVENT` with `input` on stdin: (exit code, stdout).
+fn hook(home: &FakeHome, event: &str, input: &str) -> (Option<i32>, String) {
+    let mut child = home
+        .grace()
+        .args(["hook", "claude-code", event])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn hook_prints_claude_codes_deny_json() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let call = |command: &str| {
+        json!({
+            "session_id": "s1", "transcript_path": "", "cwd": project,
+            "hook_event_name": "PreToolUse", "permission_mode": "default",
+            "tool_name": "Bash", "tool_input": { "command": command, "description": "x" },
+            "tool_use_id": "toolu_1"
+        })
+        .to_string()
+    };
+    let (code, out) = hook(&home, "pre-tool-use", &call("npm install left-pad"));
+    assert_eq!(code, Some(0));
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(
+        reply,
+        json!({ "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "R1: Use pnpm, never npm."
+        }})
+    );
+    // Allowed: nothing printed.
+    assert_eq!(
+        hook(&home, "pre-tool-use", &call("pnpm install")),
+        (Some(0), String::new())
+    );
+    // Whatever goes wrong, the call goes ahead.
+    assert_eq!(
+        hook(&home, "pre-tool-use", "not JSON"),
+        (Some(0), String::new())
+    );
+    assert_eq!(
+        hook(&home, "post-tool-use", &call("npm install")),
+        (Some(0), String::new())
+    );
+
+    let log = grace_core::hooklog::read_since(&home.grace_home, 0).unwrap();
+    let decisions: Vec<_> = log.entries.iter().map(|e| e.decision).collect();
+    use grace_core::hooklog::Decision;
+    assert_eq!(
+        decisions,
+        [Decision::Deny, Decision::Allow, Decision::Error]
+    );
+}
+
+#[test]
+fn self_test_fails_when_a_block_is_off() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("R1") && out.contains("R2"), "{out}");
+    // Its sample calls don't count as blocks.
+    assert!(!home.grace_home.join("logs").exists());
+
+    // A hook command that never refuses, as when Grace's hook is off.
+    let output = home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project)
+        .arg("--")
+        .arg(env!("CARGO_BIN_EXE_grace"))
+        .args(["hook", "claude-code", "session-start"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("R1") && out.contains("R2"), "{out}");
+}

@@ -1,0 +1,441 @@
+//! Grace's hook for Claude Code (design §6). Claude Code runs `grace hook
+//! claude-code pre-tool-use` before each tool call the project's blocks
+//! cover, and `grace hook claude-code session-start` after a compaction.
+//!
+//! The hook reads only the project's `.grace/keep.toml`, writes only its log
+//! and per-session notes under `~/.grace`, and never opens the database.
+//! When something of Grace's own goes wrong, the call goes ahead and the
+//! error goes to the log: a broken Grace never stops someone's work.
+
+mod sample;
+
+use crate::checks::{COMMAND_TOOLS, Call, Check, CheckKind, Compiled, OrderState};
+use crate::hooklog::{self, Decision, Entry};
+use crate::keep::{self, Keep, Rule};
+use crate::redact::{Redactor, truncate_chars};
+use crate::timefmt;
+use anyhow::{Context as _, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// What Claude Code sends a hook on stdin: the fields Grace uses.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct HookInput {
+    pub session_id: String,
+    pub cwd: Option<PathBuf>,
+    pub hook_event_name: String,
+    pub tool_name: Option<String>,
+    pub tool_input: Value,
+    pub tool_use_id: Option<String>,
+    /// For SessionStart: `startup`, `resume`, `clear` or `compact`.
+    pub source: Option<String>,
+}
+
+/// What the hook tells Claude Code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// Refuse the call, in the rule's own words: "R1: Use pnpm, never npm.".
+    Deny {
+        rule_id: String,
+        reason: String,
+        matched: String,
+    },
+    /// Say nothing, so the call goes ahead.
+    Allow,
+    /// Add this to the model's context.
+    Context(String),
+}
+
+/// The nearest folder at or above `start` that has `.grace/keep.toml`.
+pub fn find_project(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| Keep::path_for(dir).is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Decides one PreToolUse call: refuses it when a rule with Block on forbids
+/// it, and logs the decision. An error of Grace's own lets the call through.
+pub fn pre_tool_use(input: &HookInput, grace_home: &Path) -> Reply {
+    let started = Instant::now();
+    let tool = input.tool_name.as_deref().unwrap_or_default();
+    let project = input.cwd.as_deref().and_then(find_project);
+    let outcome = match &project {
+        Some(project) => decide(input, tool, project, grace_home),
+        None => Ok(Reply::Allow),
+    };
+    log(
+        grace_home,
+        input,
+        tool,
+        project.as_deref(),
+        &outcome,
+        started,
+    );
+    outcome.unwrap_or(Reply::Allow)
+}
+
+/// After a compaction, sends the project's pinned rules back to the model in
+/// the block's format. Other starts get nothing.
+pub fn session_start(input: &HookInput, grace_home: &Path) -> Reply {
+    let started = Instant::now();
+    let project = input.cwd.as_deref().and_then(find_project);
+    let outcome = match (&project, input.source.as_deref()) {
+        (Some(project), Some("compact")) => pinned_block(project),
+        _ => Ok(Reply::Allow),
+    };
+    log(
+        grace_home,
+        input,
+        "SessionStart",
+        project.as_deref(),
+        &outcome,
+        started,
+    );
+    outcome.unwrap_or(Reply::Allow)
+}
+
+/// Logs input from Claude Code that Grace couldn't read. The hook then says
+/// nothing, so the call goes ahead.
+pub fn unreadable(event: &str, error: anyhow::Error, grace_home: &Path) {
+    let input = HookInput::default();
+    log(grace_home, &input, event, None, &Err(error), Instant::now());
+}
+
+/// Claude Code's JSON for a reply to `event` (`PreToolUse` or `SessionStart`),
+/// or `None` when the hook prints nothing.
+pub fn reply_json(reply: &Reply, event: &str) -> Option<String> {
+    let output = match reply {
+        Reply::Deny { reason, .. } if event == "PreToolUse" => json!({
+            "hookEventName": event,
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }),
+        Reply::Context(text) => json!({ "hookEventName": event, "additionalContext": text }),
+        _ => return None,
+    };
+    Some(json!({ "hookSpecificOutput": output }).to_string())
+}
+
+/// One block's self-test: the sample call and whether the hook refused it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SelfTestResult {
+    pub rule_id: String,
+    pub sample: String,
+    pub refused: bool,
+    pub message: String,
+}
+
+/// Runs `command`, the hook as installed, with a sample call for each rule
+/// with Block on, and reports whether it refused each one. `GRACE_HOME`
+/// points at a temporary folder meanwhile, so the samples don't count as
+/// blocks.
+pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResult>> {
+    let blocks = blocks(project)?;
+    let home = TempHome::new()?;
+    let results = blocks
+        .iter()
+        .enumerate()
+        .map(|(n, block)| {
+            let rule_id = block.rule.id.clone();
+            let Some((tool, tool_input, sample)) =
+                sample::call(&block.check.kind, &block.rule.applies_to, project, &block.compiled)
+            else {
+                return SelfTestResult {
+                    rule_id,
+                    sample: String::new(),
+                    refused: false,
+                    message: "Grace couldn't make a sample call from this check, so it can't show the block works.".into(),
+                };
+            };
+            let id = format!("grace-self-test-{n}");
+            let input = json!({
+                "session_id": id, "transcript_path": "", "cwd": project,
+                "hook_event_name": "PreToolUse", "permission_mode": "default",
+                "tool_name": tool, "tool_input": tool_input, "tool_use_id": id,
+            });
+            let (refused, message) = run_hook(command, &input, &home.0);
+            SelfTestResult {
+                rule_id,
+                sample,
+                refused,
+                message,
+            }
+        })
+        .collect();
+    Ok(results)
+}
+
+/// A rule with Block on, ready to check calls.
+struct Block {
+    rule: Rule,
+    check: Check,
+    compiled: Compiled,
+}
+
+impl Block {
+    fn ordered(&self) -> bool {
+        matches!(self.check.kind, CheckKind::RequireBefore { .. })
+    }
+}
+
+fn blocks(project: &Path) -> Result<Vec<Block>> {
+    let keep = Keep::load(project)?
+        .ok_or_else(|| anyhow!("{} has no rules file any more", project.display()))?;
+    keep.rules()?
+        .into_iter()
+        .filter_map(|rule| {
+            let check = rule.check.clone().filter(|check| check.block)?;
+            Some(
+                Compiled::new(&check, &rule.applies_to).map(|compiled| Block {
+                    rule,
+                    check,
+                    compiled,
+                }),
+            )
+        })
+        .collect()
+}
+
+fn decide(input: &HookInput, tool: &str, project: &Path, grace_home: &Path) -> Result<Reply> {
+    let blocks = blocks(project)?;
+    let call = Call {
+        tool,
+        input: &input.tool_input,
+    };
+    // Only commands count for "run this first": other tools leave the
+    // session's notes alone.
+    let ordered = COMMAND_TOOLS.contains(&tool) && blocks.iter().any(Block::ordered);
+    let notes_path = notes_path(grace_home, &input.session_id);
+    let mut notes = if ordered {
+        load_notes(&notes_path)?
+    } else {
+        BTreeMap::new()
+    };
+    let before = notes.clone();
+    for block in &blocks {
+        let tracked = ordered && block.ordered();
+        let mut order = match tracked {
+            true => notes.get(&block.rule.id).copied().unwrap_or_default(),
+            false => OrderState::default(),
+        };
+        if let Some(matched) = block.compiled.check(&call, project, &mut order) {
+            return Ok(Reply::Deny {
+                rule_id: block.rule.id.clone(),
+                reason: format!("{}: {}", block.rule.id, block.rule.text),
+                matched: matched.part,
+            });
+        }
+        if tracked {
+            notes.insert(block.rule.id.clone(), order);
+        }
+    }
+    // The call goes ahead, so what it runs counts for "run this first".
+    if notes != before {
+        save_notes(&notes_path, &notes)?;
+    }
+    Ok(Reply::Allow)
+}
+
+fn pinned_block(project: &Path) -> Result<Reply> {
+    let keep = Keep::load(project)?
+        .ok_or_else(|| anyhow!("{} has no rules file any more", project.display()))?;
+    let pinned: Vec<Rule> = keep
+        .rules()?
+        .into_iter()
+        .filter(|rule| rule.pinned)
+        .collect();
+    Ok(if pinned.is_empty() {
+        Reply::Allow
+    } else {
+        Reply::Context(keep::render_block(&pinned, &[]))
+    })
+}
+
+fn log(
+    grace_home: &Path,
+    input: &HookInput,
+    tool: &str,
+    project: Option<&Path>,
+    outcome: &Result<Reply>,
+    started: Instant,
+) {
+    let redactor = Redactor::new(true);
+    let (decision, rule_id, matched, error) = match outcome {
+        Ok(Reply::Deny {
+            rule_id, matched, ..
+        }) => (
+            Decision::Deny,
+            Some(rule_id.clone()),
+            Some(truncate_chars(&redactor.redact(matched), 200)),
+            None,
+        ),
+        Ok(Reply::Allow) => (Decision::Allow, None, None, None),
+        Ok(Reply::Context(_)) => (Decision::Context, None, None, None),
+        Err(err) => (
+            Decision::Error,
+            None,
+            None,
+            Some(redactor.redact(&format!("{err:#}")).into_owned()),
+        ),
+    };
+    let entry = Entry {
+        ts: timefmt::now_rfc3339(),
+        project: project.map(|path| path.to_string_lossy().into_owned()),
+        session_id: input.session_id.clone(),
+        tool_use_id: input.tool_use_id.clone(),
+        input_hash: hooklog::input_hash(tool, &input.tool_input),
+        tool: tool.to_string(),
+        decision,
+        rule_id,
+        matched,
+        ms: started.elapsed().as_secs_f64() * 1000.0,
+        error,
+    };
+    // A log that can't be written has nowhere to say so; the call goes ahead.
+    let _ = hooklog::append(grace_home, &entry);
+}
+
+/// `~/.grace/state/claude-code-<session>.json`, with the session ID cut down
+/// to letters, digits and `-`.
+fn notes_path(grace_home: &Path, session_id: &str) -> PathBuf {
+    let safe: String = session_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(100)
+        .collect();
+    let safe = if safe.is_empty() {
+        "unknown".into()
+    } else {
+        safe
+    };
+    hooklog::state_dir(grace_home).join(format!("claude-code-{safe}.json"))
+}
+
+fn load_notes(path: &Path) -> Result<BTreeMap<String, OrderState>> {
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)
+            .with_context(|| format!("{} isn't readable", path.display())),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
+    }
+}
+
+/// Written whole, then renamed into place, so a hook run reading the notes at
+/// the same moment never sees half a file.
+fn save_notes(path: &Path, notes: &BTreeMap<String, OrderState>) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    }
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, serde_json::to_string(notes)?)
+        .and_then(|()| fs::rename(&temp, path))
+        .with_context(|| format!("couldn't write {}", path.display()))
+}
+
+/// A folder for the hook's log and notes during a self-test, removed after.
+struct TempHome(PathBuf);
+
+impl TempHome {
+    fn new() -> Result<TempHome> {
+        let dir = std::env::temp_dir().join(format!(
+            "grace-self-test-{}-{}",
+            std::process::id(),
+            timefmt::now_ms()
+        ));
+        fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+        Ok(TempHome(dir))
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Claude Code stops waiting for a hook after the entry's timeout.
+const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Runs the hook command once, as Claude Code would: whether it refused the
+/// call, and what it said (or why not).
+fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, String) {
+    let Some((program, args)) = command.split_first() else {
+        return (false, "There's no hook command to run.".into());
+    };
+    let spawned = Command::new(program)
+        .args(args)
+        .env("GRACE_HOME", grace_home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(err) => return (false, format!("Grace couldn't start the hook: {err}.")),
+    };
+    let stdout = child.stdout.take().map(read_all);
+    let stderr = child.stderr.take().map(read_all);
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.to_string().as_bytes());
+    }
+    let deadline = Instant::now() + HOOK_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let joined = |reader: Option<JoinHandle<Vec<u8>>>| {
+        let bytes = reader.and_then(|r| r.join().ok()).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).trim().to_string()
+    };
+    let (stdout, stderr) = (joined(stdout), joined(stderr));
+    let Some(status) = status else {
+        return (
+            false,
+            "The hook didn't answer within 5 seconds, so Claude Code would let the call through."
+                .into(),
+        );
+    };
+    if let Ok(reply) = serde_json::from_str::<Value>(&stdout) {
+        let output = &reply["hookSpecificOutput"];
+        if output["permissionDecision"] == "deny" {
+            let reason = output["permissionDecisionReason"]
+                .as_str()
+                .unwrap_or_default();
+            return (true, reason.to_string());
+        }
+    }
+    // Claude Code also treats exit code 2 as a refusal, with stderr as the reason.
+    if status.code() == Some(2) {
+        return (true, stderr);
+    }
+    let why = if status.success() {
+        "It let the call through.".to_string()
+    } else {
+        format!("The hook failed ({status}), so Claude Code would let the call through.")
+    };
+    (false, why)
+}
+
+fn read_all<R: Read + Send + 'static>(mut reader: R) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = reader.read_to_end(&mut bytes);
+        bytes
+    })
+}

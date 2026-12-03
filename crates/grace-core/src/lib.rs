@@ -13,6 +13,8 @@ pub mod discover;
 pub mod event;
 pub mod evidence;
 pub mod fingerprint;
+pub mod hook;
+pub mod hooklog;
 pub mod keep;
 pub mod live;
 pub mod manifest;

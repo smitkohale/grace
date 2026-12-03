@@ -2,6 +2,7 @@
 //! Everyday use happens in the desktop app; nothing here is needed to use Grace.
 
 mod assets;
+mod hook;
 mod output;
 mod rules;
 
@@ -13,6 +14,7 @@ use grace_core::config::Config;
 use grace_core::discover::{self, DiscoveryEnv};
 use grace_core::scan;
 use grace_core::store::{SessionQuery, Store};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command as Process, ExitCode};
 
@@ -107,6 +109,28 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
+    /// Grace's hook for Claude Code, and a test that each block works.
+    Hook {
+        #[command(subcommand)]
+        action: HookAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum HookAction {
+    /// What Claude Code runs: pre-tool-use or session-start. Reads Claude
+    /// Code's input, answers on stdout, and always exits 0.
+    ClaudeCode { event: String },
+    /// Send a sample call for each rule with Block on through the hook, and
+    /// check that it's refused. Exits with 1 when one isn't.
+    SelfTest {
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// The hook command to test (default: this grace's own hook).
+        #[arg(last = true, value_name = "COMMAND")]
+        command: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -148,7 +172,30 @@ enum KeepAction {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // Claude Code runs `grace hook claude-code EVENT` before tool calls. It
+    // skips the argument parser, whose errors exit with 2: Claude Code takes
+    // that as a refusal, and a broken Grace must never stop someone's work.
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if let [_, first, second, event] = args.as_slice() {
+        if first == "hook" && second == "claude-code" && !event.to_string_lossy().starts_with('-') {
+            hook::claude_code(event);
+            return ExitCode::SUCCESS;
+        }
+    }
+    let cli = Cli::parse_from(args);
+    if let Command::Hook {
+        action: HookAction::SelfTest { project, command },
+    } = cli.command
+    {
+        return match hook::self_test(project, command) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if let Command::Manifest {
         session,
         json,
@@ -168,6 +215,13 @@ fn main() -> ExitCode {
     }
     let result = match cli.command {
         Command::Manifest { .. } => unreachable!("handled above"),
+        Command::Hook { action } => match action {
+            HookAction::ClaudeCode { event } => {
+                hook::claude_code(event.as_ref());
+                Ok(())
+            }
+            HookAction::SelfTest { .. } => unreachable!("handled above"),
+        },
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
             project,
