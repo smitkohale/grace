@@ -80,6 +80,73 @@ fn migrations_are_idempotent() {
     assert_eq!(store.schema_version().unwrap(), 5);
 }
 
+/// On a first run, a scan and a screen open the new database at the same
+/// moment. Both must get a migrated store; in CI the scan once lost this race,
+/// stored nothing, and the fixture project never appeared.
+#[test]
+#[ignore = "fails until the database race is fixed: see docs/STATUS.md, Queue"]
+fn a_new_database_opened_twice_at_once_is_migrated_once() {
+    use std::sync::{Arc, Barrier};
+    for round in 0..40 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grace.db");
+        let start = Arc::new(Barrier::new(2));
+        let openers: Vec<_> = (0..2)
+            .map(|_| {
+                let (path, start) = (path.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    Store::open(&path).and_then(|store| store.schema_version())
+                })
+            })
+            .collect();
+        for opener in openers {
+            let version = opener
+                .join()
+                .unwrap()
+                .unwrap_or_else(|err| panic!("round {round}: {err:#}"));
+            assert_eq!(version, 5);
+        }
+    }
+}
+
+/// The desktop app can scan from two places at once (its own check, and a scan
+/// the window asked for). Each writer must wait its turn instead of failing.
+#[test]
+#[ignore = "fails until the database race is fixed: see docs/STATUS.md, Queue"]
+fn two_scans_writing_at_once_both_finish() {
+    use std::sync::{Arc, Barrier};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grace.db");
+    drop(Store::open(&path).unwrap());
+    let start = Arc::new(Barrier::new(2));
+    let scans: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|name| {
+            let (path, start) = (path.clone(), start.clone());
+            std::thread::spawn(move || -> anyhow::Result<()> {
+                let mut store = Store::open(&path)?;
+                start.wait();
+                for n in 0..50 {
+                    let file = format!("{name}{n}.jsonl");
+                    store.write_session(&session(&file), Some("4:abcd"), false, |writer| {
+                        for seq in 0..20 {
+                            writer.push(Parsed::Event(event(seq)))?;
+                        }
+                        Ok(outcome("Fix the sprite sheet", 20))
+                    })?;
+                }
+                Ok(())
+            })
+        })
+        .collect();
+    for scan in scans {
+        scan.join().unwrap().unwrap_or_else(|err| panic!("{err:#}"));
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.list_projects().unwrap()[0].sessions, 100);
+}
+
 #[test]
 fn write_and_list_roundtrip() {
     let mut store = Store::open_in_memory().unwrap();

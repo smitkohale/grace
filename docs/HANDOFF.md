@@ -167,6 +167,7 @@ The commands are in `AGENTS.md` under "Commands". In short:
 - **No Linux installers in `v0.1.0`.** Tauri's tray feature needs an appindicator library at packaging time. Fixed in `release.yml` (`64145c1`), but untested until the next tag. Tag `v0.1.1` to verify, after bumping the version.
 - **Clicking a notification opens nothing.** The notification plugin has no click event on desktop. The tray's status line names the problem instead.
 - **One stall in the end-to-end rules flow.** It stalled once at the Projects link on a cold start and didn't happen again in 4 runs. Watch for it in CI.
+  - *Likely cause, found later on 2026-12-03:* a database race when two connections first open or write the store. The same symptom failed CI on `2ba459b`. See STATUS Queue item 5.
 
 **C. Gaps and small follow-ups** (not in M1's scope, or deferred)
 
