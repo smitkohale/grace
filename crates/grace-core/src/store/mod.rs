@@ -98,6 +98,15 @@ pub struct DriftRow {
     pub last_seen: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectRow {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub sessions: i64,
+    pub last_active_at: Option<String>,
+}
+
 /// Result of [`Store::write_session`].
 #[derive(Debug, Clone, Default)]
 pub struct WriteResult {
@@ -317,6 +326,26 @@ impl Store {
     }
 
     /// A session with its context changes and up to `limit` events after `after_seq`.
+    /// Projects Grace has seen sessions for, most recently active first.
+    pub fn list_projects(&self) -> Result<Vec<ProjectRow>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{PROJECT_SELECT} GROUP BY p.id ORDER BY MAX(s.last_active_at) DESC, p.name"
+        ))?;
+        let rows = statement.query_map([], project_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn project(&self, id: i64) -> Result<Option<ProjectRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{PROJECT_SELECT} WHERE p.id = ?1 GROUP BY p.id"),
+                [id],
+                project_row,
+            )
+            .optional()?)
+    }
+
     pub fn session_detail(
         &self,
         id: i64,
@@ -526,6 +555,19 @@ impl SessionWriter<'_> {
         }
         Ok(())
     }
+}
+
+const PROJECT_SELECT: &str = "SELECT p.id, p.path, p.name, COUNT(s.id), MAX(s.last_active_at)
+     FROM projects p LEFT JOIN sessions s ON s.project_id = p.id";
+
+fn project_row(row: &Row<'_>) -> rusqlite::Result<ProjectRow> {
+    Ok(ProjectRow {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        name: row.get(2)?,
+        sessions: row.get(3)?,
+        last_active_at: row.get(4)?,
+    })
 }
 
 const SESSION_SELECT: &str =

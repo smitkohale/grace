@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,6 +20,8 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+mod rules;
 
 /// One file of the web UI, for `grace serve`.
 pub struct UiFile {
@@ -88,6 +90,24 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions/{id}", get(session_detail))
+        .route("/api/sessions/{id}/manifest", get(rules::session_manifest))
+        .route("/api/projects", get(rules::list_projects))
+        .route(
+            "/api/projects/{id}/rules",
+            get(rules::project_rules).post(rules::add_rule),
+        )
+        .route("/api/projects/{id}/rules/setup", post(rules::setup_rules))
+        .route(
+            "/api/projects/{id}/rules/{rule_id}",
+            put(rules::update_rule),
+        )
+        .route("/api/projects/{id}/manifest", get(rules::project_manifest))
+        .route(
+            "/api/projects/{id}/connect",
+            get(rules::connect_preview).post(rules::connect_apply),
+        )
+        .route("/api/changes", get(rules::list_changes))
+        .route("/api/changes/{id}/undo", post(rules::undo_change))
         .fallback(ui_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -202,6 +222,10 @@ async fn guard(State(state): State<Shared>, request: Request, next: Next) -> Res
 
 enum ApiError {
     NotFound,
+    /// The request can't be done as asked; the message says why, in plain words.
+    BadRequest(String),
+    /// It would undo or overwrite something; the message says what.
+    Conflict(String),
     Internal(anyhow::Error),
 }
 
@@ -215,6 +239,12 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             ApiError::NotFound => plain(StatusCode::NOT_FOUND, "Not found."),
+            ApiError::BadRequest(message) => {
+                (StatusCode::BAD_REQUEST, Json(json!({ "error": message }))).into_response()
+            }
+            ApiError::Conflict(message) => {
+                (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
+            }
             ApiError::Internal(err) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": format!("{err:#}") })),
@@ -231,6 +261,15 @@ async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
     Ok(tokio::task::spawn_blocking(work).await??)
+}
+
+/// Like [`blocking`], for work that can already tell a bad request apart.
+async fn blocking_api<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|err| ApiError::Internal(err.into()))?
 }
 
 // ----- handlers -----

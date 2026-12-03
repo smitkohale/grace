@@ -178,6 +178,36 @@ impl Keep {
         self.push_rule(id, &text, pinned)
     }
 
+    /// Changes a rule's words or pin, keeping its ID. Returns the rule as saved.
+    pub fn update_rule(
+        &mut self,
+        id: &str,
+        text: Option<&str>,
+        pinned: Option<bool>,
+    ) -> Result<Rule> {
+        let text = text.map(|text| normalize(text, "rule")).transpose()?;
+        let path = self.path.display().to_string();
+        let table = self
+            .array("rules")?
+            .iter_mut()
+            .find(|table| table.get("id").and_then(Item::as_str) == Some(id))
+            .with_context(|| format!("There's no rule {id} in {path}."))?;
+        if let Some(text) = text {
+            table["text"] = value(text);
+        }
+        match pinned {
+            Some(true) => table["pinned"] = value(true),
+            Some(false) => {
+                table.remove("pinned");
+            }
+            None => {}
+        }
+        self.rules()?
+            .into_iter()
+            .find(|rule| rule.id == id)
+            .with_context(|| format!("There's no rule {id} in {path}."))
+    }
+
     /// Records a decision (date as `YYYY-MM-DD`) and returns its new ID.
     pub fn add_decision(&mut self, text: &str, date: &str) -> Result<String> {
         let text = normalize(text, "decision")?;
@@ -341,6 +371,81 @@ pub fn import_rules(markdown: &str) -> Vec<ImportedRule> {
     items
 }
 
+/// Rules already written in a project's AGENTS.md, then CLAUDE.md, ready for
+/// the person to confirm. Duplicates are dropped; an ID already taken by an
+/// earlier rule is cleared, so it gets the next free one when saved.
+pub fn suggested_rules(project: &Path) -> Vec<ImportedRule> {
+    let mut found: Vec<ImportedRule> = Vec::new();
+    for file in ["AGENTS.md", "CLAUDE.md"] {
+        let Ok(text) = std::fs::read_to_string(project.join(file)) else {
+            continue;
+        };
+        for mut rule in import_rules(&text) {
+            if found.iter().any(|known| known.text == rule.text) {
+                continue;
+            }
+            if rule
+                .id
+                .as_ref()
+                .is_some_and(|id| found.iter().any(|known| known.id.as_ref() == Some(id)))
+            {
+                rule.id = None;
+            }
+            found.push(rule);
+        }
+    }
+    found
+}
+
+/// A new rules file holding the confirmed rules. Rules keep a valid, unused ID
+/// and get the next free one otherwise.
+pub fn create_with(
+    project: &Path,
+    name: &str,
+    rules: &[(Option<String>, String, bool)],
+) -> Result<Keep> {
+    let mut keep = Keep::create(project, name);
+    for (id, text, pinned) in rules {
+        let taken = keep
+            .rules()?
+            .iter()
+            .any(|rule| Some(&rule.id) == id.as_ref());
+        match id {
+            Some(id) if RULE_ID.is_match(id) && !taken => {
+                keep.add_rule_with_id(id, text, *pinned)?
+            }
+            _ => {
+                keep.add_rule(text, *pinned)?;
+            }
+        }
+    }
+    Ok(keep)
+}
+
+/// CLAUDE.md with an `@AGENTS.md` import added at the end, so Claude Code also
+/// loads AGENTS.md (it skips AGENTS.md when a CLAUDE.md applies). `None` when
+/// the file already imports it.
+pub fn with_agents_import(claude_md: &str) -> Option<String> {
+    if claude_md.contains("@AGENTS.md") {
+        return None;
+    }
+    let newline = if claude_md.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = claude_md.to_string();
+    if !out.is_empty() {
+        if !out.ends_with('\n') {
+            out.push_str(newline);
+        }
+        out.push_str(newline);
+    }
+    out.push_str("@AGENTS.md");
+    out.push_str(newline);
+    Some(out)
+}
+
 /// Grace's block, with `\n` line endings.
 pub fn render_block(rules: &[Rule]) -> String {
     let mut lines = vec![BLOCK_BEGIN.to_string(), "## Project rules".to_string()];
@@ -398,6 +503,10 @@ mod tests {
             pinned: false,
             applies_to: vec![],
         }
+    }
+
+    fn rule_r(id: &str, text: &str) -> Rule {
+        rule(id, text)
     }
 
     fn project() -> tempfile::TempDir {
@@ -557,6 +666,38 @@ mod tests {
                 text: "Mine.".into()
             }]
         );
+    }
+
+    #[test]
+    fn edits_a_rule_in_place() {
+        let dir = project();
+        let mut keep = Keep::create(dir.path(), "app");
+        keep.add_rule("Use pnpm.", false).unwrap();
+        keep.add_rule("Write tests.", false).unwrap();
+        let rule = keep
+            .update_rule("R1", Some("Use pnpm, never npm."), Some(true))
+            .unwrap();
+        assert_eq!(
+            rule,
+            Rule {
+                pinned: true,
+                ..rule_r("R1", "Use pnpm, never npm.")
+            }
+        );
+        let rule = keep.update_rule("R1", None, Some(false)).unwrap();
+        assert!(!rule.pinned);
+        assert_eq!(keep.rules().unwrap()[1].text, "Write tests.");
+        assert!(keep.update_rule("R9", Some("x"), None).is_err());
+        assert!(keep.update_rule("R1", Some("  "), None).is_err());
+    }
+
+    #[test]
+    fn adds_the_agents_import_to_claude_md_once() {
+        let plain = with_agents_import("# Notes\n- Small commits.").unwrap();
+        assert_eq!(plain, "# Notes\n- Small commits.\n\n@AGENTS.md\n");
+        let windows = with_agents_import("Notes\r\n").unwrap();
+        assert_eq!(windows, "Notes\r\n\r\n@AGENTS.md\r\n");
+        assert_eq!(with_agents_import("See @AGENTS.md for rules.\n"), None);
     }
 
     #[test]

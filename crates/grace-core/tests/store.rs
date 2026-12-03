@@ -188,3 +188,24 @@ fn drift_is_recorded() {
     assert_eq!(rows[0].count, 4);
     assert_eq!(rows[0].version, "2.1.330");
 }
+
+#[test]
+fn lists_projects_with_their_sessions() {
+    let mut store = Store::open_in_memory().unwrap();
+    write(&mut store, "a.jsonl", 1);
+    write(&mut store, "b.jsonl", 1);
+    let projects = store.list_projects().unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].name, "Maple & Moss");
+    assert_eq!(projects[0].path, PROJECT);
+    assert_eq!(projects[0].sessions, 2);
+    assert_eq!(
+        projects[0].last_active_at.as_deref(),
+        Some("2026-11-23T07:46:00.000Z")
+    );
+    assert_eq!(
+        store.project(projects[0].id).unwrap().unwrap().name,
+        "Maple & Moss"
+    );
+    assert!(store.project(999).unwrap().is_none());
+}

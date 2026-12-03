@@ -39,31 +39,18 @@ pub fn init(project: &Path) -> Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "project".to_string());
-    let mut keep = Keep::create(project, &name);
-    let mut sources = Vec::new();
-    for file in ["AGENTS.md", "CLAUDE.md"] {
-        let Ok(text) = std::fs::read_to_string(project.join(file)) else {
-            continue;
-        };
-        let found = keep::import_rules(&text);
-        if found.is_empty() {
-            continue;
-        }
-        sources.push(file);
-        for rule in found {
-            if keep.rules()?.iter().any(|known| known.text == rule.text) {
-                continue;
-            }
-            match &rule.id {
-                Some(id) if !keep.rules()?.iter().any(|known| &known.id == id) => {
-                    keep.add_rule_with_id(id, &rule.text, false)?;
-                }
-                _ => {
-                    keep.add_rule(&rule.text, false)?;
-                }
-            }
-        }
-    }
+    let sources: Vec<&str> = ["AGENTS.md", "CLAUDE.md"]
+        .into_iter()
+        .filter(|file| {
+            std::fs::read_to_string(project.join(file))
+                .is_ok_and(|text| !keep::import_rules(&text).is_empty())
+        })
+        .collect();
+    let suggested: Vec<(Option<String>, String, bool)> = keep::suggested_rules(project)
+        .into_iter()
+        .map(|rule| (rule.id, rule.text, false))
+        .collect();
+    let keep = keep::create_with(project, &name, &suggested)?;
     keep.save()?;
     let rules = keep.rules()?;
     if rules.is_empty() {
