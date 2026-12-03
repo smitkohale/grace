@@ -6,12 +6,12 @@ mod migrations;
 use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
 use crate::{BoundaryKind, EventKind, ToolId, timefmt};
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use migrations::MIGRATIONS;
 
@@ -120,6 +120,38 @@ pub struct Store {
     conn: Connection,
 }
 
+/// How long a write waits for another one to finish. Parsing one session holds
+/// the write lock, and spec §11 allows up to 10 s for a 100 MB transcript.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Switches the database to WAL mode. On a new database the switch reads and
+/// then writes, so SQLite reports busy at once instead of waiting; it's
+/// retried here for as long as the busy timeout.
+fn use_wal(conn: &Connection) -> Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        // Returns the resulting mode ("memory" for in-memory databases).
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())) {
+            Err(err)
+                if err.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
+fn refuse_newer(version: i64, known: i64) -> Result<()> {
+    if version > known {
+        bail!(
+            "this database was made by a newer version of Grace (schema {version}, this version knows {known}); update Grace to read it"
+        );
+    }
+    Ok(())
+}
+
 impl Store {
     /// Opens (creating if needed) the database at `path` and migrates it.
     pub fn open(path: &Path) -> Result<Store> {
@@ -136,10 +168,14 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Store> {
-        conn.busy_timeout(Duration::from_secs(5))?;
-        // Returns the resulting mode ("memory" for in-memory databases).
-        conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    fn init(mut conn: Connection) -> Result<Store> {
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        // SQLite waits out the busy timeout only for a connection that holds
+        // no lock yet. One that has started reading and then writes is refused
+        // at once, since waiting could deadlock. So every transaction asks for
+        // the write lock as it begins.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
+        use_wal(&conn)?;
         conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
         let mut store = Store { conn };
         store.migrate()?;
@@ -147,19 +183,25 @@ impl Store {
     }
 
     fn migrate(&mut self) -> Result<()> {
-        let version = self.schema_version()?;
         let known = MIGRATIONS.len() as i64;
-        if version > known {
-            bail!(
-                "this database was made by a newer version of Grace (schema {version}, this version knows {known}); update Grace to read it"
-            );
+        let version = self.schema_version()?;
+        refuse_newer(version, known)?;
+        if version == known {
+            return Ok(());
         }
-        for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-            let tx = self.conn.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", index as i64 + 1)?;
-            tx.commit()?;
+        // Another process may be migrating the same new database. Once this
+        // transaction holds the write lock, the version it reads is final, so
+        // only what is still pending is applied, all at once.
+        let tx = self.conn.transaction()?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        refuse_newer(version, known)?;
+        if version < known {
+            for sql in &MIGRATIONS[version as usize..] {
+                tx.execute_batch(sql)?;
+            }
+            tx.pragma_update(None, "user_version", known)?;
         }
+        tx.commit()?;
         Ok(())
     }
 

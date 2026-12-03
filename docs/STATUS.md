@@ -163,6 +163,15 @@ All 8 tasks are done; details and evidence are in `docs/plans/m1.md`. Built test
 
   - Linux didn't build. Tauri's tray feature needs an appindicator library when packaging, and the release workflow now installs it. The next tag will build Linux too.
 
+## M2 progress (2026-12-03)
+
+Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show each step.
+- **Task 1, the database race (Queue item 5): fixed.**
+  - **Cause:** SQLite waits out its busy timeout only when a connection asks to write while it holds no other lock. A connection that has started reading and then writes is refused at once, because waiting could deadlock. `Store` did that in three places: switching a new database to WAL mode, running migrations, and `write_session`.
+  - **What it broke:** on a first run of `grace serve`, the scan could lose to the first screen request, store nothing, and the project never appeared (CI's failure on `2ba459b`). In the desktop app, two scans at once could fail a round without telling anyone.
+  - **Fix:** every transaction takes the write lock as it begins (`BEGIN IMMEDIATE`), and the switch to WAL mode retries while SQLite reports busy. Migrations re-read the schema version once they hold the write lock, and run in one transaction. The busy timeout went from 5 to 15 s, since one session's parse can hold the lock for up to 10 s.
+  - **Evidence:** the two race tests in `crates/grace-core/tests/store.rs` failed with "database is locked", then passed five runs in a row. They now run in every `cargo test`. Fresh `grace serve` starts lost their scan 0 times in 20, down from 9.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
@@ -177,14 +186,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 2. Maintainer: compare live Grace with the master render and point out any differences.
 3. Publish `v0.1.0`. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
-5. Fix the database race that makes the rules-flow end-to-end test fail now and then. Found 2026-12-03; the maintainer chose to wait, and it's now M2's Task 1.
-   - **Cause:** SQLite waits out its 5-second busy timeout only when a connection asks to write while it holds no other lock. A connection that has started reading and then writes is refused at once, because waiting could deadlock. `Store` does that in three places: switching a new database to WAL mode, running migrations, and `write_session`.
-   - **What it breaks:** on a first run of `grace serve`, the scan and the first screen request open the new database together. When the scan loses, it stores nothing and the project never appears. That matches CI's failure on `2ba459b` and, very likely, the stall the handoff mentions. In the desktop app, the startup or watcher check and a scan started from the window can write at the same time; the loser fails that round without telling anyone.
-   - **Evidence:** 9 of 20 fresh `grace serve` starts lost their scan. Two tests in `crates/grace-core/tests/store.rs` reproduce the two races on every run. They're marked `#[ignore]` until the fix; run them with `cargo test -p grace-core --test store -- --ignored`.
-   - **Proposed fix**, in `store/mod.rs`:
-     - begin every transaction with `BEGIN IMMEDIATE` (rusqlite's `set_transaction_behavior`);
-     - retry the WAL switch while SQLite reports busy, within the same 5 seconds;
-     - re-read the schema version once the migration transaction holds the write lock, and apply pending migrations in one transaction.
+5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause.
 
 **Before the private alpha (after M2)**
