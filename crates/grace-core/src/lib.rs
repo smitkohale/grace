@@ -5,6 +5,7 @@
 pub mod adapters;
 #[cfg(feature = "server")]
 pub mod api;
+pub mod changes;
 pub mod config;
 pub mod discover;
 pub mod event;

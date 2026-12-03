@@ -76,4 +76,16 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (tool, label, version)
     ) WITHOUT ROWID;
     ",
+    // v2 (M1): every file Grace writes outside ~/.grace, for undo.
+    r"
+    CREATE TABLE changes (
+        id INTEGER PRIMARY KEY,
+        made_at TEXT NOT NULL,
+        path TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        backup TEXT,
+        after_hash TEXT NOT NULL,
+        undone_at TEXT
+    );
+    ",
 ];

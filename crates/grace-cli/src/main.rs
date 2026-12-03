@@ -79,6 +79,13 @@ enum Command {
         #[command(subcommand)]
         action: KeepAction,
     },
+    /// List the changes Grace made to your files, newest first.
+    Changes,
+    /// Put a file back the way it was before one of Grace's changes.
+    Undo {
+        /// The change number, from `grace changes`.
+        id: i64,
+    },
     /// Record a project decision, such as \"Use PostgreSQL, not MySQL\".
     Decide {
         /// The decision, in plain words.
@@ -111,8 +118,11 @@ enum KeepAction {
         #[arg(long)]
         project: Option<PathBuf>,
     },
-    /// Show the rules block Grace keeps in AGENTS.md.
+    /// Show the rules block Grace keeps in AGENTS.md; with --yes, write it.
     Sync {
+        /// Write the block (Grace keeps a backup you can undo).
+        #[arg(long)]
+        yes: bool,
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
@@ -144,10 +154,12 @@ fn main() -> ExitCode {
             KeepAction::List { json, project } => {
                 rules::project_dir(project).and_then(|dir| rules::list(&dir, json))
             }
-            KeepAction::Sync { project } => {
-                rules::project_dir(project).and_then(|dir| rules::sync(&dir))
+            KeepAction::Sync { yes, project } => {
+                rules::project_dir(project).and_then(|dir| rules::sync(&dir, yes))
             }
         },
+        Command::Changes => rules::list_changes(),
+        Command::Undo { id } => rules::undo(id),
         Command::Decide { text, project } => {
             rules::project_dir(project).and_then(|dir| rules::decide(&dir, &text))
         }

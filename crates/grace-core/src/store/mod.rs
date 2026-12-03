@@ -154,6 +154,11 @@ impl Store {
         Ok(())
     }
 
+    /// For modules that keep their own tables, such as `changes`.
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
     pub fn schema_version(&self) -> Result<i64> {
         Ok(self
             .conn

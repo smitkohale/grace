@@ -338,3 +338,47 @@ fn keep_commands_explain_a_project_without_rules() {
     assert!(!ok);
     assert!(err.contains("grace init"), "{err}");
 }
+
+#[test]
+fn keep_sync_writes_the_block_and_undo_restores_agents_md() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+    let before = fs::read(project.join("AGENTS.md")).unwrap();
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["keep", "sync", "--yes", "--project"])
+        .arg(&project));
+    assert!(ok, "{err}");
+    assert!(out.contains("grace undo 1"), "{out}");
+    let after = fs::read_to_string(project.join("AGENTS.md")).unwrap();
+    assert!(
+        after.starts_with("# Agents\r\n"),
+        "text outside the block must stay: {after}"
+    );
+    assert!(
+        after.contains("- [R4] Clash with AGENTS.md.\r\n"),
+        "{after}"
+    );
+
+    let (ok, out, _) = run(home
+        .grace()
+        .args(["keep", "sync", "--yes", "--project"])
+        .arg(&project));
+    assert!(ok);
+    assert!(out.contains("already has these rules"), "{out}");
+
+    let (ok, out, _) = run(home.grace().arg("changes"));
+    assert!(ok);
+    assert!(out.contains("1  ") && out.contains("AGENTS.md"), "{out}");
+
+    let (ok, out, err) = run(home.grace().args(["undo", "1"]));
+    assert!(ok, "{err}");
+    assert!(out.contains("Undid change 1"), "{out}");
+    assert_eq!(fs::read(project.join("AGENTS.md")).unwrap(), before);
+
+    let (ok, _, err) = run(home.grace().args(["undo", "1"]));
+    assert!(!ok);
+    assert!(err.contains("already undone"), "{err}");
+}
