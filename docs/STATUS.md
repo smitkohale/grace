@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M1, Rules and delivery check. Built and tagged `v0.1.0` on 2026-12-03; the task list is in `docs/plans/m1.md`. M0 and M1 close with the maintainer's checks in the Queue. M2 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-03
+**Last session:** 2026-12-03. Full handoff (decisions, code map, open items, where to continue): `docs/HANDOFF.md`.
 
 ## Done
 
