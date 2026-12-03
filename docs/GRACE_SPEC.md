@@ -464,6 +464,13 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
 - **Detect** (read-only): known session folders, executables on PATH, versions, the Ollama API, installed browsers.
 - **Connect Claude Code (M1):** write the rules into Grace's managed block in AGENTS.md. If a CLAUDE.md exists, also offer to add an `@AGENTS.md` line to it, because Claude Code skips AGENTS.md when a CLAUDE.md applies. Each change is shown first, written only after a yes, backed up, and undoable from Connections.
 - **Connect Claude Code (from M2):** prefer Grace's Claude Code plugin, which bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Fallback: add the hooks and MCP entry to Claude Code's settings, with a backup. Desktop-only users may not have the `claude` CLI, so the fallback must work on its own.
+- **Claude Code hooks, as observed** (2.1.334 in the Windows desktop app; M2's hook spike, `docs/plans/m2.md` Task 2):
+  - On Windows, hook commands run through Git Bash (`bash -c`), in the desktop app too. A program path in double quotes may contain spaces. Write it with forward slashes, so bash reads no backslash as an escape. PowerShell's `& "…"` form is a bash syntax error, and Claude Code then carries on without that hook.
+  - The desktop app reads hooks from `.claude/settings.local.json`.
+  - Hook entries that match run in parallel. A tool call waits for the calls before it in the same message.
+  - A PreToolUse deny holds in default, accept-edits and auto modes, ahead of any permission prompt. The transcript records it only in the call's `tool_result`: `is_error: true` and `PreToolUse:<tool> hook error: <reason>`. A hook that prints nothing leaves no entry.
+  - PreToolUse input includes `tool_use_id`, `cwd`, `permission_mode` and `transcript_path`. The Windows shell tool is named `PowerShell`. After a compaction, SessionStart runs with `source: "compact"`, and its `additionalContext` reaches the model.
+  - A refusal takes about 0.1 s end to end on a Windows 11 laptop with 8 GB of RAM (p50 107 ms, p95 175 ms), though Grace's own share is under 2 ms (§11's budget is 30 ms). The rest is Claude Code starting the hook through Git Bash (about 40 ms) and handling its reply.
 - **Connect Codex:** install Grace's Codex plugin for the MCP server and skill (`codex plugin marketplace add …`, then install). Codex plugin hooks have been limited to manually installed desktop plugins, so add Grace's hooks to Codex's `hooks.json`/`config.toml` with a backup. Verify current support first.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).

@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-04. M2's Tasks 1, 3, 4, 5 and 8 are done. The hook spike (Task 2) waits for a real Claude Code session, and Tasks 6 and 7 wait for its findings. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-04. M2's Tasks 1–5 and 8 are done. The hook spike found that a refusal takes about 0.1 s end to end, over the plan's 100 ms gate, so Task 6 waits for the maintainer's answer (Open questions). The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -171,7 +171,10 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - **What it broke:** on a first run of `grace serve`, the scan could lose to the first screen request, store nothing, and the project never appeared (CI's failure on `2ba459b`). In the desktop app, two scans at once could fail a round without telling anyone.
   - **Fix:** every transaction takes the write lock as it begins (`BEGIN IMMEDIATE`), and the switch to WAL mode retries while SQLite reports busy. Migrations re-read the schema version once they hold the write lock, and run in one transaction. The busy timeout went from 5 to 15 s, since one session's parse can hold the lock for up to 10 s.
   - **Evidence:** the two race tests in `crates/grace-core/tests/store.rs` failed with "database is locked", then passed five runs in a row. They now run in every `cargo test`. Fresh `grace serve` starts lost their scan 0 times in 20, down from 9.
-- **Task 2, the hook spike: ready, waiting for a real Claude Code session** (the maintainer's, or one started with the maintainer's OK). The prototype takes 2.6 ms of its own time (p95).
+- **Task 2, the hook spike: done.** One real Claude Code session (2.1.334, the desktop app) in a throwaway project.
+  - Hooks run through Git Bash, a quoted path with spaces works, and the desktop app reads `.claude/settings.local.json`. Refusals held in default, accept-edits and auto modes.
+  - Grace's own time is 1.8 ms (p95), but a refusal takes about 0.1 s end to end (p95 175 ms). Claude Code starts each hook through Git Bash and then handles its reply. That's over the plan's 100 ms gate, so it waits for the maintainer.
+  - The findings are under Task 2 in the plan and in spec §9.
 - **Task 3, parser v3: done.** Tool calls, user messages and tool results keep their line's byte offset, so Grace reads a whole command back from the transcript instead of its first 160 characters. Every session is read again once after the update. 100 MB still parses in under a second (0.92 s).
 - **Task 4, checks on rules: done.** A rule can carry a check that Grace tests without AI: a command (Bash or PowerShell), edits in a folder, text written into files, or "run this first".
   - `grace keep add "…" --check KIND=VALUE` adds a watched check. A pattern Grace can't read is explained in one line.
@@ -223,3 +226,4 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - When to apply for free Windows signing (after the first public releases).
+- **The hook's round trip** (M2 Task 2): on this machine a refusal takes about 0.1 s end to end (p50 107 ms, p95 175 ms), over the plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Go ahead with Grace's own hook in Task 6?
