@@ -80,6 +80,17 @@ impl ParseState {
 pub enum Parsed {
     Event(Event),
     Boundary(Boundary),
+    /// Where a message blob sits in the file, so a request's messages can be
+    /// read back later without keeping their text (see `evidence`).
+    Blob(BlobRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobRef {
+    pub hash: String,
+    /// Byte offset of the line's start.
+    pub offset: u64,
+    pub line_no: u64,
 }
 
 /// Counts from one parse call.

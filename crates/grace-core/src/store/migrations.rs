@@ -88,4 +88,14 @@ pub const MIGRATIONS: &[&str] = &[
         undone_at TEXT
     );
     ",
+    // v3 (M1): where each request message sits in its transcript.
+    r"
+    CREATE TABLE blobs (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        hash TEXT NOT NULL,
+        line_no INTEGER NOT NULL,
+        offset INTEGER NOT NULL,
+        PRIMARY KEY (session_ref, hash)
+    ) WITHOUT ROWID;
+    ",
 ];

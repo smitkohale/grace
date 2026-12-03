@@ -217,6 +217,7 @@ impl Store {
                 if reset {
                     tx.execute("DELETE FROM events WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM boundaries WHERE session_ref = ?1", [id])?;
+                    tx.execute("DELETE FROM blobs WHERE session_ref = ?1", [id])?;
                     tx.execute(
                         "UPDATE sessions SET event_count = 0, bad_lines = 0, parse_state = NULL WHERE id = ?1",
                         [id],
@@ -509,6 +510,18 @@ impl SessionWriter<'_> {
                         boundary.detail.to_string(),
                     ])?;
                 self.next_boundary += 1;
+            }
+            Parsed::Blob(blob) => {
+                self.conn
+                    .prepare_cached(
+                        "INSERT OR IGNORE INTO blobs (session_ref, hash, line_no, offset) VALUES (?1, ?2, ?3, ?4)",
+                    )?
+                    .execute(params![
+                        self.session_ref,
+                        blob.hash,
+                        blob.line_no as i64,
+                        blob.offset as i64,
+                    ])?;
             }
         }
         Ok(())

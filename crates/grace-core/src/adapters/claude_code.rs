@@ -4,7 +4,7 @@
 //! and turns each line into normalized events and context changes. Verified
 //! against Claude Code 2.1.330. Unknown entry types are logged, never fatal.
 
-use super::{Adapter, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
+use super::{Adapter, BlobRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
 use crate::fingerprint::fnv1a64;
 use crate::{
     Boundary, BoundaryKind, Event, EventKind, Redactor, ToolId, paths, prefix_chars, timefmt,
@@ -17,7 +17,8 @@ use std::io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// 1: first release of the M0 parser (turns counted from `promptIndex`, 1-based).
-const PARSER_VERSION: u32 = 1;
+// 2: blob index, and requests keep their base and tail hashes (M1).
+const PARSER_VERSION: u32 = 2;
 const SUMMARY_CHARS: usize = 160;
 const TITLE_CHARS: usize = 80;
 const PROMPT_CHARS: usize = 200;
@@ -183,6 +184,7 @@ impl Adapter for ClaudeCode {
             if read == 0 || buf.last() != Some(&b'\n') {
                 break;
             }
+            let line_start = parser.state.offset;
             parser.state.offset += read as u64;
             parser.state.line_no += 1;
             parser.stats.lines += 1;
@@ -191,6 +193,13 @@ impl Adapter for ClaudeCode {
             let line = text.trim();
             if line.is_empty() {
                 continue;
+            }
+            if let Some(hash) = blob_hash(line) {
+                sink(Parsed::Blob(BlobRef {
+                    hash: hash.to_string(),
+                    offset: line_start,
+                    line_no: parser.state.line_no,
+                }))?;
             }
             if ignorable_without_parsing(line) {
                 parser.stats.ignored += 1;
@@ -206,6 +215,16 @@ impl Adapter for ClaudeCode {
         }
         Ok(parser.finish())
     }
+}
+
+/// A message blob's hash, read from the start of its line without parsing the
+/// (possibly huge) message: `{"type":"api-request-blob","sessionId":…,"hash":"…"`.
+fn blob_hash(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix(r#"{"type":"api-request-blob""#)?;
+    let head = &rest[..rest.len().min(400)];
+    let start = head.find(r#""hash":""#)? + 8;
+    let end = rest[start..].find('"')?;
+    Some(&rest[start..start + end])
 }
 
 /// When `"type"` is the first key and names an ignored type, skip the JSON
@@ -806,6 +825,10 @@ impl Parser<'_> {
             "keep": e["keep"].as_u64(),
             "tail": tail,
             "has_base": str_at(e, "base").is_some_and(|base| !base.is_empty()),
+            "base": str_at(e, "base").filter(|base| !base.is_empty()),
+            "tail_hashes": e["tail"].as_array().map(|tail| {
+                tail.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+            }),
             "query_source": str_at(e, "querySource"),
         });
         let summary = format!(

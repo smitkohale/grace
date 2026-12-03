@@ -38,6 +38,7 @@ fn parse_with(path: &Path, state: Option<ParseState>) -> Run {
         match item {
             Parsed::Event(event) => events.push(event),
             Parsed::Boundary(boundary) => boundaries.push(boundary),
+            Parsed::Blob(_) => {}
         }
         Ok(())
     };

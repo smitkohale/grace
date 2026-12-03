@@ -9,6 +9,7 @@ pub mod changes;
 pub mod config;
 pub mod discover;
 pub mod event;
+pub mod evidence;
 pub mod fingerprint;
 pub mod keep;
 pub mod paths;
