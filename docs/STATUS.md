@@ -154,13 +154,21 @@ All 8 tasks are done; details and evidence are in `docs/plans/m1.md`. Built test
   - closing the window keeps Grace in the tray;
   - a new "Changed" cube.
 - **Not checked yet** (Queue item 1): seeing the notification itself, reopening the window from the tray, and Ctrl and + zoom.
+- **`v0.1.0` draft release** (private until published):
+
+  | Installer | Size |
+  |---|---|
+  | Windows | 4.14 MB |
+  | macOS (universal) | 10.21 MB |
+
+  - Linux didn't build. Tauri's tray feature needs an appindicator library when packaging, and the release workflow now installs it. The next tag will build Linux too.
 
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0 and M1**
-1. Maintainer: install the Windows build from the `v0.1.0` draft.
+1. Maintainer: install the Windows build from the [`v0.1.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-dbbf6b04a12c919dc37b).
    - **In a fresh Windows account** (M0's done-when): reach the Sessions list in under 2 minutes with no terminal. Note how long the window takes to appear (budget 1 s).
    - **In your own account:** set up rules for a real project, and Connect. Then check:
      - that a notification appears after a compaction loses a pinned rule;
