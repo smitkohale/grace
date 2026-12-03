@@ -160,10 +160,12 @@ pub fn list(project: &Path, json: bool) -> Result<()> {
 /// Shows the block Grace would write into AGENTS.md, and with `yes` writes it,
 /// keeping a backup that `grace undo` restores.
 pub fn sync(project: &Path, yes: bool) -> Result<()> {
-    let rules = existing(project)?.rules()?;
+    let keep = existing(project)?;
+    let rules = keep.rules()?;
+    let decisions = keep.decisions()?;
     let path = project.join("AGENTS.md");
     let current = std::fs::read_to_string(&path).ok();
-    let updated = keep::apply_block(current.as_deref(), &rules)?;
+    let updated = keep::apply_block(current.as_deref(), &rules, &decisions)?;
     if current.as_deref() == Some(updated.as_str()) {
         println!("AGENTS.md already has these rules.");
         return Ok(());
@@ -177,7 +179,7 @@ pub fn sync(project: &Path, yes: bool) -> Result<()> {
         println!(
             "{}
 ",
-            keep::render_block(&rules)
+            keep::render_block(&rules, &decisions)
         );
         println!("Nothing was changed. Run again with --yes to write it; you can undo it later.");
         return Ok(());
@@ -223,8 +225,8 @@ pub fn list_changes() -> Result<()> {
 }
 
 pub fn undo(id: i64) -> Result<()> {
-    let (mut store, _) = open_store()?;
-    let change = changes::undo(&mut store, id)?;
+    let (mut store, grace_home) = open_store()?;
+    let change = changes::undo(&mut store, &grace_home, id)?;
     println!("Undid change {id}: {} is back the way it was.", change.path);
     Ok(())
 }

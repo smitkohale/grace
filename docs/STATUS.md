@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-03. M2's Tasks 1, 3 and 4 are done; the hook spike (Task 2) waits for a real Claude Code session. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-03. M2's Tasks 1, 3, 4 and 5 are done; the hook spike (Task 2) waits for a real Claude Code session. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -177,6 +177,10 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - `grace keep add "…" --check KIND=VALUE` adds a watched check. A pattern Grace can't read is explained in one line.
   - Grace suggests a check from the rule's own words: "Use pnpm, never npm." gives "commands containing `npm`".
   - New dependency `globset` (with `bstr`), both under MIT-allowed licenses. The CLI is 8.03 MB on Windows; globset and the new code add about 155 KB of it.
+- **Task 5, change groups and undo: done.**
+  - Changes made together, such as one Fix it, are undone together or not at all. A refusal names the file that stopped it.
+  - When a file changed after Grace wrote it, undo now takes out just Grace's part (a line, a rule's pin and check, or a decision) and keeps a copy of the file first. Before, it refused.
+  - Decisions now appear in Grace's block in AGENTS.md, under their own heading.
 
 ## Queue
 

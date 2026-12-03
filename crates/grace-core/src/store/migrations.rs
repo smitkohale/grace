@@ -121,4 +121,17 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_ref, boundary_idx, rule_id)
     ) WITHOUT ROWID;
     ",
+    // v6 (M2): changes made together, such as one Fix it, are undone together;
+    // `structural` says how to undo just Grace's part of a file edited since.
+    r"
+    CREATE TABLE change_groups (
+        id INTEGER PRIMARY KEY,
+        made_at TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        undone_at TEXT
+    );
+    ALTER TABLE changes ADD COLUMN group_id INTEGER REFERENCES change_groups(id);
+    ALTER TABLE changes ADD COLUMN structural TEXT;
+    CREATE INDEX changes_group ON changes(group_id);
+    ",
 ];

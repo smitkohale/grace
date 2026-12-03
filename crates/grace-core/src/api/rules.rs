@@ -3,6 +3,7 @@
 
 use super::{ApiError, ApiResult, Shared, blocking, blocking_api};
 use crate::changes::{self, Change};
+use crate::connect::{self, PlannedChange};
 use crate::keep::{self, Decision, ImportedRule, Keep, Rule};
 use crate::manifest::{self, Manifest};
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
@@ -263,62 +264,14 @@ pub(super) async fn session_manifest(
     .await
 }
 
-/// One file Grace would change to connect a project, shown before anything is written.
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct PlannedChange {
-    file: String,
-    path: String,
-    summary: String,
-    /// The file as it is now; `None` when Grace would create it.
-    before: Option<String>,
-    after: String,
-}
-
 #[derive(Debug, Serialize)]
 pub(super) struct ConnectPreview {
     changes: Vec<PlannedChange>,
 }
 
+/// A project without rules, or a broken rules file, is the person's to fix.
 fn planned(folder: &FsPath) -> Result<Vec<PlannedChange>, ApiError> {
-    let rules = existing_keep(folder)?.rules()?;
-    let mut planned = Vec::new();
-    let agents = folder.join("AGENTS.md");
-    let current = std::fs::read_to_string(&agents).ok();
-    let after = keep::apply_block(current.as_deref(), &rules).map_err(bad_input)?;
-    if current.as_deref() != Some(after.as_str()) {
-        planned.push(PlannedChange {
-            file: "AGENTS.md".into(),
-            path: agents.display().to_string(),
-            summary: format!(
-                "{} a rules block with {} {} to AGENTS.md",
-                if current
-                    .as_deref()
-                    .is_some_and(|text| text.contains("<!-- grace:begin"))
-                {
-                    "Update"
-                } else {
-                    "Add"
-                },
-                rules.len(),
-                if rules.len() == 1 { "rule" } else { "rules" },
-            ),
-            before: current,
-            after,
-        });
-    }
-    let claude = folder.join("CLAUDE.md");
-    if let Ok(text) = std::fs::read_to_string(&claude)
-        && let Some(after) = keep::with_agents_import(&text)
-    {
-        planned.push(PlannedChange {
-            file: "CLAUDE.md".into(),
-            path: claude.display().to_string(),
-            summary: "Add @AGENTS.md to CLAUDE.md, so Claude Code also loads AGENTS.md".into(),
-            before: Some(text),
-            after,
-        });
-    }
-    Ok(planned)
+    connect::planned(folder).map_err(bad_input)
 }
 
 pub(super) async fn connect_preview(
@@ -358,12 +311,16 @@ pub(super) async fn connect_apply(
                 continue;
             }
             let path = PathBuf::from(&change.path);
-            if let Some(done) = changes::write_file(
+            if let Some(done) = changes::write(
                 &mut store,
                 &grace_home,
-                &path,
-                &change.after,
-                &change.summary,
+                &changes::Write {
+                    path: &path,
+                    contents: &change.after,
+                    summary: &change.summary,
+                    group: None,
+                    structural: change.structural.clone(),
+                },
             )? {
                 applied.push(done);
             }
@@ -385,13 +342,14 @@ pub(super) async fn undo_change(
     Path(id): Path<i64>,
 ) -> ApiResult<Change> {
     let db = state.db_path();
+    let grace_home = state.opts.grace_home.clone();
     blocking_api(move || {
         let mut store = Store::open(&db)?;
         if !changes::list(&store)?.iter().any(|change| change.id == id) {
             return Err(ApiError::NotFound);
         }
         // Refusals (already undone, edited since) are for the person to read.
-        changes::undo(&mut store, id)
+        changes::undo(&mut store, &grace_home, id)
             .map(Json)
             .map_err(|err| ApiError::Conflict(format!("{err:#}")))
     })

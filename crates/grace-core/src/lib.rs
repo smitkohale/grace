@@ -8,6 +8,7 @@ pub mod api;
 pub mod changes;
 pub mod checks;
 pub mod config;
+pub mod connect;
 pub mod discover;
 pub mod event;
 pub mod evidence;

@@ -19,7 +19,7 @@ use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, value};
 pub const BLOCK_BEGIN: &str =
     "<!-- grace:begin (managed by Grace; edit rules in the Grace app or .grace/keep.toml) -->";
 pub const BLOCK_END: &str = "<!-- grace:end -->";
-const BEGIN_PREFIX: &str = "<!-- grace:begin";
+pub(crate) const BEGIN_PREFIX: &str = "<!-- grace:begin";
 const HEADER: &str =
     "# Project rules and decisions for Grace. Change them in the Grace app, or here.\n";
 
@@ -80,14 +80,19 @@ impl Keep {
                 return Err(err).with_context(|| format!("couldn't read {}", path.display()));
             }
         };
+        Self::parse(&path, &text).map(Some)
+    }
+
+    /// A rules file from its text, as read from `path`.
+    pub fn parse(path: &Path, text: &str) -> Result<Keep> {
         let doc = text
             .parse::<DocumentMut>()
             .with_context(|| format!("{} isn't valid TOML", path.display()))?;
-        Ok(Some(Keep {
-            path,
+        Ok(Keep {
+            path: path.to_path_buf(),
             doc,
             is_new: false,
-        }))
+        })
     }
 
     /// A new, unsaved rules file for a project.
@@ -261,15 +266,36 @@ impl Keep {
         Ok(id)
     }
 
+    /// Removes a decision. Returns `false` when there's none with that ID.
+    pub fn remove_decision(&mut self, id: &str) -> Result<bool> {
+        if self.doc.get("decisions").is_none() {
+            return Ok(false);
+        }
+        let decisions = self.array("decisions")?;
+        let found = decisions
+            .iter()
+            .position(|table| table.get("id").and_then(Item::as_str) == Some(id));
+        if let Some(index) = found {
+            decisions.remove(index);
+        }
+        Ok(found.is_some())
+    }
+
+    /// The file's text, as `save` writes it.
+    pub fn to_text(&self) -> String {
+        let mut text = self.doc.to_string();
+        if self.is_new {
+            text.insert_str(0, HEADER);
+        }
+        text
+    }
+
     /// Writes the file, creating `.grace/` if needed.
     pub fn save(&self) -> Result<()> {
         let dir = self.path.parent().context("the rules file has no folder")?;
         std::fs::create_dir_all(dir)
             .with_context(|| format!("couldn't create {}", dir.display()))?;
-        let mut text = self.doc.to_string();
-        if self.is_new {
-            text.insert_str(0, HEADER);
-        }
+        let text = self.to_text();
         let temp = self.path.with_extension("toml.tmp");
         std::fs::write(&temp, text)
             .with_context(|| format!("couldn't write {}", temp.display()))?;
@@ -547,26 +573,39 @@ pub fn with_agents_import(claude_md: &str) -> Option<String> {
     Some(out)
 }
 
-/// Grace's block, with `\n` line endings.
-pub fn render_block(rules: &[Rule]) -> String {
+/// Grace's block, with `\n` line endings. Decisions get their own section,
+/// only when there are some, so a block without them reads as it did in M1.
+pub fn render_block(rules: &[Rule], decisions: &[Decision]) -> String {
     let mut lines = vec![BLOCK_BEGIN.to_string(), "## Project rules".to_string()];
     lines.extend(
         rules
             .iter()
             .map(|rule| format!("- [{}] {}", rule.id, rule.text)),
     );
+    if !decisions.is_empty() {
+        lines.push("## Decisions".to_string());
+        lines.extend(
+            decisions
+                .iter()
+                .map(|decision| format!("- [{}] {}", decision.id, decision.text)),
+        );
+    }
     lines.push(BLOCK_END.to_string());
     lines.join("\n")
 }
 
-/// AGENTS.md with Grace's block set to these rules. Text outside the markers
-/// is kept byte for byte, and so are the file's line endings.
-pub fn apply_block(existing: Option<&str>, rules: &[Rule]) -> Result<String> {
+/// AGENTS.md with Grace's block set to these rules and decisions. Text outside
+/// the markers is kept byte for byte, and so are the file's line endings.
+pub fn apply_block(
+    existing: Option<&str>,
+    rules: &[Rule],
+    decisions: &[Decision],
+) -> Result<String> {
     let Some(text) = existing else {
-        return Ok(format!("{}\n", render_block(rules)));
+        return Ok(format!("{}\n", render_block(rules, decisions)));
     };
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let block = render_block(rules).replace('\n', newline);
+    let block = render_block(rules, decisions).replace('\n', newline);
     match (text.find(BEGIN_PREFIX), text.find(BLOCK_END)) {
         (Some(start), Some(end)) if end > start => {
             let end = end + BLOCK_END.len();
@@ -922,10 +961,13 @@ mod tests {
 
     #[test]
     fn renders_the_block() {
-        let block = render_block(&[
-            rule("R1", "Use pnpm, never npm."),
-            rule("R2", "Never edit migrations/."),
-        ]);
+        let block = render_block(
+            &[
+                rule("R1", "Use pnpm, never npm."),
+                rule("R2", "Never edit migrations/."),
+            ],
+            &[],
+        );
         assert_eq!(
             block,
             format!(
@@ -935,15 +977,56 @@ mod tests {
     }
 
     #[test]
+    fn decisions_render_only_when_present() {
+        let rules = [rule("R1", "Use pnpm, never npm.")];
+        assert_eq!(
+            render_block(&rules, &[]),
+            format!("{BLOCK_BEGIN}\n## Project rules\n- [R1] Use pnpm, never npm.\n{BLOCK_END}")
+        );
+        let decisions = [Decision {
+            id: "D1".into(),
+            date: Some("2026-12-03".into()),
+            text: "R1 wins: Use pnpm, never npm.".into(),
+        }];
+        assert_eq!(
+            render_block(&rules, &decisions),
+            format!(
+                "{BLOCK_BEGIN}\n## Project rules\n- [R1] Use pnpm, never npm.\n## Decisions\n- [D1] R1 wins: Use pnpm, never npm.\n{BLOCK_END}"
+            )
+        );
+        let file = apply_block(Some("Intro\r\n"), &rules, &decisions).unwrap();
+        assert!(
+            file.contains("## Decisions\r\n- [D1] R1 wins: Use pnpm, never npm.\r\n"),
+            "{file}"
+        );
+    }
+
+    #[test]
+    fn to_text_is_what_save_writes() {
+        let dir = project();
+        let mut keep = Keep::create(dir.path(), "Maple & Moss");
+        keep.add_rule("Use pnpm, never npm.", false).unwrap();
+        let text = keep.to_text();
+        assert!(text.starts_with(HEADER), "{text}");
+        keep.save().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(Keep::path_for(dir.path())).unwrap(),
+            text
+        );
+        let loaded = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.to_text(), text, "a loaded file keeps its own text");
+    }
+
+    #[test]
     fn adds_the_block_to_a_new_or_existing_file_and_is_idempotent() {
         let rules = [rule("R1", "Use pnpm.")];
-        let created = apply_block(None, &rules).unwrap();
-        assert_eq!(created, format!("{}\n", render_block(&rules)));
+        let created = apply_block(None, &rules, &[]).unwrap();
+        assert_eq!(created, format!("{}\n", render_block(&rules, &[])));
 
         let existing = "# My agents\n\nBe nice.";
-        let once = apply_block(Some(existing), &rules).unwrap();
+        let once = apply_block(Some(existing), &rules, &[]).unwrap();
         assert!(once.starts_with("# My agents\n\nBe nice.\n\n"), "{once}");
-        assert_eq!(apply_block(Some(&once), &rules).unwrap(), once);
+        assert_eq!(apply_block(Some(&once), &rules, &[]).unwrap(), once);
     }
 
     #[test]
@@ -952,7 +1035,7 @@ mod tests {
         let after = "\r\nOutro with trailing spaces   \r\n";
         let file =
             format!("{before}<!-- grace:begin old note -->\r\n- [R1] Old.\r\n{BLOCK_END}{after}");
-        let updated = apply_block(Some(&file), &[rule("R1", "New.")]).unwrap();
+        let updated = apply_block(Some(&file), &[rule("R1", "New.")], &[]).unwrap();
         assert_eq!(
             updated,
             format!(
@@ -964,7 +1047,7 @@ mod tests {
     #[test]
     fn refuses_to_guess_when_a_marker_is_missing() {
         let file = format!("Intro\n{BLOCK_BEGIN}\n- [R1] Old.\n");
-        let err = apply_block(Some(&file), &[rule("R1", "New.")]).unwrap_err();
+        let err = apply_block(Some(&file), &[rule("R1", "New.")], &[]).unwrap_err();
         assert!(err.to_string().contains(BLOCK_END), "{err}");
     }
 }

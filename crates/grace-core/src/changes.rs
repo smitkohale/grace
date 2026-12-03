@@ -1,15 +1,22 @@
 //! Every file Grace writes outside `~/.grace` is recorded here with a backup,
 //! so it can be undone from the same place (spec §4 principle 1, §9; R12).
-//! Undo restores the exact bytes, and refuses when the file changed since
-//! Grace wrote it, so it never overwrites someone's later edits.
+//!
+//! Undo restores the exact bytes when the file is as Grace left it. When it
+//! changed since, undo takes out just Grace's part if the change says how
+//! ([`Structural`]), keeping a copy of the file first. Otherwise it refuses,
+//! so it never overwrites someone's later edits. Changes made together, such
+//! as one Fix it, form a group that is undone as a whole or not at all.
 
+use crate::checks::Check;
 use crate::fingerprint::fnv1a64;
+use crate::keep::Keep;
 use crate::store::Store;
 use crate::timefmt;
-use anyhow::{Context, Result, bail};
-use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
-use std::io::ErrorKind;
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -22,6 +29,58 @@ pub struct Change {
     /// True when Grace created the file, so undo deletes it.
     pub created_file: bool,
     pub undone_at: Option<String>,
+    /// The group it was made in, such as one Fix it.
+    pub group_id: Option<i64>,
+}
+
+/// Changes made together, undone together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Group {
+    pub id: i64,
+    pub made_at: String,
+    pub summary: String,
+    pub undone_at: Option<String>,
+    /// Newest first.
+    pub changes: Vec<Change>,
+}
+
+/// How undo takes out just Grace's part of a file that changed after Grace
+/// wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Structural {
+    /// Grace's hook entries in `.claude/settings.local.json`.
+    RemoveClaudeHooks,
+    /// A line Grace added, such as `@AGENTS.md` in CLAUDE.md.
+    RemoveLine(String),
+    /// A rule's pin and check as they were before Grace changed them.
+    RestoreRule {
+        id: String,
+        pinned: bool,
+        check: Option<Check>,
+    },
+    /// A decision Grace recorded, by its ID.
+    RemoveDecision(String),
+}
+
+/// One file for Grace to write.
+pub struct Write<'a> {
+    pub path: &'a Path,
+    pub contents: &'a str,
+    pub summary: &'a str,
+    /// From [`begin_group`], so it's undone with the rest of the group.
+    pub group: Option<i64>,
+    /// How to undo just Grace's part if the file changes later.
+    pub structural: Option<Structural>,
+}
+
+/// Starts a group of changes that are undone together.
+pub fn begin_group(store: &Store, summary: &str) -> Result<i64> {
+    store.conn().execute(
+        "INSERT INTO change_groups (made_at, summary) VALUES (?1, ?2)",
+        params![timefmt::now_rfc3339(), summary],
+    )?;
+    Ok(store.conn().last_insert_rowid())
 }
 
 /// Writes `contents` to `path`, keeping a backup of what was there. Returns
@@ -33,127 +92,359 @@ pub fn write_file(
     contents: &str,
     summary: &str,
 ) -> Result<Option<Change>> {
-    let before = read_if_present(path)?;
-    if before.as_deref() == Some(contents.as_bytes()) {
+    write(
+        store,
+        grace_home,
+        &Write {
+            path,
+            contents,
+            summary,
+            group: None,
+            structural: None,
+        },
+    )
+}
+
+/// Like [`write_file`], with a group and a way to undo just Grace's part.
+pub fn write(store: &mut Store, grace_home: &Path, w: &Write) -> Result<Option<Change>> {
+    let before = read_if_present(w.path)?;
+    if before.as_deref() == Some(w.contents.as_bytes()) {
         return Ok(None);
     }
     let made_at = timefmt::now_rfc3339();
     let backup = match &before {
-        Some(bytes) => {
-            let dir = grace_home.join("backups");
-            std::fs::create_dir_all(&dir)
-                .with_context(|| format!("couldn't create {}", dir.display()))?;
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "file".into());
-            let file = dir.join(format!("{}-{name}", timefmt::now_ms()));
-            std::fs::write(&file, bytes).with_context(|| {
-                format!("couldn't back up {} to {}", path.display(), file.display())
-            })?;
-            Some(file)
-        }
+        Some(bytes) => Some(back_up(grace_home, w.path, bytes)?),
         None => None,
     };
-    replace(path, contents.as_bytes())?;
-    let path_text = path.display().to_string();
+    replace(w.path, w.contents.as_bytes())?;
+    let path_text = w.path.display().to_string();
     let backup_text = backup.as_ref().map(|b| b.display().to_string());
+    let structural = w
+        .structural
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
     store.conn().execute(
-        "INSERT INTO changes (made_at, path, summary, backup, after_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![made_at, path_text, summary, backup_text, fnv1a64(contents.as_bytes())],
+        "INSERT INTO changes (made_at, path, summary, backup, after_hash, group_id, structural)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            made_at,
+            path_text,
+            w.summary,
+            backup_text,
+            fnv1a64(w.contents.as_bytes()),
+            w.group,
+            structural
+        ],
     )?;
-    let id = store.conn().last_insert_rowid();
     Ok(Some(Change {
-        id,
+        id: store.conn().last_insert_rowid(),
         made_at,
         path: path_text,
-        summary: summary.to_string(),
+        summary: w.summary.to_string(),
         created_file: before.is_none(),
         undone_at: None,
+        group_id: w.group,
     }))
 }
 
-/// made_at, path, summary, backup, after_hash, undone_at
-type StoredChange = (
-    String,
-    String,
-    String,
-    Option<String>,
-    String,
-    Option<String>,
-);
-
-/// Puts the file back the way it was before change `id`.
-pub fn undo(store: &mut Store, id: i64) -> Result<Change> {
-    let row: Option<StoredChange> = store
-        .conn()
-        .query_row(
-            "SELECT made_at, path, summary, backup, after_hash, undone_at FROM changes WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
-        )
-        .optional()?;
-    let Some((made_at, path_text, summary, backup, after_hash, undone_at)) = row else {
-        bail!("There's no change {id}. Run `grace changes` to see what Grace changed.");
-    };
-    if undone_at.is_some() {
-        bail!("Change {id} was already undone.");
-    }
-    let path = PathBuf::from(&path_text);
-    let current = read_if_present(&path)?;
-    if current.as_deref().map(fnv1a64).as_deref() != Some(after_hash.as_str()) {
-        let file = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or(path_text.clone());
-        let saved = backup
-            .as_deref()
-            .map(|b| format!(" The copy from before is at {b}."))
-            .unwrap_or_default();
-        bail!(
-            "{file} changed after Grace edited it, so Grace won't overwrite it. Your edits are safe.{saved}"
-        );
-    }
-    match &backup {
-        Some(file) => {
-            let bytes = std::fs::read(file)
-                .with_context(|| format!("couldn't read the backup at {file}"))?;
-            replace(&path, &bytes)?;
-        }
-        None => std::fs::remove_file(&path)
-            .with_context(|| format!("couldn't remove {}", path.display()))?,
-    }
-    let now = timefmt::now_rfc3339();
-    store.conn().execute(
-        "UPDATE changes SET undone_at = ?1 WHERE id = ?2",
-        params![now, id],
-    )?;
-    Ok(Change {
-        id,
-        made_at,
-        path: path_text,
-        summary,
-        created_file: backup.is_none(),
-        undone_at: Some(now),
-    })
+/// A change as stored, with what undo needs.
+struct Stored {
+    change: Change,
+    backup: Option<String>,
+    after_hash: String,
+    structural: Option<String>,
 }
 
-/// Every change, newest first.
-pub fn list(store: &Store) -> Result<Vec<Change>> {
-    let mut statement = store.conn().prepare(
-        "SELECT id, made_at, path, summary, backup, undone_at FROM changes ORDER BY id DESC",
-    )?;
-    let rows = statement.query_map([], |r| {
-        Ok(Change {
+const COLUMNS: &str =
+    "id, made_at, path, summary, backup, undone_at, group_id, after_hash, structural";
+
+fn stored(r: &Row) -> rusqlite::Result<Stored> {
+    let backup: Option<String> = r.get(4)?;
+    Ok(Stored {
+        change: Change {
             id: r.get(0)?,
             made_at: r.get(1)?,
             path: r.get(2)?,
             summary: r.get(3)?,
-            created_file: r.get::<_, Option<String>>(4)?.is_none(),
+            created_file: backup.is_none(),
             undone_at: r.get(5)?,
-        })
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+            group_id: r.get(6)?,
+        },
+        backup,
+        after_hash: r.get(7)?,
+        structural: r.get(8)?,
+    })
+}
+
+/// Puts the file back the way it was before change `id`, or, when it was
+/// edited since, takes out just Grace's part if the change says how.
+pub fn undo(store: &mut Store, grace_home: &Path, id: i64) -> Result<Change> {
+    let found = store
+        .conn()
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM changes WHERE id = ?1"),
+            [id],
+            stored,
+        )
+        .optional()?;
+    let Some(found) = found else {
+        bail!("There's no change {id}. Run `grace changes` to see what Grace changed.");
+    };
+    if found.change.undone_at.is_some() {
+        bail!("Change {id} was already undone.");
+    }
+    let path = PathBuf::from(&found.change.path);
+    let step = plan_undo(&found, read_if_present(&path)?)?;
+    apply(grace_home, &path, &step)?;
+    let now = timefmt::now_rfc3339();
+    mark_undone(store, &found.change, &now)?;
+    Ok(Change {
+        undone_at: Some(now),
+        ..found.change
+    })
+}
+
+/// Undoes a group's changes, newest first. Every change is checked before any
+/// file is touched: if one can't be undone, nothing is, and the message names
+/// that file.
+pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Vec<Change>> {
+    let undone_at: Option<Option<String>> = store
+        .conn()
+        .query_row(
+            "SELECT undone_at FROM change_groups WHERE id = ?1",
+            [group],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match undone_at {
+        None => bail!("There's no group of changes {group}."),
+        Some(Some(_)) => bail!("These changes were already undone."),
+        Some(None) => {}
+    }
+    let found: Vec<Stored> = {
+        let mut statement = store.conn().prepare(&format!(
+            "SELECT {COLUMNS} FROM changes WHERE group_id = ?1 AND undone_at IS NULL ORDER BY id DESC"
+        ))?;
+        statement
+            .query_map([group], stored)?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    // Plan every step first, each on the file as the newer steps leave it.
+    let mut files: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
+    let mut steps = Vec::new();
+    for change in &found {
+        let path = PathBuf::from(&change.change.path);
+        let current = match files.get(&path) {
+            Some(bytes) => bytes.clone(),
+            None => read_if_present(&path)?,
+        };
+        let step = plan_undo(change, current.clone())
+            .map_err(|err| anyhow!("{err:#} Nothing was undone."))?;
+        files.insert(path.clone(), step.result.clone().unwrap_or(current));
+        steps.push((path, step));
+    }
+    let now = timefmt::now_rfc3339();
+    let mut undone = Vec::new();
+    for (change, (path, step)) in found.into_iter().zip(steps) {
+        apply(grace_home, &path, &step)?;
+        mark_undone(store, &change.change, &now)?;
+        undone.push(Change {
+            undone_at: Some(now.clone()),
+            ..change.change
+        });
+    }
+    store.conn().execute(
+        "UPDATE change_groups SET undone_at = ?1 WHERE id = ?2 AND undone_at IS NULL",
+        params![now, group],
+    )?;
+    Ok(undone)
+}
+
+/// What undoing one change does to its file.
+struct Step {
+    /// `Some(Some(bytes))` writes them, `Some(None)` removes the file, and
+    /// `None` leaves it as it is.
+    result: Option<Option<Vec<u8>>>,
+    /// The file as it is now, backed up first when undo keeps later edits.
+    keep_copy: Option<Vec<u8>>,
+}
+
+fn plan_undo(found: &Stored, current: Option<Vec<u8>>) -> Result<Step> {
+    if current.as_deref().map(fnv1a64).as_deref() == Some(found.after_hash.as_str()) {
+        let before = match &found.backup {
+            Some(file) => Some(
+                std::fs::read(file)
+                    .with_context(|| format!("couldn't read the backup at {file}"))?,
+            ),
+            None => None,
+        };
+        return Ok(Step {
+            result: Some(before),
+            keep_copy: None,
+        });
+    }
+    let structural: Structural = match &found.structural {
+        Some(json) => serde_json::from_str(json)
+            .with_context(|| format!("Grace can't read how to undo change {}.", found.change.id))?,
+        None => bail!(refusal(found)),
+    };
+    let leave = Step {
+        result: None,
+        keep_copy: None,
+    };
+    // The file is gone, and Grace's part with it.
+    let Some(current) = current else {
+        return Ok(leave);
+    };
+    let Ok(text) = std::str::from_utf8(&current) else {
+        bail!(refusal(found));
+    };
+    let path = Path::new(&found.change.path);
+    let Some(after) = without_graces_part(&structural, path, text)? else {
+        return Ok(leave);
+    };
+    if after == text {
+        return Ok(leave);
+    }
+    let result = if found.backup.is_none() && after.trim().is_empty() {
+        None
+    } else {
+        Some(after.into_bytes())
+    };
+    Ok(Step {
+        result: Some(result),
+        keep_copy: Some(current),
+    })
+}
+
+fn refusal(found: &Stored) -> String {
+    let file = Path::new(&found.change.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| found.change.path.clone());
+    let saved = found
+        .backup
+        .as_deref()
+        .map(|b| format!(" The copy from before is at {b}."))
+        .unwrap_or_default();
+    format!(
+        "{file} changed after Grace edited it, so Grace won't overwrite it. Your edits are safe.{saved}"
+    )
+}
+
+/// The file's text without Grace's part, or `None` when that part is gone.
+fn without_graces_part(structural: &Structural, path: &Path, text: &str) -> Result<Option<String>> {
+    match structural {
+        Structural::RemoveLine(line) => Ok(remove_line(text, line)),
+        Structural::RestoreRule { id, pinned, check } => {
+            let mut keep = Keep::parse(path, text)?;
+            if !keep.rules()?.iter().any(|rule| &rule.id == id) {
+                return Ok(None);
+            }
+            keep.update_rule(id, None, Some(*pinned))?;
+            keep.set_check(id, check.as_ref())?;
+            Ok(Some(keep.to_text()))
+        }
+        Structural::RemoveDecision(id) => {
+            let mut keep = Keep::parse(path, text)?;
+            Ok(keep.remove_decision(id)?.then(|| keep.to_text()))
+        }
+        Structural::RemoveClaudeHooks => bail!(
+            "Grace can't take its hooks out of {} yet, so it changed nothing.",
+            path.display()
+        ),
+    }
+}
+
+/// `text` without the first line that reads `line`, or `None` when there's
+/// no such line. When that line ended the file, a blank line left at the end
+/// goes too: Grace adds one before a line it appends.
+fn remove_line(text: &str, line: &str) -> Option<String> {
+    let mut start = 0;
+    for piece in text.split_inclusive('\n') {
+        if piece.trim() == line.trim() {
+            let end = start + piece.len();
+            let mut out = format!("{}{}", &text[..start], &text[end..]);
+            if end == text.len() {
+                for ending in ["\r\n\r\n", "\n\n"] {
+                    if out.ends_with(ending) {
+                        out.truncate(out.len() - ending.len() / 2);
+                        break;
+                    }
+                }
+            }
+            return Some(out);
+        }
+        start += piece.len();
+    }
+    None
+}
+
+fn apply(grace_home: &Path, path: &Path, step: &Step) -> Result<()> {
+    if let Some(current) = &step.keep_copy {
+        back_up(grace_home, path, current)?;
+    }
+    match &step.result {
+        None => Ok(()),
+        Some(Some(bytes)) => replace(path, bytes),
+        Some(None) => std::fs::remove_file(path)
+            .with_context(|| format!("couldn't remove {}", path.display())),
+    }
+}
+
+/// Records an undo, and closes the change's group once nothing in it is left.
+fn mark_undone(store: &Store, change: &Change, now: &str) -> Result<()> {
+    store.conn().execute(
+        "UPDATE changes SET undone_at = ?1 WHERE id = ?2",
+        params![now, change.id],
+    )?;
+    if let Some(group) = change.group_id {
+        store.conn().execute(
+            "UPDATE change_groups SET undone_at = ?1 WHERE id = ?2 AND undone_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM changes WHERE group_id = ?2 AND undone_at IS NULL)",
+            params![now, group],
+        )?;
+    }
+    Ok(())
+}
+
+/// Every change, newest first.
+pub fn list(store: &Store) -> Result<Vec<Change>> {
+    let mut statement = store
+        .conn()
+        .prepare(&format!("SELECT {COLUMNS} FROM changes ORDER BY id DESC"))?;
+    let rows = statement.query_map([], stored)?;
+    Ok(rows
+        .map(|row| row.map(|found| found.change))
+        .collect::<std::result::Result<_, _>>()?)
+}
+
+/// Every group of changes, newest first.
+pub fn groups(store: &Store) -> Result<Vec<Group>> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT id, made_at, summary, undone_at FROM change_groups ORDER BY id DESC")?;
+    let mut groups: Vec<Group> = statement
+        .query_map([], |r| {
+            Ok(Group {
+                id: r.get(0)?,
+                made_at: r.get(1)?,
+                summary: r.get(2)?,
+                undone_at: r.get(3)?,
+                changes: Vec::new(),
+            })
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    for change in list(store)? {
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| Some(group.id) == change.group_id)
+        {
+            group.changes.push(change);
+        }
+    }
+    Ok(groups)
 }
 
 fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -161,6 +452,38 @@ fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
+    }
+}
+
+/// Copies a file's bytes into `~/.grace/backups`, under a name no other
+/// backup has.
+fn back_up(grace_home: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    let dir = grace_home.join("backups");
+    std::fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let stamp = timefmt::now_ms();
+    let mut n = 1;
+    loop {
+        let file = match n {
+            1 => dir.join(format!("{stamp}-{name}")),
+            n => dir.join(format!("{stamp}-{n}-{name}")),
+        };
+        let failed = || format!("couldn't back up {} to {}", path.display(), file.display());
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&file)
+        {
+            Ok(mut out) => {
+                out.write_all(bytes).with_context(failed)?;
+                return Ok(file);
+            }
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => n += 1,
+            Err(err) => return Err(err).with_context(failed),
+        }
     }
 }
 
@@ -179,6 +502,8 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::{Check, CheckKind};
+    use crate::keep::Keep;
 
     struct Setup {
         _dir: tempfile::TempDir,
@@ -222,7 +547,7 @@ mod tests {
             "# Agents\r\nNew\r\n"
         );
 
-        let undone = undo(&mut s.store, change.id).unwrap();
+        let undone = undo(&mut s.store, &s.grace_home, change.id).unwrap();
         assert!(undone.undone_at.is_some());
         assert_eq!(std::fs::read(&path).unwrap(), original);
     }
@@ -241,7 +566,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(change.created_file);
-        undo(&mut s.store, change.id).unwrap();
+        undo(&mut s.store, &s.grace_home, change.id).unwrap();
         assert!(!path.exists());
     }
 
@@ -255,7 +580,7 @@ mod tests {
             .unwrap();
         std::fs::write(&path, "grace\nand my own edit\n").unwrap();
 
-        let err = undo(&mut s.store, change.id).unwrap_err();
+        let err = undo(&mut s.store, &s.grace_home, change.id).unwrap_err();
         assert!(err.to_string().contains("changed after Grace"), "{err}");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -270,10 +595,10 @@ mod tests {
         let change = write_file(&mut s.store, &s.grace_home, &path, "x\n", "Created")
             .unwrap()
             .unwrap();
-        undo(&mut s.store, change.id).unwrap();
-        let err = undo(&mut s.store, change.id).unwrap_err();
+        undo(&mut s.store, &s.grace_home, change.id).unwrap();
+        let err = undo(&mut s.store, &s.grace_home, change.id).unwrap_err();
         assert!(err.to_string().contains("already undone"), "{err}");
-        assert!(undo(&mut s.store, 999).is_err());
+        assert!(undo(&mut s.store, &s.grace_home, 999).is_err());
     }
 
     #[test]
@@ -302,5 +627,240 @@ mod tests {
             .map(|c| c.summary)
             .collect();
         assert_eq!(summaries, ["Second", "First"]);
+    }
+
+    fn write_in(
+        s: &mut Setup,
+        group: Option<i64>,
+        name: &str,
+        contents: &str,
+        structural: Option<Structural>,
+    ) -> Change {
+        let path = s.project.join(name);
+        write(
+            &mut s.store,
+            &s.grace_home,
+            &Write {
+                path: &path,
+                contents,
+                summary: &format!("Edited {name}"),
+                group,
+                structural,
+            },
+        )
+        .unwrap()
+        .expect("the file changed")
+    }
+
+    #[test]
+    fn a_group_undoes_together() {
+        let mut s = setup();
+        let agents = b"# Agents\r\n\r\nBe kind.\r\n".to_vec();
+        let claude = b"Notes\n".to_vec();
+        std::fs::write(s.project.join("AGENTS.md"), &agents).unwrap();
+        std::fs::write(s.project.join("CLAUDE.md"), &claude).unwrap();
+        let group = begin_group(&s.store, "Fixed R1 in Maple & Moss").unwrap();
+        write_in(
+            &mut s,
+            Some(group),
+            "AGENTS.md",
+            "# Agents\r\nblock\r\n",
+            None,
+        );
+        write_in(
+            &mut s,
+            Some(group),
+            "CLAUDE.md",
+            "Notes\n\n@AGENTS.md\n",
+            Some(Structural::RemoveLine("@AGENTS.md".into())),
+        );
+        write_in(&mut s, Some(group), "report.md", "# Report\n", None);
+
+        let undone = undo_group(&mut s.store, &s.grace_home, group).unwrap();
+        assert_eq!(undone.len(), 3);
+        assert_eq!(std::fs::read(s.project.join("AGENTS.md")).unwrap(), agents);
+        assert_eq!(std::fs::read(s.project.join("CLAUDE.md")).unwrap(), claude);
+        assert!(!s.project.join("report.md").exists());
+
+        let listed = groups(&s.store).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].summary, "Fixed R1 in Maple & Moss");
+        assert!(listed[0].undone_at.is_some());
+        assert_eq!(listed[0].changes.len(), 3);
+        assert!(
+            listed[0]
+                .changes
+                .iter()
+                .all(|c| c.undone_at.is_some() && c.group_id == Some(group))
+        );
+        let err = undo_group(&mut s.store, &s.grace_home, group).unwrap_err();
+        assert!(err.to_string().contains("already undone"), "{err}");
+    }
+
+    #[test]
+    fn a_group_refuses_as_a_whole() {
+        let mut s = setup();
+        std::fs::write(s.project.join("AGENTS.md"), "old\n").unwrap();
+        let group = begin_group(&s.store, "Fixed R1").unwrap();
+        write_in(&mut s, Some(group), "AGENTS.md", "grace\n", None);
+        write_in(&mut s, Some(group), "report.md", "# Report\n", None);
+        std::fs::write(s.project.join("AGENTS.md"), "grace\nmy own edit\n").unwrap();
+
+        let err = undo_group(&mut s.store, &s.grace_home, group)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("AGENTS.md") && err.contains("changed after Grace"),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(s.project.join("AGENTS.md")).unwrap(),
+            "grace\nmy own edit\n"
+        );
+        assert!(s.project.join("report.md").exists(), "nothing was undone");
+        assert!(groups(&s.store).unwrap()[0].undone_at.is_none());
+    }
+
+    #[test]
+    fn undoing_a_groups_last_change_marks_the_group_undone() {
+        let mut s = setup();
+        let group = begin_group(&s.store, "Fixed R1").unwrap();
+        let first = write_in(&mut s, Some(group), "a.md", "a\n", None);
+        let second = write_in(&mut s, Some(group), "b.md", "b\n", None);
+        undo(&mut s.store, &s.grace_home, second.id).unwrap();
+        assert!(groups(&s.store).unwrap()[0].undone_at.is_none());
+        undo(&mut s.store, &s.grace_home, first.id).unwrap();
+        assert!(groups(&s.store).unwrap()[0].undone_at.is_some());
+    }
+
+    #[test]
+    fn structural_undo_keeps_later_edits() {
+        let mut s = setup();
+        let path = s.project.join(".gitignore");
+        std::fs::write(&path, "target/\r\n").unwrap();
+        let change = write_in(
+            &mut s,
+            None,
+            ".gitignore",
+            "target/\r\n.claude/settings.local.json\r\n",
+            Some(Structural::RemoveLine(".claude/settings.local.json".into())),
+        );
+        let edited = "target/\r\n.claude/settings.local.json\r\nnode_modules/\r\n";
+        std::fs::write(&path, edited).unwrap();
+
+        undo(&mut s.store, &s.grace_home, change.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "target/\r\nnode_modules/\r\n"
+        );
+        let backups: Vec<String> = std::fs::read_dir(s.grace_home.join("backups"))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        assert!(
+            backups.contains(&edited.to_string()),
+            "the edited file is backed up before undo: {backups:?}"
+        );
+    }
+
+    #[test]
+    fn structural_undo_of_a_created_file_removes_it_when_nothing_else_is_left() {
+        let mut s = setup();
+        let path = s.project.join(".gitignore");
+        let line = ".claude/settings.local.json";
+        let change = write_in(
+            &mut s,
+            None,
+            ".gitignore",
+            &format!("{line}\n"),
+            Some(Structural::RemoveLine(line.into())),
+        );
+        std::fs::write(&path, format!("{line}\n\n")).unwrap();
+        undo(&mut s.store, &s.grace_home, change.id).unwrap();
+        assert!(!path.exists());
+    }
+
+    fn maple_keep(s: &Setup) -> Keep {
+        let mut keep = Keep::create(&s.project, "Maple & Moss");
+        keep.add_rule("Use pnpm, never npm.", false).unwrap();
+        keep.save().unwrap();
+        Keep::load(&s.project).unwrap().unwrap()
+    }
+
+    #[test]
+    fn structural_undo_restores_a_rule_and_keeps_new_ones() {
+        let mut s = setup();
+        let mut keep = maple_keep(&s);
+        keep.update_rule("R1", None, Some(true)).unwrap();
+        let block = Check {
+            kind: CheckKind::BashForbid {
+                pattern: r"\bnpm\b".into(),
+            },
+            block: true,
+        };
+        keep.set_check("R1", Some(&block)).unwrap();
+        let path = Keep::path_for(&s.project);
+        let change = write(
+            &mut s.store,
+            &s.grace_home,
+            &Write {
+                path: &path,
+                contents: &keep.to_text(),
+                summary: "Blocked R1",
+                group: None,
+                structural: Some(Structural::RestoreRule {
+                    id: "R1".into(),
+                    pinned: false,
+                    check: None,
+                }),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let mut keep = Keep::load(&s.project).unwrap().unwrap();
+        keep.add_rule("Write tests first.", false).unwrap();
+        keep.save().unwrap();
+
+        undo(&mut s.store, &s.grace_home, change.id).unwrap();
+        let rules = Keep::load(&s.project).unwrap().unwrap().rules().unwrap();
+        assert_eq!(rules.len(), 2);
+        assert!(!rules[0].pinned);
+        assert_eq!(rules[0].check, None);
+        assert_eq!(rules[1].text, "Write tests first.");
+    }
+
+    #[test]
+    fn structural_undo_removes_only_graces_decision() {
+        let mut s = setup();
+        let mut keep = maple_keep(&s);
+        let id = keep
+            .add_decision("R1 wins: Use pnpm, never npm.", "2026-12-03")
+            .unwrap();
+        let path = Keep::path_for(&s.project);
+        let change = write(
+            &mut s.store,
+            &s.grace_home,
+            &Write {
+                path: &path,
+                contents: &keep.to_text(),
+                summary: "Recorded D1",
+                group: None,
+                structural: Some(Structural::RemoveDecision(id)),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let mut keep = Keep::load(&s.project).unwrap().unwrap();
+        keep.add_decision("Use PostgreSQL.", "2026-12-04").unwrap();
+        keep.save().unwrap();
+
+        undo(&mut s.store, &s.grace_home, change.id).unwrap();
+        let decisions = Keep::load(&s.project)
+            .unwrap()
+            .unwrap()
+            .decisions()
+            .unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].text, "Use PostgreSQL.");
     }
 }
