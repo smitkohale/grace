@@ -111,4 +111,14 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_ref, boundary_idx, rule_id)
     ) WITHOUT ROWID;
     ",
+    // v5 (M1): problems already notified, so each notifies once.
+    r"
+    CREATE TABLE alerts (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        boundary_idx INTEGER NOT NULL,
+        rule_id TEXT NOT NULL,
+        notified_at TEXT NOT NULL,
+        PRIMARY KEY (session_ref, boundary_idx, rule_id)
+    ) WITHOUT ROWID;
+    ",
 ];

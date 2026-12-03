@@ -1,0 +1,129 @@
+//! Live mode: alerts for lost pinned rules, once per problem, and the file
+//! watcher that triggers them.
+
+use grace_core::Redactor;
+use grace_core::adapters::{Adapter, ClaudeCode};
+use grace_core::keep::Keep;
+use grace_core::live;
+use grace_core::scan::scan;
+use grace_core::store::Store;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    project: PathBuf,
+    store: Store,
+}
+
+/// The delivery fixture (R2 lost at compaction) for a real temp project.
+fn setup(pin_r2: bool) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("projects");
+    let project = dir.path().join("Maple & Moss");
+    let folder = root.join("maple");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let fixture = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/claude_code/delivery.jsonl"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let original = serde_json::to_string(r"C:\Users\Test User\Projects\Maple & Moss").unwrap();
+    let real = serde_json::to_string(&project.display().to_string()).unwrap();
+    fs::write(
+        folder.join("session.jsonl"),
+        fixture.replace(&original, &real),
+    )
+    .unwrap();
+
+    let mut keep = Keep::create(&project, "Maple & Moss");
+    keep.add_rule_with_id("R1", "Use pnpm, never npm.", false)
+        .unwrap();
+    keep.add_rule_with_id("R2", "Never edit files in migrations/.", pin_r2)
+        .unwrap();
+    keep.save().unwrap();
+
+    let store = Store::open(&dir.path().join("grace.db")).unwrap();
+    Setup {
+        _dir: dir,
+        root,
+        project,
+        store,
+    }
+}
+
+impl Setup {
+    fn scan(&mut self) {
+        let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(self.root.clone()))];
+        let report = scan(
+            &mut self.store,
+            &adapters,
+            &Redactor::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+    }
+}
+
+#[test]
+fn alerts_once_for_a_lost_pinned_rule() {
+    let mut s = setup(true);
+    s.scan();
+    let alerts = live::new_alerts(&s.store).unwrap();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    let alert = &alerts[0];
+    assert_eq!(
+        (alert.rule_id.as_str(), alert.project.as_str()),
+        ("R2", "Maple & Moss")
+    );
+    assert_eq!(alert.title(), "R2 was lost after a compaction");
+    assert_eq!(
+        alert.body(),
+        "Maple & Moss: “Never edit files in migrations/.” Open Grace to see why."
+    );
+
+    // Once per problem: the same loss doesn't alert again.
+    assert!(live::new_alerts(&s.store).unwrap().is_empty());
+}
+
+#[test]
+fn unpinned_rules_and_projects_without_rules_stay_quiet() {
+    let mut s = setup(false);
+    s.scan();
+    assert!(live::new_alerts(&s.store).unwrap().is_empty());
+
+    fs::remove_file(Keep::path_for(&s.project)).unwrap();
+    assert!(live::new_alerts(&s.store).unwrap().is_empty());
+}
+
+#[test]
+fn the_watcher_reports_changes_after_a_quiet_moment() {
+    let dir = tempfile::tempdir().unwrap();
+    let watched = dir.path().join("projects");
+    fs::create_dir_all(watched.join("maple")).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _watcher = live::watch(
+        std::slice::from_ref(&watched),
+        Duration::from_millis(300),
+        move || {
+            let _ = sender.send(());
+        },
+    )
+    .unwrap();
+
+    let file = watched.join("maple").join("session.jsonl");
+    for line in 0..5 {
+        fs::write(&file, "x\n".repeat(line + 1)).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a burst of writes should be reported");
+    // The burst is reported once, not once per write.
+    assert!(receiver.recv_timeout(Duration::from_millis(800)).is_err());
+}

@@ -21,7 +21,7 @@ const queryClient = new QueryClient({
   },
 });
 
-/** First screen: onboarding until it's done, then the Sessions list. */
+/** First screen: onboarding until it's done, then Projects. */
 function Start() {
   const config = useQuery({
     queryKey: ["config"],
@@ -43,7 +43,7 @@ function Start() {
       </div>
     );
   }
-  return <Redirect to={config.data.onboarding_done ? "/sessions" : "/welcome"} />;
+  return <Redirect to={config.data.onboarding_done ? "/projects" : "/welcome"} />;
 }
 
 export function App() {

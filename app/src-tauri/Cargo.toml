@@ -17,9 +17,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 grace-core = { path = "../../crates/grace-core", features = ["server"] }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["net"] }
+tauri-plugin-notification = "2"
+anyhow = "1"
 
 [lints]
 workspace = true
