@@ -1,6 +1,6 @@
 # Status
 
-**Current milestone:** M1, Rules and delivery check. Built and tagged `v0.1.0` on 2026-12-03; the task list is in `docs/plans/m1.md`. M0 and M1 close with the maintainer's checks in the Queue. M2 starts with a plan and the maintainer's OK (R2).
+**Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
 **Last session:** 2026-12-03. Full handoff (decisions, code map, open items, where to continue): `docs/HANDOFF.md`. A later session that day found why the rules-flow end-to-end test sometimes fails: a database race, now Queue item 5.
 
 ## Done
@@ -177,7 +177,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 2. Maintainer: compare live Grace with the master render and point out any differences.
 3. Publish `v0.1.0`. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
-5. Fix the database race that makes the rules-flow end-to-end test fail now and then. Found 2026-12-03; the maintainer chose to wait.
+5. Fix the database race that makes the rules-flow end-to-end test fail now and then. Found 2026-12-03; the maintainer chose to wait, and it's now M2's Task 1.
    - **Cause:** SQLite waits out its 5-second busy timeout only when a connection asks to write while it holds no other lock. A connection that has started reading and then writes is refused at once, because waiting could deadlock. `Store` does that in three places: switching a new database to WAL mode, running migrations, and `write_session`.
    - **What it breaks:** on a first run of `grace serve`, the scan and the first screen request open the new database together. When the scan loses, it stores nothing and the project never appears. That matches CI's failure on `2ba459b` and, very likely, the stall the handoff mentions. In the desktop app, the startup or watcher check and a scan started from the window can write at the same time; the loser fails that round without telling anyone.
    - **Evidence:** 9 of 20 fresh `grace serve` starts lost their scan. Two tests in `crates/grace-core/tests/store.rs` reproduce the two races on every run. They're marked `#[ignore]` until the fix; run them with `cargo test -p grace-core --test store -- --ignored`.
@@ -197,7 +197,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke. Also: hooks and "Fix it" (re-send pinned rules after compaction), and the CLI installed to `~/.grace/bin`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: in progress (`docs/plans/m2.md`). Also: hooks and "Fix it" (re-send pinned rules after compaction), and the CLI installed to `~/.grace/bin`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
