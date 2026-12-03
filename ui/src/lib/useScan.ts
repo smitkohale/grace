@@ -6,7 +6,7 @@ const POLL_MS = 400;
 
 /**
  * Reads new session data now and whenever the window comes back into view,
- * then refreshes the sessions list. Scans are incremental, so this is cheap.
+ * then refreshes the sessions and projects lists. Scans are incremental, so this is cheap.
  */
 export function useScan() {
   const queryClient = useQueryClient();
@@ -27,6 +27,7 @@ export function useScan() {
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       }
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
     } catch {
       setFailed(true);
     } finally {

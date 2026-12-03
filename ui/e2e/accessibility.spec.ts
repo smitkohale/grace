@@ -1,11 +1,13 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { contrastProblems } from "./contrast";
 
-// WCAG 2.2 AA checks for every M0 screen (AGENTS.md R5, DESIGN.md §1).
+// WCAG 2.2 AA checks for every screen (AGENTS.md R5, DESIGN.md §1).
 // Keyboard-only use of the first run is covered in onboarding.spec.ts.
 
 const auth = { Authorization: "Bearer e2e-token" };
 const spriteSheet = (page: Page) => page.getByRole("link", { name: /Fix the sprite sheet/ });
+// The Maple & Moss project's ID, found once the fixture sessions are scanned.
+let project = 0;
 
 async function open(page: Page, hash: string) {
   await page.goto("/#token=e2e-token");
@@ -42,6 +44,31 @@ const screens: {
     },
     ready: (page) => page.getByRole("heading", { name: "Context changes" }),
   },
+  {
+    name: "Your rules",
+    go: (page) => open(page, "#/welcome/rules"),
+    ready: (page) => page.getByText("This project already has 2 rules."),
+  },
+  {
+    name: "Connect",
+    go: (page) => open(page, `#/welcome/connect/${project}`),
+    ready: (page) => page.getByText("Add a rules block with 2 rules to AGENTS.md"),
+  },
+  {
+    name: "Projects",
+    go: (page) => open(page, "#/projects"),
+    ready: (page) => page.getByRole("link", { name: /Maple & Moss/ }),
+  },
+  {
+    name: "Project",
+    go: (page) => open(page, `#/projects/${project}`),
+    ready: (page) => page.getByText("Lost", { exact: true }),
+  },
+  {
+    name: "Connections",
+    go: (page) => open(page, "#/connections"),
+    ready: (page) => page.getByText("I haven't changed any of your files."),
+  },
 ];
 
 // The fixture sessions are read through the API, so onboarding stays
@@ -57,6 +84,27 @@ test.beforeAll(async ({ request }) => {
       { timeout: 30_000 },
     )
     .toBe(2);
+  // Rules for Maple & Moss, so its Rules tab has a lost rule to show.
+  const projects = (await (await request.get("/api/projects", { headers: auth })).json()) as {
+    id: number;
+    name: string;
+    has_rules: boolean;
+  }[];
+  const maple = projects.find((p) => p.name === "Maple & Moss");
+  if (!maple) throw new Error("the fixture project wasn't found");
+  project = maple.id;
+  if (!maple.has_rules) {
+    const setup = await request.post(`/api/projects/${project}/rules/setup`, {
+      headers: auth,
+      data: {
+        rules: [
+          { id: "R1", text: "Use pnpm, never npm.", pinned: false },
+          { id: "R2", text: "Never edit files in migrations/.", pinned: true },
+        ],
+      },
+    });
+    expect(setup.ok()).toBe(true);
+  }
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -117,6 +165,11 @@ test("each screen has its own title", async ({ page }) => {
     "Find your tools": "Find your tools · Grace",
     Sessions: "Sessions · Grace",
     Session: "Fix the sprite sheet · Grace",
+    "Your rules": "Your rules · Grace",
+    Connect: "Connect · Grace",
+    Projects: "Projects · Grace",
+    Project: "Maple & Moss · Grace",
+    Connections: "Connections · Grace",
   });
 });
 

@@ -10,7 +10,7 @@ export function Welcome() {
   const [, navigate] = useLocation();
   usePageTitle(t.welcome.pageTitle);
   return (
-    <OnboardingLayout step={1} total={2}>
+    <OnboardingLayout step={1} total={t.onboarding.steps}>
       <div className="grid items-center gap-10 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <GraceMascot state="hello" size="hero" className="mx-auto" />
         <div>

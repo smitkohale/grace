@@ -1,0 +1,141 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, api } from "../lib/api";
+import { renderWithQuery } from "../test/render";
+import { ProjectPage } from "./ProjectPage";
+
+vi.mock("../lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      projects: vi.fn(),
+      projectRules: vi.fn(),
+      projectManifest: vi.fn(),
+      connectPreview: vi.fn(),
+      updateRule: vi.fn(async () => ({
+        id: "R1",
+        text: "Use pnpm, never npm.",
+        pinned: true,
+        applies_to: [],
+      })),
+      addRule: vi.fn(),
+    },
+  };
+});
+
+beforeEach(() => {
+  vi.mocked(api.projects).mockResolvedValue([
+    {
+      id: 1,
+      name: "Maple & Moss",
+      path: "C:/p",
+      exists: true,
+      has_rules: true,
+      rules: 2,
+      sessions: 1,
+      last_active_at: null,
+    },
+  ]);
+  vi.mocked(api.projectRules).mockResolvedValue({
+    has_rules: true,
+    keep_path: "C:/p/.grace/keep.toml",
+    rules: [
+      { id: "R1", text: "Use pnpm, never npm.", pinned: false, applies_to: [] },
+      { id: "R2", text: "Never edit files in migrations/.", pinned: true, applies_to: [] },
+    ],
+    decisions: [],
+    suggested: [],
+  });
+  vi.mocked(api.projectManifest).mockResolvedValue({
+    session: { id: 7, session_id: "3333", title: "Wire up the build", last_active_at: null },
+    manifest: {
+      session_ref: 7,
+      shadowing: null,
+      checks: [
+        {
+          boundary_idx: 0,
+          kind: "session_start",
+          line_no: 1,
+          request_line: 5,
+          files_loaded: ["AGENTS.md"],
+          deliveries: [
+            { rule_id: "R1", pinned: false, status: "reached", line_no: 5 },
+            { rule_id: "R2", pinned: true, status: "reached", line_no: 5 },
+          ],
+        },
+        {
+          boundary_idx: 1,
+          kind: "compaction",
+          line_no: 11,
+          request_line: 17,
+          files_loaded: ["AGENTS.md"],
+          deliveries: [
+            { rule_id: "R1", pinned: false, status: "reached", line_no: 17 },
+            { rule_id: "R2", pinned: true, status: "lost", line_no: 17 },
+          ],
+        },
+      ],
+    },
+  });
+  vi.mocked(api.connectPreview).mockResolvedValue({ changes: [] });
+});
+
+describe("Project page, Rules tab", () => {
+  it("shows whether each rule reached Claude Code after the latest context change", async () => {
+    renderWithQuery(<ProjectPage id={1} />);
+    const r2 = await screen.findByRole("listitem", { name: /R2/ });
+    expect(await within(r2).findByText("Lost")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("listitem", { name: /R1/ })).getByText("Reached"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Checked in “Wire up the build”")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Context compacted at line 11. First request after it: line 17.").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("pins a rule", async () => {
+    renderWithQuery(<ProjectPage id={1} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Notify me if R1 is lost" }));
+    await waitFor(() => expect(api.updateRule).toHaveBeenCalledWith(1, "R1", { pinned: true }));
+  });
+
+  it("explains CLAUDE.md shadowing and offers the changes", async () => {
+    vi.mocked(api.projectManifest).mockResolvedValueOnce({
+      session: { id: 7, session_id: "3333", title: "Wire up the build", last_active_at: null },
+      manifest: {
+        session_ref: 7,
+        checks: [],
+        shadowing: "Claude Code loaded CLAUDE.md, so it skipped AGENTS.md.",
+      },
+    });
+    vi.mocked(api.connectPreview).mockResolvedValueOnce({
+      changes: [
+        {
+          file: "CLAUDE.md",
+          path: "C:/p/CLAUDE.md",
+          summary: "Add `@AGENTS.md` to CLAUDE.md",
+          before: "",
+          after: "@AGENTS.md\n",
+        },
+      ],
+    });
+    renderWithQuery(<ProjectPage id={1} />);
+    expect(
+      await screen.findByText("Claude Code loaded CLAUDE.md, so it skipped AGENTS.md."),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Review changes" })).toHaveAttribute(
+      "href",
+      "/projects/1/connect",
+    );
+  });
+
+  it("says not checked yet when no session was checked", async () => {
+    vi.mocked(api.projectManifest).mockRejectedValueOnce(new ApiError(404, "{}"));
+    renderWithQuery(<ProjectPage id={1} />);
+    const r1 = await screen.findByRole("listitem", { name: /R1/ });
+    expect(within(r1).getByText("Not checked yet")).toBeInTheDocument();
+  });
+});

@@ -1,4 +1,4 @@
-import { List, Monitor, Moon, Sun } from "lucide-react";
+import { FolderOpen, List, Monitor, Moon, Plug, Sun } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useRoute } from "wouter";
 import { cn } from "../lib/cn";
@@ -75,10 +75,20 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="font-display text-lg font-semibold">{t.appName}</span>
         </div>
         <nav aria-label={t.nav.main} className="md:px-2">
-          <ul className="flex gap-1 md:block md:space-y-1">
+          <ul className="flex flex-wrap gap-1 md:block md:space-y-1">
+            <li>
+              <NavLink href="/projects" icon={FolderOpen}>
+                {t.nav.projects}
+              </NavLink>
+            </li>
             <li>
               <NavLink href="/sessions" icon={List}>
                 {t.nav.sessions}
+              </NavLink>
+            </li>
+            <li>
+              <NavLink href="/connections" icon={Plug}>
+                {t.nav.connections}
               </NavLink>
             </li>
           </ul>

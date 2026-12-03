@@ -22,20 +22,18 @@ export function FindTools() {
 
   const finish = useMutation({
     mutationFn: async () => {
-      await api.saveConfig({
-        onboarding_done: true,
-        tools: { claude_code: { enabled: claudeEnabled } },
-      });
+      // Setup finishes at step 4 (or Skip); this saves the tool choice.
+      await api.saveConfig({ tools: { claude_code: { enabled: claudeEnabled } } });
       if (claudeEnabled) await api.startScan();
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["config"] });
-      navigate("/sessions");
+      navigate("/welcome/rules");
     },
   });
 
   return (
-    <OnboardingLayout step={2} total={2}>
+    <OnboardingLayout step={2} total={t.onboarding.steps}>
       <div className="flex items-center gap-6">
         <GraceMascot
           state={doctor.isPending ? "thinking" : "idle"}

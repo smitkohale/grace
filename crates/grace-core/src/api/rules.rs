@@ -313,7 +313,7 @@ fn planned(folder: &FsPath) -> Result<Vec<PlannedChange>, ApiError> {
         planned.push(PlannedChange {
             file: "CLAUDE.md".into(),
             path: claude.display().to_string(),
-            summary: "Add `@AGENTS.md` to CLAUDE.md, so Claude Code also loads AGENTS.md".into(),
+            summary: "Add @AGENTS.md to CLAUDE.md, so Claude Code also loads AGENTS.md".into(),
             before: Some(text),
             after,
         });

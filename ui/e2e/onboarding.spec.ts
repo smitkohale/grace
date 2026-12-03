@@ -20,6 +20,9 @@ test("first run: hello, find your tools, then your sessions", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Ollama" })).toBeVisible();
 
   await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Which project should I watch?" })).toBeVisible();
+  await expect(page.getByText("Step 3 of 4")).toBeVisible();
+  await page.getByRole("button", { name: "Skip setup" }).click();
   const session = page.getByRole("link", { name: /Fix the sprite sheet/ });
   await expect(session).toBeVisible({ timeout: 20_000 });
 

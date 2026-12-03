@@ -15,7 +15,9 @@ export const en = {
   nav: {
     label: "Grace",
     main: "Main",
+    projects: "Projects",
     sessions: "Sessions",
+    connections: "Connections",
     theme: {
       system: "Theme: match system",
       light: "Theme: light",
@@ -24,6 +26,7 @@ export const en = {
   },
   onboarding: {
     step: (n: number, total: number) => `Step ${n} of ${total}`,
+    steps: 4,
     skip: "Skip setup",
     back: "Back",
   },
@@ -120,6 +123,88 @@ export const en = {
         : trigger === "auto"
           ? "Automatic"
           : "Manual",
+  },
+  cube: {
+    reached: "Reached",
+    cut_short: "Cut short",
+    changed: "Changed",
+    lost: "Lost",
+    not_checked: "Not checked yet",
+  },
+  rules: {
+    pageTitle: "Your rules",
+    title: "Which project should I watch?",
+    subtitle: "Pick a project, then tick the rules that matter. You can change them any time.",
+    noProjects:
+      "I haven't seen a project folder yet. Start a chat in Claude Code in your project, then come back.",
+    projectMeta: (sessions: number, rules: number) =>
+      `${plural(sessions, "session", "sessions")} · ${rules === 0 ? "no rules yet" : plural(rules, "rule", "rules")}`,
+    missingFolder: "This folder isn't on this computer any more.",
+    alreadySet: (n: number) => `This project already has ${plural(n, "rule", "rules")}.`,
+    foundIn: "I found these rules in AGENTS.md and CLAUDE.md. Tick the ones that matter.",
+    noneFound: "No rules found yet. Add the ones that matter, in plain words.",
+    pin: (id: string) => `Notify me if ${id} is lost`,
+    pinShort: "Pin",
+    pinned: "Pinned",
+    include: (text: string) => `Keep: ${text}`,
+    addLabel: "Add a rule in plain words",
+    addPlaceholder: "Never touch the migrations folder",
+    add: "Add",
+    save: "Save rules",
+    saveError: "I couldn't save your rules. Your files are safe. Try again.",
+    continue: "Continue",
+    edit: "Edit",
+    editLabel: (id: string) => `Change ${id}`,
+    cancel: "Cancel",
+    saveEdit: "Save",
+  },
+  connect: {
+    pageTitle: "Connect",
+    title: "Let me give Claude Code your rules.",
+    subtitle: "Nothing changes on your computer until you say yes, and you can undo it later.",
+    showChanges: "Show exact changes",
+    newFile: "New file",
+    upToDate: "AGENTS.md already has your rules. Nothing to change.",
+    connect: "Connect",
+    notNow: "Not now",
+    done: "Done",
+    error: "I couldn't change those files. Nothing was half-written. Try again.",
+    applyFile: (file: string) => `Change ${file}`,
+  },
+  projects: {
+    pageTitle: "Projects",
+    title: "Projects",
+    count: (n: number) => plural(n, "project", "projects"),
+    empty: "No projects yet. Start a chat in Claude Code in a project folder and I'll pick it up.",
+    open: (name: string) => `Open ${name}`,
+  },
+  project: {
+    rulesHeading: "Rules",
+    rulesHelp: "One cube per tool: did each rule reach it after the latest context change?",
+    noRules: "No rules yet for this project.",
+    checkedIn: (title: string) => `Checked in “${title}”`,
+    notChecked:
+      "I haven't checked a session for this project yet. Start a chat in Claude Code here and I'll check it.",
+    evidence: "Show evidence",
+    evidenceLine: (change: string, line: number, request: number | null) =>
+      request === null
+        ? `${change} at line ${line}. No request sent after it yet.`
+        : `${change} at line ${line}. First request after it: line ${request}.`,
+    agentsOutdated: "AGENTS.md doesn't have your latest rules yet.",
+    review: "Review changes",
+    agentsUpToDate: "AGENTS.md has your latest rules.",
+    tool: "Claude Code",
+    loadError: "I couldn't load this project's rules. Your files are safe. Try again.",
+  },
+  connections: {
+    pageTitle: "Connections",
+    title: "Connections",
+    subtitle: "Every change I've made to your files. Undo puts a file back exactly as it was.",
+    empty: "I haven't changed any of your files.",
+    undo: "Undo",
+    undoLabel: (summary: string) => `Undo: ${summary}`,
+    undone: "Undone",
+    undoError: "I couldn't undo that. Your files are safe.",
   },
   mascot: {
     hello: "Grace, a small robot, waving hello",

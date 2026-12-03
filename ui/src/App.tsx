@@ -4,10 +4,15 @@ import { useHashLocation } from "wouter/use-hash-location";
 import { AppShell } from "./components/AppShell";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { Connections } from "./routes/Connections";
+import { ConnectStep, ProjectConnect } from "./routes/ConnectStep";
 import { FindTools } from "./routes/FindTools";
+import { ProjectPage } from "./routes/ProjectPage";
+import { Projects } from "./routes/Projects";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
 import { Welcome } from "./routes/Welcome";
+import { YourRules } from "./routes/YourRules";
 import { t } from "./strings/en";
 
 const queryClient = new QueryClient({
@@ -51,6 +56,36 @@ export function App() {
           </Route>
           <Route path="/welcome/tools">
             <FindTools />
+          </Route>
+          <Route path="/welcome/rules">
+            <YourRules />
+          </Route>
+          <Route path="/welcome/connect/:id">
+            {(params) => <ConnectStep projectId={Number(params.id)} />}
+          </Route>
+          <Route path="/projects">
+            <AppShell>
+              <Projects />
+            </AppShell>
+          </Route>
+          <Route path="/projects/:id/connect">
+            {(params) => (
+              <AppShell>
+                <ProjectConnect projectId={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id">
+            {(params) => (
+              <AppShell>
+                <ProjectPage id={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/connections">
+            <AppShell>
+              <Connections />
+            </AppShell>
           </Route>
           <Route path="/sessions">
             <AppShell>
