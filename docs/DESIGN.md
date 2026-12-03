@@ -38,7 +38,11 @@ Grace's engine is sophisticated. Users should never feel that.
 1. **Hello.** Grace waves: "Hi, I'm Grace. I keep your AIs on the same page. Setup takes about two minutes." [Let's go]
 2. **Find your tools.** "Let me look for the AI tools you use." Grace scans read-only and shows cards: Claude Code ✓, Codex ✓, Ollama ✓, Cursor (not found). Each card says exactly which folder she will read, with a toggle.
 3. **Your rules.** Pick a project folder, or one of the recent projects Grace found. Grace imports rules from AGENTS.md or CLAUDE.md as cards. The user ticks the ones that matter and can add new ones in plain words ("Never touch the migrations folder").
-4. **Connect.** One toggle per tool: "Grace will add 2 hooks and 1 tool to Claude Code. [Show exact changes]". Then, optionally: "Want me to answer questions and suggest AIs? Pick a brain: No AI (default) · On this computer (Ollama) · Use an API key (free or paid)."
+4. **Connect.** Each change Grace would make, in plain words, with a checkbox and "Show exact changes".
+   - In M1: "Add a rules block with 2 rules to AGENTS.md", and "Add @AGENTS.md to CLAUDE.md" when the project has a CLAUDE.md.
+   - From M2, with hooks: "Grace will add 2 hooks and 1 tool to Claude Code."
+
+   Then, optionally: "Want me to answer questions and suggest AIs? Pick a brain: No AI (default) · On this computer (Ollama) · Use an API key (free or paid)."
 
 **Done:** the Home screen with the first "Where you left off" card, or a friendly empty state.
 
@@ -91,10 +95,13 @@ Grace's engine is sophisticated. Users should never feel that.
 - Ollama status, browser extension pairing, AI providers and keys (kept in the OS keychain), privacy, and "Remove Grace completely".
 
 ### Tray / menu bar
-- A status line, Open Grace, Copy context for…, Pause Grace, Quit.
+- A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
+- The status line names the latest problem: "R2 was lost after a compaction in Maple & Moss".
+- Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
 
 ### Notifications
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
+- In M1 a click doesn't open anything yet: the notification plugin has no click event on desktop. The tray's status line names the problem instead.
 
 ### Browser extension popup (M6)
 - "Insert context" and "Save this chat", with Grace's small avatar.
@@ -237,6 +244,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 |---|---|---|---|
 | Reached | Solid cube | `--teal` fill, `--teal-strong` outline | "Reached" |
 | Cut short | Half-filled cube | `--amber` fill, `--amber-strong` outline | "Cut short" |
+| Changed | Half-filled cube | `--amber` fill, `--amber-strong` outline | "Changed" (something close, but different, arrived) |
 | Lost | Hollow cube | `--coral` outline | "Lost" |
 | Not checked | Dashed cube | `--muted` outline | "Not checked yet" |
 

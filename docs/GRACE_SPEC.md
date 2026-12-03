@@ -162,7 +162,7 @@ grace/
     grace-core/               engine library: adapters, store, keep, manifest, checks, verdict,
                               resume, tasks, packs, llm, advisor, redact
     grace-cli/                the `grace` binary: CLI, hooks, MCP (stdio), local API, `serve`, Ollama proxy
-  app/                        Tauri 2 desktop shell (src-tauri); bundles grace-cli as a sidecar
+  app/                        Tauri 2 desktop shell (src-tauri); bundles grace-cli as a sidecar (from M2)
   ui/                         React + TypeScript web UI (desktop window and `grace serve`)
   extension/                  browser extension (WXT), M6
   plugins/
@@ -186,7 +186,8 @@ grace/
 - **Desktop app (Tauri):**
   - Tray icon and main window.
   - Runs the background watcher and the local API in-process, using grace-core.
-  - Bundles the CLI as a sidecar and installs it to `~/.grace/bin/`, so hooks and plugins can call it by a stable path. Offer to add it to PATH. Verify path handling on Windows.
+  - Bundles the CLI as a sidecar and installs it to `~/.grace/bin/`, so hooks and plugins can call it by a stable path. Offer to add it to PATH. Verify path handling on Windows. (Moved to M2, with the hooks that first need it; M0–M1 run the engine in-process.)
+  - Lives in the tray. Closing the window destroys the web view, which is most of the memory, and Grace keeps watching.
 - **One local HTTP API** (axum, 127.0.0.1, random port, token). Used by the desktop window, `grace serve` and the paired browser extension.
 - **One SQLite database** (WAL mode), shared safely by the app and the CLI.
 
@@ -318,7 +319,7 @@ Checks, without any model, that every active rule reached the AI after each cont
   - `changed`: fuzzy match below exact
   - `lost`: not present
 - Also list which instruction files loaded versus which Grace expected, and flag shadowing (e.g. CLAUDE.md present, so AGENTS.md is skipped).
-- **Live mode:** hooks trigger a check right after each compaction. If a pinned rule is lost, Grace sends one notification.
+- **Live mode:** the desktop app watches the session folders, re-reads what changed after a quiet moment, and checks right after each compaction. No hooks are needed, so nothing in the tool's settings changes. If a pinned rule is lost, Grace sends one notification, and never twice for the same loss. (Decided with the M1 plan; hooks arrive in M2, when "Fix it" re-sends pinned rules.)
 - **User sees:** on the Rules tab, one status cube per connected tool for every rule (reached, cut short, lost, not checked yet).
 - CLI: `grace manifest [--last | --session ID] [--project PATH] [--json]`. The exit code is non-zero when a pinned rule is lost, so it works in CI.
 - **Acceptance:**
@@ -461,7 +462,8 @@ Finds the turn where the agent committed to breaking the rule.
 The onboarding flow in `docs/DESIGN.md` runs on this engine.
 
 - **Detect** (read-only): known session folders, executables on PATH, versions, the Ollama API, installed browsers.
-- **Connect Claude Code:** prefer Grace's Claude Code plugin, which bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Fallback: add the hooks and MCP entry to Claude Code's settings, with a backup. Desktop-only users may not have the `claude` CLI, so the fallback must work on its own.
+- **Connect Claude Code (M1):** write the rules into Grace's managed block in AGENTS.md. If a CLAUDE.md exists, also offer to add an `@AGENTS.md` line to it, because Claude Code skips AGENTS.md when a CLAUDE.md applies. Each change is shown first, written only after a yes, backed up, and undoable from Connections.
+- **Connect Claude Code (from M2):** prefer Grace's Claude Code plugin, which bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Fallback: add the hooks and MCP entry to Claude Code's settings, with a backup. Desktop-only users may not have the `claude` CLI, so the fallback must work on its own.
 - **Connect Codex:** install Grace's Codex plugin for the MCP server and skill (`codex plugin marketplace add …`, then install). Codex plugin hooks have been limited to manually installed desktop plugins, so add Grace's hooks to Codex's `hooks.json`/`config.toml` with a backup. Verify current support first.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).

@@ -67,7 +67,8 @@ const screens: {
   {
     name: "Connections",
     go: (page) => open(page, "#/connections"),
-    ready: (page) => page.getByText("I haven't changed any of your files."),
+    // The rules flow leaves one undone change here.
+    ready: (page) => page.getByText("Undone", { exact: true }),
   },
 ];
 

@@ -12,6 +12,12 @@ export default defineConfig({
     // Locally, use the Edge that ships with Windows (no browser download); CI installs Chromium.
     channel: process.env.CI ? undefined : "msedge",
   },
+  // One server for the whole run, so order matters: the rules flow starts
+  // from a project with no rules; the other checks run against what it leaves.
+  projects: [
+    { name: "rules flow", testMatch: /rules\.spec\.ts/ },
+    { name: "screens", testIgnore: /rules\.spec\.ts/, dependencies: ["rules flow"] },
+  ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,
     url: `http://127.0.0.1:${port}/`,

@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M1, Rules and delivery check (plan approved 2026-11-30; task list in `docs/plans/m1.md`). M0 closes with the maintainer's install test and mascot review.
-**Last session:** 2026-11-27
+**Current milestone:** M1, Rules and delivery check. Built and tagged `v0.1.0` on 2026-12-03; the task list is in `docs/plans/m1.md`. M0 and M1 close with the maintainer's checks in the Queue. M2 starts with a plan and the maintainer's OK (R2).
+**Last session:** 2026-12-03
 
 ## Done
 
@@ -130,17 +130,44 @@ Accessibility pass (2026-11-27), done:
 - Dark mode also hid the eyes of the sidebar logo; fixed.
 - The desktop window can now be zoomed with Ctrl or Cmd and + or −. That isn't tried by hand yet; it ships in the next installer.
 
+## M1 progress (2026-12-03)
+
+All 8 tasks are done; details and evidence are in `docs/plans/m1.md`. Built test-first throughout.
+- **Rules:** `.grace/keep.toml`, imported from AGENTS.md and CLAUDE.md, and written into Grace's block in AGENTS.md.
+- **Change history:** every file Grace writes is backed up, and undo restores the exact bytes. Undo refuses if the file was edited since.
+- **Evidence:** a blob index, and requests rebuilt from base/keep/tail.
+  - Real data showed that only injected messages get blobs: 792 blobs for 5,156 referenced messages. Spec §7.6 updated (R14).
+- **The delivery check:** reached, cut short, changed or lost at each context change, plus CLAUDE.md shadowing. `grace manifest` exits 1 when a pinned rule is lost.
+  - On this machine it found R16 lost at the start of the session that built M0 (R16 was added mid-session) and reached after the compaction.
+- **API and screens:**
+  - setup steps 3–4, Projects with the Rules tab and status cubes, and Connections with Undo;
+  - all covered by the accessibility checks;
+  - one end-to-end test walks the whole flow: set up rules, see R2 lost at line 17, connect AGENTS.md, undo byte for byte.
+- **Live mode:**
+  - a watcher triggers a rescan and a check, with one notification per lost pinned rule;
+  - the tray has a status line, Open Grace, Pause Grace and Quit;
+  - memory: 150.6 MB with the window open, 5.5 MB in the tray (budgets 250 and 60).
+- **Plan decisions written into the spec and DESIGN.md:**
+  - live checks come from the file watcher, not hooks;
+  - hooks and the CLI sidecar move to M2;
+  - Connect writes the AGENTS.md block and the `@AGENTS.md` line in CLAUDE.md;
+  - closing the window keeps Grace in the tray;
+  - a new "Changed" cube.
+- **Not checked yet** (Queue item 1): seeing the notification itself, reopening the window from the tray, and Ctrl and + zoom.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
-**Close M0**
-1. Maintainer: install the Windows build from the `v0.0.2` draft in a fresh Windows account.
-   - Done when the Sessions list is reached in under 2 minutes with no terminal.
-   - Also note how long the window takes to appear (budget 1 s).
-   - Also check that Ctrl and + zooms the window.
+**Close M0 and M1**
+1. Maintainer: install the Windows build from the `v0.1.0` draft.
+   - **In a fresh Windows account** (M0's done-when): reach the Sessions list in under 2 minutes with no terminal. Note how long the window takes to appear (budget 1 s).
+   - **In your own account:** set up rules for a real project, and Connect. Then check:
+     - that a notification appears after a compaction loses a pinned rule;
+     - that closing the window keeps Grace in the tray, and clicking the tray icon brings it back;
+     - that Ctrl and + zooms the window.
 2. Maintainer: compare live Grace with the master render and point out any differences.
-3. Publish `v0.0.2`. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
+3. Publish `v0.1.0`. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
 
 **Before the private alpha (after M2)**
@@ -152,8 +179,8 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - A short security checklist, run before every release (spec §12).
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
-- M1 Rules and delivery check. Includes setup steps 3–4, the tray, notifications, hooks, and the CLI installed to `~/.grace/bin`.
-- M2 Why it broke. Then the private alpha and the first five-person user test.
+- M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
+- M2 Why it broke. Also: hooks and "Fix it" (re-send pinned rules after compaction), and the CLI installed to `~/.grace/bin`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.

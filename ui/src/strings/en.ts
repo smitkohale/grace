@@ -191,6 +191,7 @@ export const en = {
         ? `${change} at line ${line}. No request sent after it yet.`
         : `${change} at line ${line}. First request after it: line ${request}.`,
     agentsOutdated: "AGENTS.md doesn't have your latest rules yet.",
+    claudeImportMissing: "AGENTS.md has your latest rules, but CLAUDE.md doesn't load it yet.",
     review: "Review changes",
     agentsUpToDate: "AGENTS.md has your latest rules.",
     tool: "Claude Code",

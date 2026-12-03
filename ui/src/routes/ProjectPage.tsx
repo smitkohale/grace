@@ -99,7 +99,11 @@ export function ProjectPage({ id }: { id: number }) {
               <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
                 {preview.data.changes.length > 0 ? (
                   <>
-                    <span>{t.project.agentsOutdated}</span>
+                    <span>
+                      {preview.data.changes.some((change) => change.file === "AGENTS.md")
+                        ? t.project.agentsOutdated
+                        : t.project.claudeImportMissing}
+                    </span>
                     <Link href={`/projects/${id}/connect`} className="text-teal-strong underline">
                       {t.project.review}
                     </Link>

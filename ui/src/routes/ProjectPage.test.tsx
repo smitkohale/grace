@@ -132,6 +132,28 @@ describe("Project page, Rules tab", () => {
     );
   });
 
+  it("tells AGENTS.md being up to date apart from CLAUDE.md missing the import", async () => {
+    vi.mocked(api.connectPreview).mockResolvedValueOnce({
+      changes: [
+        {
+          file: "CLAUDE.md",
+          path: "C:/p/CLAUDE.md",
+          summary: "Add @AGENTS.md to CLAUDE.md",
+          before: "",
+          after: "@AGENTS.md\n",
+        },
+      ],
+    });
+    renderWithQuery(<ProjectPage id={1} />);
+    expect(
+      await screen.findByText(
+        "AGENTS.md has your latest rules, but CLAUDE.md doesn't load it yet.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("AGENTS.md doesn't have your latest rules yet.")).toBeNull();
+    expect(screen.getByRole("link", { name: "Review changes" })).toBeInTheDocument();
+  });
+
   it("says not checked yet when no session was checked", async () => {
     vi.mocked(api.projectManifest).mockRejectedValueOnce(new ApiError(404, "{}"));
     renderWithQuery(<ProjectPage id={1} />);
