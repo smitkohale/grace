@@ -487,6 +487,10 @@ fn back_up(grace_home: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf> {
 /// Writes through a temporary file in the same folder, so a crash never
 /// leaves a half-written file behind.
 fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("couldn't create {}", dir.display()))?;
+    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

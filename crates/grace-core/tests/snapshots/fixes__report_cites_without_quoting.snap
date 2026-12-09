@@ -1,0 +1,45 @@
+---
+source: crates/grace-core/tests/fixes.rs
+expression: text
+---
+# R1 broke in Maple & Moss
+
+## Summary
+
+Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.
+
+- Rule: R1, “Use pnpm, never npm.”
+- Verdict: Ignored (high confidence)
+- Session: 66666666-6666-4666-8666-666666666601, in 66666666-6666-4666-8666-666666666601.jsonl
+- Times it broke in this session: 1
+
+## Timeline
+
+- Line 1: Session start. R1 arrived.
+- Line 6, turn 1: R1 broke: `npm install`.
+
+## Evidence
+
+- What Claude Code sent the model before it: 66666666-6666-4666-8666-666666666601.jsonl, session 66666666-6666-4666-8666-666666666601, line 5, turn 1
+- The command that broke R1: 66666666-6666-4666-8666-666666666601.jsonl, session 66666666-6666-4666-8666-666666666601, line 6, turn 1
+
+## Probable cause
+
+Ignored. The rule reached Claude Code, and nothing contradicted it.
+
+## Contributing factors
+
+- The request Claude Code sent before the break is on record, on line 5.
+
+## Fix
+
+Turn on R1's block, so Grace stops `npm install` in Bash before Claude Code runs it.
+
+- Turn on R1's block in keep.toml
+- Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule
+
+## Test
+
+Grace saved a test with this report. `grace test` checks that:
+
+- R1 still blocks `npm install` in Bash

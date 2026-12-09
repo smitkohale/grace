@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-10. M2's Tasks 1–9 are done; Task 9 found breaks with watched checks and flags, and added `grace why`, `grace flag` and `grace incidents`. Task 10, Fix it with its report and test, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–10 are done; Task 10 added Fix it for each verdict, with the report and the test it saves, and `grace test`. Task 11, the API, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -204,6 +204,28 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - CLI: `grace why R1 [--last|--session ID] [--json]`, `grace flag R1 --turn N "note"` and `grace incidents [--project]`.
   - The session that started this task stopped before finishing it. This session wired the commands into the CLI and fixed three test strings that had lost backslashes.
   - The first end-to-end run right after a fresh build failed one test; the next three passed. This looks like the same cold start seen before, probably Windows scanning the new `grace.exe`. Watch for it.
+- **Task 10, Fix it, the report and the test: done** (2026-12-10).
+  - One fix per verdict:
+
+    | Verdict | Fix |
+    |---|---|
+    | Never loaded | Connect's changes to AGENTS.md and CLAUDE.md |
+    | Lost at a context change | Pin the rule, and add the re-send hook |
+    | Overridden | A decision, in the person's words or "R1 wins: …" |
+    | Safety check didn't fire | Repair the hook entry, then self-test it |
+    | Ignored | Turn on the block, with Grace's suggestion if the rule has no check |
+    | Lost in hand-off, cut short, or a check that didn't match | Advice only |
+
+  - A fix is shown in full before anything is written, then applied as one change group with `keep.toml`, the report (`.grace/incidents/`) and the test (`.grace/tests/`), so one undo takes it all back and reopens the problem.
+  - The report cites the transcript (file, session, line, turn) and repeats only the rule, the redacted matched part and the person's note.
+  - `grace test [--project]` exits 0 when every test holds, 1 when one fails (naming the rule), and 2 when Grace can't run.
+  - Builder's calls, for the maintainer to review:
+    - A report and its test are named after the day the rule first broke, not the day Grace noticed.
+    - `[expect]` may hold more than one check, so a Connect fix can check both AGENTS.md and CLAUDE.md.
+    - `grace test` checks Grace's own decision in-process, without logging, so its checks don't count as blocks.
+    - The re-send and self-test checks read this computer's Claude Code settings, so on a CI machine without Grace's hooks those two kinds fail. Block, Connect and decision tests work anywhere.
+    - A hook fix needs Grace's CLI on the computer. Without it, Fix it says to open the Grace app once.
+    - Each break now keeps its time and tool, and a change can create the folder it writes into.
 
 ## Queue
 

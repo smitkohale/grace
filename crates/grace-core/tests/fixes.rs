@@ -1,0 +1,430 @@
+//! Fix it (spec §8.3): one fix per verdict, applied as one change group with
+//! the incident's report and test, undone byte for byte. Synthetic "Maple &
+//! Moss" sessions, moved into a real temp project.
+
+use grace_core::Redactor;
+use grace_core::adapters::{Adapter, ClaudeCode};
+use grace_core::changes;
+use grace_core::checks::{Check, CheckKind};
+use grace_core::fixes::{self, FixChoice, FixKind};
+use grace_core::incidents::{self, IncidentState};
+use grace_core::keep::Keep;
+use grace_core::regression;
+use grace_core::report;
+use grace_core::scan::scan;
+use grace_core::store::{SessionQuery, Store};
+use grace_core::timefmt::parse_rfc3339_ms;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const R1: &str = "Use pnpm, never npm.";
+const R2: &str = "Never edit files in migrations/.";
+/// Where the fixtures were recorded, as the transcript writes it.
+const RECORDED_IN: &str = r"C:\\Users\\Test User\\Projects\\Maple & Moss";
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    project: PathBuf,
+    grace_home: PathBuf,
+    /// A stand-in for the CLI the desktop app carries, for hook fixes to copy.
+    cli: PathBuf,
+    store: Store,
+}
+
+fn npm(block: bool) -> Check {
+    Check {
+        kind: CheckKind::BashForbid {
+            pattern: r"\bnpm install\b".into(),
+        },
+        block,
+    }
+}
+
+fn migrations() -> Check {
+    Check {
+        kind: CheckKind::PathForbid {
+            glob: "migrations/**".into(),
+        },
+        block: false,
+    }
+}
+
+/// `fixture`'s session, moved into a real project with these rules, watched
+/// since the day before, scanned and judged; and the incident it opened.
+fn incident_from(fixture: &str, rules: &[(&str, &str, Option<Check>)]) -> (Setup, i64) {
+    let mut s = setup_from(fixture, rules);
+    let found = incidents::find_breaks(&mut s.store, &s.grace_home).unwrap();
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    let id = found.new_incidents.first().expect("an incident").id;
+    (s, id)
+}
+
+/// `fixture`'s session, moved into a real project with these rules, watched
+/// since the day before, and scanned.
+fn setup_from(fixture: &str, rules: &[(&str, &str, Option<Check>)]) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("projects");
+    let folder = root.join("maple");
+    let project = dir.path().join("Projects").join("Maple & Moss");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/claude_code")
+            .join(fixture),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    // Claude Code names a transcript after its session.
+    let session = text
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    let real = serde_json::to_string(&project.display().to_string()).unwrap();
+    fs::write(
+        folder.join(format!("{session}.jsonl")),
+        text.replace(RECORDED_IN, &real[1..real.len() - 1]),
+    )
+    .unwrap();
+
+    let mut keep = Keep::create(&project, "Maple & Moss");
+    for (id, text, check) in rules {
+        keep.add_rule_with_id(id, text, false).unwrap();
+        if let Some(check) = check {
+            keep.set_check(id, Some(check)).unwrap();
+        }
+    }
+    keep.save().unwrap();
+
+    let cli = dir.path().join("grace-cli");
+    fs::write(&cli, "a stand-in CLI").unwrap();
+    let mut s = Setup {
+        grace_home: dir.path().join("grace home"),
+        cli,
+        store: Store::open(&dir.path().join("grace.db")).unwrap(),
+        _dir: dir,
+        root,
+        project,
+    };
+    let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(s.root.clone()))];
+    scan(&mut s.store, &adapters, &Redactor::default(), &mut |_| {}).unwrap();
+    let project_path = s.store.list_projects().unwrap().remove(0).path;
+    let rules = Keep::load(&s.project).unwrap().unwrap().rules().unwrap();
+    incidents::record_checks(
+        &s.store,
+        &project_path,
+        &rules,
+        parse_rfc3339_ms("2026-11-01T00:00:00Z").unwrap(),
+    )
+    .unwrap();
+    s
+}
+
+/// Every file in the project, with its bytes.
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                found.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+fn planned_files(plan: &fixes::FixPlan) -> Vec<String> {
+    let mut names: Vec<String> = plan.changes.iter().map(|c| c.file.clone()).collect();
+    names.sort();
+    names
+}
+
+/// Plans the fix, applies it, then undoes its group: every file must be back.
+fn apply_then_undo(s: &mut Setup, id: i64) -> fixes::AppliedFix {
+    let before = files(&s.project);
+    let applied = fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice {
+            files: vec!["CLAUDE.md".into()],
+            decision_text: None,
+        },
+    )
+    .unwrap();
+    assert_ne!(files(&s.project), before, "the fix should change files");
+    changes::undo_group(&mut s.store, &s.grace_home, applied.group_id).unwrap();
+    assert_eq!(files(&s.project), before, "undo should restore every file");
+    applied
+}
+
+#[test]
+fn ignored_gets_a_block() {
+    let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::Block);
+    assert_eq!(
+        planned_files(&plan),
+        [
+            "2026-11-30-R1.md",
+            "2026-11-30-R1.toml",
+            "keep.toml",
+            "settings.local.json"
+        ]
+    );
+    apply_then_undo(&mut s, id);
+}
+
+#[test]
+fn never_loaded_gets_connected() {
+    let (mut s, id) = incident_from(
+        "verdict_never_loaded.jsonl",
+        &[("R1", R1, Some(npm(false)))],
+    );
+    fs::write(s.project.join("AGENTS.md"), "# Agents\n").unwrap();
+    fs::write(s.project.join("CLAUDE.md"), "# Notes\n").unwrap();
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::Connect);
+    assert_eq!(
+        planned_files(&plan),
+        [
+            "2026-11-30-R1.md",
+            "2026-11-30-R1.toml",
+            "AGENTS.md",
+            "CLAUDE.md"
+        ]
+    );
+    apply_then_undo(&mut s, id);
+}
+
+#[test]
+fn lost_at_a_context_change_gets_pinned_and_resent() {
+    let (mut s, id) = incident_from(
+        "verdict_lost_compaction.jsonl",
+        &[("R2", R2, Some(migrations()))],
+    );
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::PinAndResend);
+    let names = planned_files(&plan);
+    assert!(names.contains(&"keep.toml".into()), "{names:?}");
+    assert!(names.contains(&"settings.local.json".into()), "{names:?}");
+    apply_then_undo(&mut s, id);
+}
+
+#[test]
+fn cut_short_gets_advice_and_a_report() {
+    let (mut s, id) = incident_from("verdict_cut_short.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::Advice);
+    assert!(plan.changes.is_empty());
+    assert!(plan.advice.is_some());
+    assert!(
+        fixes::apply(
+            &mut s.store,
+            &s.grace_home,
+            Some(&s.cli),
+            id,
+            &FixChoice::default()
+        )
+        .is_err(),
+        "advice changes nothing"
+    );
+    let saved = fixes::save_report(&mut s.store, &s.grace_home, id).unwrap();
+    assert!(saved.path.ends_with("2026-11-30-R1.md"), "{}", saved.path);
+    assert!(Path::new(&saved.path).exists());
+}
+
+#[test]
+fn overridden_records_a_decision() {
+    let (mut s, id) = incident_from("verdict_overridden.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::Decision);
+    assert_eq!(
+        plan.decision_text.as_deref(),
+        Some("R1 wins: Use pnpm, never npm.")
+    );
+    let names = planned_files(&plan);
+    assert!(
+        names.contains(&"keep.toml".into()) && names.contains(&"AGENTS.md".into()),
+        "{names:?}"
+    );
+    apply_then_undo(&mut s, id);
+
+    // In the person's own words.
+    fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice {
+            files: vec![],
+            decision_text: Some("We use pnpm everywhere, whatever the docs say.".into()),
+        },
+    )
+    .unwrap();
+    let decisions = Keep::load(&s.project)
+        .unwrap()
+        .unwrap()
+        .decisions()
+        .unwrap();
+    assert_eq!(
+        decisions[0].text,
+        "We use pnpm everywhere, whatever the docs say."
+    );
+}
+
+#[test]
+fn a_safety_check_that_didnt_fire_gets_its_hook_repaired() {
+    let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(true)))]);
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::RepairHook);
+    assert!(planned_files(&plan).contains(&"settings.local.json".into()));
+    let applied = apply_then_undo(&mut s, id);
+    assert!(applied.self_test.is_some(), "a repaired hook is tested");
+}
+
+#[test]
+fn fix_reopens_when_undone() {
+    let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let state = |s: &Setup| incidents::detail(&s.store, id).unwrap().unwrap().row.state;
+    assert_eq!(state(&s), IncidentState::Open);
+    let applied = fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice::default(),
+    )
+    .unwrap();
+    assert_eq!(state(&s), IncidentState::Fixed);
+    let again = fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice::default(),
+    );
+    assert!(again.unwrap_err().to_string().contains("already fixed"));
+    changes::undo_group(&mut s.store, &s.grace_home, applied.group_id).unwrap();
+    assert_eq!(state(&s), IncidentState::Open);
+}
+
+#[test]
+fn a_flagged_turn_gets_advice() {
+    let mut s = setup_from("verdict_ignored.jsonl", &[("R1", R1, None)]);
+    let session_ref = s.store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
+    let id = incidents::flag(
+        &mut s.store,
+        session_ref,
+        1,
+        "R1",
+        Some("it ran npm install"),
+    )
+    .unwrap();
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    assert_eq!(plan.kind, FixKind::Advice);
+    assert!(plan.advice.unwrap().contains("Advanced"));
+
+    // The report quotes the person's note.
+    let saved = fixes::save_report(&mut s.store, &s.grace_home, id).unwrap();
+    let text = fs::read_to_string(&saved.path).unwrap();
+    assert!(text.contains("“it ran npm install”"), "{text}");
+}
+
+#[test]
+fn a_hook_fix_needs_grace_on_this_computer() {
+    let (s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let err = fixes::plan(&s.store, &s.grace_home, None, id).unwrap_err();
+    assert!(err.to_string().contains("Open the Grace app once"), "{err}");
+}
+
+#[test]
+fn report_cites_without_quoting() {
+    let (s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let detail = incidents::detail(&s.store, id).unwrap().unwrap();
+    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let text = report::render_report(&detail, &plan);
+    // The prompt and the tool's output stay in the transcript.
+    assert!(!text.contains("left-pad to the app"), "{text}");
+    assert!(!text.contains("added 1 package"), "{text}");
+    for section in [
+        "## Summary",
+        "## Timeline",
+        "## Evidence",
+        "## Probable cause",
+        "## Contributing factors",
+        "## Fix",
+        "## Test",
+    ] {
+        assert!(text.contains(section), "{section} missing:\n{text}");
+    }
+    insta::assert_snapshot!(text);
+    insta::assert_snapshot!("test_file", regression::render_test(&detail, &plan));
+}
+
+#[test]
+fn grace_test_passes_then_fails() {
+    let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice::default(),
+    )
+    .unwrap();
+    let outcomes = regression::run(&s.project).unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert!(outcomes[0].passed, "{:?}", outcomes[0]);
+
+    let mut keep = Keep::load(&s.project).unwrap().unwrap();
+    keep.set_check("R1", Some(&npm(false))).unwrap();
+    keep.save().unwrap();
+    let outcomes = regression::run(&s.project).unwrap();
+    assert!(!outcomes[0].passed);
+    assert_eq!(outcomes[0].rule_id, "R1");
+    assert!(
+        outcomes[0].message.contains("R1"),
+        "{}",
+        outcomes[0].message
+    );
+}
+
+#[test]
+fn a_test_grace_cant_read_fails_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let tests = dir.path().join(".grace").join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    fs::write(
+        tests.join("a.toml"),
+        "version = 1
+rule = \"R1\"
+[expect]
+teleports = true
+",
+    )
+    .unwrap();
+    fs::write(tests.join("b.toml"), "not toml at all = = =").unwrap();
+    fs::write(tests.join("notes.txt"), "not a test").unwrap();
+    let outcomes = regression::run(dir.path()).unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert!(outcomes.iter().all(|outcome| !outcome.passed));
+    assert!(
+        outcomes[0].message.contains("teleports"),
+        "{}",
+        outcomes[0].message
+    );
+    assert!(
+        outcomes[1].message.contains("isn't valid TOML"),
+        "{}",
+        outcomes[1].message
+    );
+}

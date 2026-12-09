@@ -1,0 +1,16 @@
+---
+source: crates/grace-core/tests/fixes.rs
+expression: "regression::render_test(&detail, &plan)"
+---
+# A test Grace saved with a fix. `grace test` checks that it still holds.
+version = 1
+rule = "R1"
+rule_text = "Use pnpm, never npm."
+verdict = "ignored"
+fix = "block"
+session = "66666666-6666-4666-8666-666666666601"
+line = 6
+turn = 1
+
+[expect]
+blocks = { tool = "Bash", part = "npm install" }

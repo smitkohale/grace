@@ -1,10 +1,13 @@
-//! `grace why`, `grace flag` and `grace incidents`: the rules your AIs broke,
-//! and why (spec §8.3). The app's Problems screen is the main way in.
+//! `grace why`, `grace flag`, `grace incidents` and `grace test`: the rules
+//! your AIs broke, why, and the tests that keep them fixed (spec §8.3). The
+//! app's Problems screen is the main way in.
 
 use crate::output;
 use crate::rules::{canonical, comparable, find_session, scanned_store};
 use anyhow::{Context, Result};
+use grace_core::hook::find_project;
 use grace_core::incidents;
+use grace_core::regression;
 use grace_core::store::Store;
 use std::path::{Path, PathBuf};
 
@@ -85,4 +88,29 @@ pub fn list(project: Option<PathBuf>, json: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Checks the tests Grace saved with its fixes, in the project's
+/// `.grace/tests`, and prints each result. `Ok(false)` when one failed.
+pub fn test(folder: &Path) -> Result<bool> {
+    let project = find_project(folder).unwrap_or_else(|| folder.to_path_buf());
+    let outcomes = regression::run(&project)?;
+    if outcomes.is_empty() {
+        println!("No tests yet. Grace saves one each time it fixes a problem.");
+        return Ok(true);
+    }
+    for outcome in &outcomes {
+        let status = if outcome.passed { "passed" } else { "failed" };
+        let rule = if outcome.rule_id.is_empty() {
+            "?"
+        } else {
+            &outcome.rule_id
+        };
+        println!("{status}  {rule:<4}  {}", outcome.file);
+        println!("        {}", outcome.message);
+    }
+    let passed = outcomes.iter().filter(|outcome| outcome.passed).count();
+    let tests = if outcomes.len() == 1 { "test" } else { "tests" };
+    println!("{passed} of {} {tests} passed.", outcomes.len());
+    Ok(passed == outcomes.len())
 }

@@ -928,3 +928,61 @@ fn flag_records_a_break_and_why_explains_it() {
     assert!(!ok);
     assert!(err.contains("R9"), "{err}");
 }
+
+#[test]
+fn grace_test_passes_then_fails() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let grace_test = || {
+        let output = home
+            .grace()
+            .args(["test", "--project"])
+            .arg(&project)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    };
+    let (code, out) = grace_test();
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("No tests yet"), "{out}");
+
+    // The test a Block fix saves for R1.
+    fs::create_dir_all(project.join(".grace/tests")).unwrap();
+    fs::write(
+        project.join(".grace/tests/2026-11-30-R1.toml"),
+        r#"version = 1
+rule = "R1"
+rule_text = "Use pnpm, never npm."
+verdict = "ignored"
+fix = "block"
+session = "66666666-6666-4666-8666-666666666601"
+line = 6
+turn = 1
+
+[expect]
+blocks = { tool = "Bash", part = "npm install" }
+"#,
+    )
+    .unwrap();
+    let (code, out) = grace_test();
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("passed  R1"), "{out}");
+    assert!(out.contains("1 of 1 test passed."), "{out}");
+    // Asking the hook doesn't count as a block.
+    assert!(!home.grace_home.join("logs").exists());
+
+    // With R1's block off, the test fails and names R1.
+    let keep = project.join(".grace/keep.toml");
+    let text = fs::read_to_string(&keep).unwrap();
+    fs::write(&keep, text.replacen("block = true", "block = false", 1)).unwrap();
+    let (code, out) = grace_test();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("failed  R1"), "{out}");
+    assert!(
+        out.contains("R1 no longer blocks `npm install` in Bash."),
+        "{out}"
+    );
+}

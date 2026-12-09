@@ -79,6 +79,11 @@ pub struct BreakRow {
     pub found_by: String,
     pub line_no: u64,
     pub turn: Option<u32>,
+    /// When it broke, as the transcript has it.
+    pub ts: Option<String>,
+    /// The tool of the call that broke the check, such as `Bash`; `None` for
+    /// a flag.
+    pub tool: Option<String>,
     /// The part of the call that broke the check: a command's matching text,
     /// or the edited file's path in the project.
     pub matched: Option<String>,
@@ -279,29 +284,45 @@ pub fn detail(store: &Store, id: i64) -> Result<Option<IncidentDetail>> {
         [id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
+    // The breaking call's event, for its tool, while the session is stored.
     let mut statement = conn.prepare(
-        "SELECT id, found_by, line_no, turn, matched, note, verdict_json FROM breaks
-         WHERE incident_id = ?1 ORDER BY line_no, id",
+        "SELECT b.id, b.found_by, b.line_no, b.turn, b.matched, b.note, b.verdict_json, b.ts,
+                e.detail
+         FROM breaks b
+         LEFT JOIN events e ON e.session_ref = ?2 AND e.seq = b.seq AND e.kind = 'tool_call'
+         WHERE b.incident_id = ?1 ORDER BY b.line_no, b.id",
     )?;
-    let found = statement.query_map([id], |row| {
+    let found = statement.query_map(params![id, session_ref], |row| {
         Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, Option<i64>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, String>(6)?,
+            (
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ),
+            (
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+            ),
         ))
     })?;
     let mut breaks = Vec::new();
     for one in found {
-        let (id, found_by, line_no, turn, matched, note, verdict) = one?;
+        let ((id, found_by, line_no, turn), (matched, note, verdict, ts, event)) = one?;
+        let tool = event
+            .and_then(|detail| serde_json::from_str::<Value>(&detail).ok())
+            .and_then(|detail| detail["tool"].as_str().map(String::from))
+            .filter(|tool| !tool.is_empty());
         breaks.push(BreakRow {
             id,
             found_by,
             line_no: line_no as u64,
             turn: turn.and_then(|turn| u32::try_from(turn).ok()),
+            ts,
+            tool,
             matched,
             note,
             verdict: serde_json::from_str(&verdict)

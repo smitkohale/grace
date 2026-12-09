@@ -161,6 +161,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Check the tests Grace saved with its fixes, in .grace/tests. Exits with
+    /// 1 when one fails, so it fits CI.
+    Test {
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -273,8 +280,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Test { project } = cli.command {
+        return match rules::project_dir(project).and_then(|dir| problems::test(&dir)) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let result = match cli.command {
-        Command::Manifest { .. } => unreachable!("handled above"),
+        Command::Manifest { .. } | Command::Test { .. } => unreachable!("handled above"),
         Command::Hook { action } => match action {
             HookAction::ClaudeCode { event } => {
                 hook::claude_code(event.as_ref());

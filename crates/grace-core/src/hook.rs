@@ -209,6 +209,24 @@ fn blocks(project: &Path) -> Result<Vec<Block>> {
         .collect()
 }
 
+/// The rules with Block on that would refuse `tool` running `tool_input` in
+/// `project`, as at the start of a session, with nothing logged and no notes
+/// kept, so `grace test` can ask without it counting as a block.
+pub fn refusing_rules(project: &Path, tool: &str, tool_input: &Value) -> Result<Vec<String>> {
+    let call = Call {
+        tool,
+        input: tool_input,
+    };
+    Ok(blocks(project)?
+        .into_iter()
+        .filter(|block| {
+            let mut order = OrderState::default();
+            block.compiled.check(&call, project, &mut order).is_some()
+        })
+        .map(|block| block.rule.id)
+        .collect())
+}
+
 fn decide(input: &HookInput, tool: &str, project: &Path, grace_home: &Path) -> Result<Reply> {
     let blocks = blocks(project)?;
     let call = Call {
