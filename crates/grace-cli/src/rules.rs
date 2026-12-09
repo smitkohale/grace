@@ -240,57 +240,12 @@ pub(crate) fn open_store() -> Result<(Store, PathBuf)> {
 /// Checks a session against the project's rules (spec §8.2). Returns whether a
 /// pinned rule was lost after the latest context change, for the exit code.
 pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<bool> {
-    use grace_core::Redactor;
-    use grace_core::config::Config;
-    use grace_core::discover::DiscoveryEnv;
     use grace_core::manifest::{self as check, Status};
-    use grace_core::scan;
-    use grace_core::store::SessionQuery;
 
     let keep = existing(project)?;
     let rules = keep.rules()?;
-    let env = DiscoveryEnv::from_system();
-    let config = Config::load(&env.grace_home)?;
-    let mut store = Store::open(&env.grace_home.join("grace.db"))?;
-    let adapters = scan::adapters_for(&config, &env);
-    scan::scan(
-        &mut store,
-        &adapters,
-        &Redactor::new(config.redact_emails),
-        &mut |_| {},
-    )?;
-
-    let rows = store.list_sessions(&SessionQuery {
-        limit: 10_000,
-        ..SessionQuery::default()
-    })?;
-    let row = match &session {
-        Some(wanted) => rows
-            .into_iter()
-            .find(|row| &row.session_id == wanted || &row.id.to_string() == wanted),
-        None => {
-            let wanted = comparable(
-                &project
-                    .canonicalize()
-                    .unwrap_or_else(|_| project.to_path_buf())
-                    .display()
-                    .to_string(),
-            );
-            rows.into_iter().find(|row| {
-                row.project_path.as_deref().map(comparable).as_deref() == Some(wanted.as_str())
-            })
-        }
-    };
-    let Some(row) = row else {
-        bail!(
-            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
-            if session.is_some() {
-                " with that ID"
-            } else {
-                " for this project"
-            }
-        );
-    };
+    let (store, _) = scanned_store()?;
+    let row = find_session(&store, project, session.as_deref())?;
     let found = check::check_session(&store, row.id, &rules, Some(project))?;
     check::save(&store, &found)?;
     let lost: Vec<String> = found
@@ -365,8 +320,73 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
     Ok(!lost.is_empty())
 }
 
+/// The store, with new session data read first.
+pub(crate) fn scanned_store() -> Result<(Store, PathBuf)> {
+    use grace_core::Redactor;
+    use grace_core::config::Config;
+    use grace_core::discover::DiscoveryEnv;
+    use grace_core::scan;
+
+    let env = DiscoveryEnv::from_system();
+    let config = Config::load(&env.grace_home)?;
+    let mut store = Store::open(&env.grace_home.join("grace.db"))?;
+    let adapters = scan::adapters_for(&config, &env);
+    scan::scan(
+        &mut store,
+        &adapters,
+        &Redactor::new(config.redact_emails),
+        &mut |_| {},
+    )?;
+    Ok((store, env.grace_home))
+}
+
+/// The session `--session` names (by its ID or Grace's number), or else the
+/// project's most recent one.
+pub(crate) fn find_session(
+    store: &Store,
+    project: &Path,
+    session: Option<&str>,
+) -> Result<grace_core::store::SessionRow> {
+    use grace_core::store::SessionQuery;
+
+    let rows = store.list_sessions(&SessionQuery {
+        limit: 10_000,
+        ..SessionQuery::default()
+    })?;
+    let row = match session {
+        Some(wanted) => rows
+            .into_iter()
+            .find(|row| row.session_id == wanted || row.id.to_string() == wanted),
+        None => {
+            let wanted = comparable(&canonical(project));
+            rows.into_iter().find(|row| {
+                row.project_path.as_deref().map(comparable).as_deref() == Some(wanted.as_str())
+            })
+        }
+    };
+    row.ok_or_else(|| {
+        anyhow!(
+            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
+            if session.is_some() {
+                " with that ID"
+            } else {
+                " for this project"
+            }
+        )
+    })
+}
+
+/// The folder's full name, when it exists.
+pub(crate) fn canonical(folder: &Path) -> String {
+    folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf())
+        .display()
+        .to_string()
+}
+
 /// A path written for comparing: forward slashes, lowercase, no trailing slash.
-fn comparable(path: &str) -> String {
+pub(crate) fn comparable(path: &str) -> String {
     path.trim_start_matches(r"\\?\")
         .replace('\\', "/")
         .trim_end_matches('/')

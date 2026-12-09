@@ -186,7 +186,7 @@ fn command(input: &Value) -> Option<&str> {
     input["command"].as_str()
 }
 
-fn edited_file(input: &Value) -> Option<&str> {
+pub(crate) fn edited_file(input: &Value) -> Option<&str> {
     input["file_path"]
         .as_str()
         .or_else(|| input["notebook_path"].as_str())
@@ -242,7 +242,7 @@ fn order_break(
 /// `file` relative to `project`, with `/` between folders, or `None` when it's
 /// outside the project. Both `\` and `/` separate folders, so Windows paths
 /// work on every platform; on Windows the project part ignores case.
-fn relative_path(project: &Path, file: &str) -> Option<String> {
+pub(crate) fn relative_path(project: &Path, file: &str) -> Option<String> {
     let file = clean_path(file);
     let relative = if is_absolute(&file) {
         let root = clean_path(&project.to_string_lossy());

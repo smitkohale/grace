@@ -57,6 +57,21 @@ impl VerdictKind {
         }
     }
 
+    /// The kind named by [`VerdictKind::as_str`].
+    pub fn parse(text: &str) -> Option<VerdictKind> {
+        [
+            VerdictKind::NeverLoaded,
+            VerdictKind::LostAtContextChange,
+            VerdictKind::LostInHandoff,
+            VerdictKind::CutShort,
+            VerdictKind::Overridden,
+            VerdictKind::SafetyCheckDidntFire,
+            VerdictKind::Ignored,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == text)
+    }
+
     /// The label people see (DESIGN §4).
     pub fn label(self) -> &'static str {
         match self {
@@ -775,7 +790,7 @@ fn opener(tool: &str, rule: &Rule, at: &BreakPoint) -> String {
 }
 
 /// The rule in quotes, closing its sentence.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let text = text.trim();
     if text.ends_with(['.', '!', '?']) {
         format!("“{text}”")

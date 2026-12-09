@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-04. M2's Tasks 1–8 are done. Grace's hook refuses blocked tool calls and can be added to Claude Code's settings with undo. Task 9, finding breaks, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–9 are done; Task 9 found breaks with watched checks and flags, and added `grace why`, `grace flag` and `grace incidents`. Task 10, Fix it with its report and test, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -197,6 +197,13 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 - **Task 8, the verdicts: done** (built before Tasks 6–7, which wait for the spike).
   - With no AI, Grace decides why a rule broke from what Claude Code received just before it acted: never loaded, lost at a context change or in a hand-off, cut short, overridden, safety check didn't fire, or ignored.
   - Each verdict has one sentence, a confidence with its reasons, and the transcript lines it rests on. For example: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."
+- **Task 9, finding breaks: done** (2026-12-10).
+  - Each scan judges new tool calls against the checks that were on when they ran: each call once, a growing session incrementally. Calls the hook refused aren't breaks.
+  - One incident per rule per session. Each break keeps the verdict decided when it was found, and an incident reopens if its fix is undone.
+  - Flags record a break no check caught, and never notify. One notification names the rule; several say how many.
+  - CLI: `grace why R1 [--last|--session ID] [--json]`, `grace flag R1 --turn N "note"` and `grace incidents [--project]`.
+  - The session that started this task stopped before finishing it. This session wired the commands into the CLI and fixed three test strings that had lost backslashes.
+  - The first end-to-end run right after a fresh build failed one test; the next three passed. This looks like the same cold start seen before, probably Windows scanning the new `grace.exe`. Watch for it.
 
 ## Queue
 

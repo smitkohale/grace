@@ -134,4 +134,63 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE changes ADD COLUMN structural TEXT;
     CREATE INDEX changes_group ON changes(group_id);
     ",
+    // v7 (M2): when each rule's check was on (a call is judged only by checks
+    // on at its time), how far each session was judged, and the breaks found,
+    // one incident per rule per session. A break's verdict is decided once.
+    r"
+    CREATE TABLE check_periods (
+        id INTEGER PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        check_json TEXT NOT NULL,
+        block INTEGER NOT NULL,
+        from_ms INTEGER NOT NULL,
+        until_ms INTEGER
+    );
+    CREATE INDEX check_periods_project ON check_periods(project_path, until_ms);
+
+    CREATE TABLE check_progress (
+        session_ref INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        checked_seq INTEGER NOT NULL,
+        order_state TEXT NOT NULL DEFAULT '{}'
+    );
+
+    CREATE TABLE incidents (
+        id INTEGER PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        session_ref INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
+        session_id TEXT NOT NULL,
+        source_file TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        rule_text TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        fix_group INTEGER REFERENCES change_groups(id),
+        notified_at TEXT,
+        UNIQUE (session_id, rule_id)
+    );
+    CREATE INDEX incidents_project ON incidents(project_path);
+
+    CREATE TABLE breaks (
+        id INTEGER PRIMARY KEY,
+        incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+        found_by TEXT NOT NULL,
+        seq INTEGER,
+        line_no INTEGER NOT NULL,
+        turn INTEGER,
+        ts TEXT,
+        tool_use_id TEXT,
+        matched TEXT,
+        note TEXT,
+        verdict TEXT NOT NULL,
+        verdict_json TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+    );
+    CREATE INDEX breaks_incident ON breaks(incident_id);
+    -- A call breaks a rule once, and a turn is flagged once per rule, even if
+    -- a session is judged again.
+    CREATE UNIQUE INDEX breaks_call ON breaks(incident_id, tool_use_id)
+        WHERE tool_use_id IS NOT NULL;
+    CREATE UNIQUE INDEX breaks_flagged_turn ON breaks(incident_id, turn)
+        WHERE found_by = 'flag';
+    ",
 ];

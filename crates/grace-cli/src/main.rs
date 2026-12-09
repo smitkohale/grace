@@ -4,6 +4,7 @@
 mod assets;
 mod hook;
 mod output;
+mod problems;
 mod rules;
 
 use anyhow::{Context, Result};
@@ -113,6 +114,52 @@ enum Command {
     Hook {
         #[command(subcommand)]
         action: HookAction,
+    },
+    /// Why a rule broke in a session: the sentence, the verdict, its
+    /// confidence and the transcript lines it rests on.
+    Why {
+        /// The rule, such as R1.
+        rule: String,
+        /// This project's latest session (the default).
+        #[arg(long, conflicts_with = "session")]
+        last: bool,
+        /// A session ID from `grace sessions`.
+        #[arg(long)]
+        session: Option<String>,
+        /// Print JSON instead of a report.
+        #[arg(long)]
+        json: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Record that a turn broke a rule, when no check caught it, and see why.
+    Flag {
+        /// The rule, such as R1.
+        rule: String,
+        /// The turn where it broke, as `grace sessions` and the app show it.
+        #[arg(long)]
+        turn: u32,
+        /// What went wrong, in plain words.
+        note: Option<String>,
+        /// This project's latest session (the default).
+        #[arg(long, conflicts_with = "session")]
+        last: bool,
+        /// A session ID from `grace sessions`.
+        #[arg(long)]
+        session: Option<String>,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// The rules your AIs broke, newest first.
+    Incidents {
+        /// Only this project folder's.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -266,6 +313,23 @@ fn main() -> ExitCode {
                 rules::project_dir(project).and_then(|dir| rules::sync(&dir, yes))
             }
         },
+        Command::Why {
+            rule,
+            last: _,
+            session,
+            json,
+            project,
+        } => rules::project_dir(project).and_then(|dir| problems::why(&dir, &rule, session, json)),
+        Command::Flag {
+            rule,
+            turn,
+            note,
+            last: _,
+            session,
+            project,
+        } => rules::project_dir(project)
+            .and_then(|dir| problems::flag(&dir, &rule, turn, note.as_deref(), session)),
+        Command::Incidents { project, json } => problems::list(project, json),
         Command::Changes => rules::list_changes(),
         Command::Undo { id } => rules::undo(id),
         Command::Decide { text, project } => {

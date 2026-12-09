@@ -801,3 +801,130 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
         assert_eq!(fs::read_to_string(path).unwrap(), "{}\n", "{out}");
     }
 }
+
+const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";
+
+/// Maple & Moss with these rules, written the day before its one session:
+/// verdict_ignored.jsonl, where Claude Code runs `npm install left-pad`.
+fn project_with_a_session(home: &FakeHome, keep_toml: &str) -> PathBuf {
+    let project = home.home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    let keep = project.join(".grace/keep.toml");
+    fs::write(&keep, keep_toml).unwrap();
+    let day_before = grace_core::timefmt::parse_rfc3339_ms("2026-11-29T00:00:00Z").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&keep)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(day_before as u64))
+        .unwrap();
+
+    // The session ran in this folder, by its full name.
+    let real = project.canonicalize().unwrap().display().to_string();
+    let real = real.strip_prefix(r"\\?\").unwrap_or(&real).to_string();
+    let escaped = serde_json::to_string(&real).unwrap();
+    let text = fs::read_to_string(fixture("verdict_ignored.jsonl"))
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace(
+            r"C:\\Users\\Test User\\Projects\\Maple & Moss",
+            &escaped[1..escaped.len() - 1],
+        );
+    let folder = home.home.join(".claude/projects/maple");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(format!("{IGNORED_SESSION}.jsonl")), text).unwrap();
+    project
+}
+
+#[test]
+fn why_explains_a_break_a_watched_check_found() {
+    let home = fake_home();
+    let project = project_with_a_session(
+        &home,
+        r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+"#,
+    );
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["why", "R1", "--last", "--project"])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."),
+        "{out}"
+    );
+    assert!(out.contains("Ignored"), "{out}");
+    assert!(out.contains("High"), "{out}");
+    assert!(out.contains("line 6, turn 1"), "{out}");
+
+    let (ok, json, err) = run(home
+        .grace()
+        .args([
+            "why",
+            "R1",
+            "--json",
+            "--session",
+            IGNORED_SESSION,
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{json}{err}");
+    let found: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(found["breaks"][0]["verdict"]["kind"], "ignored", "{json}");
+
+    let (ok, out, err) = run(home.grace().arg("incidents"));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("R1"), "{out}");
+    assert!(out.contains("Ignored"), "{out}");
+    assert!(out.contains("Maple & Moss"), "{out}");
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["incidents", "--project"])
+        .arg(&home.empty));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("No problems found"), "{out}");
+}
+
+#[test]
+fn flag_records_a_break_and_why_explains_it() {
+    let home = fake_home();
+    let project = project_with_a_session(
+        &home,
+        "version = 1\n[[rules]]\nid = \"R1\"\ntext = \"Use pnpm, never npm.\"\n",
+    );
+    let (ok, out, err) = run(home.grace().args(["why", "R1", "--project"]).arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("hasn't found R1 broken"), "{out}");
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args([
+            "flag",
+            "R1",
+            "--last",
+            "--turn",
+            "1",
+            "it ran npm install",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    let sentence = "You flagged turn 1 as breaking R1, “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.";
+    assert!(out.contains(sentence), "{out}");
+
+    let (ok, out, err) = run(home.grace().args(["why", "R1", "--project"]).arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains(sentence), "{out}");
+    assert!(out.contains("it ran npm install"), "{out}");
+
+    let (ok, _, err) = run(home
+        .grace()
+        .args(["flag", "R9", "--turn", "1", "--project"])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("R9"), "{err}");
+}

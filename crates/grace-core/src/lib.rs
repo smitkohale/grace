@@ -16,6 +16,7 @@ pub mod evidence;
 pub mod fingerprint;
 pub mod hook;
 pub mod hooklog;
+pub mod incidents;
 pub mod keep;
 pub mod live;
 pub mod manifest;
