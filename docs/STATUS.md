@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-10. M2's Tasks 1–13 are done, and so are Task 14's docs: the spec (§7.6, §8.3, §9) and DESIGN.md (§2 step 4, §3) now say what M2 built and what it leaves for later. Still to do in Task 14: version 0.2.0, one fresh review of the whole M2 diff, the real-session check (it needs you), CI (it needs the branch pushed), then merging and tagging `v0.2.0` with your OK. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–13 are done, and so is most of Task 14: the docs, version 0.2.0, and the real-session check, which passed once two bugs it found in Grace's first scan of real transcripts were fixed. Still to do: the fresh review of the whole M2 diff and its fixes, CI (it needs the branch pushed), then merging and tagging `v0.2.0` with your OK. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -256,24 +256,33 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - Spec §8.3: the likely verdicts, Grace's own hook, cite-don't-quote reports and tests, and what's left for later milestones.
   - Spec §9: hooks go in `.claude/settings.local.json`, and Connect adds none.
   - DESIGN.md §2 step 4 and §3: Problems, Why it broke, the Rules tab's Advanced, the tray and notifications.
-  - Still to do: version 0.2.0, the fresh review, the real-session check, CI and the tag.
+- **Task 14, version 0.2.0: done** (2026-12-10), in the workspace `Cargo.toml`, `app/src-tauri/tauri.conf.json`, `ui/package.json` and `app/package.json`.
+- **Task 14, the real-session check: done** (2026-12-10). The release build of `grace` 0.2.0 ran `grace serve` on this machine's real data: Claude Code 2.1.334, 5 sessions.
+  - **Two bugs first.** Grace's first scan crashed, and setup waited on "Reading your Claude Code sessions…" for good. Both bugs are fixed, each with a test that failed first:
+    - Grace looks for a message blob's hash in the first 400 bytes of its line, and cut the line there as text. On one real line, byte 400 fell inside "—", and Rust stopped with a panic (`8f854a4`). The bug dates from M1's parser v2, so `v0.1.0` has it.
+    - That crash escaped the scan, which promises that one bad session never stops it, and left the scan job "running" until Grace restarted. Each session is now read under a catch, so a crash loses only that session and is reported with the other read errors (`a299eea`). A crash elsewhere in the scan job would still leave it running: that's in Queue item 6.
+  - **The check.** A throwaway "Maple & Moss" project, in a folder with a space and an `&`, got "Use pnpm, never npm." in plain words during setup. Under Advanced, "Use this" took Grace's suggestion (Commands containing "npm"). The Block switch showed its two changes, to `keep.toml` and a new `.claude/settings.local.json`, before "Turn on". `grace hook self-test` refused its sample.
+  - A real Claude Code session there (the desktop app, default permission mode) was asked to run `npm install`. Claude Code showed `PreToolUse:Bash hook error: R1: Use pnpm, never npm.` 156 ms after the call, and the session carried on and ended its turn without trying another way. Grace's log has the deny for R1, with 5.5 ms of Grace's own time.
+  - After a scan, the Rules tab showed "Blocked 1 time this week", and Problems "0 problems". Connections showed the block as one entry, and its Undo put `keep.toml` back and removed `settings.local.json`.
+  - The session was idle when asked, so Claude Code started it again after the block was on. Whether a session that's already running picks up a new block is still open (below).
+  - `~/.grace` didn't exist before the check. It's moved out of your home folder, so your first real run starts fresh.
 
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0 and M1**
-1. Maintainer: install the Windows build from the [`v0.1.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-dbbf6b04a12c919dc37b).
+1. Maintainer: install the Windows build from the `v0.2.0` draft once it's tagged, rather than the [`v0.1.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-dbbf6b04a12c919dc37b): `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
    - **In a fresh Windows account** (M0's done-when): reach the Sessions list in under 2 minutes with no terminal. Note how long the window takes to appear (budget 1 s).
    - **In your own account:** set up rules for a real project, and Connect. Then check:
      - that a notification appears after a compaction loses a pinned rule;
      - that closing the window keeps Grace in the tray, and clicking the tray icon brings it back;
      - that Ctrl and + zooms the window.
 2. Maintainer: compare live Grace with the master render and point out any differences.
-3. Publish `v0.1.0`. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
+3. Publish `v0.2.0` rather than `v0.1.0`, for the same reason. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
-6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause.
+6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. Also: a crash in the scan job outside reading one session, such as while looking for broken rules, still leaves the job "running" until Grace restarts (M2's real-session check).
 
 **Before the private alpha (after M2)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
@@ -285,7 +294,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built on `m2-why-it-broke` up to Task 14 (`docs/plans/m2.md`). It closes with the real-session check, the review and `v0.2.0`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`), and the real-session check passed. It closes with the review, CI and `v0.2.0`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
@@ -297,3 +306,4 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - When to apply for free Windows signing (after the first public releases).
 - macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the alpha?
+- Does a Claude Code session that's already running pick up a block turned on mid-session? The real-session check asked an idle session, which Claude Code started again after the block was on. If running sessions keep the hooks they started with, the Block switch and Fix it's block should say the block starts with the next session.
