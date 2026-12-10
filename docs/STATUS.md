@@ -296,7 +296,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
 - An in-app "Send feedback" button that opens a prefilled GitHub issue.
-- Docs: `CHANGELOG.md`, `docs/ARCHITECTURE.md`, a README demo GIF.
+- Docs: `docs/ARCHITECTURE.md`, a README demo GIF. `CHANGELOG.md` is done (2026-12-11), from 0.0.1 to 0.2.0; each release dates its entry when it's tagged.
 - Pick the registry name before the first published package.
 - Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
 
@@ -316,7 +316,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`). The real-session check passed, and the review's fixes are in. It closes with CI (on a pull request), the security checklist on the commit to tag, and `v0.2.0`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`). The real-session check passed, and the review's fixes are in. It closes with CI (on a pull request), the security checklist on the commit to tag, the date on 0.2.0's entry in `CHANGELOG.md`, and `v0.2.0`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
