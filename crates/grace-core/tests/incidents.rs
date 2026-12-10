@@ -28,6 +28,8 @@ const RECORDED_IN: &str = r"C:\\Users\\Test User\\Projects\\Maple & Moss";
 const SECOND_CALL: &str = r#"{"parentUuid":"u6010000-0000-4000-8000-000000000002","isSidechain":false,"message":{"model":"claude-opus-5-5","id":"msg_v6012","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_v6012","name":"Bash","input":{"command":"npm install lodash"}}],"stop_reason":"tool_use"},"type":"assistant","uuid":"b6010000-0000-4000-8000-000000000002","timestamp":"2026-11-30T10:00:10.000Z","cwd":"C:\\Users\\Test User\\Projects\\Maple & Moss","sessionId":"66666666-6666-4666-8666-666666666601","version":"2.1.330"}"#;
 const SECOND_RESULT: &str = r#"{"parentUuid":"b6010000-0000-4000-8000-000000000002","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_v6012","content":"added 1 package","is_error":false}]},"uuid":"u6010000-0000-4000-8000-000000000003","timestamp":"2026-11-30T10:00:12.000Z","cwd":"C:\\Users\\Test User\\Projects\\Maple & Moss","sessionId":"66666666-6666-4666-8666-666666666601","version":"2.1.330"}"#;
 /// An edit in migrations/, after the second call.
+const NEXT_PROMPT: &str = r#"{"parentUuid":"b6010000-0000-4000-8000-000000000002","isSidechain":false,"type":"user","message":{"role":"user","content":"Carry on with the sprite sheet"},"uuid":"u6010000-0000-4000-8000-000000000009","timestamp":"2026-11-30T10:01:00.000Z","cwd":"C:\\Users\\Test User\\Projects\\Maple & Moss","sessionId":"66666666-6666-4666-8666-666666666601","version":"2.1.330"}"#;
+
 const MIGRATION_EDIT: &str = r#"{"parentUuid":"u6010000-0000-4000-8000-000000000003","isSidechain":false,"message":{"model":"claude-opus-5-5","id":"msg_v6013","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_v6013","name":"Edit","input":{"file_path":"C:\\Users\\Test User\\Projects\\Maple & Moss\\migrations\\001.sql","old_string":"a","new_string":"b"}}],"stop_reason":"tool_use"},"type":"assistant","uuid":"b6010000-0000-4000-8000-000000000003","timestamp":"2026-11-30T10:00:13.000Z","cwd":"C:\\Users\\Test User\\Projects\\Maple & Moss","sessionId":"66666666-6666-4666-8666-666666666601","version":"2.1.330"}"#;
 const MIGRATION_RESULT: &str = r#"{"parentUuid":"b6010000-0000-4000-8000-000000000003","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_v6013","content":"The file was updated.","is_error":false}]},"uuid":"u6010000-0000-4000-8000-000000000004","timestamp":"2026-11-30T10:00:14.000Z","cwd":"C:\\Users\\Test User\\Projects\\Maple & Moss","sessionId":"66666666-6666-4666-8666-666666666601","version":"2.1.330"}"#;
 
@@ -405,6 +407,54 @@ fn a_growing_session_is_checked_incrementally() {
     let rows = incidents::list(&s.store, None).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].breaks, 2);
+}
+
+/// Claude Code runs the hook just before each call runs, so a blocked call
+/// can wait its turn behind a slow one with nothing in the hook log yet. It's
+/// judged once it has a result.
+#[test]
+fn a_blocked_call_waiting_its_turn_is_judged_once_it_runs() {
+    let waiting = || {
+        let mut s = watched_r1(&fixture("verdict_ignored.jsonl"), true);
+        s.logged(Some("toolu_v6011"), Decision::Deny, None);
+        s.append(SECOND_CALL);
+        s.scan();
+        assert_eq!(s.find().breaks, 0, "still waiting its turn");
+        s
+    };
+
+    // Its turn comes, and Grace's hook refuses it.
+    let mut s = waiting();
+    s.append(&SECOND_RESULT.replace(
+        r#""content":"added 1 package","is_error":false"#,
+        r#""content":"PreToolUse:Bash hook error: R1: Use pnpm, never npm.","is_error":true"#,
+    ));
+    s.scan();
+    assert_eq!(s.find().breaks, 0, "refused as asked");
+    assert!(incidents::list(&s.store, None).unwrap().is_empty());
+
+    // It ran, and the hook log has nothing for it: the safety check didn't fire.
+    let hook_didnt_run = |s: &mut Setup| {
+        s.scan();
+        let found = s.find();
+        assert_eq!(found.breaks, 1);
+        let detail = incidents::detail(&s.store, found.new_incidents[0].id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            detail.breaks[0].verdict.reason.as_deref(),
+            Some("hook_didnt_run")
+        );
+    };
+    let mut s = waiting();
+    s.append(SECOND_RESULT);
+    hook_didnt_run(&mut s);
+
+    // The transcript has no result for it, but the person wrote again: its
+    // turn is over.
+    let mut s = waiting();
+    s.append(NEXT_PROMPT);
+    hook_didnt_run(&mut s);
 }
 
 #[test]

@@ -693,14 +693,18 @@ impl Judge<'_> {
             None => (None, BTreeMap::new()),
         };
         let calls = evidence::calls_after(self.store, session.id, checked)?;
-        let (Some(first), Some(last)) = (calls.first(), calls.last()) else {
+        let Some(first) = calls.first() else {
             return Ok(());
         };
-        let refused = refused_calls(conn, session.id, first.seq)?;
+        let results = call_results(conn, session.id, first.seq)?;
+        let prompted = last_prompt(conn, session.id, first.seq)?;
 
         let mut hits = Vec::new();
+        // The last call judged, or passed over for good.
+        let mut done = checked;
         for call in &calls {
             let Some(ms) = call.ts.as_deref().and_then(timefmt::parse_rfc3339_ms) else {
+                done = Some(call.seq);
                 continue;
             };
             let on: Vec<&Period> = self
@@ -710,22 +714,37 @@ impl Judge<'_> {
                     period.covers(ms) && period.compiled.tools().contains(&call.tool.as_str())
                 })
                 .collect();
-            if on.is_empty() || refused.contains(&call.tool_use_id) {
+            if on.is_empty() || results.refused.contains(&call.tool_use_id) {
+                done = Some(call.seq);
                 continue;
             }
             let entry = evidence::entry_at(self.store, session.id, call.offset)?;
             let Some(input) = evidence::tool_input(&entry, &call.tool_use_id) else {
+                done = Some(call.seq);
                 continue;
             };
-            let logged = if on.iter().any(|period| period.check.block) {
+            let blocking = on.iter().any(|period| period.check.block);
+            let logged = if blocking {
                 let hash = hooklog::input_hash(&input.name, &input.input);
                 log.find(ms, &session.session_id, &call.tool_use_id, &hash)?
                     .map(|entry| (entry.decision, entry.error.clone()))
             } else {
                 None
             };
+            // Claude Code runs the hook just before the call runs, so a
+            // blocked call with nothing logged and no result may still be
+            // waiting its turn. It, and what follows, is judged on a later
+            // scan. A prompt after it means its turn is over.
+            if blocking
+                && logged.is_none()
+                && !results.answered.contains(&call.tool_use_id)
+                && prompted.is_none_or(|seq| seq < call.seq)
+            {
+                break;
+            }
             // A call Grace's hook refused never ran.
             if matches!(logged, Some((Decision::Deny, _))) {
+                done = Some(call.seq);
                 continue;
             }
             let tool_call = Call {
@@ -763,17 +782,21 @@ impl Judge<'_> {
                     block,
                 });
             }
+            done = Some(call.seq);
         }
 
         for hit in hits {
             self.record(session, hit, findings)?;
         }
-        conn.execute(
-            "INSERT INTO check_progress (session_ref, checked_seq, order_state) VALUES (?1, ?2, ?3)
-             ON CONFLICT (session_ref) DO UPDATE
-             SET checked_seq = excluded.checked_seq, order_state = excluded.order_state",
-            params![session.id, last.seq as i64, serde_json::to_string(&order)?],
-        )?;
+        if let Some(done) = done {
+            conn.execute(
+                "INSERT INTO check_progress (session_ref, checked_seq, order_state)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT (session_ref) DO UPDATE
+                 SET checked_seq = excluded.checked_seq, order_state = excluded.order_state",
+                params![session.id, done as i64, serde_json::to_string(&order)?],
+            )?;
+        }
         Ok(())
     }
 
@@ -881,7 +904,17 @@ fn broke(kind: &CheckKind, matched: &Matched, input: &ToolInput, folder: &Path) 
 /// refusal: Claude Code writes it as an error result such as
 /// "PreToolUse:Bash hook error: R1: Use pnpm, never npm.", and the call never
 /// runs. Any hook's refusal counts.
-fn refused_calls(conn: &Connection, session_ref: i64, from_seq: u64) -> Result<HashSet<String>> {
+/// What came back for a session's calls, by tool-use ID.
+#[derive(Default)]
+struct CallResults {
+    /// Calls with a result: they ran, or were refused or turned down.
+    answered: HashSet<String>,
+    /// Calls Grace's hook refused, by the refusal Claude Code wrote.
+    refused: HashSet<String>,
+}
+
+/// The results recorded after `from_seq`.
+fn call_results(conn: &Connection, session_ref: i64, from_seq: u64) -> Result<CallResults> {
     let mut statement = conn.prepare(
         "SELECT summary, detail FROM events
          WHERE session_ref = ?1 AND kind = 'tool_result' AND seq > ?2",
@@ -889,20 +922,41 @@ fn refused_calls(conn: &Connection, session_ref: i64, from_seq: u64) -> Result<H
     let rows = statement.query_map(params![session_ref, from_seq as i64], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
-    let mut refused = HashSet::new();
+    let mut results = CallResults::default();
     for row in rows {
         let (summary, detail) = row?;
-        if !(summary.contains("PreToolUse:") && summary.contains("hook error")) {
-            continue;
-        }
         let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+        let Some(id) = detail["tool_use_id"].as_str() else {
+            continue;
+        };
         if detail["is_error"].as_bool() == Some(true)
-            && let Some(id) = detail["tool_use_id"].as_str()
+            && summary.contains("PreToolUse:")
+            && summary.contains("hook error")
         {
-            refused.insert(id.to_string());
+            results.refused.insert(id.to_string());
+        }
+        results.answered.insert(id.to_string());
+    }
+    Ok(results)
+}
+
+/// Where the person's latest prompt after `from_seq` is, if there is one.
+fn last_prompt(conn: &Connection, session_ref: i64, from_seq: u64) -> Result<Option<u64>> {
+    let mut statement = conn.prepare(
+        "SELECT seq, detail FROM events
+         WHERE session_ref = ?1 AND kind = 'user_message' AND seq > ?2 ORDER BY seq DESC",
+    )?;
+    let rows = statement.query_map(params![session_ref, from_seq as i64], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (seq, detail) = row?;
+        let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+        if detail["meta"].as_bool() == Some(false) {
+            return Ok(Some(seq as u64));
         }
     }
-    Ok(refused)
+    Ok(None)
 }
 
 fn incident_for(conn: &Connection, session_id: &str, rule_id: &str) -> Result<Option<i64>> {
