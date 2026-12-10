@@ -11,7 +11,7 @@ Commands run from the repo's folder in Git Bash (it comes with Git for Windows).
   git grep -n -E "ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|sk-(ant-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
   ```
 - [ ] **Fixtures are tiny made-up samples, never real transcripts.** `git diff --stat <last tag>..HEAD -- tests/fixtures` lists only small files. Open each new one and check that every line is invented.
-- [ ] **No names, home paths or private emails.** `git grep -n -i -F "$USERNAME"` prints nothing, and `git log --format="%ae%n%ce" <last tag>..HEAD | sort -u` shows only GitHub no-reply addresses.
+- [ ] **No names, home paths or private emails.** `git grep -n -i -F "$USERNAME"` prints nothing, and `git log --format="%ae%n%ce" <last tag>..HEAD | sort -u` shows only GitHub no-reply addresses. A merge commit that GitHub makes for a pull request uses the account's own address unless "Keep my email addresses private" is on in GitHub's email settings.
 
 ## 2. Credential files are never opened (R8)
 
@@ -73,7 +73,7 @@ What spec §12 asks for that isn't built yet. At each release, check that none h
 
 ## Dependency findings
 
-Known vulnerabilities in Grace's dependencies at the last check (section 8), and whether each can reach Grace. Last checked on 2026-12-11, at `f70664d` with serde_json 1.0.157.
+Known vulnerabilities in Grace's dependencies at the last check (section 8), and whether each can reach Grace. Last checked on 2026-12-11, on the `v0.2.0` release commit; the findings were the same as at `f70664d` with serde_json 1.0.157.
 
 | Advisory | Crate | Can it reach Grace? | Fix |
 |---|---|---|---|
@@ -90,3 +90,4 @@ Fixed on 2026-12-11 by updating serde_json to 1.0.157: RUSTSEC-2026-0650, which 
 | 2026-12-10 | `c928803`, a dry run during M2's review | Every search passes (sections 1, 2, 4, 5, 6, 8 and 9): the secret-shaped strings are fake test values, the six new fixtures are invented, and the two dependency changes (`globset`, serde_json's `preserve_order`) are in the approved M2 plan. The license script passes. Not run: the tests (the review's own runs cover them) and the vulnerability checks. Four known gaps. |
 | 2026-12-11 | `f70664d`, section 8's vulnerability check only | `pnpm audit`: no known vulnerabilities in 245 packages, 28 of which ship. `cargo deny check advisories` (cargo-deny 0.22.3): 7 vulnerabilities in 4 crates, and 4 yanked versions, all under Dependency findings. One reaches Grace: RUSTSEC-2026-0650 in serde_json, shown by crashing `grace sessions` with one made-up transcript line. The release needs serde_json 1.0.157 first. |
 | 2026-12-11 | `f70664d` with serde_json 1.0.157 | After updating serde_json, serde and pin-project-lite (only `Cargo.lock` changed), `cargo deny check advisories` finds 4 vulnerabilities in 3 crates and no yanked versions, all under Dependency findings, and none reaches Grace. serde_json now refuses a raw value nested inside another, so the made-up line costs the scan one bad line, and `grace sessions` lists its session. The hook would log such input as unreadable and let the call through, as it does with anything it can't read. `survives_a_line_built_to_overflow_the_stack` in `crates/grace-core/tests/claude_code.rs` overflowed the stack on 1.0.154 and passes on 1.0.157. The license checks, the Rust checks (267 tests) and the desktop app check pass. |
+| 2026-12-11 | The `v0.2.0` release commit, on `e1ee4b4` | Everything before the tag passes but one item. Section 1: the secret-shaped strings are fake test values, the six new fixtures are invented, and the username appears nowhere; but the two merge commits GitHub made for pull requests #1 and #2 (`c7ebc45`, `e1ee4b4`) have a personal email address as their author, since the account's email privacy setting is off. Every other commit since `v0.1.0` uses the no-reply address. Changing them means rewriting `main`, so the maintainer decides before the tag. Sections 2–8 pass: the searches, the checklist's tests, the Rust checks (267 tests), the desktop and UI checks, end to end (20), the licenses, `pnpm audit` (nothing found) and `cargo deny check advisories` (the 4 findings above, none of which reach Grace). Both speed budgets hold. Section 9 waits for the release workflow. |

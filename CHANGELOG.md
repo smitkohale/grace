@@ -2,7 +2,7 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
-## 0.2.0: Why it broke (not released yet)
+## 0.2.0: Why it broke (2026-12-11, draft release)
 
 When an AI breaks one of your rules, Grace finds the moment, says why in one plain sentence, shows the transcript lines it rests on, and offers one Fix it that you can undo. It can also stop some tool calls that would break a rule before they run. None of this uses AI.
 

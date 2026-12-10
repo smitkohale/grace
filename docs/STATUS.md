@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-11. M2 is built, Tasks 1–14, and its real-session check passed. A fresh review of the whole M2 diff found 1 critical and 7 important problems, all fixed now, each with a test that failed first, and 13 small ones, listed in the Queue for later. The branch is pushed, and CI runs once it has a pull request. Still to do: CI green, the security checklist on the commit to tag, then merging and tagging `v0.2.0` with your OK. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
+**Last session:** 2026-12-11. M2 is merged into `main`: pull request #1 after CI passed (`c7ebc45`), then #2 with the serde_json security fix and `docs/ARCHITECTURE.md` (`e1ee4b4`). The release commit dates 0.2.0's changelog entry, and the security checklist ran on it. Everything passes except one item that needs your call: the email address on the two merge commits (below). Still to do: that call, then the `v0.2.0` tag with your OK, which builds the draft installers; then Queue items 1 and 3. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -273,7 +273,12 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - A check in plain words counts only where a command starts, so a commit message, `grep npm` or `pnpm add npm-run-all` doesn't break "Use pnpm, never npm." The app now says "Commands that run “npm”" instead of "Commands containing" (`d4edf8c`).
   - A report no longer repeats the hook log's error, which can name folders on this computer. The app still shows it (`7f7a97f`).
   - The Windows uninstaller asks to close Grace before it takes the hooks out, so someone who cancels keeps their blocks (`dd1c6c9`). No console window flashes when the app runs git or Grace's CLI (`581e366`).
-  - Not run yet: CI, the toast on screen, and a real uninstall.
+  - CI passed on the pull request, all 7 checks: the engine and CLI on Windows, macOS and Linux, the desktop app, the UI, end to end, and licenses. Not run yet: the toast on screen and a real uninstall.
+- **Merged into `main`** (2026-12-11): pull request #1 (`c7ebc45`), then #2 (`e1ee4b4`) with serde_json 1.0.157, for the one advisory that reached Grace (RUSTSEC-2026-0650), and `docs/ARCHITECTURE.md`. CI passed on both.
+- **The security checklist on the release commit** (2026-12-11), the commit that also dates 0.2.0's entry in `CHANGELOG.md`:
+  - Passed: every search in sections 1–6 and 8; the checklist's tests (credential files, redaction, the API guard, writes and undo, the hook); the Rust checks (267 tests), the desktop check, the UI checks (77) and end to end (20); the licenses; both speed budgets; `pnpm audit` (nothing found); and `cargo deny check advisories` (the 4 known findings, none of which reach Grace).
+  - Needs your call: the two merge commits GitHub made for #1 and #2 have a personal email address as their author, because the GitHub account's email privacy setting is off. Every other commit uses the no-reply address. Changing them means rewriting `main`.
+  - Section 9 waits for the tag: the release workflow builds the installers and checks their size.
 
 ## Queue
 
@@ -300,6 +305,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Pick the registry name before the first published package.
 - Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities in CI, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
 - Done 2026-12-11: the checklist's vulnerability check, by hand on `f70664d`. The UI's npm packages have none. Of 7 known vulnerabilities in the Rust crates, one reached Grace: RUSTSEC-2026-0650 in serde_json 1.0.154, where a crafted key in one tool call's input made Grace's transcript parse overflow the stack and end the whole program (one made-up line crashed `grace sessions`). Fixed the same day: serde_json is 1.0.157 and the yanked serde and pin-project-lite versions are replaced, in `Cargo.lock` only, and `survives_a_line_built_to_overflow_the_stack` in `crates/grace-core/tests/claude_code.rs` guards it. The 4 left can't reach Grace, for the reasons under "Dependency findings" in the checklist.
+- Done 2026-12-11: the whole checklist on the `v0.2.0` release commit (M2 progress above, and the checklist's Runs table).
 
 **Small problems from M2's review, for later**
 - A call declined at Claude Code's permission prompt still counts as a break, and notifies.
@@ -317,7 +323,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`). The real-session check passed, and the review's fixes are in. It closes with CI (on a pull request), the security checklist on the commit to tag, the date on 0.2.0's entry in `CHANGELOG.md`, and `v0.2.0`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built and merged into `main` (`docs/plans/m2.md`). CI and the security checklist passed, apart from the merge commits' email address, which waits for your call. It closes with the `v0.2.0` tag. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
@@ -333,3 +339,4 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 - When a block was on and a message also asked for the call, the verdict says Overridden, as spec §8.3 orders them, so Fix it records a decision instead of repairing the hook. Should a failed block come first? (Raised by M2's review.)
 - Claude Code ran the spike's hooks through Git Bash. On a computer without Git Bash, does it run them through PowerShell, and does Grace's quoting still work there?
 - M2's review suggests a hook health check: notice when Grace's entries are gone from `settings.local.json`, or `disableAllHooks` is on, and offer one action, "Put Grace's hooks back". Before the alpha, or later?
+- The two merge commits GitHub made for M2's pull requests carry a personal email address as their author. Leave them, since they're already public, and turn on GitHub's "Keep my email addresses private" so later merges use the no-reply address? Or rewrite `main` to change them?
