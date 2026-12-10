@@ -296,7 +296,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
 - An in-app "Send feedback" button that opens a prefilled GitHub issue.
-- Docs: `docs/ARCHITECTURE.md`, a README demo GIF. `CHANGELOG.md` is done (2026-12-11), from 0.0.1 to 0.2.0; each release dates its entry when it's tagged.
+- Docs: a README demo GIF. Done 2026-12-11: `CHANGELOG.md`, from 0.0.1 to 0.2.0 (each release dates its entry when it's tagged), and `docs/ARCHITECTURE.md`, how the code fits together as of 0.2.0, which replaces `docs/HANDOFF.md` §4 as the code map.
 - Pick the registry name before the first published package.
 - Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
 

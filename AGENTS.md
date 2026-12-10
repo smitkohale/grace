@@ -8,6 +8,7 @@ Grace carries your context to every AI, proves your rules reached each one, and 
 
 - Spec: `docs/GRACE_SPEC.md`
 - Design (UI, setup, mascot, words): `docs/DESIGN.md`
+- How the code fits together: `docs/ARCHITECTURE.md`
 - Where we left off: `docs/STATUS.md`
 
 ## Rules
