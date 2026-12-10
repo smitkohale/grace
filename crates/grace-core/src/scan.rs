@@ -6,11 +6,13 @@ use crate::discover::DiscoveryEnv;
 use crate::fingerprint::fnv1a64;
 use crate::store::Store;
 use crate::{Redactor, ToolId};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Instant;
 
@@ -48,7 +50,8 @@ pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>
 }
 
 /// Brings the store up to date with every adapter's sessions. One bad session
-/// never stops the scan; it is reported in `errors`.
+/// never stops the scan, even one that crashes a reader; it is reported in
+/// `errors`.
 pub fn scan(
     store: &mut Store,
     adapters: &[Box<dyn Adapter>],
@@ -82,7 +85,18 @@ pub fn scan(
                 total,
                 current: Some(session.session_id.clone()),
             });
-            match scan_session(store, adapter.as_ref(), session, redactor) {
+            // A reader that crashes on one transcript loses that session, not
+            // the scan: its transaction rolls back as the crash unwinds.
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                scan_session(store, adapter.as_ref(), session, redactor)
+            }))
+            .unwrap_or_else(|payload| {
+                Err(anyhow!(
+                    "Grace couldn't read this session: {}",
+                    panic_text(payload.as_ref())
+                ))
+            });
+            match outcome {
                 Ok(Some((added, stats))) => {
                     report.parsed += 1;
                     report.events_added += added;
@@ -104,6 +118,15 @@ pub fn scan(
     }
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
+}
+
+/// What a crash said, for the scan's errors.
+fn panic_text(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "an unexpected error".to_string())
 }
 
 /// Reads one session if it changed. `Ok(None)` means it was unchanged.

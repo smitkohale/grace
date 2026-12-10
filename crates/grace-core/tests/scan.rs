@@ -63,6 +63,68 @@ fn first_lines(text: &str, count: usize) -> String {
         .collect()
 }
 
+/// Claude Code's reader, except that it crashes on one session, the way a
+/// reader bug meeting an unexpected transcript would.
+struct CrashesOn {
+    inner: ClaudeCode,
+    bad: PathBuf,
+}
+
+impl Adapter for CrashesOn {
+    fn tool(&self) -> ToolId {
+        self.inner.tool()
+    }
+
+    fn parser_version(&self) -> u32 {
+        self.inner.parser_version()
+    }
+
+    fn discover(&self) -> anyhow::Result<Vec<SessionRef>> {
+        self.inner.discover()
+    }
+
+    fn parse(
+        &self,
+        session: &SessionRef,
+        state: Option<ParseState>,
+        redactor: &Redactor,
+        sink: &mut dyn FnMut(Parsed) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ParseOutcome> {
+        if session.path == self.bad {
+            panic!("a reader bug");
+        }
+        self.inner.parse(session, state, redactor, sink)
+    }
+}
+
+#[test]
+fn a_session_that_crashes_the_reader_is_reported_and_the_rest_are_read() {
+    let mut s = setup();
+    fs::write(&s.file, fixture_text("basic.jsonl")).unwrap();
+    let bad = s
+        .file
+        .with_file_name("22222222-2222-4222-8222-222222222222.jsonl");
+    fs::write(&bad, fixture_text("basic.jsonl")).unwrap();
+    let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CrashesOn {
+        inner: ClaudeCode::new(s.root.clone()),
+        bad: bad.clone(),
+    })];
+
+    let report = scan(&mut s.store, &adapters, &Redactor::default(), &mut |_| {}).unwrap();
+    assert_eq!((report.sessions_found, report.parsed), (2, 1));
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert!(report.errors[0].contains("22222222"), "{:?}", report.errors);
+    assert!(
+        report.errors[0].contains("a reader bug"),
+        "{:?}",
+        report.errors
+    );
+    // The store still works, and holds the session that was read.
+    let sessions = s.store.list_sessions(&SessionQuery::default()).unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].event_count, 17);
+}
+
 #[test]
 fn rescan_skips_unchanged() {
     let mut s = setup();
