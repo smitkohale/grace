@@ -4,15 +4,14 @@ use crate::adapters::{Adapter, ParseStats, SessionRef};
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::fingerprint::fnv1a64;
+use crate::panics;
 use crate::store::Store;
 use crate::{Redactor, ToolId};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use serde::Serialize;
-use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Instant;
 
@@ -87,15 +86,8 @@ pub fn scan(
             });
             // A reader that crashes on one transcript loses that session, not
             // the scan: its transaction rolls back as the crash unwinds.
-            let outcome = catch_unwind(AssertUnwindSafe(|| {
-                scan_session(store, adapter.as_ref(), session, redactor)
-            }))
-            .unwrap_or_else(|payload| {
-                Err(anyhow!(
-                    "Grace couldn't read this session: {}",
-                    panic_text(payload.as_ref())
-                ))
-            });
+            let outcome =
+                panics::caught(|| scan_session(store, adapter.as_ref(), session, redactor));
             match outcome {
                 Ok(Some((added, stats))) => {
                     report.parsed += 1;
@@ -118,15 +110,6 @@ pub fn scan(
     }
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
-}
-
-/// What a crash said, for the scan's errors.
-fn panic_text(payload: &(dyn Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|text| (*text).to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "an unexpected error".to_string())
 }
 
 /// Reads one session if it changed. `Ok(None)` means it was unchanged.

@@ -17,6 +17,7 @@ use crate::evidence::{self, CallRef, ToolInput};
 use crate::hooklog::{self, Decision, Entry, HookLog};
 use crate::keep::{Keep, Rule};
 use crate::manifest::{self, Status};
+use crate::panics;
 use crate::redact::{Redactor, truncate_chars};
 use crate::store::{Store, project_name};
 use crate::timefmt;
@@ -179,12 +180,10 @@ pub fn find_breaks(store: &mut Store, grace_home: &Path) -> Result<Findings> {
             if session.last_active_ms.is_some_and(|ms| ms < earliest) {
                 continue;
             }
-            if let Err(err) = judge.session(&session, &mut log, &mut findings) {
-                findings.errors.push(format!(
-                    "{}: {err:#}",
-                    manifest::file_name(&session.source_file)
-                ));
-            }
+            let name = manifest::file_name(&session.source_file);
+            judge_alone(&tx, &mut findings, name, |findings| {
+                judge.session(&session, &mut log, findings)
+            })?;
         }
     }
     tx.commit()?;
@@ -1142,4 +1141,76 @@ fn modified_ms(path: &Path) -> Option<i64> {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(timefmt::system_time_ms)
+}
+
+/// Judges one session on its own. A failure, even a crash, takes back only
+/// that session's writes and findings, and is reported: one transcript Grace
+/// can't judge never stops it judging the others.
+fn judge_alone(
+    conn: &Connection,
+    findings: &mut Findings,
+    name: &str,
+    work: impl FnOnce(&mut Findings) -> Result<()>,
+) -> Result<()> {
+    let (incidents, breaks) = (findings.new_incidents.len(), findings.breaks);
+    conn.execute_batch("SAVEPOINT judge_session")?;
+    match panics::caught(|| work(findings)) {
+        Ok(()) => conn.execute_batch("RELEASE judge_session")?,
+        Err(err) => {
+            conn.execute_batch("ROLLBACK TO judge_session; RELEASE judge_session")?;
+            findings.new_incidents.truncate(incidents);
+            findings.breaks = breaks;
+            findings.errors.push(format!("{name}: {err:#}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_that_crashes_the_judge_loses_only_its_own_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("grace.db")).unwrap();
+        let conn = store.conn();
+        conn.execute_batch("CREATE TEMP TABLE judged (session TEXT)")
+            .unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let mut findings = Findings::default();
+        let judge = |name: &'static str, crash: bool| {
+            move |findings: &mut Findings| -> Result<()> {
+                conn.execute("INSERT INTO judged VALUES (?1)", [name])?;
+                findings.breaks += 1;
+                assert!(!crash, "a judge bug");
+                Ok(())
+            }
+        };
+        judge_alone(&tx, &mut findings, "a.jsonl", judge("a", false)).unwrap();
+        judge_alone(&tx, &mut findings, "b.jsonl", judge("b", true)).unwrap();
+        judge_alone(&tx, &mut findings, "c.jsonl", judge("c", false)).unwrap();
+        tx.commit().unwrap();
+
+        let judged: Vec<String> = conn
+            .prepare("SELECT session FROM judged ORDER BY session")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(judged, ["a", "c"]);
+        assert_eq!(findings.breaks, 2);
+        assert_eq!(findings.errors.len(), 1, "{:?}", findings.errors);
+        assert!(
+            findings.errors[0].starts_with("b.jsonl: "),
+            "{:?}",
+            findings.errors
+        );
+        assert!(
+            findings.errors[0].contains("a judge bug"),
+            "{:?}",
+            findings.errors
+        );
+    }
 }

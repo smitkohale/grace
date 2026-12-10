@@ -20,7 +20,7 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{Redactor, incidents, live, scan, sidecar};
+use grace_core::{Redactor, incidents, live, panics, scan, sidecar};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -115,9 +115,10 @@ fn open_window(app: &AppHandle) {
 }
 
 /// Reads new session data, re-checks rules and looks for broken ones. Notifies
-/// once per lost pinned rule, and once for all the rules found broken.
+/// once per lost pinned rule, and once for all the rules found broken. A crash
+/// is reported like any other failure, and the next change is checked again.
 fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) {
-    let result = (|| -> anyhow::Result<Checked> {
+    let result = panics::caught(|| -> anyhow::Result<Checked> {
         let config = Config::load(&discovery.grace_home)?;
         let mut store = Store::open(&discovery.grace_home.join("grace.db"))?;
         let adapters = scan::adapters_for(&config, discovery);
@@ -137,7 +138,7 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
             broken: incidents::notification(&found.new_incidents),
             latest: incidents::status_line(&store)?,
         })
-    })();
+    });
     match result {
         Ok(checked) => {
             let notify = |title: String, body: String| {

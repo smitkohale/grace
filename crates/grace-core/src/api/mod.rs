@@ -366,9 +366,10 @@ async fn start_scan(State(state): State<Shared>) -> Response {
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
-/// Reads new session data, then looks for rules it broke.
+/// Reads new session data, then looks for rules it broke. A crash ends the
+/// job with an error, so the next scan can start.
 fn run_scan(state: &AppState) {
-    let result = (|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
+    let result = crate::panics::caught(|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
         let config = Config::load(&state.opts.grace_home)?;
         let mut store = Store::open(&state.db_path())?;
         let adapters = scan::adapters_for(&config, &state.opts.discovery);
@@ -379,9 +380,11 @@ fn run_scan(state: &AppState) {
             job.total = progress.total;
             job.current = progress.current.clone();
         })?;
-        let found = crate::incidents::find_breaks(&mut store, &state.opts.grace_home);
+        let found = crate::panics::caught(|| {
+            crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
+        });
         Ok((report, found))
-    })();
+    });
     let mut job = state.job();
     job.running = false;
     match result {
