@@ -6,9 +6,12 @@ use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::changes::{self, Write};
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
+use grace_core::fixes::{FixKind, FixPlan};
 use grace_core::hooklog::{self, Decision, Entry};
 use grace_core::incidents::{self, Findings, IncidentState, NewIncident};
 use grace_core::keep::Keep;
+use grace_core::regression::Expect;
+use grace_core::report;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
@@ -312,15 +315,49 @@ fn a_block_on_at_the_time_reads_the_hook_log() {
         true,
     );
     assert_eq!(v.reason.as_deref(), Some("failed_open"));
+    assert_eq!(v.hook_log.as_deref(), Some("keep.toml couldn't be read"));
     assert!(
-        v.explanation.contains("keep.toml couldn't be read"),
+        v.full_explanation().contains("keep.toml couldn't be read"),
         "{}",
-        v.explanation
+        v.full_explanation()
     );
 
     // A watched check never asks the hook log.
     let v = verdict_with(None, false);
     assert_eq!(v.kind, VerdictKind::Ignored);
+}
+
+#[test]
+fn what_a_failed_hook_said_stays_out_of_the_saved_report() {
+    let mut s = watched_r1(&fixture("verdict_ignored.jsonl"), true);
+    let keep = s.project.join(".grace").join("keep.toml");
+    let error = format!("couldn't read {}: Access is denied.", keep.display());
+    s.logged(Some("toolu_v6011"), Decision::Error, Some(&error));
+    let found = s.find();
+    let detail = incidents::detail(&s.store, found.new_incidents[0].id)
+        .unwrap()
+        .unwrap();
+    let verdict = &detail.breaks[0].verdict;
+    assert_eq!(verdict.reason.as_deref(), Some("failed_open"));
+    // The app and `grace why` say what the hook log says...
+    assert!(
+        verdict.full_explanation().contains(&error),
+        "{}",
+        verdict.full_explanation()
+    );
+    // ...but the report, which people commit, names no folder on this
+    // computer.
+    let plan = FixPlan {
+        kind: FixKind::RepairHook,
+        summary: "Put Grace's safety check back.".into(),
+        changes: Vec::new(),
+        advice: None,
+        decision_text: None,
+        expect: Expect::default(),
+    };
+    let text = report::render_report(&detail, &plan);
+    assert!(text.contains("## Probable cause"), "{text}");
+    assert!(!text.contains(&s.project.display().to_string()), "{text}");
 }
 
 #[test]

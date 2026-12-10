@@ -78,7 +78,7 @@ fn view(store: &Store, id: i64) -> Result<IncidentView, ApiError> {
             |verdict| verdict.label(),
         ),
         sentence: first.map(|v| v.sentence.clone()).unwrap_or_default(),
-        explanation: first.map(|v| v.explanation.clone()).unwrap_or_default(),
+        explanation: first.map(|v| v.full_explanation()).unwrap_or_default(),
         confidence: first.map_or(Confidence::Low, |v| v.confidence),
         confidence_reasons: first
             .map(|v| v.confidence_reasons.clone())

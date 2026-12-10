@@ -144,7 +144,11 @@ fn break_report(one: &BreakRow) -> String {
     if let Some(note) = &one.note {
         out += &format!("Your note: {note}\n");
     }
-    out += &format!("Verdict: {}. {}\n", verdict.label(), verdict.explanation);
+    out += &format!(
+        "Verdict: {}. {}\n",
+        verdict.label(),
+        verdict.full_explanation()
+    );
     let confidence = match verdict.confidence {
         Confidence::High => "High",
         Confidence::Medium => "Medium",

@@ -172,9 +172,23 @@ pub struct Verdict {
     pub citations: Vec<Citation>,
     /// For Overridden: the message, tool result or file that asked for it.
     pub conflict: Option<Citation>,
+    /// For a block that hit an error: what Grace's hook log says, redacted.
+    /// The app shows it, but reports leave it out, since it can name folders
+    /// on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_log: Option<String>,
 }
 
 impl Verdict {
+    /// The explanation, with what Grace's hook log says when a block hit an
+    /// error: for the app and the terminal.
+    pub fn full_explanation(&self) -> String {
+        match &self.hook_log {
+            Some(log) => format!("{} Grace's hook log says: {log}", self.explanation),
+            None => self.explanation.clone(),
+        }
+    }
+
     /// The label, saying which context change for "Lost at a context change".
     pub fn label(&self) -> String {
         match (self.kind, self.reason.as_deref()) {
@@ -367,14 +381,13 @@ impl<'a> Judge<'a> {
         if changed_wording {
             explanation.push_str(" It arrived worded differently.");
         }
-        if kind == VerdictKind::SafetyCheckDidntFire
+        let hook_log = if kind == VerdictKind::SafetyCheckDidntFire
             && let Some(HookOutcome::Failed(error)) = block
         {
-            explanation.push_str(&format!(
-                " Grace's hook log says: {}",
-                one_line(&Redactor::default().redact(error))
-            ));
-        }
+            Some(one_line(&Redactor::default().redact(error)))
+        } else {
+            None
+        };
 
         // One citation per line, the most specific one, in transcript order.
         citations.reverse();
@@ -390,6 +403,7 @@ impl<'a> Judge<'a> {
             explanation,
             citations,
             conflict,
+            hook_log,
         })
     }
 
