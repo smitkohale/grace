@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-10. M2's Tasks 1–13 are done; Task 13 put Grace's CLI inside the desktop app, and live mode now notifies when a check finds a rule broken, with the tray naming the latest problem. Task 14 is next: the real-session check (it needs you), the docs and version 0.2.0. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–13 are done, and so are Task 14's docs: the spec (§7.6, §8.3, §9) and DESIGN.md (§2 step 4, §3) now say what M2 built and what it leaves for later. Still to do in Task 14: version 0.2.0, one fresh review of the whole M2 diff, the real-session check (it needs you), CI (it needs the branch pushed), then merging and tagging `v0.2.0` with your OK. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -27,6 +27,7 @@
   - small boxy arms, hidden at rest.
   - See `docs/adr/0001-stack-mascot-free.md`.
 - **Grace's own hook, though a refusal takes about 0.1 s** (maintainer, 2026-12-04). The hook spike measured p50 107 ms and p95 175 ms end to end, over the M2 plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Claude Code's deny rules would skip that cost, but they can't refuse in the rule's words, check text or "run this first", or count blocks. The hook only runs for the tools a block covers, in projects with a block.
+- **Explain and block; cite, don't quote** (maintainer, 2026-12-03, with the M2 design). Fix it for an Ignored rule turns on a block for it. Reports and tests in a project's `.grace/` folder cite the transcript (file, session, line, turn) and quote only the rule, the part that broke it and the person's own note. The full evidence stays in the app.
 
 ## Discovery findings (2026-11-27)
 
@@ -250,6 +251,12 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - Memory: 132.1 MB with the window open, 5.9 MB in the tray (budgets 250 and 60).
   - Windows installer, built locally: 7.57 MB (budget 20), up from 4.14 MB in `v0.1.0`, since it now carries the CLI.
   - Not checked yet: CI, since the branch isn't pushed; and, from the next installer, the toast on screen and the uninstaller itself.
+- **Task 14, the docs: done** (2026-12-10).
+  - Spec §7.6: instruction files come back after a compaction, and the hook facts.
+  - Spec §8.3: the likely verdicts, Grace's own hook, cite-don't-quote reports and tests, and what's left for later milestones.
+  - Spec §9: hooks go in `.claude/settings.local.json`, and Connect adds none.
+  - DESIGN.md §2 step 4 and §3: Problems, Why it broke, the Rules tab's Advanced, the tray and notifications.
+  - Still to do: version 0.2.0, the fresh review, the real-session check, CI and the tag.
 
 ## Queue
 
@@ -278,7 +285,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: in progress (`docs/plans/m2.md`). Also: hooks and "Fix it" (re-send pinned rules after compaction), and the CLI installed to `~/.grace/bin`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built on `m2-why-it-broke` up to Task 14 (`docs/plans/m2.md`). It closes with the real-session check, the review and `v0.2.0`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
@@ -289,3 +296,4 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - When to apply for free Windows signing (after the first public releases).
+- macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the alpha?
