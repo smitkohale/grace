@@ -421,6 +421,9 @@ fn serve(port: u16, open: bool, token: Option<String>, allow_origin: Vec<String>
             allowed_origins: allow_origin,
             discovery: env,
             ui: Some(assets::ui()),
+            // This program is Grace's CLI: fixes and blocks copy it for
+            // Claude Code's hooks to run.
+            cli: std::env::current_exe().ok(),
         };
         let url = format!("http://{address}/#token={token}");
         println!("Grace is running at {url}");

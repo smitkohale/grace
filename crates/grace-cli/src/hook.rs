@@ -52,7 +52,7 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
         )
     })?;
     let results = if command.is_empty() {
-        claude_settings::self_test(&project)?
+        claude_settings::self_test(&project, &paths::grace_home())?
     } else {
         hook::self_test(&project, &command)?
     };

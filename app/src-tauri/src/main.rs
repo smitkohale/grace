@@ -117,6 +117,9 @@ fn main() {
                 allowed_origins: WINDOW_ORIGINS.iter().map(|o| o.to_string()).collect(),
                 discovery: discovery.clone(),
                 ui: None,
+                // The CLI comes on board in M2 Task 13; until then, fixes and
+                // blocks use the copy already in Grace's folder.
+                cli: None,
             };
             tauri::async_runtime::spawn(async move {
                 match tokio::net::TcpListener::from_std(listener) {

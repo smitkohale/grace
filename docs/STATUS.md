@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-10. M2's Tasks 1–10 are done; Task 10 added Fix it for each verdict, with the report and the test it saves, and `grace test`. Task 11, the API, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–11 are done; Task 11 added the API behind the new screens: problems and their evidence, Fix it, flags, checks and the Block switch. Task 12, the screens, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -226,6 +226,14 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
     - The re-send and self-test checks read this computer's Claude Code settings, so on a CI machine without Grace's hooks those two kinds fail. Block, Connect and decision tests work anywhere.
     - A hook fix needs Grace's CLI on the computer. Without it, Fix it says to open the Grace app once.
     - Each break now keeps its time and tool, and a change can create the folder it writes into.
+- **Task 11, the API: done** (2026-12-10).
+  - Problems: the list, and each problem with its sentence, verdict, confidence, timeline and evidence. The evidence is read from the transcript when it's asked for, and redacted.
+  - Fix it is previewed, then applied as one change group. Advice-only problems can save their report. A turn can be flagged.
+  - Rules tab: each rule's check, Grace's suggestion, how often its block refused a call this week, and its open problem. The check editor explains a bad pattern in one line. The Block switch is previewed, then applied as one group. A group of changes can be undone together, and the self-test can be run.
+  - Each scan now also looks for broken rules.
+  - The session that started this task stopped while re-running its checks. This session reviewed and finished it, and fixed two things:
+    - A check or block Grace switches on now counts from that moment, even if `keep.toml` is saved again before the next scan.
+    - The self-test runs the hook entry in Claude Code's settings only when it starts Grace's own program. A settings file could name any program, and the new self-test button would have run it.
 
 ## Queue
 

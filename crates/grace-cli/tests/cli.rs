@@ -640,18 +640,55 @@ fn hook_prints_claude_codes_deny_json() {
 
 /// Grace's hooks in the project's Claude Code settings, running this build.
 fn install_hooks(project: &Path, matcher: &str) -> String {
+    install_hooks_running(project, matcher, Path::new(env!("CARGO_BIN_EXE_grace")))
+}
+
+/// Grace's hook entries, written as Grace writes them, running `program`.
+fn install_hooks_running(project: &Path, matcher: &str, program: &Path) -> String {
     let plan = HookPlan {
         pre_tool_use: Some(matcher.into()),
         session_start_compact: true,
     };
-    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
-    let text = claude_settings::with_grace_hooks(None, grace, &plan)
+    let text = claude_settings::with_grace_hooks(None, program, &plan)
         .unwrap()
         .unwrap();
     let path = claude_settings::settings_path(project);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, &text).unwrap();
     text
+}
+
+#[test]
+fn self_test_runs_only_graces_own_program() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    // A settings file can name any program as Grace's hook. This one would
+    // refuse every sample if it ran, but it's neither the copy in Grace's
+    // folder nor the program running the test.
+    let other = home
+        .home
+        .join("Downloads")
+        .join(Path::new(env!("CARGO_BIN_EXE_grace")).file_name().unwrap());
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_grace"), &other).unwrap();
+    install_hooks_running(
+        &project,
+        "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit",
+        &other,
+    );
+    let output = home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("R1  let through"), "{out}");
+    assert!(
+        out.contains("runs another program as Grace's hook, so Grace didn't run it"),
+        "{out}"
+    );
 }
 
 #[test]

@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -386,6 +386,112 @@ fn read_line_at(path: &std::path::Path, offset: u64) -> Result<String> {
     let mut buf = Vec::new();
     reader.read_until(b'\n', &mut buf)?;
     Ok(String::from_utf8_lossy(&buf).trim().to_string())
+}
+
+/// The transcript's lines with these numbers, read in one pass. Lines past
+/// the end are left out.
+pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMap<u64, String>> {
+    let mut found = HashMap::new();
+    let Some(&last) = wanted.last() else {
+        return Ok(found);
+    };
+    let mut reader = BufReader::with_capacity(
+        256 * 1024,
+        File::open(path).with_context(|| format!("couldn't open {}", path.display()))?,
+    );
+    let mut buf = Vec::new();
+    for line_no in 1..=last {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf)? == 0 {
+            break;
+        }
+        if wanted.contains(&line_no) {
+            found.insert(line_no, String::from_utf8_lossy(&buf).trim().to_string());
+        }
+    }
+    Ok(found)
+}
+
+/// What a transcript line says, as plain text for the evidence view: a
+/// message's words and tool calls, a tool's result, or the files an
+/// instruction load held. Other entries are named by their type.
+pub fn line_text(entry: &Value) -> String {
+    match entry["type"].as_str().unwrap_or_default() {
+        "user" | "assistant" | "api-request-blob" => message_text(&entry["message"]["content"]),
+        "attachment" => attachment_text(&entry["attachment"]),
+        "system" => match entry["content"].as_str() {
+            Some(text) => text.to_string(),
+            None => format!(
+                "A system entry ({})",
+                entry["subtype"].as_str().unwrap_or("other")
+            ),
+        },
+        "api-request" => "A request sent to the model.".to_string(),
+        "" => String::new(),
+        other => format!("An entry of type {other}."),
+    }
+}
+
+fn message_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| match block["type"].as_str() {
+                Some("text") => block["text"].as_str().map(String::from),
+                Some("tool_use") => Some(format!(
+                    "{}: {}",
+                    block["name"].as_str().unwrap_or("A tool"),
+                    call_text(&block["input"])
+                )),
+                Some("tool_result") => Some(text_of(&block["content"])),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// A tool call's input: the command, or the file and what was written to it.
+fn call_text(input: &Value) -> String {
+    if let Some(command) = input["command"].as_str() {
+        return command.to_string();
+    }
+    let file = input["file_path"]
+        .as_str()
+        .or_else(|| input["notebook_path"].as_str());
+    let written = ["new_string", "content", "new_source"]
+        .iter()
+        .find_map(|key| input[*key].as_str());
+    match (file, written) {
+        (Some(file), Some(text)) => format!("{file}\n{text}"),
+        (Some(file), None) => file.to_string(),
+        _ => input.to_string(),
+    }
+}
+
+fn attachment_text(attachment: &Value) -> String {
+    match attachment["type"].as_str() {
+        Some("instructions") => attachment["files"]
+            .as_array()
+            .map(|files| {
+                files
+                    .iter()
+                    .map(|file| {
+                        format!(
+                            "{}:\n{}",
+                            file["path"].as_str().unwrap_or("A file"),
+                            file["content"].as_str().unwrap_or_default()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .unwrap_or_default(),
+        Some(other) => format!("An attachment of type {other}."),
+        None => String::new(),
+    }
 }
 
 fn read_line_number(path: &std::path::Path, line_no: u64) -> Result<String> {

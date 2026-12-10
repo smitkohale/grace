@@ -381,14 +381,14 @@ fn grace_test_passes_then_fails() {
         &FixChoice::default(),
     )
     .unwrap();
-    let outcomes = regression::run(&s.project).unwrap();
+    let outcomes = regression::run(&s.project, &s.grace_home).unwrap();
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].passed, "{:?}", outcomes[0]);
 
     let mut keep = Keep::load(&s.project).unwrap().unwrap();
     keep.set_check("R1", Some(&npm(false))).unwrap();
     keep.save().unwrap();
-    let outcomes = regression::run(&s.project).unwrap();
+    let outcomes = regression::run(&s.project, &s.grace_home).unwrap();
     assert!(!outcomes[0].passed);
     assert_eq!(outcomes[0].rule_id, "R1");
     assert!(
@@ -414,7 +414,7 @@ teleports = true
     .unwrap();
     fs::write(tests.join("b.toml"), "not toml at all = = =").unwrap();
     fs::write(tests.join("notes.txt"), "not a test").unwrap();
-    let outcomes = regression::run(dir.path()).unwrap();
+    let outcomes = regression::run(dir.path(), &dir.path().join("grace home")).unwrap();
     assert_eq!(outcomes.len(), 2);
     assert!(outcomes.iter().all(|outcome| !outcome.passed));
     assert!(

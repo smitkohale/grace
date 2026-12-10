@@ -169,9 +169,9 @@ pub fn render_test(incident: &IncidentDetail, fix: &FixPlan) -> String {
 }
 
 /// Checks every test in the project's `.grace/tests/`, in file name order,
-/// against the project as it is now. A test that can't be read fails, saying
-/// why; no tests folder means no tests.
-pub fn run(project: &Path) -> Result<Vec<Outcome>> {
+/// against the project as it is now, with Grace's folder at `grace_home`. A
+/// test that can't be read fails, saying why; no tests folder means no tests.
+pub fn run(project: &Path, grace_home: &Path) -> Result<Vec<Outcome>> {
     let dir = tests_dir(project);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -183,7 +183,10 @@ pub fn run(project: &Path) -> Result<Vec<Outcome>> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "toml") && path.is_file())
         .collect();
     files.sort();
-    Ok(files.iter().map(|path| outcome(project, path)).collect())
+    Ok(files
+        .iter()
+        .map(|path| outcome(project, grace_home, path))
+        .collect())
 }
 
 /// A saved test, as read back.
@@ -192,7 +195,7 @@ struct Test {
     expect: Expect,
 }
 
-fn outcome(project: &Path, path: &Path) -> Outcome {
+fn outcome(project: &Path, grace_home: &Path, path: &Path) -> Outcome {
     let file = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -211,7 +214,7 @@ fn outcome(project: &Path, path: &Path) -> Outcome {
             };
         }
     };
-    let failed = failures(project, &test);
+    let failed = failures(project, grace_home, &test);
     let message = if failed.is_empty() {
         sentence(&test.expect.describe(&test.rule_id))
     } else {
@@ -282,7 +285,7 @@ fn parse(text: &str) -> std::result::Result<Test, String> {
 }
 
 /// What no longer holds, a sentence each; empty when the test passes.
-fn failures(project: &Path, test: &Test) -> Vec<String> {
+fn failures(project: &Path, grace_home: &Path, test: &Test) -> Vec<String> {
     let id = test.rule_id.as_str();
     let expect = &test.expect;
     let keep = match Keep::load(project) {
@@ -349,7 +352,7 @@ fn failures(project: &Path, test: &Test) -> Vec<String> {
         }
     }
     if let (true, Some(_)) = (expect.hook_self_test, &rule) {
-        match claude_settings::self_test(project) {
+        match claude_settings::self_test(project, grace_home) {
             Ok(results) => match results.iter().find(|result| result.rule_id == id) {
                 Some(result) if result.refused => {}
                 Some(result) => failed.push(format!(

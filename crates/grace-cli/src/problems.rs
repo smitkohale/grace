@@ -94,7 +94,7 @@ pub fn list(project: Option<PathBuf>, json: bool) -> Result<()> {
 /// `.grace/tests`, and prints each result. `Ok(false)` when one failed.
 pub fn test(folder: &Path) -> Result<bool> {
     let project = find_project(folder).unwrap_or_else(|| folder.to_path_buf());
-    let outcomes = regression::run(&project)?;
+    let outcomes = regression::run(&project, &grace_core::paths::grace_home())?;
     if outcomes.is_empty() {
         println!("No tests yet. Grace saves one each time it fixes a problem.");
         return Ok(true);

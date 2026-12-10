@@ -106,6 +106,8 @@ pub struct TimelineItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IncidentDetail {
     pub row: IncidentRow,
+    /// The session in the store, while it's there.
+    pub session_ref: Option<i64>,
     pub session_id: String,
     /// The transcript.
     pub source_file: String,
@@ -124,6 +126,17 @@ pub fn record_checks(store: &Store, project_path: &str, rules: &[Rule], now_ms: 
     sync_periods(&tx, project_path, rules, now_ms)?;
     tx.commit()?;
     Ok(())
+}
+
+/// [`record_checks`] for what `project_path`'s keep.toml says now, for a
+/// writer that has just changed a check or a block: calls from this moment
+/// are judged by it. Without this, the next scan dates the change by
+/// keep.toml's modified time, which any later save moves on.
+pub fn record_keep(store: &Store, project_path: &str) -> Result<()> {
+    match Keep::load(Path::new(project_path))? {
+        Some(keep) => record_checks(store, project_path, &keep.rules()?, timefmt::now_ms()),
+        None => Ok(()),
+    }
 }
 
 /// Judges every tool call made since the last scan in projects with checks,
@@ -343,6 +356,7 @@ pub fn detail(store: &Store, id: i64) -> Result<Option<IncidentDetail>> {
     timeline.sort_by_key(|item| item.line_no);
     Ok(Some(IncidentDetail {
         row,
+        session_ref,
         session_id,
         source_file,
         breaks,

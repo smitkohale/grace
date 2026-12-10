@@ -21,6 +21,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod incidents;
 mod rules;
 
 /// One file of the web UI, for `grace serve`.
@@ -40,6 +41,9 @@ pub struct ApiOptions {
     pub discovery: DiscoveryEnv,
     /// The web UI to serve at `/`, if any.
     pub ui: Option<UiAssets>,
+    /// Grace's CLI, which fixes and blocks copy into Grace's folder for
+    /// Claude Code's hooks to run; `None` uses the copy already there.
+    pub cli: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -49,6 +53,8 @@ struct ScanJob {
     total: usize,
     current: Option<String>,
     last: Option<ScanReport>,
+    /// What looking for broken rules after the last scan turned up.
+    found: Option<crate::incidents::Findings>,
     error: Option<String>,
 }
 
@@ -91,6 +97,7 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions/{id}", get(session_detail))
         .route("/api/sessions/{id}/manifest", get(rules::session_manifest))
+        .route("/api/sessions/{id}/flags", post(incidents::flag))
         .route("/api/projects", get(rules::list_projects))
         .route(
             "/api/projects/{id}/rules",
@@ -101,6 +108,14 @@ pub fn router(opts: ApiOptions) -> Router {
             "/api/projects/{id}/rules/{rule_id}",
             put(rules::update_rule),
         )
+        .route(
+            "/api/projects/{id}/rules/{rule_id}/check",
+            put(rules::set_check),
+        )
+        .route(
+            "/api/projects/{id}/rules/{rule_id}/block",
+            get(rules::block_preview).post(rules::block_apply),
+        )
         .route("/api/projects/{id}/manifest", get(rules::project_manifest))
         .route(
             "/api/projects/{id}/connect",
@@ -108,6 +123,16 @@ pub fn router(opts: ApiOptions) -> Router {
         )
         .route("/api/changes", get(rules::list_changes))
         .route("/api/changes/{id}/undo", post(rules::undo_change))
+        .route("/api/change-groups/{id}/undo", post(rules::undo_group))
+        .route("/api/hooks/self-test", post(rules::self_test))
+        .route("/api/incidents", get(incidents::list))
+        .route("/api/incidents/{id}", get(incidents::detail))
+        .route("/api/incidents/{id}/evidence", get(incidents::evidence))
+        .route(
+            "/api/incidents/{id}/fix",
+            get(incidents::fix_preview).post(incidents::fix_apply),
+        )
+        .route("/api/incidents/{id}/report", post(incidents::save_report))
         .fallback(ui_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -331,6 +356,7 @@ async fn start_scan(State(state): State<Shared>) -> Response {
         *job = ScanJob {
             running: true,
             last: job.last.take(),
+            found: job.found.take(),
             ..ScanJob::default()
         };
     }
@@ -339,25 +365,40 @@ async fn start_scan(State(state): State<Shared>) -> Response {
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
+/// Reads new session data, then looks for rules it broke.
 fn run_scan(state: &AppState) {
-    let result = (|| -> anyhow::Result<ScanReport> {
+    let result = (|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
         let config = Config::load(&state.opts.grace_home)?;
         let mut store = Store::open(&state.db_path())?;
         let adapters = scan::adapters_for(&config, &state.opts.discovery);
         let redactor = Redactor::new(config.redact_emails);
-        scan::scan(&mut store, &adapters, &redactor, &mut |progress| {
+        let report = scan::scan(&mut store, &adapters, &redactor, &mut |progress| {
             let mut job = state.job();
             job.done = progress.done;
             job.total = progress.total;
             job.current = progress.current.clone();
-        })
+        })?;
+        let found = crate::incidents::find_breaks(&mut store, &state.opts.grace_home);
+        Ok((report, found))
     })();
     let mut job = state.job();
     job.running = false;
     match result {
-        Ok(report) => {
+        Ok((report, found)) => {
             job.last = Some(report);
-            job.error = None;
+            match found {
+                Ok(found) => {
+                    job.found = Some(found);
+                    job.error = None;
+                }
+                Err(err) => {
+                    // Last scan's findings would read as this one's.
+                    job.found = None;
+                    job.error = Some(format!(
+                        "Grace read your sessions but couldn't look for broken rules: {err:#}"
+                    ));
+                }
+            }
         }
         Err(err) => job.error = Some(format!("{err:#}")),
     }

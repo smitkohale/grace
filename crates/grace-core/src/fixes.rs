@@ -139,19 +139,17 @@ pub fn apply(
     {
         sidecar::install(cli, grace_home)?;
     }
-    let group = changes::begin_group(store, &plan.summary)?;
-    let written = match write_all(store, grace_home, group, &plan) {
-        Ok(written) => written,
-        Err(err) => {
-            // Take back what was written, so half a fix doesn't stay.
-            let _ = changes::undo_group(store, grace_home, group);
-            return Err(err);
-        }
-    };
+    let (group, written) = write_group(
+        store,
+        grace_home,
+        &detail.row.project_path,
+        &plan.summary,
+        &plan.changes,
+    )?;
     incidents::set_fix_group(store, incident_id, Some(group))?;
     let self_test = (plan.kind == FixKind::RepairHook).then(|| {
         let project = PathBuf::from(&detail.row.project_path);
-        claude_settings::self_test(&project).unwrap_or_else(|err| {
+        claude_settings::self_test(&project, grace_home).unwrap_or_else(|err| {
             vec![SelfTestResult {
                 rule_id: detail.row.rule_id.clone(),
                 tool: String::new(),
@@ -201,22 +199,37 @@ fn load(store: &Store, incident_id: i64) -> Result<IncidentDetail> {
 
 /// A hook fix needs Grace's CLI on this computer, or one to copy there.
 fn check_cli(plan: &FixPlan, grace_home: &Path, cli: Option<&Path>) -> Result<()> {
-    if plan.kind.uses_hook() && cli.is_none() && !sidecar::installed_cli(grace_home).is_file() {
+    if plan.kind.uses_hook() {
+        hook_ready(grace_home, cli)?;
+    }
+    Ok(())
+}
+
+/// Grace's hook runs the CLI in Grace's folder: it has to be there, or `cli`
+/// has to be there to copy.
+fn hook_ready(grace_home: &Path, cli: Option<&Path>) -> Result<()> {
+    if cli.is_none() && !sidecar::installed_cli(grace_home).is_file() {
         bail!(
-            "Grace's safety check program isn't on this computer yet, so this fix wouldn't work. Open the Grace app once, then try again."
+            "Grace's safety check program isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
         );
     }
     Ok(())
 }
 
-fn write_all(
+/// Writes `planned` for the project at `project_path` as one change group,
+/// undone together. If a file can't be written, what was already written is
+/// undone, so half a change never stays. A check or block it changed counts
+/// from now.
+fn write_group(
     store: &mut Store,
     grace_home: &Path,
-    group: i64,
-    plan: &FixPlan,
-) -> Result<Vec<Change>> {
+    project_path: &str,
+    summary: &str,
+    planned: &[PlannedChange],
+) -> Result<(i64, Vec<Change>)> {
+    let group = changes::begin_group(store, summary)?;
     let mut written = Vec::new();
-    for change in &plan.changes {
+    for change in planned {
         let path = PathBuf::from(&change.path);
         let done = changes::write(
             store,
@@ -228,10 +241,184 @@ fn write_all(
                 group: Some(group),
                 structural: change.structural.clone(),
             },
-        )?;
-        written.extend(done);
+        );
+        match done {
+            Ok(done) => written.extend(done),
+            Err(err) => {
+                let _ = changes::undo_group(store, grace_home, group);
+                return Err(err);
+            }
+        }
     }
-    Ok(written)
+    // The files are written; if this fails, the next scan dates the change
+    // by keep.toml's modified time instead.
+    let _ = incidents::record_keep(store, project_path);
+    Ok((group, written))
+}
+
+/// keep.toml, loaded to change, and its text as it is now.
+fn load_keep(project: &Path) -> Result<(Keep, String)> {
+    let keep =
+        Keep::load(project)?.ok_or_else(|| anyhow!("Set up rules for this project first."))?;
+    let before = fs::read_to_string(keep.path())
+        .with_context(|| format!("couldn't read {}", keep.path().display()))?;
+    Ok((keep, before))
+}
+
+/// keep.toml with a rule changed, undone by putting back the rule's pin and
+/// check as `rule` has them. `None` when nothing would change.
+fn keep_change(keep: &Keep, before: String, rule: &Rule, summary: String) -> Option<PlannedChange> {
+    let after = keep.to_text();
+    (after != before).then(|| PlannedChange {
+        file: "keep.toml".into(),
+        path: keep.path().display().to_string(),
+        summary,
+        before: Some(before),
+        after,
+        optional: false,
+        structural: Some(Structural::RestoreRule {
+            id: rule.id.clone(),
+            pinned: rule.pinned,
+            check: rule.check.clone(),
+        }),
+    })
+}
+
+/// Claude Code's settings with Grace's hooks as `plan`, run from the CLI in
+/// Grace's folder.
+fn hook_settings(project: &Path, grace_home: &Path, plan: &HookPlan) -> Result<Vec<PlannedChange>> {
+    claude_settings::planned(project, &sidecar::installed_cli(grace_home), plan)
+}
+
+/// Whether the re-send hook is in the project's settings now, so rewriting
+/// them keeps it.
+fn resend_installed(project: &Path) -> Result<bool> {
+    Ok(read_optional(&claude_settings::settings_path(project))?
+        .is_some_and(|text| claude_settings::installed(&text).session_start_compact))
+}
+
+/// Turning a rule's block on or off from the Rules tab, as shown before
+/// anything is written: keep.toml, and Grace's hooks in Claude Code's settings
+/// to match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockPlan {
+    pub on: bool,
+    /// What it does, in plain words.
+    pub summary: String,
+    /// Empty when the block is already so.
+    pub changes: Vec<PlannedChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppliedBlock {
+    /// `None` when nothing needed changing.
+    pub group_id: Option<i64>,
+    pub changes: Vec<Change>,
+}
+
+/// What turning `rule_id`'s block on or off would change. Turning it on gives
+/// a rule without a check Grace's suggestion, and is refused when there's
+/// none, or when Grace's hook couldn't run (see `cli` in [`plan`]).
+pub fn plan_block(
+    grace_home: &Path,
+    cli: Option<&Path>,
+    project: &Path,
+    rule_id: &str,
+    on: bool,
+) -> Result<BlockPlan> {
+    let (mut keep, before) = load_keep(project)?;
+    let rule = keep
+        .rules()?
+        .into_iter()
+        .find(|rule| rule.id == rule_id)
+        .ok_or_else(|| anyhow!("This project has no rule {rule_id}."))?;
+    let check = match (on, &rule.check) {
+        (true, Some(check)) => Some(Check {
+            block: true,
+            ..check.clone()
+        }),
+        (true, None) => match checks::suggest(&rule.text) {
+            Some(kind) => Some(Check { kind, block: true }),
+            None => bail!(
+                "Grace can't tell from {rule_id}'s words what would break it. Give {rule_id} a check under Advanced first."
+            ),
+        },
+        (false, check) => check.clone().map(|check| Check {
+            block: false,
+            ..check
+        }),
+    };
+    if on {
+        hook_ready(grace_home, cli)?;
+    }
+    if check != rule.check {
+        keep.set_check(rule_id, check.as_ref())?;
+    }
+    let what = match (on, &rule.check) {
+        (true, None) => {
+            format!("Give {rule_id} Grace's suggested check, with its block on, in keep.toml")
+        }
+        (true, Some(_)) => format!("Turn on {rule_id}'s block in keep.toml"),
+        (false, _) => format!("Turn off {rule_id}'s block in keep.toml"),
+    };
+    let mut changes: Vec<PlannedChange> = keep_change(&keep, before, &rule, what)
+        .into_iter()
+        .collect();
+    let hooks = claude_settings::plan_for(&keep.rules()?, resend_installed(project)?);
+    changes.extend(hook_settings(project, grace_home, &hooks)?);
+    let summary = match (on, &rule.check) {
+        (true, None) => format!(
+            "Give {rule_id} Grace's suggested check, and refuse calls that break it before Claude Code runs them."
+        ),
+        (true, Some(_)) => {
+            format!("Refuse calls that break {rule_id} before Claude Code runs them.")
+        }
+        (false, _) => {
+            format!("Stop refusing calls that break {rule_id}. Grace still notices when it breaks.")
+        }
+    };
+    Ok(BlockPlan {
+        on,
+        summary,
+        changes,
+    })
+}
+
+/// Turns `rule_id`'s block on or off as one change group, copying `cli` into
+/// Grace's folder when it's turned on. Optional changes are made only when
+/// `files` names them.
+pub fn apply_block(
+    store: &mut Store,
+    grace_home: &Path,
+    cli: Option<&Path>,
+    project: &Path,
+    rule_id: &str,
+    on: bool,
+    files: &[String],
+) -> Result<AppliedBlock> {
+    let mut plan = plan_block(grace_home, cli, project, rule_id, on)?;
+    plan.changes
+        .retain(|change| !change.optional || files.contains(&change.file));
+    if plan.changes.is_empty() {
+        return Ok(AppliedBlock {
+            group_id: None,
+            changes: Vec::new(),
+        });
+    }
+    if on && let Some(cli) = cli {
+        sidecar::install(cli, grace_home)?;
+    }
+    let (group, changes) = write_group(
+        store,
+        grace_home,
+        &project.to_string_lossy(),
+        &plan.summary,
+        &plan.changes,
+    )?;
+    Ok(AppliedBlock {
+        group_id: Some(group),
+        changes,
+    })
 }
 
 /// The fix for the incident's first break, with the report and the test
@@ -367,47 +554,20 @@ impl Fixer<'_> {
         &self.rule.id
     }
 
-    /// keep.toml to change, and its text as it is now.
     fn keep(&self) -> Result<(Keep, String)> {
-        let keep = Keep::load(self.project)?
-            .ok_or_else(|| anyhow!("{} has no rules file any more", self.project.display()))?;
-        let before = fs::read_to_string(&self.keep_path)
-            .with_context(|| format!("couldn't read {}", self.keep_path.display()))?;
-        Ok((keep, before))
+        load_keep(self.project)
     }
 
-    /// keep.toml with the rule changed, undone by putting the rule's pin and
-    /// check back as they are now. `None` when nothing would change.
     fn keep_change(&self, keep: &Keep, before: String, summary: String) -> Option<PlannedChange> {
-        let after = keep.to_text();
-        (after != before).then(|| PlannedChange {
-            file: "keep.toml".into(),
-            path: self.keep_path.display().to_string(),
-            summary,
-            before: Some(before),
-            after,
-            optional: false,
-            structural: Some(Structural::RestoreRule {
-                id: self.rule.id.clone(),
-                pinned: self.rule.pinned,
-                check: self.rule.check.clone(),
-            }),
-        })
+        keep_change(keep, before, &self.rule, summary)
     }
 
-    /// Claude Code's settings with Grace's hooks as `plan`, run from the CLI
-    /// in Grace's folder.
     fn settings(&self, plan: &HookPlan) -> Result<Vec<PlannedChange>> {
-        claude_settings::planned(self.project, &sidecar::installed_cli(self.grace_home), plan)
+        hook_settings(self.project, self.grace_home, plan)
     }
 
-    /// Whether the re-send hook is in the settings now, so rewriting them
-    /// keeps it.
     fn resend_installed(&self) -> Result<bool> {
-        Ok(
-            read_optional(&claude_settings::settings_path(self.project))?
-                .is_some_and(|text| claude_settings::installed(&text).session_start_compact),
-        )
+        resend_installed(self.project)
     }
 
     /// Never loaded: Grace's block in AGENTS.md and `@AGENTS.md` in

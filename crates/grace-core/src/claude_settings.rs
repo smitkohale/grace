@@ -10,6 +10,7 @@ use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
 use crate::hook::{self, SelfTestResult};
 use crate::keep::{self, Rule};
+use crate::sidecar;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
 use serde::Serialize;
@@ -261,14 +262,19 @@ pub fn planned(project: &Path, cli: &Path, plan: &HookPlan) -> Result<Vec<Planne
 
 /// The self-test of Grace's hook as Claude Code would run it in `project`:
 /// each block's sample call goes through the command in the settings, and
-/// counts as let through when the entry leaves out the call's tool.
-pub fn self_test(project: &Path) -> Result<Vec<SelfTestResult>> {
+/// counts as let through when the entry leaves out the call's tool. A
+/// settings file can name any program, so Grace runs the command only when
+/// it starts Grace's own: the copy in `grace_home`, or the one running now.
+pub fn self_test(project: &Path, grace_home: &Path) -> Result<Vec<SelfTestResult>> {
     let current = read_text(&settings_path(project))?;
     let installed = current.as_deref().and_then(installed_hook);
-    let command = installed
+    let foreign = installed
         .as_ref()
-        .map(|hook| hook.command.clone())
-        .unwrap_or_default();
+        .is_some_and(|hook| !runs_grace(&hook.command, grace_home));
+    let command = match &installed {
+        Some(hook) if !foreign => hook.command.clone(),
+        _ => Vec::new(),
+    };
     let mut results = hook::self_test(project, &command)?;
     for result in results
         .iter_mut()
@@ -276,6 +282,7 @@ pub fn self_test(project: &Path) -> Result<Vec<SelfTestResult>> {
     {
         let why = match &installed {
             None => "Grace's hook isn't in Claude Code's settings for this project.".to_string(),
+            Some(_) if foreign => "Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.".to_string(),
             Some(hook) if !covers(&hook.matcher, &result.tool) => format!(
                 "Claude Code doesn't run Grace's hook for {} calls in this project.",
                 result.tool
@@ -286,6 +293,25 @@ pub fn self_test(project: &Path) -> Result<Vec<SelfTestResult>> {
         result.message = why;
     }
     Ok(results)
+}
+
+/// Whether `command` starts Grace's own program: the copy in `grace_home`,
+/// or the one running now.
+fn runs_grace(command: &[String], grace_home: &Path) -> bool {
+    let Some(program) = command
+        .first()
+        .and_then(|program| std::fs::canonicalize(program).ok())
+    else {
+        return false;
+    };
+    [
+        Some(sidecar::installed_cli(grace_home)),
+        std::env::current_exe().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|own| std::fs::canonicalize(own).ok())
+    .any(|own| own == program)
 }
 
 fn summary(before: &HookPlan, plan: &HookPlan) -> String {
