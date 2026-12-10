@@ -9,7 +9,7 @@ use grace_core::checks::{Check, CheckKind};
 use grace_core::claude_settings::{self, HookPlan};
 use grace_core::fixes::{self, FixChoice, FixKind};
 use grace_core::incidents::{self, IncidentState};
-use grace_core::keep::Keep;
+use grace_core::keep::{self, Keep};
 use grace_core::regression;
 use grace_core::report;
 use grace_core::scan::scan;
@@ -481,4 +481,112 @@ fn undoing_one_block_keeps_the_others() {
     changes::undo_group(&mut s.store, &s.grace_home, r2).unwrap();
     assert_eq!(blocks(&s), [("R1".into(), false), ("R2".into(), false)]);
     assert_eq!(hooks(), HookPlan::default());
+}
+
+#[test]
+fn undo_leaves_files_someone_changed_after_a_fix() {
+    let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let before = files(&s.project);
+    let applied = fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice::default(),
+    )
+    .unwrap();
+    let made = |name: &str| {
+        applied
+            .changes
+            .iter()
+            .map(|change| PathBuf::from(&change.path))
+            .find(|path| path.file_name().is_some_and(|file| file == name))
+            .unwrap()
+    };
+    let (report, test) = (made("2026-11-30-R1.md"), made("2026-11-30-R1.toml"));
+    // Someone adds a note to the report and deletes the test.
+    let noted = format!(
+        "{}\nNote: it happened again on Friday.\n",
+        fs::read_to_string(&report).unwrap()
+    );
+    fs::write(&report, &noted).unwrap();
+    fs::remove_file(&test).unwrap();
+
+    changes::undo_group(&mut s.store, &s.grace_home, applied.group_id).unwrap();
+    // The rest of the fix is undone; the note and the deletion stay.
+    let mut expected = before;
+    expected.insert(report, noted.into_bytes());
+    assert_eq!(files(&s.project), expected);
+}
+
+#[test]
+fn undo_keeps_what_someone_wrote_in_agents_md() {
+    let (mut s, id) = incident_from(
+        "verdict_never_loaded.jsonl",
+        &[("R1", R1, Some(npm(false)))],
+    );
+    let agents = s.project.join("AGENTS.md");
+    fs::write(&agents, "# Agents\n").unwrap();
+    fs::write(s.project.join("CLAUDE.md"), "# Notes\n").unwrap();
+    let applied = fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice {
+            files: vec!["CLAUDE.md".into()],
+            decision_text: None,
+        },
+    )
+    .unwrap();
+    // Someone adds a section after Grace's block.
+    let added = format!(
+        "{}\n## Testing\nRun pnpm test first.\n",
+        fs::read_to_string(&agents).unwrap()
+    );
+    fs::write(&agents, added).unwrap();
+
+    changes::undo_group(&mut s.store, &s.grace_home, applied.group_id).unwrap();
+    assert_eq!(
+        fs::read_to_string(&agents).unwrap(),
+        "# Agents\n\n## Testing\nRun pnpm test first.\n"
+    );
+    assert_eq!(
+        fs::read_to_string(s.project.join("CLAUDE.md")).unwrap(),
+        "# Notes\n"
+    );
+}
+
+#[test]
+fn undo_takes_the_decision_out_of_agents_md_and_keeps_the_rest() {
+    let (mut s, id) = incident_from("verdict_overridden.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let agents = s.project.join("AGENTS.md");
+    let rules = Keep::load(&s.project).unwrap().unwrap().rules().unwrap();
+    let connected = keep::apply_block(Some("# Agents\n"), &rules, &[]).unwrap();
+    fs::write(&agents, &connected).unwrap();
+    let applied = fixes::apply(
+        &mut s.store,
+        &s.grace_home,
+        Some(&s.cli),
+        id,
+        &FixChoice::default(),
+    )
+    .unwrap();
+    assert!(
+        fs::read_to_string(&agents)
+            .unwrap()
+            .contains("## Decisions")
+    );
+    // Someone adds a line at the end.
+    let edited = format!(
+        "{}\nAsk before adding a dependency.\n",
+        fs::read_to_string(&agents).unwrap()
+    );
+    fs::write(&agents, edited).unwrap();
+
+    changes::undo_group(&mut s.store, &s.grace_home, applied.group_id).unwrap();
+    assert_eq!(
+        fs::read_to_string(&agents).unwrap(),
+        format!("{connected}\nAsk before adding a dependency.\n")
+    );
 }

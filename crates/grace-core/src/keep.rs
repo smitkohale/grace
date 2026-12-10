@@ -596,6 +596,29 @@ pub fn render_block(rules: &[Rule], decisions: &[Decision]) -> String {
     lines.join("\n")
 }
 
+/// AGENTS.md without Grace's block, or `None` when it has none. Text outside
+/// the markers stays, less the blank line Grace adds before a block it
+/// appends.
+pub fn without_block(text: &str) -> Option<String> {
+    let start = text.find(BEGIN_PREFIX)?;
+    let end = start + text[start..].find(BLOCK_END)? + BLOCK_END.len();
+    let mut before = &text[..start];
+    let mut after = &text[end..];
+    for ending in ["\r\n", "\n"] {
+        if let Some(rest) = after.strip_prefix(ending) {
+            after = rest;
+            break;
+        }
+    }
+    for blank in ["\r\n\r\n", "\n\n"] {
+        if before.ends_with(blank) {
+            before = &before[..before.len() - blank.len() / 2];
+            break;
+        }
+    }
+    Some(format!("{before}{after}"))
+}
+
 /// AGENTS.md with Grace's block set to these rules and decisions. Text outside
 /// the markers is kept byte for byte, and so are the file's line endings.
 pub fn apply_block(
@@ -654,6 +677,32 @@ mod tests {
 
     fn project() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn taking_the_block_out_restores_the_text_around_it() {
+        let rules = [rule("R1", "Use pnpm, never npm.")];
+        let block = |text: Option<&str>| apply_block(text, &rules, &[]).unwrap();
+        assert_eq!(
+            without_block(&block(Some("# Agents\n"))).as_deref(),
+            Some("# Agents\n")
+        );
+        assert_eq!(
+            without_block(&block(Some("# Agents\r\n"))).as_deref(),
+            Some("# Agents\r\n")
+        );
+        // A file Grace created holds nothing else.
+        assert_eq!(without_block(&block(None)).as_deref(), Some(""));
+        // What someone wrote after the block stays.
+        let added = format!(
+            "{}\n## Testing\nRun pnpm test first.\n",
+            block(Some("# Agents\n"))
+        );
+        assert_eq!(
+            without_block(&added).as_deref(),
+            Some("# Agents\n\n## Testing\nRun pnpm test first.\n")
+        );
+        assert_eq!(without_block("# Agents\n"), None);
     }
 
     #[test]

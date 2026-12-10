@@ -186,7 +186,7 @@ pub fn save_report(store: &mut Store, grace_home: &Path, incident_id: i64) -> Re
             contents: &text,
             summary: &summary,
             group: None,
-            structural: None,
+            structural: Some(Structural::RemoveNewFile),
         },
     )?
     .ok_or_else(|| anyhow!("{} already holds this report.", path.display()))
@@ -522,7 +522,7 @@ fn new_file(path: &Path, contents: String, summary: String) -> PlannedChange {
         before: None,
         after: contents,
         optional: false,
-        structural: None,
+        structural: Some(Structural::RemoveNewFile),
     }
 }
 
@@ -689,6 +689,7 @@ impl Fixer<'_> {
         let current = read_optional(&agents)?;
         let after = keep::apply_block(current.as_deref(), &self.rules, &decisions)?;
         if current.as_deref() != Some(after.as_str()) {
+            let structural = connect::agents_undo(current.as_deref());
             changes.push(PlannedChange {
                 file: "AGENTS.md".into(),
                 path: agents.display().to_string(),
@@ -696,7 +697,7 @@ impl Fixer<'_> {
                 before: current,
                 after,
                 optional: false,
-                structural: None,
+                structural: Some(structural),
             });
         }
         Ok(FixPlan {

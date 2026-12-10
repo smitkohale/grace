@@ -37,6 +37,7 @@ pub fn planned(folder: &Path) -> Result<Vec<PlannedChange>> {
     let current = std::fs::read_to_string(&agents).ok();
     let after = keep::apply_block(current.as_deref(), &rules, &decisions)?;
     if current.as_deref() != Some(after.as_str()) {
+        let structural = agents_undo(current.as_deref());
         let verb = if current
             .as_deref()
             .is_some_and(|text| text.contains(BEGIN_PREFIX))
@@ -56,7 +57,7 @@ pub fn planned(folder: &Path) -> Result<Vec<PlannedChange>> {
             before: current,
             after,
             optional: true,
-            structural: None,
+            structural: Some(structural),
         });
     }
     let claude = folder.join("CLAUDE.md");
@@ -74,4 +75,15 @@ pub fn planned(folder: &Path) -> Result<Vec<PlannedChange>> {
         });
     }
     Ok(planned)
+}
+
+/// How undo treats Grace's block in AGENTS.md, from the file before the
+/// change: taken out when the change added it, or written again from
+/// keep.toml when it was there already.
+pub(crate) fn agents_undo(current: Option<&str>) -> Structural {
+    if current.is_some_and(|text| text.contains(BEGIN_PREFIX)) {
+        Structural::RenderBlock
+    } else {
+        Structural::RemoveBlock
+    }
 }

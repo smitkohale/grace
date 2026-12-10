@@ -10,7 +10,7 @@
 use crate::checks::Check;
 use crate::claude_settings::{self, HookPlan};
 use crate::fingerprint::fnv1a64;
-use crate::keep::Keep;
+use crate::keep::{self, Keep};
 use crate::sidecar;
 use crate::store::Store;
 use crate::timefmt;
@@ -55,6 +55,15 @@ pub enum Structural {
     /// found and left them. Undo takes out what the change did there and
     /// keeps what other changes did.
     RemoveClaudeHooks { before: HookPlan, after: HookPlan },
+    /// A file Grace created. Undo deletes it while it's as Grace left it,
+    /// and leaves it once someone has changed or deleted it: it's theirs.
+    RemoveNewFile,
+    /// Grace's block in AGENTS.md, which the change added. Undo takes the
+    /// block out and keeps the rest of the file.
+    RemoveBlock,
+    /// Grace's block in AGENTS.md, which the change rewrote. Undo writes it
+    /// again from keep.toml as the undo leaves it, and keeps the rest.
+    RenderBlock,
     /// A line Grace added, such as `@AGENTS.md` in CLAUDE.md.
     RemoveLine(String),
     /// A rule's pin and check as they were before Grace changed them.
@@ -238,9 +247,10 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
             .query_map([group], stored)?
             .collect::<std::result::Result<_, _>>()?
     };
-    // Grace's hooks follow the rules as the undo leaves them, so they're
-    // planned after keep.toml. Each file's changes stay newest first.
-    found.sort_by_key(undoes_hooks);
+    // Grace's hooks and its block in AGENTS.md follow the rules as the undo
+    // leaves them, so they're planned after keep.toml. Each file's changes
+    // stay newest first.
+    found.sort_by_key(follows_rules);
     // Plan every step first, each on the file as the newer steps leave it.
     let mut files: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
     let mut steps = Vec::new();
@@ -301,27 +311,40 @@ impl Undoing<'_> {
         let Some(project) = settings.parent().and_then(Path::parent) else {
             return Ok(None);
         };
-        let keep = Keep::path_for(project);
-        let bytes = match self.after.get(&keep) {
-            Some(bytes) => bytes.clone(),
-            None => read_if_present(&keep)?,
-        };
-        let rules = bytes
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| Keep::parse(&keep, &text).ok())
-            .and_then(|parsed| parsed.rules().ok())
+        let rules = self
+            .keep_after(project)?
+            .and_then(|keep| keep.rules().ok())
             .unwrap_or_default();
         Ok(claude_settings::plan_for(&rules, false).pre_tool_use)
     }
+
+    /// keep.toml in `project` as the undo leaves it; `None` when there's none
+    /// or Grace can't read it.
+    fn keep_after(&self, project: &Path) -> Result<Option<Keep>> {
+        let path = Keep::path_for(project);
+        let bytes = match self.after.get(&path) {
+            Some(bytes) => bytes.clone(),
+            None => read_if_present(&path)?,
+        };
+        Ok(bytes
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| Keep::parse(&path, &text).ok()))
+    }
 }
 
-/// Whether undoing `change` reworks Grace's hooks in Claude Code's settings.
-fn undoes_hooks(change: &Stored) -> bool {
+/// Whether undoing `change` reads the rules as the undo leaves them: Grace's
+/// hooks and its block in AGENTS.md follow keep.toml.
+fn follows_rules(change: &Stored) -> bool {
     change
         .structural
         .as_deref()
         .and_then(|json| serde_json::from_str::<Structural>(json).ok())
-        .is_some_and(|structural| matches!(structural, Structural::RemoveClaudeHooks { .. }))
+        .is_some_and(|structural| {
+            matches!(
+                structural,
+                Structural::RemoveClaudeHooks { .. } | Structural::RenderBlock
+            )
+        })
 }
 
 fn plan_undo(found: &Stored, current: Option<Vec<u8>>, undoing: &Undoing) -> Result<Step> {
@@ -416,6 +439,27 @@ fn without_graces_part(
             after,
             undoing.hook_needed(path)?,
         ),
+        Structural::RemoveNewFile => Ok(None),
+        Structural::RemoveBlock => Ok(keep::without_block(text)),
+        Structural::RenderBlock => {
+            // A block someone took out stays out, and a keep.toml Grace can't
+            // read leaves the block as it is.
+            if !text.contains(keep::BEGIN_PREFIX) {
+                return Ok(None);
+            }
+            let Some(keep) = path
+                .parent()
+                .map(|project| undoing.keep_after(project))
+                .transpose()?
+                .flatten()
+            else {
+                return Ok(None);
+            };
+            let (Ok(rules), Ok(decisions)) = (keep.rules(), keep.decisions()) else {
+                return Ok(None);
+            };
+            keep::apply_block(Some(text), &rules, &decisions).map(Some)
+        }
     }
 }
 

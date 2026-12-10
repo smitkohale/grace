@@ -37,7 +37,8 @@ fn plans_the_block_and_the_import_line() {
         "{}",
         plan[0].after
     );
-    assert_eq!(plan[0].structural, None);
+    // AGENTS.md had no block: undo takes the block out and keeps the rest.
+    assert_eq!(plan[0].structural, Some(Structural::RemoveBlock));
     assert_eq!(plan[1].before.as_deref(), Some("# Notes\n"));
     assert_eq!(plan[1].after, "# Notes\n\n@AGENTS.md\n");
     assert_eq!(
