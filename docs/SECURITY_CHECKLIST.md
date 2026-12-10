@@ -56,7 +56,7 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 
 - [ ] `node scripts/check-licenses.mjs` passes, and CI's `cargo deny check licenses` is green.
 - [ ] **Every new dependency was approved.** `git diff <last tag>..HEAD -- Cargo.toml "*/Cargo.toml" "*package.json"` adds only dependencies (or features of them) that STATUS.md or the approved milestone plan records, with their size and license.
-- [ ] **No known vulnerabilities.** `cargo deny check advisories` (or `cargo audit`) and `pnpm audit --prod` report none, or each one is noted with why it can't reach Grace. Neither Rust tool is set up locally or in CI yet (see Known gaps).
+- [ ] **No known vulnerabilities.** `cargo deny check advisories` and `pnpm audit --prod` report none, or each finding is listed under **Dependency findings** with why it can't reach Grace. Install cargo-deny once with `cargo install cargo-deny --locked`. It checks every platform, Tauri's mobile-only crates included; `cargo tree -i <crate> -e normal --target <triple>` shows whether a crate ships on Windows, macOS or Linux. CI doesn't run this check yet (see Known gaps).
 
 ## 9. The release itself
 
@@ -68,11 +68,25 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 What spec §12 asks for that isn't built yet. At each release, check that none has become urgent.
 
 - **Forget this session or project.** Spec §12 says Grace offers it. It isn't built yet.
-- **Checking dependencies for known vulnerabilities.** CI checks licenses only, and `deny.toml` has no `[advisories]` section.
+- **Checking dependencies for known vulnerabilities in CI.** CI checks licenses only, so section 8's vulnerability check runs by hand. Adding it to CI needs an `[advisories]` section in `deny.toml` that ignores each finding that can't reach Grace, with its reason.
 - **Signed installers and signed updates.** Windows signing waits for the SignPath Foundation (Queue item 4), and Grace has no updater yet.
+
+## Dependency findings
+
+Known vulnerabilities in Grace's dependencies at the last check (section 8), and whether each can reach Grace. Last checked on 2026-12-11, at `f70664d` with serde_json 1.0.157.
+
+| Advisory | Crate | Can it reach Grace? | Fix |
+|---|---|---|---|
+| RUSTSEC-2026-0009 | time 0.3.45 | No: it needs RFC 2822 parsing, and none of the five crates that use `time` (cookie, plist, mac-notification-sys, tauri-codegen, tauri-plugin-notification) parses that format. | time 0.3.47 needs Rust 1.88, and the workspace's `rust-version` is 1.85 |
+| RUSTSEC-2026-0194, RUSTSEC-2026-0195 | quick-xml 0.38.4 | No: only `plist` uses it, to read Grace's own `Info.plist` on macOS, and `plist` uses neither `attributes()` nor `NsReader`. | None yet: plist 1.8.0 needs quick-xml 0.38 |
+| RUSTSEC-2026-0459 | libsqlite3-sys 0.38.2 (SQLite 3.53.2) | Not in practice: it needs Grace to open a crafted database and `-wal` pair, but Grace opens only its own `~/.grace/grace.db`, so an attacker would already need to write in Grace's folder. | None yet: rusqlite 0.40.2 needs libsqlite3-sys 0.38 |
+
+Fixed on 2026-12-11 by updating serde_json to 1.0.157: RUSTSEC-2026-0650, which let one crafted transcript line crash Grace's scan (see Runs), and RUSTSEC-2026-0649 and RUSTSEC-2026-0659, which couldn't reach Grace. The same `cargo update` replaced versions their authors had withdrawn: serde, serde_core and serde_derive 1.0.229 (now 1.0.230) and pin-project-lite 0.2.18 (now 0.2.19).
 
 ## Runs
 
 | Date | Commit | Result |
 |---|---|---|
 | 2026-12-10 | `c928803`, a dry run during M2's review | Every search passes (sections 1, 2, 4, 5, 6, 8 and 9): the secret-shaped strings are fake test values, the six new fixtures are invented, and the two dependency changes (`globset`, serde_json's `preserve_order`) are in the approved M2 plan. The license script passes. Not run: the tests (the review's own runs cover them) and the vulnerability checks. Four known gaps. |
+| 2026-12-11 | `f70664d`, section 8's vulnerability check only | `pnpm audit`: no known vulnerabilities in 245 packages, 28 of which ship. `cargo deny check advisories` (cargo-deny 0.22.3): 7 vulnerabilities in 4 crates, and 4 yanked versions, all under Dependency findings. One reaches Grace: RUSTSEC-2026-0650 in serde_json, shown by crashing `grace sessions` with one made-up transcript line. The release needs serde_json 1.0.157 first. |
+| 2026-12-11 | `f70664d` with serde_json 1.0.157 | After updating serde_json, serde and pin-project-lite (only `Cargo.lock` changed), `cargo deny check advisories` finds 4 vulnerabilities in 3 crates and no yanked versions, all under Dependency findings, and none reaches Grace. serde_json now refuses a raw value nested inside another, so the made-up line costs the scan one bad line, and `grace sessions` lists its session. The hook would log such input as unreadable and let the call through, as it does with anything it can't read. `survives_a_line_built_to_overflow_the_stack` in `crates/grace-core/tests/claude_code.rs` overflowed the stack on 1.0.154 and passes on 1.0.157. The license checks, the Rust checks (267 tests) and the desktop app check pass. |

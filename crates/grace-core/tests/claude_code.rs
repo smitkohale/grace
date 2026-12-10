@@ -308,6 +308,51 @@ fn survives_garbage_lines() {
     assert_eq!(prompts, 2);
 }
 
+/// A tool call's input holds whatever keys the model writes. With serde_json's
+/// `raw_value` feature on (axum turns it on), the key serde_json uses inside
+/// for a raw value made it parse a string again with a fresh depth limit, so
+/// one crafted line overflowed the stack and ended the whole program, not
+/// just its session (RUSTSEC-2026-0650). Whether serde_json now reads such a
+/// line or refuses it, Grace keeps reading the session. `raw_value` is on only
+/// in builds with the `server` feature, which both shipped programs and plain
+/// `cargo test` use, so the test runs only in those.
+#[cfg(feature = "server")]
+#[test]
+fn survives_a_line_built_to_overflow_the_stack() {
+    let dir = tempfile::tempdir().unwrap();
+    // Each layer nests 120 arrays in a string that serde_json used to parse again.
+    let mut nested = "1".to_string();
+    for _ in 0..150 {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    let crafted = format!(
+        r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_1","name":"mcp__demo__tool","input":{nested}}}]}}}}"#
+    );
+    let before =
+        r#"{"type":"user","message":{"role":"user","content":"before"},"origin":{"kind":"human"}}"#;
+    let after =
+        r#"{"type":"user","message":{"role":"user","content":"after"},"origin":{"kind":"human"}}"#;
+    let path = write_temp(dir.path(), "crafted.jsonl", &[before, &crafted, after]);
+
+    // 1 MiB, the main thread's stack on Windows, where `grace sessions` crashed.
+    let run = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || parse(&path))
+        .unwrap()
+        .join()
+        .unwrap();
+    let prompts: Vec<_> = run
+        .events
+        .iter()
+        .filter(|e| e.label == "user/prompt")
+        .map(|e| e.summary.as_str())
+        .collect();
+    assert_eq!(prompts, ["before", "after"]);
+}
+
 #[test]
 fn task_updates_from_three_tools() {
     let dir = tempfile::tempdir().unwrap();
