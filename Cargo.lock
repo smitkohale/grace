@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "grace-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "grace-core",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "grace-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "grace-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
