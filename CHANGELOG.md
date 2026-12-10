@@ -37,6 +37,10 @@ When an AI breaks one of your rules, Grace finds the moment, says why in one pla
 - Two saves at the same moment no longer fail now and then: the second waits for the first.
 - No console window flashes when Grace starts a program on Windows.
 
+### Security
+
+- One crafted line in a transcript could crash Grace while it read your sessions: a special key in a tool call's input made serde_json, the library Grace reads JSON with, overflow the stack (RUSTSEC-2026-0650). serde_json 1.0.157 refuses such a line, so Grace skips it and reads on.
+
 ## 0.1.0: Rules and delivery check (2026-12-03, draft release)
 
 Write your rules once, and Grace shows whether they reached Claude Code. None of this uses AI.
