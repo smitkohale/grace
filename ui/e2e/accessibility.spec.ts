@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { contrastProblems } from "./contrast";
+import { open } from "./open";
 
 // WCAG 2.2 AA checks for every screen (AGENTS.md R5, DESIGN.md §1).
 // Keyboard-only use of the first run is covered in onboarding.spec.ts.
@@ -8,13 +9,6 @@ const auth = { Authorization: "Bearer e2e-token" };
 const spriteSheet = (page: Page) => page.getByRole("link", { name: /Fix the sprite sheet/ });
 // The Maple & Moss project's ID, found once the fixture sessions are scanned.
 let project = 0;
-
-async function open(page: Page, hash: string) {
-  await page.goto("/#token=e2e-token");
-  await page.evaluate((target) => {
-    location.hash = target;
-  }, hash);
-}
 
 const screens: {
   name: string;
@@ -69,6 +63,12 @@ const screens: {
     go: (page) => open(page, "#/connections"),
     // The rules flow leaves one undone change here.
     ready: (page) => page.getByText("Undone", { exact: true }),
+  },
+  {
+    // Still empty: why.spec.ts, which finds problems, runs after this file.
+    name: "Problems",
+    go: (page) => open(page, "#/problems"),
+    ready: (page) => page.getByText(/^No problems found\./),
   },
 ];
 
@@ -171,6 +171,7 @@ test("each screen has its own title", async ({ page }) => {
     Projects: "Projects · Grace",
     Project: "Maple & Moss · Grace",
     Connections: "Connections · Grace",
+    Problems: "Problems · Grace",
   });
 });
 

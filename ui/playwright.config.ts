@@ -14,9 +14,15 @@ export default defineConfig({
   },
   // One server for the whole run, so order matters: the rules flow starts
   // from a project with no rules; the other checks run against what it leaves.
+  // Why it broke runs last, so Problems is still empty for the screens before it.
   projects: [
     { name: "rules flow", testMatch: /rules\.spec\.ts/ },
-    { name: "screens", testIgnore: /rules\.spec\.ts/, dependencies: ["rules flow"] },
+    {
+      name: "screens",
+      testIgnore: [/rules\.spec\.ts/, /why\.spec\.ts/],
+      dependencies: ["rules flow"],
+    },
+    { name: "why it broke", testMatch: /why\.spec\.ts/, dependencies: ["screens"] },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

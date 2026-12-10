@@ -524,6 +524,15 @@ pub(super) async fn block_apply(
     .await
 }
 
+/// Groups of changes made together, such as one Fix it, newest first, each
+/// with its changes.
+pub(super) async fn list_groups(State(state): State<Shared>) -> ApiResult<Vec<changes::Group>> {
+    let db = state.db_path();
+    Ok(Json(
+        blocking(move || changes::groups(&Store::open(&db)?)).await?,
+    ))
+}
+
 /// Undoes a group of changes, such as one Fix it, together.
 pub(super) async fn undo_group(
     State(state): State<Shared>,

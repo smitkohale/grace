@@ -6,7 +6,8 @@ const POLL_MS = 400;
 
 /**
  * Reads new session data now and whenever the window comes back into view,
- * then refreshes the sessions and projects lists. Scans are incremental, so this is cheap.
+ * then refreshes the sessions, projects and problems lists. Scans are incremental, so this is
+ * cheap.
  */
 export function useScan() {
   const queryClient = useQueryClient();
@@ -28,6 +29,8 @@ export function useScan() {
       }
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      // Each scan also looks for broken rules (M2).
+      await queryClient.invalidateQueries({ queryKey: ["incidents"] });
     } catch {
       setFailed(true);
     } finally {

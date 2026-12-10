@@ -123,6 +123,7 @@ pub fn router(opts: ApiOptions) -> Router {
         )
         .route("/api/changes", get(rules::list_changes))
         .route("/api/changes/{id}/undo", post(rules::undo_change))
+        .route("/api/change-groups", get(rules::list_groups))
         .route("/api/change-groups/{id}/undo", post(rules::undo_group))
         .route("/api/hooks/self-test", post(rules::self_test))
         .route("/api/incidents", get(incidents::list))

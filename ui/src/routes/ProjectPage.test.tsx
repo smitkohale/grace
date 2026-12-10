@@ -154,6 +154,57 @@ describe("Project page, Rules tab", () => {
     expect(screen.getByRole("link", { name: "Review changes" })).toBeInTheDocument();
   });
 
+  it("shows how often a block refused calls, and links to an open problem", async () => {
+    vi.mocked(api.projectRules).mockResolvedValue({
+      has_rules: true,
+      keep_path: "C:/p/.grace/keep.toml",
+      rules: [
+        {
+          id: "R1",
+          text: "Use pnpm, never npm.",
+          pinned: false,
+          applies_to: [],
+          check: { type: "bash_forbid", pattern: String.raw`\bnpm\b`, block: true },
+          blocked_this_week: 3,
+          open_incident: 12,
+        },
+        { id: "R2", text: "Never edit files in migrations/.", pinned: true, applies_to: [] },
+      ],
+      decisions: [],
+      suggested: [],
+    });
+    renderWithQuery(<ProjectPage id={1} />);
+    const r1 = await screen.findByRole("listitem", { name: /R1/ });
+    expect(within(r1).getByText("Blocked 3 times this week")).toBeInTheDocument();
+    expect(within(r1).getByRole("link", { name: "Why R1 broke" })).toHaveAttribute(
+      "href",
+      "/problems/12",
+    );
+    const r2 = screen.getByRole("listitem", { name: /R2/ });
+    expect(within(r2).queryByText(/Blocked/)).toBeNull();
+    expect(within(r2).queryByRole("link", { name: /broke/ })).toBeNull();
+  });
+
+  it("keeps each rule's check under Advanced", async () => {
+    renderWithQuery(<ProjectPage id={1} />);
+    const r1 = await screen.findByRole("listitem", { name: /R1/ });
+    expect(within(r1).getByText("Advanced")).toBeInTheDocument();
+  });
+
+  it("lists the project's decisions", async () => {
+    vi.mocked(api.projectRules).mockResolvedValue({
+      has_rules: true,
+      keep_path: "C:/p/.grace/keep.toml",
+      rules: [{ id: "R1", text: "Use pnpm, never npm.", pinned: false, applies_to: [] }],
+      decisions: [{ id: "D1", date: "2026-12-04", text: "R1 wins: Use pnpm, never npm." }],
+      suggested: [],
+    });
+    renderWithQuery(<ProjectPage id={1} />);
+    const decisions = await screen.findByRole("region", { name: "Decisions" });
+    expect(within(decisions).getByText("R1 wins: Use pnpm, never npm.")).toBeInTheDocument();
+    expect(within(decisions).getByText("D1")).toBeInTheDocument();
+  });
+
   it("says not checked yet when no session was checked", async () => {
     vi.mocked(api.projectManifest).mockRejectedValueOnce(new ApiError(404, "{}"));
     renderWithQuery(<ProjectPage id={1} />);

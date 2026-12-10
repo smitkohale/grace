@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Bot,
@@ -17,6 +17,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Link } from "wouter";
+import { FlagTurn } from "../components/FlagTurn";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -78,6 +79,24 @@ export function SessionDetail({ id }: { id: number }) {
   const events = detail.data?.pages.flatMap((page) => page.events) ?? [];
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
   usePageTitle(session ? (session.title ?? t.sessions.untitled) : undefined);
+  // "This broke a rule" needs the project's rules.
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: api.projects,
+    enabled: Boolean(session?.project_path),
+  });
+  const project = projects.data?.find((p) => p.path === session?.project_path);
+  const rules = useQuery({
+    queryKey: ["project", project?.id, "rules"],
+    queryFn: () => api.projectRules(project?.id ?? 0),
+    enabled: project?.has_rules === true,
+  });
+  const flagRules = rules.data?.has_rules ? rules.data.rules : [];
+  // The first event of each turn, where its flag goes.
+  const turnStarts = new Map<number, number>();
+  for (const event of events) {
+    if (event.turn !== null && !turnStarts.has(event.turn)) turnStarts.set(event.turn, event.seq);
+  }
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
@@ -168,7 +187,10 @@ export function SessionDetail({ id }: { id: number }) {
                 {events.map((event) => {
                   const Icon = EVENT_ICON[event.kind] ?? CircleHelp;
                   return (
-                    <li key={event.seq} className="flex items-start gap-3 px-4 py-2.5">
+                    <li
+                      key={event.seq}
+                      className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-2.5"
+                    >
                       <Icon
                         className="mt-0.5 size-4 shrink-0 text-teal-strong"
                         aria-hidden="true"
@@ -178,6 +200,11 @@ export function SessionDetail({ id }: { id: number }) {
                         {event.turn !== null && `${t.detail.turn(event.turn)} · `}
                         {t.detail.line(event.line_no)}
                       </span>
+                      {event.turn !== null &&
+                        turnStarts.get(event.turn) === event.seq &&
+                        flagRules.length > 0 && (
+                          <FlagTurn sessionId={id} turn={event.turn} rules={flagRules} />
+                        )}
                     </li>
                   );
                 })}

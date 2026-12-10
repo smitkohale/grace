@@ -486,7 +486,15 @@ fn incident_flow() {
         .filter(|change| change["group_id"].as_i64() == Some(group))
         .count();
     assert_eq!(in_group, 4, "{changes}");
+    // Connections shows the group as one entry, in the fix's own words.
+    let groups = server.ok("GET", "/api/change-groups", None);
+    assert_eq!(groups[0]["id"].as_i64(), Some(group), "{groups}");
+    assert_eq!(groups[0]["summary"], plan["summary"]);
+    assert_eq!(groups[0]["changes"].as_array().unwrap().len(), 4);
+    assert_eq!(groups[0]["undone_at"], Value::Null);
     server.ok("POST", &format!("/api/change-groups/{group}/undo"), None);
+    let groups = server.ok("GET", "/api/change-groups", None);
+    assert!(groups[0]["undone_at"].is_string(), "{groups}");
     assert_eq!(fs::read(&keep).unwrap(), before);
     assert!(!test.exists());
     let reopened = server.ok("GET", &format!("/api/incidents/{id}"), None);

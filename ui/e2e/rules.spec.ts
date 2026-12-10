@@ -1,19 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { open } from "./open";
 
 // M1's done-when, end to end: set up rules, see a rule lost at compaction,
 // connect AGENTS.md, and undo it byte for byte. Runs before the other specs
 // (see playwright.config.ts), so the fixture project starts with no rules.
 
 const auth = { Authorization: "Bearer e2e-token" };
-
-async function open(page: Page, hash: string) {
-  await page.goto("/#token=e2e-token");
-  await page.evaluate((target) => {
-    location.hash = target;
-  }, hash);
-}
 
 test("set up rules, see R2 lost at compaction, connect AGENTS.md and undo it", async ({
   page,

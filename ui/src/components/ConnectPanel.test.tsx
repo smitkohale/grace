@@ -21,6 +21,7 @@ beforeEach(() => {
         summary: "Add a rules block with 2 rules to AGENTS.md",
         before: "# Agents\n",
         after: "# Agents\n\n<!-- grace:begin -->\n- [R1] Use pnpm.\n<!-- grace:end -->\n",
+        optional: true,
       },
       {
         file: "CLAUDE.md",
@@ -28,6 +29,7 @@ beforeEach(() => {
         summary: "Add `@AGENTS.md` to CLAUDE.md, so Claude Code also loads AGENTS.md",
         before: "# Notes\n",
         after: "# Notes\n\n@AGENTS.md\n",
+        optional: true,
       },
     ],
   });

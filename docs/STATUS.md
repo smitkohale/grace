@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-10. M2's Tasks 1–11 are done; Task 11 added the API behind the new screens: problems and their evidence, Fix it, flags, checks and the Block switch. Task 12, the screens, is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–12 are done; Task 12 added the screens: Problems, Why it broke with Fix it and Undo, "This broke a rule" on each turn, each rule's check and Block switch under Advanced, and fixes as one entry in Connections. Task 13, the desktop app (the CLI on board, live problems and notifications), is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -234,6 +234,13 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - The session that started this task stopped while re-running its checks. This session reviewed and finished it, and fixed two things:
     - A check or block Grace switches on now counts from that moment, even if `keep.toml` is saved again before the next scan.
     - The self-test runs the hook entry in Claude Code's settings only when it starts Grace's own program. A settings file could name any program, and the new self-test button would have run it.
+- **Task 12, the screens: done** (2026-12-10).
+  - **Problems** in the sidebar, after Projects: each problem with its rule, project, verdict and time, newest first. With none, Grace says she'll show why here.
+  - **Why it broke:** the sentence, the verdict and what it means, a timeline of the session's context changes with the rule's delivery at each and the break marked, Fix it with every change shown first (and the decision's words for Overridden), Not now, and Show evidence. After a fix: "I saved a test so this can't come back silently." and Undo. Advice-only problems save their report.
+  - **Sessions:** "This broke a rule" on each turn, in projects with rules. It asks which rule and what went wrong, then opens Why it broke.
+  - **Rules tab:** each rule's check in plain words under Advanced, Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes. Each rule also shows how often its block refused a call this week and links to its open problem. The project's decisions are listed.
+  - **Connections:** a fix, or a Block switch, shows as one entry with one Undo, from the new `GET /api/change-groups`.
+  - The end-to-end tests now wait for the first screen's redirect before moving on; one run lost that race in the M1 rules flow.
 
 ## Queue
 

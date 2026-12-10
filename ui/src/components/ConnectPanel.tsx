@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { t } from "../strings/en";
+import { ChangesPreview } from "./ChangesPreview";
 import { Button } from "./ui/button";
-import { Card } from "./ui/card";
 import { Skeleton } from "./ui/skeleton";
 
 /**
@@ -49,44 +49,7 @@ export function ConnectPanel({ projectId, onDone }: { projectId: number; onDone:
   }
   return (
     <div className="space-y-4">
-      <ul className="space-y-3">
-        {changes.map((change) => (
-          <li key={change.file}>
-            <Card className="px-4 py-3">
-              <label className="flex cursor-pointer items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={!skipped.includes(change.file)}
-                  onChange={(event) =>
-                    setSkipped((all) =>
-                      event.target.checked
-                        ? all.filter((file) => file !== change.file)
-                        : [...all, change.file],
-                    )
-                  }
-                  aria-label={t.connect.applyFile(change.file)}
-                  className="mt-1 size-4 shrink-0 accent-teal-strong"
-                />
-                <span className="min-w-0">
-                  <span className="block font-medium">{change.summary}</span>
-                  <span className="block font-mono text-xs break-all text-muted">
-                    {change.path}
-                    {change.before === null && ` · ${t.connect.newFile}`}
-                  </span>
-                </span>
-              </label>
-              <details className="mt-2 ml-7">
-                <summary className="cursor-pointer text-teal-strong">
-                  {t.connect.showChanges}
-                </summary>
-                <pre className="mt-2 max-h-72 overflow-auto rounded-control border border-line bg-paper p-3 font-mono text-xs whitespace-pre-wrap break-words">
-                  {change.after}
-                </pre>
-              </details>
-            </Card>
-          </li>
-        ))}
-      </ul>
+      <ChangesPreview changes={changes} skipped={skipped} onSkippedChange={setSkipped} />
       <div className="flex flex-wrap items-center gap-3">
         <Button
           size="lg"
