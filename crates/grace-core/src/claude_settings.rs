@@ -13,7 +13,7 @@ use crate::keep::{self, Rule};
 use crate::sidecar;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::ser::PrettyFormatter;
 use serde_json::{Map, Value, json};
 use std::io::ErrorKind;
@@ -31,7 +31,7 @@ const LAYOUT: &str =
     "settings.local.json isn't laid out the way Claude Code reads it, so Grace changed nothing.";
 
 /// Which of Grace's hooks a project needs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookPlan {
     /// PreToolUse, for the tools these names match, such as `Bash|PowerShell`.
     pub pre_tool_use: Option<String>,
@@ -150,6 +150,37 @@ pub fn with_grace_hooks(
     Ok((current != Some(text.as_str())).then_some(text))
 }
 
+/// The settings with one change's part of Grace's hooks taken out, keeping
+/// what other changes did. `before` and `after` are Grace's hooks as that
+/// change found and left them, and `needed` the PreToolUse matcher the blocks
+/// that stay on need. A hook someone took out since stays out, unless that
+/// change was what took it out. `None` when nothing needs to change.
+pub fn with_change_undone(
+    current: &str,
+    cli: &Path,
+    before: &HookPlan,
+    after: &HookPlan,
+    needed: Option<String>,
+) -> Result<Option<String>> {
+    let now = installed(current);
+    let took_out = before.pre_tool_use.is_some() && after.pre_tool_use.is_none();
+    let pre_tool_use = if now.pre_tool_use.is_some() || took_out {
+        needed
+    } else {
+        None
+    };
+    let session_start_compact = match (before.session_start_compact, after.session_start_compact) {
+        (false, true) => false,
+        (true, false) => true,
+        _ => now.session_start_compact,
+    };
+    let plan = HookPlan {
+        pre_tool_use,
+        session_start_compact,
+    };
+    with_grace_hooks(Some(current), cli, &plan)
+}
+
 /// The settings without Grace's hooks, or `None` when there are none.
 pub fn without_grace_hooks(current: &str) -> Result<Option<String>> {
     let mut root = parse(Some(current))?;
@@ -252,7 +283,10 @@ pub fn planned(project: &Path, cli: &Path, plan: &HookPlan) -> Result<Vec<Planne
         before: current,
         after,
         optional: false,
-        structural: Some(Structural::RemoveClaudeHooks),
+        structural: Some(Structural::RemoveClaudeHooks {
+            before: before_plan,
+            after: plan.clone(),
+        }),
     }];
     if *plan != HookPlan::default() {
         planned.extend(gitignore_change(project));

@@ -2,7 +2,8 @@
 
 use grace_core::changes::{self, Structural, Write};
 use grace_core::claude_settings::{
-    self, HookPlan, hook_command, installed, plan_for, with_grace_hooks, without_grace_hooks,
+    self, HookPlan, hook_command, installed, plan_for, with_change_undone, with_grace_hooks,
+    without_grace_hooks,
 };
 use grace_core::keep::{Keep, Rule};
 use grace_core::store::Store;
@@ -267,6 +268,44 @@ fn removes_only_graces_entries() {
 }
 
 #[test]
+fn undo_takes_out_only_what_its_change_did() {
+    // Grace's hooks once the change that took them from `before` to `after`
+    // is undone, with `now` in the file and `needed` for the blocks still on.
+    let undo = |now: &HookPlan, before: &HookPlan, after: &HookPlan, needed: Option<&str>| {
+        let current = with_grace_hooks(Some(CLAUDE_CODES), &cli(), now)
+            .unwrap()
+            .unwrap_or_else(|| CLAUDE_CODES.to_string());
+        let undone =
+            with_change_undone(&current, &cli(), before, after, needed.map(String::from)).unwrap();
+        installed(undone.as_deref().unwrap_or(&current))
+    };
+    let none = HookPlan::default();
+    let commands = plan(Some(COMMANDS), false);
+    let resend = plan(None, true);
+    let both = plan(Some(COMMANDS), true);
+
+    // A block turned on after the re-send hook: its undo keeps the re-send hook.
+    assert_eq!(undo(&both, &resend, &both, None), resend);
+    // The re-send hook goes with the change that added it, and a block that
+    // stays on keeps its hook.
+    assert_eq!(undo(&both, &commands, &both, Some(COMMANDS)), commands);
+    // The hook's tools follow the blocks that stay on.
+    let all = plan(
+        Some("Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit"),
+        false,
+    );
+    assert_eq!(
+        undo(&all, &none, &commands, Some(EDITS)),
+        plan(Some(EDITS), false)
+    );
+    // A hook someone took out since stays out...
+    assert_eq!(undo(&none, &none, &commands, Some(COMMANDS)), none);
+    // ...unless the change being undone took it out: undoing a block turned
+    // off puts its hook back.
+    assert_eq!(undo(&none, &commands, &none, Some(COMMANDS)), commands);
+}
+
+#[test]
 fn undo_after_claude_code_edited_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("Maple & Moss");
@@ -286,7 +325,10 @@ fn undo_after_claude_code_edited_the_file() {
         contents: &after,
         summary: "Added Grace's hooks to Claude Code",
         group: None,
-        structural: Some(Structural::RemoveClaudeHooks),
+        structural: Some(Structural::RemoveClaudeHooks {
+            before: HookPlan::default(),
+            after: plan(Some(COMMANDS), true),
+        }),
     };
     let change = changes::write(&mut store, &grace_home, &write)
         .unwrap()
@@ -417,7 +459,13 @@ fn planned_shows_the_settings_change_with_its_undo() {
     assert_eq!(change.path, path.display().to_string());
     assert_eq!(change.before, None);
     assert!(!change.optional);
-    assert_eq!(change.structural, Some(Structural::RemoveClaudeHooks));
+    assert_eq!(
+        change.structural,
+        Some(Structural::RemoveClaudeHooks {
+            before: HookPlan::default(),
+            after: both.clone(),
+        })
+    );
     assert_eq!(
         change.summary,
         "Add Grace's hooks to Claude Code, to refuse tool calls that break a blocked rule \

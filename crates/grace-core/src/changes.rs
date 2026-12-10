@@ -8,8 +8,10 @@
 //! as one Fix it, form a group that is undone as a whole or not at all.
 
 use crate::checks::Check;
+use crate::claude_settings::{self, HookPlan};
 use crate::fingerprint::fnv1a64;
 use crate::keep::Keep;
+use crate::sidecar;
 use crate::store::Store;
 use crate::timefmt;
 use anyhow::{Context, Result, anyhow, bail};
@@ -49,8 +51,10 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Structural {
-    /// Grace's hook entries in `.claude/settings.local.json`.
-    RemoveClaudeHooks,
+    /// Grace's hook entries in `.claude/settings.local.json`, as the change
+    /// found and left them. Undo takes out what the change did there and
+    /// keeps what other changes did.
+    RemoveClaudeHooks { before: HookPlan, after: HookPlan },
     /// A line Grace added, such as `@AGENTS.md` in CLAUDE.md.
     RemoveLine(String),
     /// A rule's pin and check as they were before Grace changed them.
@@ -195,7 +199,11 @@ pub fn undo(store: &mut Store, grace_home: &Path, id: i64) -> Result<Change> {
         bail!("Change {id} was already undone.");
     }
     let path = PathBuf::from(&found.change.path);
-    let step = plan_undo(&found, read_if_present(&path)?)?;
+    let undoing = Undoing {
+        grace_home,
+        after: &HashMap::new(),
+    };
+    let step = plan_undo(&found, read_if_present(&path)?, &undoing)?;
     apply(grace_home, &path, &step)?;
     let now = timefmt::now_rfc3339();
     mark_undone(store, &found.change, &now)?;
@@ -222,7 +230,7 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
         Some(Some(_)) => bail!("These changes were already undone."),
         Some(None) => {}
     }
-    let found: Vec<Stored> = {
+    let mut found: Vec<Stored> = {
         let mut statement = store.conn().prepare(&format!(
             "SELECT {COLUMNS} FROM changes WHERE group_id = ?1 AND undone_at IS NULL ORDER BY id DESC"
         ))?;
@@ -230,6 +238,9 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
             .query_map([group], stored)?
             .collect::<std::result::Result<_, _>>()?
     };
+    // Grace's hooks follow the rules as the undo leaves them, so they're
+    // planned after keep.toml. Each file's changes stay newest first.
+    found.sort_by_key(undoes_hooks);
     // Plan every step first, each on the file as the newer steps leave it.
     let mut files: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
     let mut steps = Vec::new();
@@ -239,7 +250,11 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
             Some(bytes) => bytes.clone(),
             None => read_if_present(&path)?,
         };
-        let step = plan_undo(change, current.clone())
+        let undoing = Undoing {
+            grace_home,
+            after: &files,
+        };
+        let step = plan_undo(change, current.clone(), &undoing)
             .map_err(|err| anyhow!("{err:#} Nothing was undone."))?;
         files.insert(path.clone(), step.result.clone().unwrap_or(current));
         steps.push((path, step));
@@ -270,7 +285,46 @@ struct Step {
     keep_copy: Option<Vec<u8>>,
 }
 
-fn plan_undo(found: &Stored, current: Option<Vec<u8>>) -> Result<Step> {
+/// What undoing a change needs besides its own file.
+struct Undoing<'a> {
+    /// Grace's folder, with the copy of the CLI that Grace's hooks run.
+    grace_home: &'a Path,
+    /// Files as the changes undone along with this one leave them.
+    after: &'a HashMap<PathBuf, Option<Vec<u8>>>,
+}
+
+impl Undoing<'_> {
+    /// The PreToolUse matcher that the blocks in the project of `settings`
+    /// need once the undo is done. A keep.toml Grace can't read needs none:
+    /// Grace's hook lets every call through while it can't read the rules.
+    fn hook_needed(&self, settings: &Path) -> Result<Option<String>> {
+        let Some(project) = settings.parent().and_then(Path::parent) else {
+            return Ok(None);
+        };
+        let keep = Keep::path_for(project);
+        let bytes = match self.after.get(&keep) {
+            Some(bytes) => bytes.clone(),
+            None => read_if_present(&keep)?,
+        };
+        let rules = bytes
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| Keep::parse(&keep, &text).ok())
+            .and_then(|parsed| parsed.rules().ok())
+            .unwrap_or_default();
+        Ok(claude_settings::plan_for(&rules, false).pre_tool_use)
+    }
+}
+
+/// Whether undoing `change` reworks Grace's hooks in Claude Code's settings.
+fn undoes_hooks(change: &Stored) -> bool {
+    change
+        .structural
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<Structural>(json).ok())
+        .is_some_and(|structural| matches!(structural, Structural::RemoveClaudeHooks { .. }))
+}
+
+fn plan_undo(found: &Stored, current: Option<Vec<u8>>, undoing: &Undoing) -> Result<Step> {
     if current.as_deref().map(fnv1a64).as_deref() == Some(found.after_hash.as_str()) {
         let before = match &found.backup {
             Some(file) => Some(
@@ -301,7 +355,7 @@ fn plan_undo(found: &Stored, current: Option<Vec<u8>>) -> Result<Step> {
         bail!(refusal(found));
     };
     let path = Path::new(&found.change.path);
-    let Some(after) = without_graces_part(&structural, path, text)? else {
+    let Some(after) = without_graces_part(&structural, path, text, undoing)? else {
         return Ok(leave);
     };
     if after == text {
@@ -334,7 +388,12 @@ fn refusal(found: &Stored) -> String {
 }
 
 /// The file's text without Grace's part, or `None` when that part is gone.
-fn without_graces_part(structural: &Structural, path: &Path, text: &str) -> Result<Option<String>> {
+fn without_graces_part(
+    structural: &Structural,
+    path: &Path,
+    text: &str,
+    undoing: &Undoing,
+) -> Result<Option<String>> {
     match structural {
         Structural::RemoveLine(line) => Ok(remove_line(text, line)),
         Structural::RestoreRule { id, pinned, check } => {
@@ -350,7 +409,13 @@ fn without_graces_part(structural: &Structural, path: &Path, text: &str) -> Resu
             let mut keep = Keep::parse(path, text)?;
             Ok(keep.remove_decision(id)?.then(|| keep.to_text()))
         }
-        Structural::RemoveClaudeHooks => crate::claude_settings::without_grace_hooks(text),
+        Structural::RemoveClaudeHooks { before, after } => claude_settings::with_change_undone(
+            text,
+            &sidecar::installed_cli(undoing.grace_home),
+            before,
+            after,
+            undoing.hook_needed(path)?,
+        ),
     }
 }
 

@@ -6,6 +6,7 @@ use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::changes;
 use grace_core::checks::{Check, CheckKind};
+use grace_core::claude_settings::{self, HookPlan};
 use grace_core::fixes::{self, FixChoice, FixKind};
 use grace_core::incidents::{self, IncidentState};
 use grace_core::keep::Keep;
@@ -427,4 +428,57 @@ teleports = true
         "{}",
         outcomes[1].message
     );
+}
+
+#[test]
+fn undoing_one_block_keeps_the_others() {
+    let mut s = setup_from(
+        "verdict_ignored.jsonl",
+        &[("R1", R1, Some(npm(false))), ("R2", R2, Some(migrations()))],
+    );
+    let block = |s: &mut Setup, id: &str| {
+        fixes::apply_block(
+            &mut s.store,
+            &s.grace_home,
+            Some(&s.cli),
+            &s.project,
+            id,
+            true,
+            &[],
+        )
+        .unwrap()
+        .group_id
+        .expect("a change group")
+    };
+    let r1 = block(&mut s, "R1");
+    let r2 = block(&mut s, "R2");
+    let settings = claude_settings::settings_path(&s.project);
+    let hooks = || claude_settings::installed(&fs::read_to_string(&settings).unwrap());
+    let blocks = |s: &Setup| -> Vec<(String, bool)> {
+        Keep::load(&s.project)
+            .unwrap()
+            .unwrap()
+            .rules()
+            .unwrap()
+            .into_iter()
+            .map(|rule| (rule.id, rule.check.is_some_and(|check| check.block)))
+            .collect()
+    };
+    assert_eq!(
+        hooks().pre_tool_use.as_deref(),
+        Some("Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit")
+    );
+
+    // R1's block undone first: R2's stays, and Grace's hook still checks edits.
+    changes::undo_group(&mut s.store, &s.grace_home, r1).unwrap();
+    assert_eq!(blocks(&s), [("R1".into(), false), ("R2".into(), true)]);
+    assert_eq!(
+        hooks().pre_tool_use.as_deref(),
+        Some("Edit|Write|MultiEdit|NotebookEdit")
+    );
+
+    // R2's undone too: Grace's hooks are gone.
+    changes::undo_group(&mut s.store, &s.grace_home, r2).unwrap();
+    assert_eq!(blocks(&s), [("R1".into(), false), ("R2".into(), false)]);
+    assert_eq!(hooks(), HookPlan::default());
 }

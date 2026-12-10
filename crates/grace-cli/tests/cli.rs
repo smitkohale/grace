@@ -825,7 +825,10 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
                 contents: &text,
                 summary: "Added Grace's hook to Claude Code",
                 group: None,
-                structural: Some(Structural::RemoveClaudeHooks),
+                structural: Some(Structural::RemoveClaudeHooks {
+                    before: claude_settings::HookPlan::default(),
+                    after: plan.clone(),
+                }),
             };
             changes::write(&mut store, &home.grace_home, &write).unwrap();
         }
