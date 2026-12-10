@@ -12,6 +12,7 @@ mod sample;
 use crate::checks::{COMMAND_TOOLS, Call, Check, CheckKind, Compiled, OrderState};
 use crate::hooklog::{self, Decision, Entry};
 use crate::keep::{self, Keep, Rule};
+use crate::process;
 use crate::redact::{Redactor, truncate_chars};
 use crate::timefmt;
 use anyhow::{Context as _, Result, anyhow};
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -393,7 +394,7 @@ fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, Stri
     let Some((program, args)) = command.split_first() else {
         return (false, "There's no hook command to run.".into());
     };
-    let spawned = Command::new(program)
+    let spawned = process::command(program)
         .args(args)
         .env("GRACE_HOME", grace_home)
         .stdin(Stdio::piped())

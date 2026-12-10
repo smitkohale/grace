@@ -23,6 +23,7 @@ pub mod live;
 pub mod manifest;
 pub mod panics;
 pub mod paths;
+pub mod process;
 pub mod redact;
 pub mod regression;
 pub mod report;

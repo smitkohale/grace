@@ -10,6 +10,7 @@ use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
 use crate::hook::{self, SelfTestResult};
 use crate::keep::{self, Rule};
+use crate::process;
 use crate::sidecar;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
@@ -18,7 +19,7 @@ use serde_json::ser::PrettyFormatter;
 use serde_json::{Map, Value, json};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// What marks a hook entry as Grace's own.
 const MARK: &str = "hook claude-code";
@@ -237,7 +238,7 @@ pub fn installed_hook(current: &str) -> Option<InstalledHook> {
 /// folder isn't in a repository, or git already ignores the file. Git runs
 /// locally.
 pub fn gitignore_change(project: &Path) -> Option<PlannedChange> {
-    let status = Command::new("git")
+    let status = process::command("git")
         .arg("-C")
         .arg(project)
         .args(["check-ignore", "-q", "--", IGNORE_LINE])

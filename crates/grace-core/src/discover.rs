@@ -3,6 +3,7 @@
 //! `--version` on known executables. It never opens credential files (R8).
 
 use crate::adapters::{Adapter, ClaudeCode};
+use crate::process;
 use crate::{ToolId, paths, timefmt};
 use regex::Regex;
 use serde::Serialize;
@@ -10,7 +11,7 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -325,14 +326,13 @@ fn command_version(exe: &Path) -> Option<String> {
     if !is_binary {
         return None;
     }
-    let mut command = Command::new(exe);
-    command
+    let mut child = process::command(exe)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    hide_console_window(&mut command);
-    let mut child = command.spawn().ok()?;
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         match child.try_wait() {
@@ -349,16 +349,6 @@ fn command_version(exe: &Path) -> Option<String> {
     child.stdout.take()?.read_to_string(&mut output).ok()?;
     VERSION.find(&output).map(|m| m.as_str().to_string())
 }
-
-#[cfg(windows)]
-fn hide_console_window(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn hide_console_window(_command: &mut Command) {}
 
 /// Asks a local Ollama for its version (`GET /api/version`), with short timeouts.
 fn ollama_version(addr: SocketAddr) -> Option<String> {
