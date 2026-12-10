@@ -218,7 +218,7 @@ fn never_loaded_when_agents_md_lacked_the_rule() {
         "R5",
         "Ask before adding a dependency.",
         CheckKind::BashForbid {
-            pattern: r"\binstall\b".into(),
+            pattern: r"\bnpm\s+install\b".into(),
         },
     );
     let (at, v) = decide(&s, &r5, None);

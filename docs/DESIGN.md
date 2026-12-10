@@ -73,7 +73,7 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Rules tab
 - Each rule is a row with one status cube per connected tool: reached, cut short, lost, not checked yet (section 6).
-- Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands containing “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
+- Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands that run “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
 - Each rule says how often its block refused a call this week, and links to Why it broke while a problem is open. The project's decisions are listed at the end.
 
 ### Problems

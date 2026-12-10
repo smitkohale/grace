@@ -295,7 +295,7 @@ export const en = {
     error: "I couldn't record that. Your data is safe. Try again.",
   },
   check: {
-    commands: (what: string) => `Commands containing “${what}”`,
+    commands: (what: string) => `Commands that run “${what}”`,
     commandsPattern: (pattern: string) => `Commands matching the pattern ${pattern}`,
     edits: (glob: string) => `Edits in ${glob}`,
     text: (what: string) => `Text in edits containing “${what}”`,
@@ -314,7 +314,7 @@ export const en = {
     removeCheck: "Remove check",
     kind: "What counts as breaking it",
     kinds: {
-      bash_forbid: "Commands containing",
+      bash_forbid: "Commands that run",
       path_forbid: "Edits in",
       text_forbid: "Text in edits containing",
       require_before: "Run one command before another",

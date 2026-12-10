@@ -22,7 +22,7 @@ describe("plain words and patterns", () => {
 describe("checkWords", () => {
   it("says each kind of check in plain words", () => {
     expect(checkWords({ type: "bash_forbid", pattern: String.raw`\bnpm\s+install\b` })).toBe(
-      "Commands containing “npm install”",
+      "Commands that run “npm install”",
     );
     expect(checkWords({ type: "bash_forbid", pattern: "^rm -rf" })).toBe(
       "Commands matching the pattern ^rm -rf",

@@ -60,6 +60,118 @@ fn command_checks_cover_bash_and_powershell() {
 }
 
 #[test]
+fn plain_words_match_only_where_a_command_starts() {
+    let check = compiled(bash(&plain_to_pattern("npm")), &[]);
+    let found = |tool: &str, command: &str| part(&check, tool, json!({ "command": command }));
+    for command in [
+        "npm install",
+        "cd app && npm ci",
+        "pnpm lint; npm test",
+        "sudo -E npm install -g left-pad",
+        "NODE_ENV=test npm test",
+        "env CI=1 npm test",
+        "(cd app; npm run build)",
+        "echo $(npm bin)",
+        "if npm test; then echo ok; fi",
+        "ls | xargs npm install",
+        "/usr/local/bin/npm install",
+        "make build\nnpm publish",
+        "echo ${#files[@]}; npm ci",
+        "cat <<< \"x\"\nnpm ci",
+    ] {
+        assert_eq!(found("Bash", command).as_deref(), Some("npm"), "{command}");
+    }
+    for command in [
+        "pnpm add -D npm-run-all",
+        "git commit -m \"Use pnpm, not npm\"",
+        "grep -n npm package.json",
+        "cat package.json | grep -c npm",
+        "echo 'npm install'",
+        "ls # ; npm",
+        "git commit -F - <<'EOF'\nnpm install is gone\nEOF",
+        "cat <<-END > notes.md\n\tnpm install\n\tEND\npnpm test",
+    ] {
+        assert_eq!(found("Bash", command), None, "{command}");
+    }
+    // PowerShell's own ways of starting a command.
+    for command in [
+        "& npm install",
+        "if ($ok) { npm test }",
+        "Set-Location app; npm ci",
+        r"C:\nodejs\npm.cmd install",
+        "$out = npm install 2>&1",
+    ] {
+        assert_eq!(
+            found("PowerShell", command).as_deref(),
+            Some("npm"),
+            "{command}"
+        );
+    }
+    for command in [
+        "Select-String -Pattern npm package.json",
+        "git commit -m @'\nnpm install is gone\n'@",
+        "Write-Output \"npm `\"x`\" ; npm\"",
+        "<# npm install #> pnpm test",
+    ] {
+        assert_eq!(found("PowerShell", command), None, "{command}");
+    }
+    // A wide character before a quote or a comment is no trouble.
+    assert_eq!(
+        found("Bash", "echo “—” # é\nnpm ci").as_deref(),
+        Some("npm")
+    );
+    // A program named with its path matches as written, or by its name.
+    let script = compiled(bash(&plain_to_pattern("./deploy.sh")), &[]);
+    for command in ["./deploy.sh prod", "cd ops && ./deploy.sh"] {
+        assert_eq!(
+            part(&script, "Bash", json!({ "command": command })).as_deref(),
+            Some("./deploy.sh"),
+            "{command}"
+        );
+    }
+    // A pattern someone wrote matches anywhere, as written.
+    let written = compiled(bash(r"npm\s+(install|ci)"), &[]);
+    assert_eq!(
+        part(&written, "Bash", json!({ "command": "echo npm install" })).as_deref(),
+        Some("npm install")
+    );
+}
+
+#[test]
+fn run_this_first_counts_only_commands_that_run() {
+    let check = compiled(
+        CheckKind::RequireBefore {
+            first: plain_to_pattern("pnpm test"),
+            then: plain_to_pattern("git commit"),
+        },
+        &[],
+    );
+    let mut order = OrderState::default();
+    let mut breaks = |command: &str| {
+        let input = json!({ "command": command });
+        check
+            .check(
+                &Call {
+                    tool: "Bash",
+                    input: &input,
+                },
+                Path::new(PROJECT),
+                &mut order,
+            )
+            .is_some()
+    };
+    assert!(
+        !breaks("grep -rn \"git commit\" docs"),
+        "a search isn't a commit"
+    );
+    assert!(
+        breaks("echo pnpm test && git commit -m a"),
+        "echoing the test isn't running it"
+    );
+    assert!(!breaks("pnpm test && git commit -m b"));
+}
+
+#[test]
 fn path_checks_match_project_relative_paths() {
     let check = compiled(
         CheckKind::PathForbid {

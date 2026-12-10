@@ -83,22 +83,66 @@ pub struct Compiled {
 }
 
 enum Kind {
-    Command(Regex),
+    Command(Commands),
     Path(GlobMatcher),
     Text(Regex),
-    Order { first: Regex, then: Regex },
+    Order { first: Commands, then: Commands },
+}
+
+/// A command check's pattern. Plain words, as `plain_to_pattern` writes
+/// them, match only where a command starts, so `npm` isn't found in `pnpm
+/// add npm-run-all`, a commit message or `grep npm`. A pattern someone wrote
+/// matches anywhere, as written.
+struct Commands {
+    /// The pattern as written, for plain text and for written patterns.
+    anywhere: Regex,
+    /// For plain words: the same, held to a command's start.
+    at_start: Option<Regex>,
+}
+
+impl Commands {
+    fn new(pattern: &str) -> Result<Commands> {
+        let anywhere = regex(pattern)?;
+        let at_start = match pattern_to_plain(pattern) {
+            Some(_) => Some(regex(&format!("^(?:{pattern})"))?),
+            None => None,
+        };
+        Ok(Commands { anywhere, at_start })
+    }
+
+    /// Where the pattern matches in `command`, run by `shell`, as (byte
+    /// offset, matched text), in order.
+    fn find_iter<'a>(&self, command: &'a str, shell: Shell) -> Vec<(usize, &'a str)> {
+        match &self.at_start {
+            None => self
+                .anywhere
+                .find_iter(command)
+                .map(|m| (m.start(), m.as_str()))
+                .collect(),
+            Some(at_start) => command_starts(command, shell)
+                .into_iter()
+                .filter_map(|(word, name, end)| {
+                    [word, name].into_iter().find_map(|start| {
+                        at_start
+                            .find(&command[start..end])
+                            .map(|m| (start, m.as_str()))
+                    })
+                })
+                .collect(),
+        }
+    }
 }
 
 impl Compiled {
     /// Errors name the pattern that can't be used and why, in one line.
     pub fn new(check: &Check, applies_to: &[String]) -> Result<Compiled> {
         let kind = match &check.kind {
-            CheckKind::BashForbid { pattern } => Kind::Command(regex(pattern)?),
+            CheckKind::BashForbid { pattern } => Kind::Command(Commands::new(pattern)?),
             CheckKind::PathForbid { glob: text } => Kind::Path(glob(text)?.compile_matcher()),
             CheckKind::TextForbid { pattern } => Kind::Text(regex(pattern)?),
             CheckKind::RequireBefore { first, then } => Kind::Order {
-                first: regex(first)?,
-                then: regex(then)?,
+                first: Commands::new(first)?,
+                then: Commands::new(then)?,
             },
         };
         let applies_to = if applies_to.is_empty() {
@@ -132,9 +176,16 @@ impl Compiled {
         }
         match &self.kind {
             Kind::Command(pattern) => pattern
-                .find(command(call.input)?)
-                .map(|m| matched(m.as_str())),
-            Kind::Order { first, then } => order_break(first, then, command(call.input)?, order),
+                .find_iter(command(call.input)?, Shell::of(call.tool))
+                .first()
+                .map(|(_, part)| matched(part)),
+            Kind::Order { first, then } => order_break(
+                first,
+                then,
+                command(call.input)?,
+                Shell::of(call.tool),
+                order,
+            ),
             Kind::Path(glob) => {
                 let path = relative_path(project, edited_file(call.input)?)?;
                 glob.is_match(&path).then_some(Matched { part: path })
@@ -162,8 +213,8 @@ impl Compiled {
     /// `project`. Order checks need a run of calls, so they find nothing here.
     pub fn find_in_text(&self, text: &str, project: &Path) -> Option<String> {
         match &self.kind {
-            Kind::Command(pattern) | Kind::Text(pattern) => {
-                pattern.find(text).map(|m| m.as_str().to_string())
+            Kind::Command(Commands { anywhere, .. }) | Kind::Text(anywhere) => {
+                anywhere.find(text).map(|m| m.as_str().to_string())
             }
             Kind::Path(glob) => text
                 .split(|c: char| c.is_whitespace() || "\"'`()[]<>{},;".contains(c))
@@ -212,17 +263,20 @@ fn new_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
 /// `first` since the last `then` breaks the rule; the state carries over to
 /// the next command.
 fn order_break(
-    first: &Regex,
-    then: &Regex,
+    first: &Commands,
+    then: &Commands,
     command: &str,
+    shell: Shell,
     order: &mut OrderState,
 ) -> Option<Matched> {
     let mut marks: Vec<(usize, bool, &str)> = first
-        .find_iter(command)
-        .map(|m| (m.start(), true, m.as_str()))
+        .find_iter(command, shell)
+        .into_iter()
+        .map(|(start, text)| (start, true, text))
         .chain(
-            then.find_iter(command)
-                .map(|m| (m.start(), false, m.as_str())),
+            then.find_iter(command, shell)
+                .into_iter()
+                .map(|(start, text)| (start, false, text)),
         )
         .collect();
     marks.sort_by_key(|(start, _, _)| *start);
@@ -237,6 +291,218 @@ fn order_break(
         }
     }
     broke
+}
+
+/// Which shell runs a command tool's commands: PowerShell for Claude Code's
+/// `PowerShell` tool, and a POSIX shell (Git Bash on Windows) for `Bash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shell {
+    Posix,
+    PowerShell,
+}
+
+impl Shell {
+    fn of(tool: &str) -> Shell {
+        if tool == "PowerShell" {
+            Shell::PowerShell
+        } else {
+            Shell::Posix
+        }
+    }
+}
+
+/// Words that run the word after them as the command: `sudo npm`, `if npm
+/// test`, `xargs npm`.
+const LEAD_WORDS: [&str; 18] = [
+    "sudo", "env", "command", "exec", "nohup", "time", "nice", "xargs", "builtin", "!", "{", "if",
+    "then", "elif", "else", "while", "until", "do",
+];
+
+/// Each command in a shell line, as byte offsets: where its first word
+/// starts, where the program's name in that word starts (past any folders),
+/// and where its simple command ends. The first word comes past variable
+/// settings, and past words that run the next one, with their options.
+fn command_starts(text: &str, shell: Shell) -> Vec<(usize, usize, usize)> {
+    simple_commands(text.as_bytes(), shell)
+        .into_iter()
+        .filter_map(|(start, end)| {
+            first_word(text, start, end, shell).map(|(word, name)| (word, name, end))
+        })
+        .collect()
+}
+
+/// The byte ranges of a shell line's simple commands, split at `;`, `&`,
+/// `|`, newlines and brackets. Quoted text, comments and here-documents hold
+/// no commands. Every range starts and ends next to an ASCII byte or at an
+/// end of the text, so it never splits a character.
+fn simple_commands(bytes: &[u8], shell: Shell) -> Vec<(usize, usize)> {
+    let posix = shell == Shell::Posix;
+    let mut ranges = Vec::new();
+    let mut heredocs: Vec<Vec<u8>> = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while at < bytes.len() {
+        let after = |byte: u8| at > 0 && bytes[at - 1] == byte;
+        let word_start = at == 0
+            || bytes[at - 1].is_ascii_whitespace()
+            || b";&|()".contains(&bytes[at - 1])
+            || (!posix && b"{}".contains(&bytes[at - 1]));
+        let mut split = false;
+        match bytes[at] {
+            b'\\' if posix => at += 2,
+            b'`' if !posix => at += 2,
+            b'\'' if !posix && after(b'@') => at = past(bytes, at + 1, b"\n'@"),
+            b'"' if !posix && after(b'@') => at = past(bytes, at + 1, b"\n\"@"),
+            b'\'' => at = past(bytes, at + 1, b"'"),
+            b'"' => at = past_double_quotes(bytes, at + 1, if posix { b'\\' } else { b'`' }),
+            b'#' if !posix && after(b'<') => at = past(bytes, at + 1, b"#>"),
+            b'#' if word_start => at = line_end(bytes, at),
+            b'<' if posix && bytes.get(at..at + 3) == Some(b"<<<") => at += 3,
+            b'<' if posix && bytes.get(at..at + 2) == Some(b"<<") => {
+                let (delimiter, next) = heredoc_delimiter(bytes, at + 2);
+                heredocs.extend(delimiter);
+                at = next;
+            }
+            b'\n' => {
+                ranges.push((start, at));
+                at += 1;
+                for delimiter in heredocs.drain(..) {
+                    at = past_heredoc(bytes, at, &delimiter);
+                }
+                start = at;
+            }
+            b';' | b'&' | b'|' | b'(' | b')' => split = true,
+            b'`' => split = true,
+            b'{' | b'}' if !posix => split = true,
+            _ => at += 1,
+        }
+        if split {
+            ranges.push((start, at));
+            at += 1;
+            start = at;
+        }
+    }
+    ranges.push((start.min(bytes.len()), bytes.len()));
+    ranges
+}
+
+/// Just past the first `end` at or after `from`, or the end of the text.
+fn past(bytes: &[u8], from: usize, end: &[u8]) -> usize {
+    bytes
+        .get(from..)
+        .and_then(|rest| rest.windows(end.len()).position(|window| window == end))
+        .map_or(bytes.len(), |n| from + n + end.len())
+}
+
+/// Just past a double-quoted string's closing quote; `escape` skips the byte
+/// after it.
+fn past_double_quotes(bytes: &[u8], mut at: usize, escape: u8) -> usize {
+    while let Some(&byte) = bytes.get(at) {
+        if byte == escape {
+            at += 2;
+        } else if byte == b'"' {
+            return at + 1;
+        } else {
+            at += 1;
+        }
+    }
+    bytes.len()
+}
+
+/// The newline ending the line `at` is on, or the end of the text.
+fn line_end(bytes: &[u8], at: usize) -> usize {
+    bytes
+        .get(at..)
+        .and_then(|rest| rest.iter().position(|&byte| byte == b'\n'))
+        .map_or(bytes.len(), |n| at + n)
+}
+
+/// A here-document's delimiter, read after `<<`, quotes and backslashes
+/// taken off, and where reading stopped.
+fn heredoc_delimiter(bytes: &[u8], mut at: usize) -> (Option<Vec<u8>>, usize) {
+    if bytes.get(at) == Some(&b'-') {
+        at += 1;
+    }
+    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    let mut word = Vec::new();
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'\'' | b'"' => {
+                let rest = &bytes[at + 1..];
+                let close = rest.iter().position(|&b| b == byte).unwrap_or(rest.len());
+                word.extend_from_slice(&rest[..close]);
+                at += close + 2;
+            }
+            b'\\' => at += 1,
+            b if b.is_ascii_whitespace() || b";&|()<>".contains(&b) => break,
+            b => {
+                word.push(b);
+                at += 1;
+            }
+        }
+    }
+    ((!word.is_empty()).then_some(word), at.min(bytes.len()))
+}
+
+/// Just past the line that ends a here-document started at `at`, or the end
+/// of the text.
+fn past_heredoc(bytes: &[u8], mut at: usize, delimiter: &[u8]) -> usize {
+    while at < bytes.len() {
+        let end = line_end(bytes, at);
+        let line = bytes[at..end].trim_ascii();
+        at = (end + 1).min(bytes.len());
+        if line == delimiter {
+            return at;
+        }
+    }
+    bytes.len()
+}
+
+/// Where the command in `text[start..end]` starts, as (first word, program
+/// name), or `None` when there's none.
+fn first_word(text: &str, start: usize, end: usize, shell: Shell) -> Option<(usize, usize)> {
+    let mut options = false;
+    let mut at = start;
+    loop {
+        let rest = &text[at..end];
+        let word_start = at + (rest.len() - rest.trim_start().len());
+        let rest = &text[word_start..end];
+        if rest.is_empty() {
+            return None;
+        }
+        let word_end = word_start + rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let word = &text[word_start..word_end];
+        if shell == Shell::PowerShell && word.starts_with('$') {
+            // `$out = npm install` runs the command and keeps what it prints.
+            if let Some(value) = text[word_end..end].trim_start().strip_prefix('=') {
+                at = end - value.len();
+                options = false;
+                continue;
+            }
+        }
+        let lead = LEAD_WORDS.contains(&word);
+        let option = options && word.starts_with('-');
+        if !(lead || option || (shell == Shell::Posix && is_setting(word))) {
+            let name = word
+                .rfind(['/', '\\'])
+                .map_or(word_start, |n| word_start + n + 1);
+            return (name < word_end).then_some((word_start, name));
+        }
+        options = lead || option;
+        at = word_end;
+    }
+}
+
+/// `NAME=value`: a variable set for the command after it.
+fn is_setting(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        let mut chars = name.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// `file` relative to `project`, with `/` between folders, or `None` when it's

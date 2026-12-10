@@ -59,7 +59,7 @@ function open(rule: Rule, onChanged = () => {}) {
 describe("RuleAdvanced", () => {
   it("says the rule's check in plain words", () => {
     open(watched);
-    expect(screen.getByText("Commands containing “npm install”")).toBeInTheDocument();
+    expect(screen.getByText("Commands that run “npm install”")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Refuse calls that break R1" })).not.toBeChecked();
   });
 
@@ -70,7 +70,7 @@ describe("RuleAdvanced", () => {
       onChanged,
     );
     expect(screen.getByText("No automatic check yet.")).toBeInTheDocument();
-    expect(screen.getByText("Suggested: Commands containing “npm”")).toBeInTheDocument();
+    expect(screen.getByText("Suggested: Commands that run “npm”")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Use this" }));
     await waitFor(() =>
       expect(api.setCheck).toHaveBeenCalledWith(1, "R1", {

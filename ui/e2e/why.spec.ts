@@ -81,9 +81,9 @@ test("a watched check finds a break, Fix it changes what it showed, and Undo put
   await open(page, `#/projects/${project.id}`);
   const r1 = page.getByRole("listitem", { name: /^R1/ });
   await r1.getByText("Advanced", { exact: true }).click({ timeout: 20_000 });
-  await expect(r1.getByText("Suggested: Commands containing “npm”")).toBeVisible();
+  await expect(r1.getByText("Suggested: Commands that run “npm”")).toBeVisible();
   await r1.getByRole("button", { name: "Use this" }).click();
-  await expect(r1.getByText("Commands containing “npm”", { exact: true })).toBeVisible();
+  await expect(r1.getByText("Commands that run “npm”", { exact: true })).toBeVisible();
 
   // A fresh session runs npm install. Checks judge only calls made after
   // them, so its lines are stamped now.

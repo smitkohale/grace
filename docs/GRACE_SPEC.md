@@ -333,7 +333,7 @@ Checks, without any model, that every active rule reached the AI after each cont
 For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Code.
 
 **Finding violations**
-1. Deterministic checks on tool calls. Start with four types: `bash_forbid` (Bash and PowerShell commands), `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit). A check is watched, so scans find its breaks, or blocking, so Grace's own hook refuses the call (below). Grace suggests a check from the rule's words. Each scan judges a tool call once, against the checks that were on when it ran.
+1. Deterministic checks on tool calls. Start with four types: `bash_forbid` (Bash and PowerShell commands), `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit). A check is watched, so scans find its breaks, or blocking, so Grace's own hook refuses the call (below). Grace suggests a check from the rule's words. Plain words in a command check match only where a command starts: at the start of a line, after `&&`, `;`, `|` or a bracket, or after `sudo`, `env` and the like. So a commit message, a search or a package name that mentions them isn't a break. A written pattern matches anywhere. Each scan judges a tool call once, against the checks that were on when it ran.
 2. The user flags it: a "This broke a rule" button on any session turn, or `grace flag R1 --last --turn 41 "it ran npm install"`.
 3. An optional model judge for rules without checks (labelled as opinion). Not in M2: it comes with AI providers (M5).
 
