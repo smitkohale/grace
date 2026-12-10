@@ -290,7 +290,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - An in-app "Send feedback" button that opens a prefilled GitHub issue.
 - Docs: `CHANGELOG.md`, `docs/ARCHITECTURE.md`, a README demo GIF.
 - Pick the registry name before the first published package.
-- Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records four gaps: Forget this session or project, a test that the API refuses other websites, checking dependencies for known vulnerabilities, and signing.
+- Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.

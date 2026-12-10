@@ -37,7 +37,7 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 ## 5. The local API answers only Grace (spec §12)
 
 - [ ] **It listens on this computer only.** `git grep -n "TcpListener::bind" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src` shows only `127.0.0.1`.
-- [ ] **Its guard works.** `cargo test -p grace-core --all-features api::tests` passes (the host check, and the token's length and matching), and so does the end-to-end run (`pnpm -C ui e2e`).
+- [ ] **Its guard works.** `cargo test -p grace-core --all-features api::tests` passes (the host check, and the token's length and matching). So does `cargo test -p grace-core --all-features --test api_guard`: a page on another website is refused even with the token, and so is a request sent to another host name (DNS rebinding), while Grace's own page and window get answers. The end-to-end run passes too (`pnpm -C ui e2e`).
 - [ ] **The token stays out of logs.** It reaches the window after the `#` in the address, which browsers never send to a server, and `ui/src/lib/api.ts` moves it into session storage.
 
 ## 6. Your files change only with a backup and Undo (R12, R4)
@@ -68,7 +68,6 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 What spec §12 asks for that isn't built yet. At each release, check that none has become urgent.
 
 - **Forget this session or project.** Spec §12 says Grace offers it. It isn't built yet.
-- **A test that the API refuses other websites.** `origin_allowed` in `crates/grace-core/src/api/mod.rs` has no test of its own, and no end-to-end test sends another site's `Origin`.
 - **Checking dependencies for known vulnerabilities.** CI checks licenses only, and `deny.toml` has no `[advisories]` section.
 - **Signed installers and signed updates.** Windows signing waits for the SignPath Foundation (Queue item 4), and Grace has no updater yet.
 
