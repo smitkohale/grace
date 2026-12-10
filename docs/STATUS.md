@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M1, Rules and delivery check. Built and tagged `v0.1.0` on 2026-12-03; the task list is in `docs/plans/m1.md`. M0 and M1 close with the maintainer's checks in the Queue. M2 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-03. Full handoff (decisions, code map, open items, where to continue): `docs/HANDOFF.md`. A later session that day found why the rules-flow end-to-end test sometimes fails: a database race, now Queue item 5.
+**Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
+**Last session:** 2026-12-11. M2 is built, Tasks 1–14, and its real-session check passed. A fresh review of the whole M2 diff found 1 critical and 7 important problems, all fixed now, each with a test that failed first, and 13 small ones, listed in the Queue for later. The branch is pushed, and CI runs once it has a pull request. Still to do: CI green, the security checklist on the commit to tag, then merging and tagging `v0.2.0` with your OK. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -26,6 +26,8 @@
   - the leaf logo on the website and README only, with the app icon from Grace's head;
   - small boxy arms, hidden at rest.
   - See `docs/adr/0001-stack-mascot-free.md`.
+- **Grace's own hook, though a refusal takes about 0.1 s** (maintainer, 2026-12-04). The hook spike measured p50 107 ms and p95 175 ms end to end, over the M2 plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Claude Code's deny rules would skip that cost, but they can't refuse in the rule's words, check text or "run this first", or count blocks. The hook only runs for the tools a block covers, in projects with a block.
+- **Explain and block; cite, don't quote** (maintainer, 2026-12-03, with the M2 design). Fix it for an Ignored rule turns on a block for it. Reports and tests in a project's `.grace/` folder cite the transcript (file, session, line, turn) and quote only the rule, the part that broke it and the person's own note. The full evidence stays in the app.
 
 ## Discovery findings (2026-11-27)
 
@@ -163,41 +165,158 @@ All 8 tasks are done; details and evidence are in `docs/plans/m1.md`. Built test
 
   - Linux didn't build. Tauri's tray feature needs an appindicator library when packaging, and the release workflow now installs it. The next tag will build Linux too.
 
+## M2 progress (2026-12-03)
+
+Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show each step.
+- **Task 1, the database race (Queue item 5): fixed.**
+  - **Cause:** SQLite waits out its busy timeout only when a connection asks to write while it holds no other lock. A connection that has started reading and then writes is refused at once, because waiting could deadlock. `Store` did that in three places: switching a new database to WAL mode, running migrations, and `write_session`.
+  - **What it broke:** on a first run of `grace serve`, the scan could lose to the first screen request, store nothing, and the project never appeared (CI's failure on `2ba459b`). In the desktop app, two scans at once could fail a round without telling anyone.
+  - **Fix:** every transaction takes the write lock as it begins (`BEGIN IMMEDIATE`), and the switch to WAL mode retries while SQLite reports busy. Migrations re-read the schema version once they hold the write lock, and run in one transaction. The busy timeout went from 5 to 15 s, since one session's parse can hold the lock for up to 10 s.
+  - **Evidence:** the two race tests in `crates/grace-core/tests/store.rs` failed with "database is locked", then passed five runs in a row. They now run in every `cargo test`. Fresh `grace serve` starts lost their scan 0 times in 20, down from 9.
+- **Task 2, the hook spike: done.** One real Claude Code session (2.1.334, the desktop app) in a throwaway project.
+  - Hooks run through Git Bash, a quoted path with spaces works, and the desktop app reads `.claude/settings.local.json`. Refusals held in default, accept-edits and auto modes.
+  - Grace's own time is 1.8 ms (p95), but a refusal takes about 0.1 s end to end (p95 175 ms). Claude Code starts each hook through Git Bash and then handles its reply. That's over the plan's 100 ms gate, and the maintainer said go ahead.
+  - The findings are under Task 2 in the plan and in spec §9.
+- **Task 3, parser v3: done.** Tool calls, user messages and tool results keep their line's byte offset, so Grace reads a whole command back from the transcript instead of its first 160 characters. Every session is read again once after the update. 100 MB still parses in under a second (0.92 s).
+- **Task 4, checks on rules: done.** A rule can carry a check that Grace tests without AI: a command (Bash or PowerShell), edits in a folder, text written into files, or "run this first".
+  - `grace keep add "…" --check KIND=VALUE` adds a watched check. A pattern Grace can't read is explained in one line.
+  - Grace suggests a check from the rule's own words: "Use pnpm, never npm." gives "commands containing `npm`".
+  - New dependency `globset` (with `bstr`), both under MIT-allowed licenses. The CLI is 8.03 MB on Windows; globset and the new code add about 155 KB of it.
+- **Task 5, change groups and undo: done.**
+  - Changes made together, such as one Fix it, are undone together or not at all. A refusal names the file that stopped it.
+  - When a file changed after Grace wrote it, undo now takes out just Grace's part (a line, a rule's pin and check, or a decision) and keeps a copy of the file first. Before, it refused.
+  - Decisions now appear in Grace's block in AGENTS.md, under their own heading.
+- **Task 6, Grace's hook: done.** `grace hook claude-code pre-tool-use` refuses a tool call that a rule with Block on forbids, in the rule's own words ("R1: Use pnpm, never npm."). After a compaction, `session-start` sends the pinned rules back.
+  - When something inside Grace goes wrong, the call goes ahead and the reason goes to the hook log (`~/.grace/logs`, kept 30 days).
+  - Grace's own time is 5.9 ms at p95, within the 30 ms budget.
+  - `grace hook self-test` sends a sample call for each block through the hook and checks that it's refused.
+- **Task 7, Claude Code's settings and the CLI on disk: done.**
+  - Grace adds its hook entries to `.claude/settings.local.json` and keeps everything else in the file as it was. Undo takes out only Grace's entries, even after Claude Code has saved new permissions there.
+  - The hook runs Grace's own copy of the CLI in `~/.grace/bin`. Updating that copy works on Windows while a hook is running it.
+  - `grace hook remove --all` takes Grace's hooks out of every project, for the Windows uninstaller. `grace hook self-test` now tests the entry as Claude Code would run it.
+  - Nothing turns a block on yet: the Block switch comes with the screens (Task 12).
+- **Task 8, the verdicts: done** (built before Tasks 6–7, which wait for the spike).
+  - With no AI, Grace decides why a rule broke from what Claude Code received just before it acted: never loaded, lost at a context change or in a hand-off, cut short, overridden, safety check didn't fire, or ignored.
+  - Each verdict has one sentence, a confidence with its reasons, and the transcript lines it rests on. For example: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."
+- **Task 9, finding breaks: done** (2026-12-10).
+  - Each scan judges new tool calls against the checks that were on when they ran: each call once, a growing session incrementally. Calls the hook refused aren't breaks.
+  - One incident per rule per session. Each break keeps the verdict decided when it was found, and an incident reopens if its fix is undone.
+  - Flags record a break no check caught, and never notify. One notification names the rule; several say how many.
+  - CLI: `grace why R1 [--last|--session ID] [--json]`, `grace flag R1 --turn N "note"` and `grace incidents [--project]`.
+  - The session that started this task stopped before finishing it. This session wired the commands into the CLI and fixed three test strings that had lost backslashes.
+  - The first end-to-end run right after a fresh build failed one test; the next three passed. This looks like the same cold start seen before, probably Windows scanning the new `grace.exe`. Watch for it.
+- **Task 10, Fix it, the report and the test: done** (2026-12-10).
+  - One fix per verdict:
+
+    | Verdict | Fix |
+    |---|---|
+    | Never loaded | Connect's changes to AGENTS.md and CLAUDE.md |
+    | Lost at a context change | Pin the rule, and add the re-send hook |
+    | Overridden | A decision, in the person's words or "R1 wins: …" |
+    | Safety check didn't fire | Repair the hook entry, then self-test it |
+    | Ignored | Turn on the block, with Grace's suggestion if the rule has no check |
+    | Lost in hand-off, cut short, or a check that didn't match | Advice only |
+
+  - A fix is shown in full before anything is written, then applied as one change group with `keep.toml`, the report (`.grace/incidents/`) and the test (`.grace/tests/`), so one undo takes it all back and reopens the problem.
+  - The report cites the transcript (file, session, line, turn) and repeats only the rule, the redacted matched part and the person's note.
+  - `grace test [--project]` exits 0 when every test holds, 1 when one fails (naming the rule), and 2 when Grace can't run.
+  - Builder's calls, for the maintainer to review:
+    - A report and its test are named after the day the rule first broke, not the day Grace noticed.
+    - `[expect]` may hold more than one check, so a Connect fix can check both AGENTS.md and CLAUDE.md.
+    - `grace test` checks Grace's own decision in-process, without logging, so its checks don't count as blocks.
+    - The re-send and self-test checks read this computer's Claude Code settings, so on a CI machine without Grace's hooks those two kinds fail. Block, Connect and decision tests work anywhere.
+    - A hook fix needs Grace's CLI on the computer. Without it, Fix it says to open the Grace app once.
+    - Each break now keeps its time and tool, and a change can create the folder it writes into.
+- **Task 11, the API: done** (2026-12-10).
+  - Problems: the list, and each problem with its sentence, verdict, confidence, timeline and evidence. The evidence is read from the transcript when it's asked for, and redacted.
+  - Fix it is previewed, then applied as one change group. Advice-only problems can save their report. A turn can be flagged.
+  - Rules tab: each rule's check, Grace's suggestion, how often its block refused a call this week, and its open problem. The check editor explains a bad pattern in one line. The Block switch is previewed, then applied as one group. A group of changes can be undone together, and the self-test can be run.
+  - Each scan now also looks for broken rules.
+  - The session that started this task stopped while re-running its checks. This session reviewed and finished it, and fixed two things:
+    - A check or block Grace switches on now counts from that moment, even if `keep.toml` is saved again before the next scan.
+    - The self-test runs the hook entry in Claude Code's settings only when it starts Grace's own program. A settings file could name any program, and the new self-test button would have run it.
+- **Task 12, the screens: done** (2026-12-10).
+  - **Problems** in the sidebar, after Projects: each problem with its rule, project, verdict and time, newest first. With none, Grace says she'll show why here.
+  - **Why it broke:** the sentence, the verdict and what it means, a timeline of the session's context changes with the rule's delivery at each and the break marked, Fix it with every change shown first (and the decision's words for Overridden), Not now, and Show evidence. After a fix: "I saved a test so this can't come back silently." and Undo. Advice-only problems save their report.
+  - **Sessions:** "This broke a rule" on each turn, in projects with rules. It asks which rule and what went wrong, then opens Why it broke.
+  - **Rules tab:** each rule's check in plain words under Advanced, Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes. Each rule also shows how often its block refused a call this week and links to its open problem. The project's decisions are listed.
+  - **Connections:** a fix, or a Block switch, shows as one entry with one Undo, from the new `GET /api/change-groups`.
+  - The end-to-end tests now wait for the first screen's redirect before moving on; one run lost that race in the M1 rules flow.
+- **Task 13, the desktop app: done** (2026-12-10).
+  - The app carries Grace's CLI (Tauri's sidecar). Fix it and the Block switch copy it to `~/.grace/bin` for the hooks, and each start brings that copy up to date after an update. Nobody gets a copy before a hook needs one.
+  - After each scan, live mode also looks for broken rules and sends one notification for what it found ("R1 was broken in Maple & Moss"). The tray's status line names the latest open problem. Turning Pause off checks at once.
+  - The Windows uninstaller takes Grace's hook entries out of every project, but not when an installer runs it to update Grace (Tauri's "Uninstall before installing"): the entries run the copy in `~/.grace/bin`, which stays. `grace hook remove --all` no longer creates Grace's folder for someone who never opened Grace.
+  - `scripts/prepare-sidecar.mjs` builds the CLI for Tauri before `tauri dev` and `tauri build`. The desktop check (AGENTS.md) and CI's desktop job run it first, with `--debug`.
+  - Tried on this machine with scratch folders and the debug build: a fresh session running `npm install` in a watched project gave one notification and the tray line "R1 was broken in Maple & Moss". A second `npm install` in the same session joined that problem without another notification.
+  - Memory: 132.1 MB with the window open, 5.9 MB in the tray (budgets 250 and 60).
+  - Windows installer, built locally: 7.57 MB (budget 20), up from 4.14 MB in `v0.1.0`, since it now carries the CLI.
+  - Not checked yet: CI, since the branch isn't pushed; and, from the next installer, the toast on screen and the uninstaller itself.
+- **Task 14, the docs: done** (2026-12-10).
+  - Spec §7.6: instruction files come back after a compaction, and the hook facts.
+  - Spec §8.3: the likely verdicts, Grace's own hook, cite-don't-quote reports and tests, and what's left for later milestones.
+  - Spec §9: hooks go in `.claude/settings.local.json`, and Connect adds none.
+  - DESIGN.md §2 step 4 and §3: Problems, Why it broke, the Rules tab's Advanced, the tray and notifications.
+- **Task 14, version 0.2.0: done** (2026-12-10), in the workspace `Cargo.toml`, `app/src-tauri/tauri.conf.json`, `ui/package.json` and `app/package.json`.
+- **Task 14, the real-session check: done** (2026-12-10). The release build of `grace` 0.2.0 ran `grace serve` on this machine's real data: Claude Code 2.1.334, 5 sessions.
+  - **Two bugs first.** Grace's first scan crashed, and setup waited on "Reading your Claude Code sessions…" for good. Both bugs are fixed, each with a test that failed first:
+    - Grace looks for a message blob's hash in the first 400 bytes of its line, and cut the line there as text. On one real line, byte 400 fell inside "—", and Rust stopped with a panic (`8f854a4`). The bug dates from M1's parser v2, so `v0.1.0` has it.
+    - That crash escaped the scan, which promises that one bad session never stops it, and left the scan job "running" until Grace restarted. Each session is now read under a catch, so a crash loses only that session and is reported with the other read errors (`a299eea`). A crash elsewhere in the scan job would still leave it running: that's in Queue item 6.
+  - **The check.** A throwaway "Maple & Moss" project, in a folder with a space and an `&`, got "Use pnpm, never npm." in plain words during setup. Under Advanced, "Use this" took Grace's suggestion (Commands containing "npm"). The Block switch showed its two changes, to `keep.toml` and a new `.claude/settings.local.json`, before "Turn on". `grace hook self-test` refused its sample.
+  - A real Claude Code session there (the desktop app, default permission mode) was asked to run `npm install`. Claude Code showed `PreToolUse:Bash hook error: R1: Use pnpm, never npm.` 156 ms after the call, and the session carried on and ended its turn without trying another way. Grace's log has the deny for R1, with 5.5 ms of Grace's own time.
+  - After a scan, the Rules tab showed "Blocked 1 time this week", and Problems "0 problems". Connections showed the block as one entry, and its Undo put `keep.toml` back and removed `settings.local.json`.
+  - The session was idle when asked, so Claude Code started it again after the block was on. Whether a session that's already running picks up a new block is still open (below).
+  - `~/.grace` didn't exist before the check. It's moved out of your home folder, so your first real run starts fresh.
+- **Task 14, the fresh review and its fixes: done** (2026-12-11). One fresh reviewer (Opus 5.5, since the planned Fable reviewer wasn't available) read the whole M2 diff. Each fix has a test that failed first:
+  - **Critical:** when one message held two calls and the first waited at a permission prompt, a scan judged the second at once: "Safety check didn't fire", with a notification, for a call the hook then refused. A call under a block is now judged once it has a result (`85669c8`).
+  - A crash anywhere in a scan or a check ends that job with a short error, which quotes no transcript, instead of leaving it "running" (`76d8ab0`).
+  - Undoing one block no longer turns the others off (`3328256`). A file someone edited after a fix (its report, its test, AGENTS.md) no longer stops the undo: undo takes out only Grace's part (`c928803`).
+  - A check in plain words counts only where a command starts, so a commit message, `grep npm` or `pnpm add npm-run-all` doesn't break "Use pnpm, never npm." The app now says "Commands that run “npm”" instead of "Commands containing" (`d4edf8c`).
+  - A report no longer repeats the hook log's error, which can name folders on this computer. The app still shows it (`7f7a97f`).
+  - The Windows uninstaller asks to close Grace before it takes the hooks out, so someone who cancels keeps their blocks (`dd1c6c9`). No console window flashes when the app runs git or Grace's CLI (`581e366`).
+  - Not run yet: CI, the toast on screen, and a real uninstall.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0 and M1**
-1. Maintainer: install the Windows build from the [`v0.1.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-dbbf6b04a12c919dc37b).
+1. Maintainer: install the Windows build from the `v0.2.0` draft once it's tagged, rather than the [`v0.1.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-dbbf6b04a12c919dc37b): `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
    - **In a fresh Windows account** (M0's done-when): reach the Sessions list in under 2 minutes with no terminal. Note how long the window takes to appear (budget 1 s).
    - **In your own account:** set up rules for a real project, and Connect. Then check:
      - that a notification appears after a compaction loses a pinned rule;
      - that closing the window keeps Grace in the tray, and clicking the tray icon brings it back;
      - that Ctrl and + zooms the window.
 2. Maintainer: compare live Grace with the master render and point out any differences.
-3. Publish `v0.1.0`. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
+3. Publish `v0.2.0` rather than `v0.1.0`, for the same reason. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
-5. Fix the database race that makes the rules-flow end-to-end test fail now and then. Found 2026-12-03; the maintainer chose to wait.
-   - **Cause:** SQLite waits out its 5-second busy timeout only when a connection asks to write while it holds no other lock. A connection that has started reading and then writes is refused at once, because waiting could deadlock. `Store` does that in three places: switching a new database to WAL mode, running migrations, and `write_session`.
-   - **What it breaks:** on a first run of `grace serve`, the scan and the first screen request open the new database together. When the scan loses, it stores nothing and the project never appears. That matches CI's failure on `2ba459b` and, very likely, the stall the handoff mentions. In the desktop app, the startup or watcher check and a scan started from the window can write at the same time; the loser fails that round without telling anyone.
-   - **Evidence:** 9 of 20 fresh `grace serve` starts lost their scan. Two tests in `crates/grace-core/tests/store.rs` reproduce the two races on every run. They're marked `#[ignore]` until the fix; run them with `cargo test -p grace-core --test store -- --ignored`.
-   - **Proposed fix**, in `store/mod.rs`:
-     - begin every transaction with `BEGIN IMMEDIATE` (rusqlite's `set_transaction_behavior`);
-     - retry the WAL switch while SQLite reports busy, within the same 5 seconds;
-     - re-read the schema version once the migration transaction holds the write lock, and apply pending migrations in one transaction.
-6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause.
+5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
+6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. A crash anywhere in the scan job now ends it with an error instead of leaving it "running" (M2's review, `76d8ab0`), and that error is one this item should show.
 
 **Before the private alpha (after M2)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
 - An in-app "Send feedback" button that opens a prefilled GitHub issue.
-- Docs: `CHANGELOG.md`, `docs/ARCHITECTURE.md`, a README demo GIF.
+- Docs: `docs/ARCHITECTURE.md`, a README demo GIF. `CHANGELOG.md` is done (2026-12-11), from 0.0.1 to 0.2.0; each release dates its entry when it's tagged.
 - Pick the registry name before the first published package.
-- A short security checklist, run before every release (spec §12).
+- Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
+
+**Small problems from M2's review, for later**
+- A call declined at Claude Code's permission prompt still counts as a break, and notifies.
+- After the hook refuses a command, a later identical call that did run in the same session can be skipped as refused: the input-hash fallback isn't tied to time.
+- `grace test`'s block check passes without Grace's hook entry, and its checks that need this computer fail in CI.
+- One check Grace can't read stops every check in its project, and the error reaches only the terminal or an API error, not the Rules tab.
+- A group undo that fails partway doesn't put back the steps it already undid.
+- Undoing a fix that pinned a rule also puts back the rule's old check, so a later check edit is lost.
+- "Edits in" checks ignore case only on Windows, but macOS usually ignores case too.
+- The "Run X before Y" suggestion takes any words, so prose can give a check that never matches.
+- The hook self-test doesn't notice Claude Code's `disableAllHooks`.
+- Running the same version's installer and choosing "Uninstall" keeps Grace's hook entries.
+- Undoing a block that created `settings.local.json` leaves an empty `.claude` folder, or a `{}` file after undos in another order.
+- The CLI's own AGENTS.md write still can't be undone once AGENTS.md is edited, unlike Connect's.
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke. Also: hooks and "Fix it" (re-send pinned rules after compaction), and the CLI installed to `~/.grace/bin`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`). The real-session check passed, and the review's fixes are in. It closes with CI (on a pull request), the security checklist on the commit to tag, the date on 0.2.0's entry in `CHANGELOG.md`, and `v0.2.0`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
@@ -208,3 +327,8 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - When to apply for free Windows signing (after the first public releases).
+- macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the alpha?
+- Does a Claude Code session that's already running pick up a block turned on mid-session? The real-session check asked an idle session, which Claude Code started again after the block was on. If running sessions keep the hooks they started with, the Block switch and Fix it's block should say the block starts with the next session.
+- When a block was on and a message also asked for the call, the verdict says Overridden, as spec §8.3 orders them, so Fix it records a decision instead of repairing the hook. Should a failed block come first? (Raised by M2's review.)
+- Claude Code ran the spike's hooks through Git Bash. On a computer without Git Bash, does it run them through PowerShell, and does Grace's quoting still work there?
+- M2's review suggests a hook health check: notice when Grace's entries are gone from `settings.local.json`, or `disableAllHooks` is on, and offer one action, "Put Grace's hooks back". Before the alpha, or later?

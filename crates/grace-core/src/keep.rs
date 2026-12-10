@@ -4,21 +4,22 @@
 //! the rules into a managed block in AGENTS.md, so every agent that reads
 //! AGENTS.md gets them.
 
-use anyhow::{Context, Result, bail};
+use crate::checks::{Check, CheckKind, Compiled};
+use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, value};
 
 /// Opens Grace's block in AGENTS.md. Matching uses only `<!-- grace:begin`, so
 /// a reworded note after it still counts.
 pub const BLOCK_BEGIN: &str =
     "<!-- grace:begin (managed by Grace; edit rules in the Grace app or .grace/keep.toml) -->";
 pub const BLOCK_END: &str = "<!-- grace:end -->";
-const BEGIN_PREFIX: &str = "<!-- grace:begin";
+pub(crate) const BEGIN_PREFIX: &str = "<!-- grace:begin";
 const HEADER: &str =
     "# Project rules and decisions for Grace. Change them in the Grace app, or here.\n";
 
@@ -38,6 +39,8 @@ pub struct Rule {
     pub pinned: bool,
     /// Path globs the rule covers; empty means the whole project.
     pub applies_to: Vec<String>,
+    /// What counts as breaking the rule, when Grace can tell without AI (M2).
+    pub check: Option<Check>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -77,14 +80,19 @@ impl Keep {
                 return Err(err).with_context(|| format!("couldn't read {}", path.display()));
             }
         };
+        Self::parse(&path, &text).map(Some)
+    }
+
+    /// A rules file from its text, as read from `path`.
+    pub fn parse(path: &Path, text: &str) -> Result<Keep> {
         let doc = text
             .parse::<DocumentMut>()
             .with_context(|| format!("{} isn't valid TOML", path.display()))?;
-        Ok(Some(Keep {
-            path,
+        Ok(Keep {
+            path: path.to_path_buf(),
             doc,
             is_new: false,
-        }))
+        })
     }
 
     /// A new, unsaved rules file for a project.
@@ -118,7 +126,7 @@ impl Keep {
             let id = self.checked_id(table, &RULE_ID, "rule", "R1, R2", &mut seen)?;
             let text = self.checked_text(table, &id)?;
             let pinned = table.get("pinned").and_then(Item::as_bool).unwrap_or(false);
-            let applies_to = table
+            let applies_to: Vec<String> = table
                 .get("applies_to")
                 .and_then(Item::as_array)
                 .map(|globs| {
@@ -128,11 +136,16 @@ impl Keep {
                         .collect()
                 })
                 .unwrap_or_default();
+            let check = match table.get("check") {
+                None => None,
+                Some(item) => Some(parse_check(item, &id, &applies_to)?),
+            };
             rules.push(Rule {
                 id,
                 text,
                 pinned,
                 applies_to,
+                check,
             });
         }
         Ok(rules)
@@ -208,6 +221,31 @@ impl Keep {
             .with_context(|| format!("There's no rule {id} in {path}."))
     }
 
+    /// Sets a rule's check, or removes it with `None`. A check Grace can't use
+    /// is refused before anything changes. Returns the rule as saved.
+    pub fn set_check(&mut self, id: &str, check: Option<&Check>) -> Result<Rule> {
+        if let Some(check) = check {
+            Compiled::new(check, &[])
+                .map_err(|err| anyhow!("{id}'s check has a pattern Grace can't read: {err}"))?;
+        }
+        let path = self.path.display().to_string();
+        let table = self
+            .array("rules")?
+            .iter_mut()
+            .find(|table| table.get("id").and_then(Item::as_str) == Some(id))
+            .with_context(|| format!("There's no rule {id} in {path}."))?;
+        match check {
+            Some(check) => table["check"] = value(check_table(check)),
+            None => {
+                table.remove("check");
+            }
+        }
+        self.rules()?
+            .into_iter()
+            .find(|rule| rule.id == id)
+            .with_context(|| format!("There's no rule {id} in {path}."))
+    }
+
     /// Records a decision (date as `YYYY-MM-DD`) and returns its new ID.
     pub fn add_decision(&mut self, text: &str, date: &str) -> Result<String> {
         let text = normalize(text, "decision")?;
@@ -228,15 +266,36 @@ impl Keep {
         Ok(id)
     }
 
+    /// Removes a decision. Returns `false` when there's none with that ID.
+    pub fn remove_decision(&mut self, id: &str) -> Result<bool> {
+        if self.doc.get("decisions").is_none() {
+            return Ok(false);
+        }
+        let decisions = self.array("decisions")?;
+        let found = decisions
+            .iter()
+            .position(|table| table.get("id").and_then(Item::as_str) == Some(id));
+        if let Some(index) = found {
+            decisions.remove(index);
+        }
+        Ok(found.is_some())
+    }
+
+    /// The file's text, as `save` writes it.
+    pub fn to_text(&self) -> String {
+        let mut text = self.doc.to_string();
+        if self.is_new {
+            text.insert_str(0, HEADER);
+        }
+        text
+    }
+
     /// Writes the file, creating `.grace/` if needed.
     pub fn save(&self) -> Result<()> {
         let dir = self.path.parent().context("the rules file has no folder")?;
         std::fs::create_dir_all(dir)
             .with_context(|| format!("couldn't create {}", dir.display()))?;
-        let mut text = self.doc.to_string();
-        if self.is_new {
-            text.insert_str(0, HEADER);
-        }
+        let text = self.to_text();
         let temp = self.path.with_extension("toml.tmp");
         std::fs::write(&temp, text)
             .with_context(|| format!("couldn't write {}", temp.display()))?;
@@ -304,6 +363,74 @@ impl Keep {
             _ => bail!("{id} in {} has no text.", self.path.display()),
         }
     }
+}
+
+const CHECK_TYPES: &str = "Use bash_forbid, path_forbid, text_forbid or require_before.";
+
+/// A rule's `check = { … }`, explained in plain words when Grace can't use it.
+fn parse_check(item: &Item, id: &str, applies_to: &[String]) -> Result<Check> {
+    let Some(table) = item.as_table_like() else {
+        bail!(
+            "{id}'s check must be a table, like check = {{ type = \"bash_forbid\", pattern = 'npm install' }}."
+        );
+    };
+    let field = |name: &str, example: &str| -> Result<String> {
+        match table.get(name).and_then(Item::as_str) {
+            Some(text) => Ok(text.to_string()),
+            None => bail!("{id}'s check needs `{name}` as text, like {name} = {example}."),
+        }
+    };
+    let kind = match table.get("type").and_then(Item::as_str) {
+        Some("bash_forbid") => CheckKind::BashForbid {
+            pattern: field("pattern", "'npm install'")?,
+        },
+        Some("path_forbid") => CheckKind::PathForbid {
+            glob: field("glob", "\"migrations/**\"")?,
+        },
+        Some("text_forbid") => CheckKind::TextForbid {
+            pattern: field("pattern", r"'console\.log'")?,
+        },
+        Some("require_before") => CheckKind::RequireBefore {
+            first: field("first", "'pnpm test'")?,
+            then: field("then", "'git commit'")?,
+        },
+        Some(other) => {
+            bail!("{id}'s check has a type Grace doesn't know: {other:?}. {CHECK_TYPES}")
+        }
+        None => bail!("{id}'s check has no type. {CHECK_TYPES}"),
+    };
+    let block = match table.get("block") {
+        None => false,
+        Some(item) => item
+            .as_bool()
+            .with_context(|| format!("{id}'s check has a `block` that isn't true or false."))?,
+    };
+    let check = Check { kind, block };
+    Compiled::new(&check, applies_to)
+        .map_err(|err| anyhow!("{id}'s check has a pattern Grace can't read: {err}"))?;
+    Ok(check)
+}
+
+/// `{ type = "…", <its fields>, block = true }`, with `block` only when on.
+fn check_table(check: &Check) -> InlineTable {
+    let mut table = InlineTable::new();
+    table.insert("type", check.kind.type_name().into());
+    match &check.kind {
+        CheckKind::BashForbid { pattern } | CheckKind::TextForbid { pattern } => {
+            table.insert("pattern", pattern.as_str().into());
+        }
+        CheckKind::PathForbid { glob } => {
+            table.insert("glob", glob.as_str().into());
+        }
+        CheckKind::RequireBefore { first, then } => {
+            table.insert("first", first.as_str().into());
+            table.insert("then", then.as_str().into());
+        }
+    }
+    if check.block {
+        table.insert("block", true.into());
+    }
+    table
 }
 
 /// One line of plain words, without Grace's markers in it.
@@ -429,43 +556,81 @@ pub fn with_agents_import(claude_md: &str) -> Option<String> {
     if claude_md.contains("@AGENTS.md") {
         return None;
     }
-    let newline = if claude_md.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut out = claude_md.to_string();
+    Some(append_line(claude_md, "@AGENTS.md"))
+}
+
+/// `text` with `line` added at the end after a blank line, in the file's own
+/// line endings. Undo's `RemoveLine` takes both out again.
+pub(crate) fn append_line(text: &str, line: &str) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = text.to_string();
     if !out.is_empty() {
         if !out.ends_with('\n') {
             out.push_str(newline);
         }
         out.push_str(newline);
     }
-    out.push_str("@AGENTS.md");
+    out.push_str(line);
     out.push_str(newline);
-    Some(out)
+    out
 }
 
-/// Grace's block, with `\n` line endings.
-pub fn render_block(rules: &[Rule]) -> String {
+/// Grace's block, with `\n` line endings. Decisions get their own section,
+/// only when there are some, so a block without them reads as it did in M1.
+pub fn render_block(rules: &[Rule], decisions: &[Decision]) -> String {
     let mut lines = vec![BLOCK_BEGIN.to_string(), "## Project rules".to_string()];
     lines.extend(
         rules
             .iter()
             .map(|rule| format!("- [{}] {}", rule.id, rule.text)),
     );
+    if !decisions.is_empty() {
+        lines.push("## Decisions".to_string());
+        lines.extend(
+            decisions
+                .iter()
+                .map(|decision| format!("- [{}] {}", decision.id, decision.text)),
+        );
+    }
     lines.push(BLOCK_END.to_string());
     lines.join("\n")
 }
 
-/// AGENTS.md with Grace's block set to these rules. Text outside the markers
-/// is kept byte for byte, and so are the file's line endings.
-pub fn apply_block(existing: Option<&str>, rules: &[Rule]) -> Result<String> {
+/// AGENTS.md without Grace's block, or `None` when it has none. Text outside
+/// the markers stays, less the blank line Grace adds before a block it
+/// appends.
+pub fn without_block(text: &str) -> Option<String> {
+    let start = text.find(BEGIN_PREFIX)?;
+    let end = start + text[start..].find(BLOCK_END)? + BLOCK_END.len();
+    let mut before = &text[..start];
+    let mut after = &text[end..];
+    for ending in ["\r\n", "\n"] {
+        if let Some(rest) = after.strip_prefix(ending) {
+            after = rest;
+            break;
+        }
+    }
+    for blank in ["\r\n\r\n", "\n\n"] {
+        if before.ends_with(blank) {
+            before = &before[..before.len() - blank.len() / 2];
+            break;
+        }
+    }
+    Some(format!("{before}{after}"))
+}
+
+/// AGENTS.md with Grace's block set to these rules and decisions. Text outside
+/// the markers is kept byte for byte, and so are the file's line endings.
+pub fn apply_block(
+    existing: Option<&str>,
+    rules: &[Rule],
+    decisions: &[Decision],
+) -> Result<String> {
     let Some(text) = existing else {
-        return Ok(format!("{}\n", render_block(rules)));
+        return Ok(format!("{}\n", render_block(rules, decisions)));
     };
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let block = render_block(rules).replace('\n', newline);
+    let block = render_block(rules, decisions).replace('\n', newline);
     match (text.find(BEGIN_PREFIX), text.find(BLOCK_END)) {
         (Some(start), Some(end)) if end > start => {
             let end = end + BLOCK_END.len();
@@ -502,6 +667,7 @@ mod tests {
             text: text.into(),
             pinned: false,
             applies_to: vec![],
+            check: None,
         }
     }
 
@@ -511,6 +677,32 @@ mod tests {
 
     fn project() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn taking_the_block_out_restores_the_text_around_it() {
+        let rules = [rule("R1", "Use pnpm, never npm.")];
+        let block = |text: Option<&str>| apply_block(text, &rules, &[]).unwrap();
+        assert_eq!(
+            without_block(&block(Some("# Agents\n"))).as_deref(),
+            Some("# Agents\n")
+        );
+        assert_eq!(
+            without_block(&block(Some("# Agents\r\n"))).as_deref(),
+            Some("# Agents\r\n")
+        );
+        // A file Grace created holds nothing else.
+        assert_eq!(without_block(&block(None)).as_deref(), Some(""));
+        // What someone wrote after the block stays.
+        let added = format!(
+            "{}\n## Testing\nRun pnpm test first.\n",
+            block(Some("# Agents\n"))
+        );
+        assert_eq!(
+            without_block(&added).as_deref(),
+            Some("# Agents\n\n## Testing\nRun pnpm test first.\n")
+        );
+        assert_eq!(without_block("# Agents\n"), None);
     }
 
     #[test]
@@ -583,6 +775,124 @@ mod tests {
             "the existing text changed:\n{saved}"
         );
         assert!(saved.contains("Write tests first."));
+    }
+
+    fn write_keep(dir: &tempfile::TempDir, text: &str) -> PathBuf {
+        let path = Keep::path_for(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn checks_load_and_round_trip_unchanged() {
+        let dir = project();
+        let original = "version = 1\nproject = \"app\"\n\n[[rules]]\nid = \"R1\"\ntext = \"Use pnpm, never npm.\"\ncheck = { type = \"bash_forbid\", pattern = '\\bnpm install\\b', block = true }\n";
+        let path = write_keep(&dir, original);
+        let keep = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            keep.rules().unwrap()[0].check,
+            Some(Check {
+                kind: CheckKind::BashForbid {
+                    pattern: r"\bnpm install\b".into()
+                },
+                block: true
+            })
+        );
+        keep.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn set_check_writes_an_inline_table_and_keeps_comments() {
+        let dir = project();
+        let path = write_keep(
+            &dir,
+            "# Our rules.\nversion = 1\n\n[[rules]]\nid = \"R3\"   # the important one\ntext = \"Never edit files in migrations/.\"\n",
+        );
+        let check = Check {
+            kind: CheckKind::PathForbid {
+                glob: "migrations/**".into(),
+            },
+            block: true,
+        };
+        let mut keep = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            keep.set_check("R3", Some(&check)).unwrap().check,
+            Some(check.clone())
+        );
+        keep.save().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.starts_with("# Our rules.\n"), "{saved}");
+        assert!(
+            saved.contains("id = \"R3\"   # the important one"),
+            "{saved}"
+        );
+        assert!(
+            saved.contains(
+                "check = { type = \"path_forbid\", glob = \"migrations/**\", block = true }"
+            ),
+            "{saved}"
+        );
+
+        let mut keep = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(keep.rules().unwrap()[0].check, Some(check));
+        assert_eq!(keep.set_check("R3", None).unwrap().check, None);
+        keep.save().unwrap();
+        let removed = std::fs::read_to_string(&path).unwrap();
+        assert!(!removed.contains("check"), "{removed}");
+        assert!(removed.contains("# the important one"), "{removed}");
+        assert!(keep.set_check("R9", None).is_err());
+    }
+
+    #[test]
+    fn set_check_refuses_a_bad_pattern_and_changes_nothing() {
+        let dir = project();
+        let mut keep = Keep::create(dir.path(), "app");
+        keep.add_rule("Use pnpm.", false).unwrap();
+        let bad = Check {
+            kind: CheckKind::BashForbid {
+                pattern: "(npm".into(),
+            },
+            block: false,
+        };
+        let err = keep.set_check("R1", Some(&bad)).unwrap_err().to_string();
+        assert!(
+            err.starts_with("R1's check has a pattern Grace can't read: ") && err.contains("(npm"),
+            "{err}"
+        );
+        assert_eq!(keep.rules().unwrap()[0].check, None);
+    }
+
+    #[test]
+    fn broken_checks_are_explained_in_plain_words() {
+        let dir = project();
+        let error = |check: &str| {
+            write_keep(
+                &dir,
+                &format!("[[rules]]\nid = \"R1\"\ntext = \"A\"\ncheck = {check}\n"),
+            );
+            Keep::load(dir.path())
+                .unwrap()
+                .unwrap()
+                .rules()
+                .unwrap_err()
+                .to_string()
+        };
+        let bad = error("{ type = \"bash_forbid\", pattern = '(npm' }");
+        assert!(
+            bad.starts_with("R1's check has a pattern Grace can't read: ") && bad.contains("(npm"),
+            "{bad}"
+        );
+        let unknown = error("{ type = \"nope\", pattern = 'x' }");
+        assert!(
+            unknown.contains("\"nope\"") && unknown.contains("bash_forbid"),
+            "{unknown}"
+        );
+        let missing = error("{ type = \"path_forbid\" }");
+        assert!(missing.contains("glob"), "{missing}");
+        let untyped = error("\"npm\"");
+        assert!(untyped.contains("R1's check"), "{untyped}");
     }
 
     #[test]
@@ -702,10 +1012,13 @@ mod tests {
 
     #[test]
     fn renders_the_block() {
-        let block = render_block(&[
-            rule("R1", "Use pnpm, never npm."),
-            rule("R2", "Never edit migrations/."),
-        ]);
+        let block = render_block(
+            &[
+                rule("R1", "Use pnpm, never npm."),
+                rule("R2", "Never edit migrations/."),
+            ],
+            &[],
+        );
         assert_eq!(
             block,
             format!(
@@ -715,15 +1028,56 @@ mod tests {
     }
 
     #[test]
+    fn decisions_render_only_when_present() {
+        let rules = [rule("R1", "Use pnpm, never npm.")];
+        assert_eq!(
+            render_block(&rules, &[]),
+            format!("{BLOCK_BEGIN}\n## Project rules\n- [R1] Use pnpm, never npm.\n{BLOCK_END}")
+        );
+        let decisions = [Decision {
+            id: "D1".into(),
+            date: Some("2026-12-03".into()),
+            text: "R1 wins: Use pnpm, never npm.".into(),
+        }];
+        assert_eq!(
+            render_block(&rules, &decisions),
+            format!(
+                "{BLOCK_BEGIN}\n## Project rules\n- [R1] Use pnpm, never npm.\n## Decisions\n- [D1] R1 wins: Use pnpm, never npm.\n{BLOCK_END}"
+            )
+        );
+        let file = apply_block(Some("Intro\r\n"), &rules, &decisions).unwrap();
+        assert!(
+            file.contains("## Decisions\r\n- [D1] R1 wins: Use pnpm, never npm.\r\n"),
+            "{file}"
+        );
+    }
+
+    #[test]
+    fn to_text_is_what_save_writes() {
+        let dir = project();
+        let mut keep = Keep::create(dir.path(), "Maple & Moss");
+        keep.add_rule("Use pnpm, never npm.", false).unwrap();
+        let text = keep.to_text();
+        assert!(text.starts_with(HEADER), "{text}");
+        keep.save().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(Keep::path_for(dir.path())).unwrap(),
+            text
+        );
+        let loaded = Keep::load(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.to_text(), text, "a loaded file keeps its own text");
+    }
+
+    #[test]
     fn adds_the_block_to_a_new_or_existing_file_and_is_idempotent() {
         let rules = [rule("R1", "Use pnpm.")];
-        let created = apply_block(None, &rules).unwrap();
-        assert_eq!(created, format!("{}\n", render_block(&rules)));
+        let created = apply_block(None, &rules, &[]).unwrap();
+        assert_eq!(created, format!("{}\n", render_block(&rules, &[])));
 
         let existing = "# My agents\n\nBe nice.";
-        let once = apply_block(Some(existing), &rules).unwrap();
+        let once = apply_block(Some(existing), &rules, &[]).unwrap();
         assert!(once.starts_with("# My agents\n\nBe nice.\n\n"), "{once}");
-        assert_eq!(apply_block(Some(&once), &rules).unwrap(), once);
+        assert_eq!(apply_block(Some(&once), &rules, &[]).unwrap(), once);
     }
 
     #[test]
@@ -732,7 +1086,7 @@ mod tests {
         let after = "\r\nOutro with trailing spaces   \r\n";
         let file =
             format!("{before}<!-- grace:begin old note -->\r\n- [R1] Old.\r\n{BLOCK_END}{after}");
-        let updated = apply_block(Some(&file), &[rule("R1", "New.")]).unwrap();
+        let updated = apply_block(Some(&file), &[rule("R1", "New.")], &[]).unwrap();
         assert_eq!(
             updated,
             format!(
@@ -744,7 +1098,7 @@ mod tests {
     #[test]
     fn refuses_to_guess_when_a_marker_is_missing() {
         let file = format!("Intro\n{BLOCK_BEGIN}\n- [R1] Old.\n");
-        let err = apply_block(Some(&file), &[rule("R1", "New.")]).unwrap_err();
+        let err = apply_block(Some(&file), &[rule("R1", "New.")], &[]).unwrap_err();
         assert!(err.to_string().contains(BLOCK_END), "{err}");
     }
 }

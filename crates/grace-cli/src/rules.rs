@@ -2,8 +2,9 @@
 //! command line (spec §8.1). The app is the main way in; these are for power
 //! users and automation.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use grace_core::changes;
+use grace_core::checks::{Check, CheckKind, Compiled};
 use grace_core::keep::{self, Keep};
 use grace_core::store::Store;
 use std::path::{Path, PathBuf};
@@ -73,16 +74,59 @@ pub fn init(project: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn add(project: &Path, text: &str, pin: bool) -> Result<()> {
+/// Adds a rule, with a watched check when `check` is given (`KIND=VALUE`).
+/// Nothing is saved unless both the rule and its check are good.
+pub fn add(project: &Path, text: &str, pin: bool, check: Option<&str>) -> Result<()> {
+    let check = check.map(parse_check).transpose()?;
     let mut keep = existing(project)?;
     let id = keep.add_rule(text, pin)?;
+    if let Some(check) = &check {
+        keep.set_check(&id, Some(check))?;
+    }
     keep.save()?;
     let rule = keep.rules()?.into_iter().find(|rule| rule.id == id);
     println!(
         "Added {id}: {}",
         rule.map(|rule| rule.text).unwrap_or_default()
     );
+    if check.is_some() {
+        println!(
+            "Grace will look for breaks of {id} in every scan. To block them before they run, turn on Block in the Grace app."
+        );
+    }
     Ok(())
+}
+
+const CHECK_FORMS: &str = "A check looks like bash_forbid=PATTERN, path_forbid=GLOB, text_forbid=PATTERN or require_before=FIRST => THEN.";
+
+/// `KIND=VALUE` from the command line, as a watched check.
+fn parse_check(text: &str) -> Result<Check> {
+    let Some((kind, value)) = text.split_once('=') else {
+        bail!("{text:?} isn't a check. {CHECK_FORMS}");
+    };
+    let value = value.trim().to_string();
+    let kind = match kind.trim() {
+        "bash_forbid" => CheckKind::BashForbid { pattern: value },
+        "path_forbid" => CheckKind::PathForbid { glob: value },
+        "text_forbid" => CheckKind::TextForbid { pattern: value },
+        "require_before" => {
+            let Some((first, then)) = value.split_once("=>") else {
+                bail!(
+                    "require_before needs both commands, like require_before=pnpm test => git commit."
+                );
+            };
+            CheckKind::RequireBefore {
+                first: first.trim().to_string(),
+                then: then.trim().to_string(),
+            }
+        }
+        other => bail!("{other:?} isn't a kind of check. {CHECK_FORMS}"),
+    };
+    let check = Check { kind, block: false };
+    Compiled::new(&check, &[]).map_err(|err| {
+        anyhow!("That check has a pattern Grace can't read: {err}. Nothing was added.")
+    })?;
+    Ok(check)
 }
 
 pub fn decide(project: &Path, text: &str) -> Result<()> {
@@ -116,10 +160,12 @@ pub fn list(project: &Path, json: bool) -> Result<()> {
 /// Shows the block Grace would write into AGENTS.md, and with `yes` writes it,
 /// keeping a backup that `grace undo` restores.
 pub fn sync(project: &Path, yes: bool) -> Result<()> {
-    let rules = existing(project)?.rules()?;
+    let keep = existing(project)?;
+    let rules = keep.rules()?;
+    let decisions = keep.decisions()?;
     let path = project.join("AGENTS.md");
     let current = std::fs::read_to_string(&path).ok();
-    let updated = keep::apply_block(current.as_deref(), &rules)?;
+    let updated = keep::apply_block(current.as_deref(), &rules, &decisions)?;
     if current.as_deref() == Some(updated.as_str()) {
         println!("AGENTS.md already has these rules.");
         return Ok(());
@@ -133,7 +179,7 @@ pub fn sync(project: &Path, yes: bool) -> Result<()> {
         println!(
             "{}
 ",
-            keep::render_block(&rules)
+            keep::render_block(&rules, &decisions)
         );
         println!("Nothing was changed. Run again with --yes to write it; you can undo it later.");
         return Ok(());
@@ -179,13 +225,13 @@ pub fn list_changes() -> Result<()> {
 }
 
 pub fn undo(id: i64) -> Result<()> {
-    let (mut store, _) = open_store()?;
-    let change = changes::undo(&mut store, id)?;
+    let (mut store, grace_home) = open_store()?;
+    let change = changes::undo(&mut store, &grace_home, id)?;
     println!("Undid change {id}: {} is back the way it was.", change.path);
     Ok(())
 }
 
-fn open_store() -> Result<(Store, PathBuf)> {
+pub(crate) fn open_store() -> Result<(Store, PathBuf)> {
     let grace_home = grace_core::paths::grace_home();
     let store = Store::open(&grace_home.join("grace.db"))?;
     Ok((store, grace_home))
@@ -194,57 +240,12 @@ fn open_store() -> Result<(Store, PathBuf)> {
 /// Checks a session against the project's rules (spec §8.2). Returns whether a
 /// pinned rule was lost after the latest context change, for the exit code.
 pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<bool> {
-    use grace_core::Redactor;
-    use grace_core::config::Config;
-    use grace_core::discover::DiscoveryEnv;
     use grace_core::manifest::{self as check, Status};
-    use grace_core::scan;
-    use grace_core::store::SessionQuery;
 
     let keep = existing(project)?;
     let rules = keep.rules()?;
-    let env = DiscoveryEnv::from_system();
-    let config = Config::load(&env.grace_home)?;
-    let mut store = Store::open(&env.grace_home.join("grace.db"))?;
-    let adapters = scan::adapters_for(&config, &env);
-    scan::scan(
-        &mut store,
-        &adapters,
-        &Redactor::new(config.redact_emails),
-        &mut |_| {},
-    )?;
-
-    let rows = store.list_sessions(&SessionQuery {
-        limit: 10_000,
-        ..SessionQuery::default()
-    })?;
-    let row = match &session {
-        Some(wanted) => rows
-            .into_iter()
-            .find(|row| &row.session_id == wanted || &row.id.to_string() == wanted),
-        None => {
-            let wanted = comparable(
-                &project
-                    .canonicalize()
-                    .unwrap_or_else(|_| project.to_path_buf())
-                    .display()
-                    .to_string(),
-            );
-            rows.into_iter().find(|row| {
-                row.project_path.as_deref().map(comparable).as_deref() == Some(wanted.as_str())
-            })
-        }
-    };
-    let Some(row) = row else {
-        bail!(
-            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
-            if session.is_some() {
-                " with that ID"
-            } else {
-                " for this project"
-            }
-        );
-    };
+    let (store, _) = scanned_store()?;
+    let row = find_session(&store, project, session.as_deref())?;
     let found = check::check_session(&store, row.id, &rules, Some(project))?;
     check::save(&store, &found)?;
     let lost: Vec<String> = found
@@ -319,8 +320,73 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
     Ok(!lost.is_empty())
 }
 
+/// The store, with new session data read first.
+pub(crate) fn scanned_store() -> Result<(Store, PathBuf)> {
+    use grace_core::Redactor;
+    use grace_core::config::Config;
+    use grace_core::discover::DiscoveryEnv;
+    use grace_core::scan;
+
+    let env = DiscoveryEnv::from_system();
+    let config = Config::load(&env.grace_home)?;
+    let mut store = Store::open(&env.grace_home.join("grace.db"))?;
+    let adapters = scan::adapters_for(&config, &env);
+    scan::scan(
+        &mut store,
+        &adapters,
+        &Redactor::new(config.redact_emails),
+        &mut |_| {},
+    )?;
+    Ok((store, env.grace_home))
+}
+
+/// The session `--session` names (by its ID or Grace's number), or else the
+/// project's most recent one.
+pub(crate) fn find_session(
+    store: &Store,
+    project: &Path,
+    session: Option<&str>,
+) -> Result<grace_core::store::SessionRow> {
+    use grace_core::store::SessionQuery;
+
+    let rows = store.list_sessions(&SessionQuery {
+        limit: 10_000,
+        ..SessionQuery::default()
+    })?;
+    let row = match session {
+        Some(wanted) => rows
+            .into_iter()
+            .find(|row| row.session_id == wanted || row.id.to_string() == wanted),
+        None => {
+            let wanted = comparable(&canonical(project));
+            rows.into_iter().find(|row| {
+                row.project_path.as_deref().map(comparable).as_deref() == Some(wanted.as_str())
+            })
+        }
+    };
+    row.ok_or_else(|| {
+        anyhow!(
+            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
+            if session.is_some() {
+                " with that ID"
+            } else {
+                " for this project"
+            }
+        )
+    })
+}
+
+/// The folder's full name, when it exists.
+pub(crate) fn canonical(folder: &Path) -> String {
+    folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf())
+        .display()
+        .to_string()
+}
+
 /// A path written for comparing: forward slashes, lowercase, no trailing slash.
-fn comparable(path: &str) -> String {
+pub(crate) fn comparable(path: &str) -> String {
     path.trim_start_matches(r"\\?\")
         .replace('\\', "/")
         .trim_end_matches('/')

@@ -8,7 +8,7 @@
 //! - `changed`: something close but different is there;
 //! - `lost`: it isn't there.
 
-use crate::evidence;
+use crate::evidence::{self, InstructionLoad, RequestRef};
 use crate::keep::Rule;
 use crate::store::Store;
 use crate::timefmt;
@@ -122,19 +122,9 @@ pub fn classify(rule_text: &str, received: &str) -> Status {
     if normalize(received).contains(&rule) {
         return Status::Reached;
     }
-    let lines: Vec<String> = received
-        .lines()
-        .map(normalize_line)
-        .filter(|line| !line.is_empty())
-        .collect();
-    // Cut short: a line ends with the rule's first words, at least half of them.
-    let words: Vec<&str> = rule.split(' ').collect();
-    let shortest = words.len().div_ceil(2).max(3);
-    for count in (shortest..words.len()).rev() {
-        let start = words[..count].join(" ");
-        if lines.iter().any(|line| line.ends_with(&start)) {
-            return Status::CutShort;
-        }
+    let lines = received_lines(received);
+    if cut_short_in(&rule, &lines).is_some() {
+        return Status::CutShort;
     }
     if lines
         .iter()
@@ -145,8 +135,120 @@ pub fn classify(rule_text: &str, received: &str) -> Status {
     Status::Lost
 }
 
-fn file_name(path: &str) -> &str {
+/// Whether `text` holds the rule's words (whitespace, markdown and list
+/// markers ignored): `classify`'s `Reached`, without the slower tests.
+pub(crate) fn holds_rule(rule_text: &str, text: &str) -> bool {
+    let rule = normalize_line(rule_text);
+    !rule.is_empty() && normalize(text).contains(&rule)
+}
+
+/// When only the start of a rule arrived: how many of its words did.
+pub(crate) fn cut_short_words(rule_text: &str, received: &str) -> Option<usize> {
+    cut_short_in(&normalize_line(rule_text), &received_lines(received))
+}
+
+fn received_lines(received: &str) -> Vec<String> {
+    received
+        .lines()
+        .map(normalize_line)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// Cut short: a line ends with the rule's first words, at least half of them
+/// (and at least 3).
+fn cut_short_in(rule: &str, lines: &[String]) -> Option<usize> {
+    let words: Vec<&str> = rule.split(' ').collect();
+    let shortest = words.len().div_ceil(2).max(3);
+    (shortest..words.len()).rev().find(|&count| {
+        let start = words[..count].join(" ");
+        lines.iter().any(|line| line.ends_with(&start))
+    })
+}
+
+pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// A context change as the scan stored it. Events from `event_seq` on belong
+/// to what came after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContextChange {
+    pub idx: i64,
+    /// `session_start`, `compaction`, `resume`, `model_switch`, `handoff`.
+    pub kind: String,
+    pub event_seq: u64,
+    pub line_no: u64,
+}
+
+pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<ContextChange>> {
+    let mut statement = store.conn().prepare(
+        "SELECT idx, kind, event_seq, line_no FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
+    )?;
+    let rows = statement.query_map([session_ref], |row| {
+        Ok(ContextChange {
+            idx: row.get(0)?,
+            kind: row.get(1)?,
+            event_seq: row.get::<_, i64>(2)? as u64,
+            line_no: row.get::<_, i64>(3)? as u64,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// What the model received with one request: the request's messages, plus the
+/// instruction files loaded since the last context change before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Received {
+    /// Everything joined, as `classify` reads it.
+    pub text: String,
+    /// The instruction files among it: path, content, and the line that
+    /// loaded it.
+    pub files: Vec<(String, String, u64)>,
+    /// Messages of the request the transcript keeps no copy of.
+    pub unavailable: usize,
+    pub request_line: u64,
+}
+
+pub fn received(store: &Store, session_ref: i64, request: &RequestRef) -> Result<Received> {
+    let start = context_changes(store, session_ref)?
+        .iter()
+        .rev()
+        .find(|change| change.event_seq <= request.seq)
+        .map_or(0, |change| change.event_seq);
+    let loads = evidence::instruction_loads(store, session_ref)?;
+    let window: Vec<&InstructionLoad> = loads
+        .iter()
+        .filter(|load| load.seq >= start && load.seq < request.seq)
+        .collect();
+    received_with(store, session_ref, request, &window)
+}
+
+fn received_with(
+    store: &Store,
+    session_ref: i64,
+    request: &RequestRef,
+    loads: &[&InstructionLoad],
+) -> Result<Received> {
+    let messages = evidence::request_messages(store, session_ref, &request.id)?;
+    let mut parts: Vec<String> = messages
+        .messages
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+    let mut files = Vec::new();
+    for load in loads {
+        if let Ok(text) = evidence::instruction_text(store, session_ref, load) {
+            parts.push(text.clone());
+            files.push((load.path.clone(), text, load.line_no));
+        }
+    }
+    Ok(Received {
+        text: parts.join("\n"),
+        files,
+        unavailable: messages.unavailable,
+        request_line: request.line_no,
+    })
 }
 
 /// Checks a session's context changes against the project's rules.
@@ -157,31 +259,20 @@ pub fn check_session(
     rules: &[Rule],
     project: Option<&Path>,
 ) -> Result<Manifest> {
-    let boundaries: Vec<(i64, String, u64, u64)> = {
-        let mut statement = store.conn().prepare(
-            "SELECT idx, kind, event_seq, line_no FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
-        )?;
-        let rows = statement.query_map([session_ref], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)? as u64,
-                row.get::<_, i64>(3)? as u64,
-            ))
-        })?;
-        rows.collect::<std::result::Result<_, _>>()?
-    };
+    let changes = context_changes(store, session_ref)?;
     let requests = evidence::requests(store, session_ref)?;
     let loads = evidence::instruction_loads(store, session_ref)?;
 
     let mut checks = Vec::new();
-    for (i, (idx, kind, event_seq, line_no)) in boundaries.iter().enumerate() {
-        let next = boundaries.get(i + 1).map_or(u64::MAX, |b| b.2);
-        let request = requests.iter().find(|r| r.seq > *event_seq && r.seq < next);
-        let until = request.map_or(next, |r| r.seq);
-        let window: Vec<&evidence::InstructionLoad> = loads
+    for (i, change) in changes.iter().enumerate() {
+        let next = changes.get(i + 1).map_or(u64::MAX, |c| c.event_seq);
+        let request = requests
             .iter()
-            .filter(|load| load.seq >= *event_seq && load.seq < until)
+            .find(|r| r.seq > change.event_seq && r.seq < next);
+        let until = request.map_or(next, |r| r.seq);
+        let window: Vec<&InstructionLoad> = loads
+            .iter()
+            .filter(|load| load.seq >= change.event_seq && load.seq < until)
             .collect();
         let mut files_loaded: Vec<String> = Vec::new();
         for load in &window {
@@ -192,18 +283,7 @@ pub fn check_session(
         }
         let mut deliveries = Vec::new();
         if let Some(request) = request {
-            let mut received: Vec<String> =
-                evidence::request_messages(store, session_ref, &request.id)?
-                    .messages
-                    .into_iter()
-                    .map(|message| message.text)
-                    .collect();
-            for load in &window {
-                if let Ok(text) = evidence::instruction_text(store, session_ref, load) {
-                    received.push(text);
-                }
-            }
-            let received = received.join("\n");
+            let received = received_with(store, session_ref, request, &window)?.text;
             for rule in rules {
                 deliveries.push(Delivery {
                     rule_id: rule.id.clone(),
@@ -214,9 +294,9 @@ pub fn check_session(
             }
         }
         checks.push(Check {
-            boundary_idx: *idx,
-            kind: kind.clone(),
-            line_no: *line_no,
+            boundary_idx: change.idx,
+            kind: change.kind.clone(),
+            line_no: change.line_no,
             request_line: request.map(|r| r.line_no),
             files_loaded,
             deliveries,

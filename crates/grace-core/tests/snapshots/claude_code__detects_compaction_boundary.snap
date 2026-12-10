@@ -3,7 +3,7 @@ source: crates/grace-core/tests/claude_code.rs
 expression: render(&run)
 ---
 boundary session_start seq  0 line  1 {}
-boundary compaction    seq  2 line  3 {"post_tokens":12000,"pre_tokens":150000,"trigger":"auto"}
+boundary compaction    seq  2 line  3 {"trigger":"auto","pre_tokens":150000,"post_tokens":12000}
  0 L1  t1  user_message      user/prompt                        Build the level editor
  1 L2  t1  assistant_message assistant/text                     Starting with the grid.
  2 L3  t1  compaction        system/compact_boundary            Context compacted (auto): 150k → 12k tokens

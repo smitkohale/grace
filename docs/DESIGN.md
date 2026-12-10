@@ -40,7 +40,7 @@ Grace's engine is sophisticated. Users should never feel that.
 3. **Your rules.** Pick a project folder, or one of the recent projects Grace found. Grace imports rules from AGENTS.md or CLAUDE.md as cards. The user ticks the ones that matter and can add new ones in plain words ("Never touch the migrations folder").
 4. **Connect.** Each change Grace would make, in plain words, with a checkbox and "Show exact changes".
    - In M1: "Add a rules block with 2 rules to AGENTS.md", and "Add @AGENTS.md to CLAUDE.md" when the project has a CLAUDE.md.
-   - From M2, with hooks: "Grace will add 2 hooks and 1 tool to Claude Code."
+   - Connect adds no hooks. From M2, Grace adds its hooks to the project's `.claude/settings.local.json` only when a rule's block is turned on, from Fix it or the Rules tab, with the same preview and yes.
 
    Then, optionally: "Want me to answer questions and suggest AIs? Pick a brain: No AI (default) · On this computer (Ollama) · Use an API key (free or paid)."
 
@@ -73,14 +73,21 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Rules tab
 - Each rule is a row with one status cube per connected tool: reached, cut short, lost, not checked yet (section 6).
-- Add or edit rules in plain words. "Advanced" reveals the automatic check (e.g. "block `npm install`").
+- Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands that run “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
+- Each rule says how often its block refused a call this week, and links to Why it broke while a problem is open. The project's decisions are listed at the end.
+
+### Problems
+- Every broken rule, newest first: the rule, the project, a verdict chip and when. A fixed problem says Fixed until its fix is undone.
+- Problems come from watched checks and from "This broke a rule" on any turn of a session, in projects with rules. It asks which rule and what went wrong, then opens Why it broke.
+- Empty state, with Grace: "No problems found. When an AI breaks one of your rules, I'll show you why here."
 
 ### Why it broke
-- One sentence first: "Codex used npm even though R1 says pnpm. R1 never reached Codex: the hand-off pack was cut short."
-- A verdict chip (e.g. "Lost in hand-off") with a one-line explanation.
-- A timeline marking the exact moment.
-- **Fix it** (with undo) as the main button. **Show evidence** expands the transcript lines. **Find the moment** shows a cost estimate first if it needs an API key.
-- Small print: "I saved a test so this can't come back silently."
+- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." With hand-offs (M4): "Codex used npm even though R1 says pnpm. R1 never reached Codex: the hand-off pack was cut short."
+- A verdict chip (e.g. "Ignored") with a one-line explanation, and how sure Grace is, with its reasons.
+- A timeline of the session's context changes, with the rule's status cube at each one and the break marked.
+- **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Overridden, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
+- **Show evidence** expands the transcript lines, read from the person's own transcript. **Find the moment** (M8) shows a cost estimate first if it needs an API key.
+- After a fix, small print: "I saved a test so this can't come back silently.", and Undo.
 
 ### Ask Grace (drawer)
 - Available from every screen, with a model picker.
@@ -96,12 +103,13 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Tray / menu bar
 - A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
-- The status line names the latest problem: "R2 was lost after a compaction in Maple & Moss".
+- The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss".
 - Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
 
 ### Notifications
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
 - In M1 a click doesn't open anything yet: the notification plugin has no click event on desktop. The tray's status line names the problem instead.
+- From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
 
 ### Browser extension popup (M6)
 - "Insert context" and "Save this chat", with Grace's small avatar.

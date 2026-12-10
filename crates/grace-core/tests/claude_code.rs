@@ -196,11 +196,35 @@ fn crlf_matches_lf() {
     let dir = tempfile::tempdir().unwrap();
     let lf = fs::read_to_string(fixture("basic.jsonl")).unwrap();
     let path = dir.path().join("crlf.jsonl");
-    fs::write(&path, lf.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
+    let crlf = lf.replace("\r\n", "\n").replace('\n', "\r\n");
+    fs::write(&path, &crlf).unwrap();
     let a = parse(&fixture("basic.jsonl"));
     let b = parse(&path);
-    assert_eq!(a.events, b.events);
+    // Offsets are byte positions in each file, so only they may differ.
+    assert_eq!(without_offsets(&a.events), without_offsets(&b.events));
     assert_eq!(a.boundaries, b.boundaries);
+    for event in &b.events {
+        if let Some(offset) = event.detail["offset"].as_u64() {
+            let offset = offset as usize;
+            assert!(
+                offset == 0 || crlf.as_bytes()[offset - 1] == b'\n',
+                "offset {offset} starts a line"
+            );
+        }
+    }
+}
+
+fn without_offsets(events: &[Event]) -> Vec<Event> {
+    events
+        .iter()
+        .cloned()
+        .map(|mut event| {
+            if let Some(detail) = event.detail.as_object_mut() {
+                detail.remove("offset");
+            }
+            event
+        })
+        .collect()
 }
 
 #[test]
@@ -359,6 +383,36 @@ fn never_reads_credential_files() {
         })
         .unwrap_err();
     assert!(err.to_string().contains("credential"), "{err}");
+}
+
+/// A message blob whose 400th byte, counted after its type, falls inside "—"
+/// (three bytes in UTF-8). A real transcript had one, and cutting the line
+/// there to look for the hash crashed the whole scan.
+#[test]
+fn a_blob_with_a_wide_character_at_byte_400_is_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = r#"{"type":"api-request-blob""#;
+    let start = r#","sessionId":"s","hash":"h-wide","message":{"role":"user","content":""#;
+    let pad = "a".repeat(399 - start.len());
+    let line = format!(r#"{prefix}{start}{pad}— and more"}}}}"#);
+    assert!(!line[prefix.len()..].is_char_boundary(400));
+    let path = write_temp(dir.path(), "wide.jsonl", &[&line]);
+
+    let mut hashes = Vec::new();
+    ClaudeCode::new(dir.path().to_path_buf())
+        .parse(
+            &session_ref(&path),
+            None,
+            &Redactor::default(),
+            &mut |item| {
+                if let Parsed::Blob(blob) = item {
+                    hashes.push(blob.hash);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(hashes, ["h-wide"]);
 }
 
 #[test]

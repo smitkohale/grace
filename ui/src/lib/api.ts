@@ -44,6 +44,8 @@ export interface ScanJob {
   total: number;
   current: string | null;
   last: ScanReport | null;
+  /** What looking for broken rules after the last scan turned up. */
+  found?: { breaks: number; errors: string[] } | null;
   error: string | null;
 }
 
@@ -210,6 +212,36 @@ export const api = {
     }),
   changes: () => request<Change[]>("/api/changes"),
   undoChange: (id: number) => request<Change>(`/api/changes/${id}/undo`, { method: "POST" }),
+  changeGroups: () => request<ChangeGroup[]>("/api/change-groups"),
+  undoGroup: (id: number) => request<Change[]>(`/api/change-groups/${id}/undo`, { method: "POST" }),
+  incidents: (project?: number) =>
+    request<IncidentRow[]>(`/api/incidents${project === undefined ? "" : `?project=${project}`}`),
+  incident: (id: number) => request<Incident>(`/api/incidents/${id}`),
+  evidence: (id: number) => request<EvidenceLine[]>(`/api/incidents/${id}/evidence`),
+  fixPreview: (id: number) => request<FixPlan>(`/api/incidents/${id}/fix`),
+  applyFix: (id: number, choice: { files: string[]; decision_text?: string | null }) =>
+    request<AppliedFix>(`/api/incidents/${id}/fix`, {
+      method: "POST",
+      body: JSON.stringify(choice),
+    }),
+  saveReport: (id: number) => request<Change>(`/api/incidents/${id}/report`, { method: "POST" }),
+  flag: (session: number, flag: { turn: number; rule_id: string; note?: string | null }) =>
+    request<Incident>(`/api/sessions/${session}/flags`, {
+      method: "POST",
+      body: JSON.stringify(flag),
+    }),
+  setCheck: (project: number, ruleId: string, check: CheckKind | null) =>
+    request<Rule>(`/api/projects/${project}/rules/${ruleId}/check`, {
+      method: "PUT",
+      body: JSON.stringify({ check }),
+    }),
+  blockPreview: (project: number, ruleId: string, on: boolean) =>
+    request<BlockPlan>(`/api/projects/${project}/rules/${ruleId}/block?on=${on}`),
+  setBlock: (project: number, ruleId: string, on: boolean, files: string[]) =>
+    request<AppliedBlock>(`/api/projects/${project}/rules/${ruleId}/block`, {
+      method: "POST",
+      body: JSON.stringify({ on, files }),
+    }),
 };
 
 export interface ProjectSummary {
@@ -224,11 +256,28 @@ export interface ProjectSummary {
   last_active_at: string | null;
 }
 
+/** What counts as breaking a rule, when Grace can tell without AI (M2). */
+export type CheckKind =
+  | { type: "bash_forbid"; pattern: string }
+  | { type: "path_forbid"; glob: string }
+  | { type: "text_forbid"; pattern: string }
+  | { type: "require_before"; first: string; then: string };
+
+/** A rule's check; with `block`, Grace's hook refuses calls that break it. */
+export type RuleCheck = CheckKind & { block: boolean };
+
 export interface Rule {
   id: string;
   text: string;
   pinned: boolean;
   applies_to: string[];
+  check?: RuleCheck | null;
+  /** On the Rules tab: Grace's suggestion, for a rule without a check. */
+  suggested_check?: CheckKind | null;
+  /** Calls Grace's hook refused for this rule in the last 7 days. */
+  blocked_this_week?: number;
+  /** The newest problem with this rule that isn't fixed. */
+  open_incident?: number | null;
 }
 
 export interface NewRule {
@@ -287,6 +336,8 @@ export interface PlannedChange {
   summary: string;
   before: string | null;
   after: string;
+  /** Made only when chosen, such as adding a line to .gitignore. */
+  optional?: boolean;
 }
 
 export interface Change {
@@ -296,6 +347,150 @@ export interface Change {
   summary: string;
   created_file: boolean;
   undone_at: string | null;
+  /** The group it was made in, such as one Fix it. */
+  group_id?: number | null;
+}
+
+/** Changes made together, such as one Fix it, and undone together. */
+export interface ChangeGroup {
+  id: number;
+  made_at: string;
+  summary: string;
+  undone_at: string | null;
+  changes: Change[];
+}
+
+export type VerdictKind =
+  | "never_loaded"
+  | "lost_at_context_change"
+  | "lost_in_handoff"
+  | "cut_short"
+  | "overridden"
+  | "safety_check_didnt_fire"
+  | "ignored";
+
+export type Confidence = "high" | "medium" | "low";
+
+/** A transcript line a verdict rests on. */
+export interface Citation {
+  what: string;
+  file: string;
+  session_id: string;
+  line: number;
+  turn: number | null;
+}
+
+export interface Verdict {
+  kind: VerdictKind;
+  reason: string | null;
+  confidence: Confidence;
+  confidence_reasons: string[];
+  changed_wording: boolean;
+  sentence: string;
+  explanation: string;
+  citations: Citation[];
+  conflict: Citation | null;
+}
+
+export interface IncidentRow {
+  id: number;
+  project_name: string;
+  project_path: string;
+  rule_id: string;
+  rule_text: string;
+  /** The first break's verdict. */
+  verdict: VerdictKind;
+  state: "open" | "fixed";
+  opened_at: string;
+  breaks: number;
+}
+
+export interface BreakRow {
+  id: number;
+  found_by: "check" | "flag";
+  line_no: number;
+  turn: number | null;
+  ts: string | null;
+  tool: string | null;
+  matched: string | null;
+  note: string | null;
+  verdict: Verdict;
+}
+
+export interface TimelineItem {
+  kind: BoundaryKind | "break";
+  line_no: number;
+  turn: number | null;
+  /** What became of the rule at a context change, once a request shows it. */
+  delivery: DeliveryStatus | null;
+}
+
+/** A problem as Why it broke shows it; the headline fields are its first break's. */
+export interface Incident {
+  row: IncidentRow;
+  session_ref: number | null;
+  session_id: string;
+  source_file: string;
+  breaks: BreakRow[];
+  timeline: TimelineItem[];
+  fix_group: number | null;
+  project_id: number | null;
+  label: string;
+  sentence: string;
+  explanation: string;
+  confidence: Confidence;
+  confidence_reasons: string[];
+  citations: Citation[];
+}
+
+export interface EvidenceLine {
+  label: string;
+  file: string;
+  line: number;
+  turn: number | null;
+  text: string;
+}
+
+export type FixKind =
+  | "connect"
+  | "pin_and_resend"
+  | "decision"
+  | "repair_hook"
+  | "block"
+  | "advice";
+
+export interface FixPlan {
+  kind: FixKind;
+  summary: string;
+  changes: PlannedChange[];
+  advice: string | null;
+  decision_text: string | null;
+}
+
+export interface SelfTestResult {
+  rule_id: string;
+  tool: string;
+  sample: string;
+  refused: boolean;
+  message: string;
+}
+
+export interface AppliedFix {
+  group_id: number;
+  changes: Change[];
+  self_test: SelfTestResult[] | null;
+}
+
+export interface BlockPlan {
+  on: boolean;
+  summary: string;
+  /** Empty when the block is already so. */
+  changes: PlannedChange[];
+}
+
+export interface AppliedBlock {
+  group_id: number | null;
+  changes: Change[];
 }
 
 /** The plain-words message from an API error, when it has one. */

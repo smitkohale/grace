@@ -18,7 +18,8 @@ use std::path::{Path, PathBuf};
 
 /// 1: first release of the M0 parser (turns counted from `promptIndex`, 1-based).
 // 2: blob index, and requests keep their base and tail hashes (M1).
-const PARSER_VERSION: u32 = 2;
+// 3: tool calls, user messages and tool results keep their line's byte offset (M2).
+const PARSER_VERSION: u32 = 3;
 const SUMMARY_CHARS: usize = 160;
 const TITLE_CHARS: usize = 80;
 const PROMPT_CHARS: usize = 200;
@@ -170,6 +171,7 @@ impl Adapter for ClaudeCode {
             state,
             stats: ParseStats::default(),
             redactor,
+            line_start: 0,
         };
         let file = File::open(&session.path)
             .with_context(|| format!("couldn't open {}", session.path.display()))?;
@@ -205,7 +207,10 @@ impl Adapter for ClaudeCode {
                 parser.stats.ignored += 1;
             } else {
                 match serde_json::from_str::<Value>(line) {
-                    Ok(entry) if entry.is_object() => parser.entry(&entry, sink)?,
+                    Ok(entry) if entry.is_object() => {
+                        parser.line_start = line_start;
+                        parser.entry(&entry, sink)?
+                    }
                     _ => parser.stats.bad_lines += 1,
                 }
             }
@@ -221,7 +226,13 @@ impl Adapter for ClaudeCode {
 /// (possibly huge) message: `{"type":"api-request-blob","sessionId":…,"hash":"…"`.
 fn blob_hash(line: &str) -> Option<&str> {
     let rest = line.strip_prefix(r#"{"type":"api-request-blob""#)?;
-    let head = &rest[..rest.len().min(400)];
+    // Look in the first 400 bytes, ending on a whole character: the message
+    // after the hash can put "—" or an emoji right across byte 400.
+    let mut cut = rest.len().min(400);
+    while !rest.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let head = &rest[..cut];
     let start = head.find(r#""hash":""#)? + 8;
     let end = rest[start..].find('"')?;
     Some(&rest[start..start + end])
@@ -262,6 +273,8 @@ struct Parser<'r> {
     state: ParseState,
     stats: ParseStats,
     redactor: &'r Redactor,
+    /// Byte offset of the line being parsed.
+    line_start: u64,
 }
 
 impl Parser<'_> {
@@ -365,8 +378,16 @@ impl Parser<'_> {
         }))
     }
 
-    fn push(&mut self, ev: Ev, e: &Value, sink: Sink) -> Result<()> {
+    fn push(&mut self, mut ev: Ev, e: &Value, sink: Sink) -> Result<()> {
         self.ensure_started(e, sink)?;
+        // Checks and verdicts read these entries back in full (`evidence`).
+        if matches!(
+            ev.kind,
+            EventKind::ToolCall | EventKind::UserMessage | EventKind::ToolResult
+        ) && let Value::Object(detail) = &mut ev.detail
+        {
+            detail.insert("offset".into(), self.line_start.into());
+        }
         let event = Event {
             seq: self.state.seq,
             kind: ev.kind,

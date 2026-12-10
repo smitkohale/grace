@@ -153,7 +153,9 @@ pub fn watch(
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
-                on_change();
+                // A check that crashes doesn't stop the watching: the next
+                // change is checked again. The crash is printed as it happens.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut on_change));
             }
         })
         .context("couldn't start the watcher thread")?;

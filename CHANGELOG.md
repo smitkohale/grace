@@ -1,0 +1,71 @@
+# Changelog
+
+What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
+
+## 0.2.0: Why it broke (not released yet)
+
+When an AI breaks one of your rules, Grace finds the moment, says why in one plain sentence, shows the transcript lines it rests on, and offers one Fix it that you can undo. It can also stop some tool calls that would break a rule before they run. None of this uses AI.
+
+### Added
+
+- **Checks on rules.** A rule can say what breaking it looks like: a command the AI mustn't run, files it mustn't edit, text it mustn't write, or a command it must run first. Grace suggests a check from the rule's words, so "Use pnpm, never npm." gets a check for `npm`. You can change it under Advanced on the Rules tab.
+- **Problems.** Each scan looks for tool calls that broke a rule's check. A call is judged only by the checks that were on at the time, so adding a check never judges older work. You can also flag a turn yourself.
+- **Why it broke.** For each problem, Grace decides why the rule broke: Never loaded, Lost at a context change, Lost in hand-off, Cut short, Overridden, Safety check didn't fire, or Ignored. It says how sure it is and why, shows a timeline, and shows the transcript lines it rests on, read from your own transcript with secrets hidden.
+- **Fix it.** One recommended fix for each verdict, shown before anything changes:
+  - Never loaded: connect your rules file.
+  - Lost at a context change: pin the rule, and re-send it after a compaction.
+  - Overridden: write down a decision.
+  - Safety check didn't fire: repair Grace's safety check, then test it.
+  - Ignored: turn on the rule's block.
+  - For the rest, advice.
+
+  A fix's changes are made together and undone together. Grace also saves a short report in `.grace/incidents/`, which names the session, line and turn and quotes only the rule and the part that broke it, and a test in `.grace/tests/`, which `grace test` runs.
+- **Blocks, for Claude Code.** Turn on a rule's block, and Grace refuses tool calls that break it before Claude Code runs them, saying why in the rule's own words. Grace adds its hook to the project's `.claude/settings.local.json` after showing you the change, and you can undo it. A self-test shows the block works. The same hook re-sends pinned rules after a compaction.
+- **Live problems.** The desktop app notifies you when a check finds a rule broken, and the tray names the latest problem.
+- **CLI:** `grace why`, `grace flag`, `grace incidents` and `grace test`. `grace hook` is what Claude Code runs. You can run `grace hook self-test` to check your blocks, and `grace hook remove` to take Grace's hooks out, which you can undo.
+
+### Changed
+
+- The desktop app carries Grace's CLI, which its hook runs. Grace copies it to `~/.grace/bin`.
+- Uninstalling Grace on Windows takes its hooks out of Claude Code's settings, after asking you to close Grace.
+- Undo can take out just Grace's part of a file you've edited since, where it knows what that part is, instead of refusing.
+
+### Fixed
+
+- Grace's first scan of a real transcript could stop at a line with a wide character at byte 400, and leave setup waiting. This was 0.1.0's known problem.
+- One session that Grace can't read no longer stops the whole scan, and a crash anywhere in a check no longer stops Grace checking.
+- Two saves at the same moment no longer fail now and then: the second waits for the first.
+- No console window flashes when Grace starts a program on Windows.
+
+## 0.1.0: Rules and delivery check (2026-12-03, draft release)
+
+Write your rules once, and Grace shows whether they reached Claude Code. None of this uses AI.
+
+### Added
+
+- **Rules.** Write rules in plain words, or pick them from your AGENTS.md and CLAUDE.md. Grace keeps them in `.grace/keep.toml`, which is safe to commit and share.
+- **Connect.** Grace writes your rules into a block in AGENTS.md, and offers to add `@AGENTS.md` to CLAUDE.md so Claude Code loads it. It shows the exact change and asks first, and you can undo it.
+- **Delivery check.** After every context change, such as a compaction, Grace checks each rule against what the model actually received: reached, cut short, changed or lost. Each result cites the file, session and line.
+- **Screens:** setup steps 3 and 4 ("Your rules" and "Connect"); Projects, with a Rules tab; and Connections, which lists every change Grace made, each with Undo.
+- **Live mode.** The desktop app keeps running in the tray, watches for new compactions, and notifies you once when a pinned rule is lost.
+- **CLI:** `grace init`, `grace keep add`, `grace keep list`, `grace keep sync`, `grace decide`, `grace manifest`, `grace changes` and `grace undo`.
+
+### Known problem
+
+- The first scan can crash on a real transcript and leave setup waiting. 0.2.0 fixes it, so install 0.2.0 instead.
+
+## 0.0.2 (2026-11-27, draft release)
+
+- Accessibility fixes on the first screens, checked against WCAG 2.2 AA.
+- You can zoom the desktop window.
+
+## 0.0.1 (2026-11-27)
+
+The first build. Its draft release was deleted; use 0.0.2.
+
+- Grace reads Claude Code's sessions on your computer and finds their context changes, such as compactions. It hides secrets as it reads, keeps what it needs in a local database, and reads only what's new on later scans.
+- It finds which AI tools are on your computer.
+- The desktop app: the first two setup steps, and the Sessions list.
+- Grace, the mascot, as a live 3D model.
+- Installers for Windows, macOS and Linux, built by CI.
+- **CLI:** `grace doctor`, `grace sessions` and `grace serve`.

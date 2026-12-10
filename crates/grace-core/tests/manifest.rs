@@ -48,12 +48,14 @@ fn rules() -> Vec<Rule> {
             text: "Use pnpm, never npm.".into(),
             pinned: false,
             applies_to: vec![],
+            check: None,
         },
         Rule {
             id: "R2".into(),
             text: "Never edit files in migrations/.".into(),
             pinned: true,
             applies_to: vec![],
+            check: None,
         },
     ]
 }

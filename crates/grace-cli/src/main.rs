@@ -2,7 +2,9 @@
 //! Everyday use happens in the desktop app; nothing here is needed to use Grace.
 
 mod assets;
+mod hook;
 mod output;
+mod problems;
 mod rules;
 
 use anyhow::{Context, Result};
@@ -13,6 +15,7 @@ use grace_core::config::Config;
 use grace_core::discover::{self, DiscoveryEnv};
 use grace_core::scan;
 use grace_core::store::{SessionQuery, Store};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command as Process, ExitCode};
 
@@ -107,6 +110,94 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
+    /// Grace's hook for Claude Code, and a test that each block works.
+    Hook {
+        #[command(subcommand)]
+        action: HookAction,
+    },
+    /// Why a rule broke in a session: the sentence, the verdict, its
+    /// confidence and the transcript lines it rests on.
+    Why {
+        /// The rule, such as R1.
+        rule: String,
+        /// This project's latest session (the default).
+        #[arg(long, conflicts_with = "session")]
+        last: bool,
+        /// A session ID from `grace sessions`.
+        #[arg(long)]
+        session: Option<String>,
+        /// Print JSON instead of a report.
+        #[arg(long)]
+        json: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Record that a turn broke a rule, when no check caught it, and see why.
+    Flag {
+        /// The rule, such as R1.
+        rule: String,
+        /// The turn where it broke, as `grace sessions` and the app show it.
+        #[arg(long)]
+        turn: u32,
+        /// What went wrong, in plain words.
+        note: Option<String>,
+        /// This project's latest session (the default).
+        #[arg(long, conflicts_with = "session")]
+        last: bool,
+        /// A session ID from `grace sessions`.
+        #[arg(long)]
+        session: Option<String>,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// The rules your AIs broke, newest first.
+    Incidents {
+        /// Only this project folder's.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check the tests Grace saved with its fixes, in .grace/tests. Exits with
+    /// 1 when one fails, so it fits CI.
+    Test {
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum HookAction {
+    /// What Claude Code runs: pre-tool-use or session-start. Reads Claude
+    /// Code's input, answers on stdout, and always exits 0.
+    ClaudeCode { event: String },
+    /// Send a sample call for each rule with Block on through the hook, and
+    /// check that it's refused. Exits with 1 when one isn't.
+    SelfTest {
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// The hook command to test (default: the one in Claude Code's settings).
+        #[arg(last = true, value_name = "COMMAND")]
+        command: Vec<String>,
+    },
+    /// Take Grace's hooks out of Claude Code's settings. Shows what would
+    /// change; --yes changes it, and you can undo it later.
+    Remove {
+        /// Every project Grace added its hooks to.
+        #[arg(long, conflicts_with = "project")]
+        all: bool,
+        /// The project folder (default: this folder).
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Make the change.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -118,6 +209,11 @@ enum KeepAction {
         /// Re-send this rule after compaction and notify when it's lost.
         #[arg(long)]
         pin: bool,
+        /// What counts as breaking the rule, watched in every scan:
+        /// bash_forbid=PATTERN, path_forbid=GLOB, text_forbid=PATTERN or
+        /// require_before=FIRST => THEN. Blocking is turned on in the app.
+        #[arg(long, value_name = "KIND=VALUE")]
+        check: Option<String>,
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
@@ -143,7 +239,30 @@ enum KeepAction {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // Claude Code runs `grace hook claude-code EVENT` before tool calls. It
+    // skips the argument parser, whose errors exit with 2: Claude Code takes
+    // that as a refusal, and a broken Grace must never stop someone's work.
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if let [_, first, second, event] = args.as_slice() {
+        if first == "hook" && second == "claude-code" && !event.to_string_lossy().starts_with('-') {
+            hook::claude_code(event);
+            return ExitCode::SUCCESS;
+        }
+    }
+    let cli = Cli::parse_from(args);
+    if let Command::Hook {
+        action: HookAction::SelfTest { project, command },
+    } = cli.command
+    {
+        return match hook::self_test(project, command) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if let Command::Manifest {
         session,
         json,
@@ -161,8 +280,26 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Test { project } = cli.command {
+        return match rules::project_dir(project).and_then(|dir| problems::test(&dir)) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let result = match cli.command {
-        Command::Manifest { .. } => unreachable!("handled above"),
+        Command::Manifest { .. } | Command::Test { .. } => unreachable!("handled above"),
+        Command::Hook { action } => match action {
+            HookAction::ClaudeCode { event } => {
+                hook::claude_code(event.as_ref());
+                Ok(())
+            }
+            HookAction::SelfTest { .. } => unreachable!("handled above"),
+            HookAction::Remove { all, project, yes } => hook::remove(all, project, yes),
+        },
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
             project,
@@ -179,9 +316,13 @@ fn main() -> ExitCode {
         } => serve(port, open, token, allow_origin),
         Command::Init { project } => rules::project_dir(project).and_then(|dir| rules::init(&dir)),
         Command::Keep { action } => match action {
-            KeepAction::Add { text, pin, project } => {
-                rules::project_dir(project).and_then(|dir| rules::add(&dir, &text, pin))
-            }
+            KeepAction::Add {
+                text,
+                pin,
+                check,
+                project,
+            } => rules::project_dir(project)
+                .and_then(|dir| rules::add(&dir, &text, pin, check.as_deref())),
             KeepAction::List { json, project } => {
                 rules::project_dir(project).and_then(|dir| rules::list(&dir, json))
             }
@@ -189,6 +330,23 @@ fn main() -> ExitCode {
                 rules::project_dir(project).and_then(|dir| rules::sync(&dir, yes))
             }
         },
+        Command::Why {
+            rule,
+            last: _,
+            session,
+            json,
+            project,
+        } => rules::project_dir(project).and_then(|dir| problems::why(&dir, &rule, session, json)),
+        Command::Flag {
+            rule,
+            turn,
+            note,
+            last: _,
+            session,
+            project,
+        } => rules::project_dir(project)
+            .and_then(|dir| problems::flag(&dir, &rule, turn, note.as_deref(), session)),
+        Command::Incidents { project, json } => problems::list(project, json),
         Command::Changes => rules::list_changes(),
         Command::Undo { id } => rules::undo(id),
         Command::Decide { text, project } => {
@@ -263,6 +421,9 @@ fn serve(port: u16, open: bool, token: Option<String>, allow_origin: Vec<String>
             allowed_origins: allow_origin,
             discovery: env,
             ui: Some(assets::ui()),
+            // This program is Grace's CLI: fixes and blocks copy it for
+            // Claude Code's hooks to run.
+            cli: std::env::current_exe().ok(),
         };
         let url = format!("http://{address}/#token={token}");
         println!("Grace is running at {url}");

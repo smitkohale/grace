@@ -7,11 +7,13 @@ import { api } from "./lib/api";
 import { Connections } from "./routes/Connections";
 import { ConnectStep, ProjectConnect } from "./routes/ConnectStep";
 import { FindTools } from "./routes/FindTools";
+import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
 import { Welcome } from "./routes/Welcome";
+import { WhyItBroke } from "./routes/WhyItBroke";
 import { YourRules } from "./routes/YourRules";
 import { t } from "./strings/en";
 
@@ -79,6 +81,18 @@ export function App() {
             {(params) => (
               <AppShell>
                 <ProjectPage id={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/problems">
+            <AppShell>
+              <Problems />
+            </AppShell>
+          </Route>
+          <Route path="/problems/:id">
+            {(params) => (
+              <AppShell>
+                <WhyItBroke id={Number(params.id)} />
               </AppShell>
             )}
           </Route>

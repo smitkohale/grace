@@ -127,3 +127,33 @@ fn the_watcher_reports_changes_after_a_quiet_moment() {
     // The burst is reported once, not once per write.
     assert!(receiver.recv_timeout(Duration::from_millis(800)).is_err());
 }
+
+#[test]
+fn the_watcher_keeps_going_after_a_check_crashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let watched = dir.path().join("projects");
+    fs::create_dir_all(watched.join("maple")).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut checks = 0;
+    let _watcher = live::watch(
+        std::slice::from_ref(&watched),
+        Duration::from_millis(300),
+        move || {
+            checks += 1;
+            let _ = sender.send(checks);
+            assert!(checks > 1, "the first check crashes");
+        },
+    )
+    .unwrap();
+
+    let file = watched.join("maple").join("session.jsonl");
+    fs::write(&file, "x\n").unwrap();
+    assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(1));
+    std::thread::sleep(Duration::from_millis(200));
+    fs::write(&file, "x\nx\n").unwrap();
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(10)),
+        Ok(2),
+        "the next change is still checked"
+    );
+}

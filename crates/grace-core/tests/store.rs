@@ -74,17 +74,16 @@ fn migrations_are_idempotent() {
     let path = dir.path().join("new folder").join("grace.db");
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 5);
+    assert_eq!(store.schema_version().unwrap(), 7);
 }
 
 /// On a first run, a scan and a screen open the new database at the same
 /// moment. Both must get a migrated store; in CI the scan once lost this race,
 /// stored nothing, and the fixture project never appeared.
 #[test]
-#[ignore = "fails until the database race is fixed: see docs/STATUS.md, Queue"]
 fn a_new_database_opened_twice_at_once_is_migrated_once() {
     use std::sync::{Arc, Barrier};
     for round in 0..40 {
@@ -105,7 +104,7 @@ fn a_new_database_opened_twice_at_once_is_migrated_once() {
                 .join()
                 .unwrap()
                 .unwrap_or_else(|err| panic!("round {round}: {err:#}"));
-            assert_eq!(version, 5);
+            assert_eq!(version, 7);
         }
     }
 }
@@ -113,7 +112,6 @@ fn a_new_database_opened_twice_at_once_is_migrated_once() {
 /// The desktop app can scan from two places at once (its own check, and a scan
 /// the window asked for). Each writer must wait its turn instead of failing.
 #[test]
-#[ignore = "fails until the database race is fixed: see docs/STATUS.md, Queue"]
 fn two_scans_writing_at_once_both_finish() {
     use std::sync::{Arc, Barrier};
     let dir = tempfile::tempdir().unwrap();

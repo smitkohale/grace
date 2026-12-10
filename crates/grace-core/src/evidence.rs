@@ -3,17 +3,19 @@
 //! demand, by line or byte offset:
 //! - instruction files Claude Code loaded (`instructions` attachments);
 //! - the messages of a request, rebuilt from its `base`, `keep` and `tail`
-//!   blob hashes, using the blob index the scan keeps.
+//!   blob hashes, using the blob index the scan keeps;
+//! - tool calls, user messages and tool results in full, from the byte offset
+//!   the scan stores with each (parser v3).
 //!
-//! Nothing read here is stored or shown unredacted: the delivery check only
-//! compares it with rule text.
+//! Nothing read here is stored or shown unredacted: the delivery check and the
+//! rule checks only compare it with rule text and patterns.
 
 use crate::store::Store;
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -23,6 +25,27 @@ use std::path::PathBuf;
 pub struct Message {
     pub role: String,
     pub text: String,
+    /// The transcript line holding its copy.
+    pub line_no: u64,
+}
+
+/// A tool call's name and full input, as the model sent it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ToolInput {
+    pub name: String,
+    pub input: Value,
+}
+
+/// A tool call the scan stored, and where its line starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallRef {
+    pub seq: u64,
+    pub line_no: u64,
+    pub turn: Option<u32>,
+    pub ts: Option<String>,
+    pub tool: String,
+    pub tool_use_id: String,
+    pub offset: u64,
 }
 
 /// A request's messages that the transcript keeps a copy of. Claude Code
@@ -129,15 +152,15 @@ pub fn request_messages(
     let mut messages = Vec::with_capacity(hashes.len());
     let mut unavailable = 0;
     for hash in hashes {
-        let offset: Option<i64> = store
+        let blob: Option<(i64, i64)> = store
             .conn()
             .query_row(
-                "SELECT offset FROM blobs WHERE session_ref = ?1 AND hash = ?2",
+                "SELECT offset, line_no FROM blobs WHERE session_ref = ?1 AND hash = ?2",
                 rusqlite::params![session_ref, hash],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some(offset) = offset else {
+        let Some((offset, line_no)) = blob else {
             unavailable += 1;
             continue;
         };
@@ -150,12 +173,104 @@ pub fn request_messages(
                 .unwrap_or("unknown")
                 .to_string(),
             text: text_of(&entry["message"]["content"]),
+            line_no: line_no as u64,
         });
     }
     Ok(RequestMessages {
         messages,
         unavailable,
     })
+}
+
+/// The tool calls stored after `after_seq` (all of them for `None`), in order.
+pub fn calls_after(
+    store: &Store,
+    session_ref: i64,
+    after_seq: Option<u64>,
+) -> Result<Vec<CallRef>> {
+    let mut statement = store.conn().prepare(
+        "SELECT seq, line_no, turn, ts, detail FROM events
+         WHERE session_ref = ?1 AND kind = 'tool_call' AND seq > ?2 ORDER BY seq",
+    )?;
+    let after = after_seq.map_or(-1, |seq| seq as i64);
+    let rows = statement.query_map(rusqlite::params![session_ref, after], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut calls = Vec::new();
+    for row in rows {
+        let (seq, line_no, turn, ts, detail) = row?;
+        let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+        // Stored by an older parser: the session is read again on the next scan.
+        let Some(offset) = detail["offset"].as_u64() else {
+            continue;
+        };
+        calls.push(CallRef {
+            seq: seq as u64,
+            line_no: line_no as u64,
+            turn: turn.and_then(|t| u32::try_from(t).ok()),
+            ts,
+            tool: detail["tool"].as_str().unwrap_or_default().to_string(),
+            tool_use_id: detail["tool_use_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            offset,
+        });
+    }
+    Ok(calls)
+}
+
+/// The transcript entry whose line starts at `offset`.
+pub fn entry_at(store: &Store, session_ref: i64, offset: u64) -> Result<Value> {
+    let file = source_file(store, session_ref)?;
+    let line = read_line_at(&file, offset)?;
+    serde_json::from_str(&line).with_context(|| {
+        format!(
+            "the line at byte {offset} of {} isn't valid JSON",
+            file.display()
+        )
+    })
+}
+
+/// The call `tool_use_id` in an assistant entry, if the entry holds it.
+pub fn tool_input(entry: &Value, tool_use_id: &str) -> Option<ToolInput> {
+    let block = entry["message"]["content"]
+        .as_array()?
+        .iter()
+        .find(|block| block["type"] == "tool_use" && block["id"] == tool_use_id)?;
+    Some(ToolInput {
+        name: block["name"].as_str()?.to_string(),
+        input: block["input"].clone(),
+    })
+}
+
+/// A user entry's own words: its text, without tool results.
+pub fn user_text(entry: &Value) -> String {
+    match &entry["message"]["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The text of the result for `tool_use_id`, if the entry holds it.
+pub fn tool_result_text(entry: &Value, tool_use_id: &str) -> Option<String> {
+    entry["message"]["content"]
+        .as_array()?
+        .iter()
+        .find(|block| block["type"] == "tool_result" && block["tool_use_id"] == tool_use_id)
+        .map(|block| text_of(&block["content"]))
 }
 
 struct Record {
@@ -271,6 +386,112 @@ fn read_line_at(path: &std::path::Path, offset: u64) -> Result<String> {
     let mut buf = Vec::new();
     reader.read_until(b'\n', &mut buf)?;
     Ok(String::from_utf8_lossy(&buf).trim().to_string())
+}
+
+/// The transcript's lines with these numbers, read in one pass. Lines past
+/// the end are left out.
+pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMap<u64, String>> {
+    let mut found = HashMap::new();
+    let Some(&last) = wanted.last() else {
+        return Ok(found);
+    };
+    let mut reader = BufReader::with_capacity(
+        256 * 1024,
+        File::open(path).with_context(|| format!("couldn't open {}", path.display()))?,
+    );
+    let mut buf = Vec::new();
+    for line_no in 1..=last {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf)? == 0 {
+            break;
+        }
+        if wanted.contains(&line_no) {
+            found.insert(line_no, String::from_utf8_lossy(&buf).trim().to_string());
+        }
+    }
+    Ok(found)
+}
+
+/// What a transcript line says, as plain text for the evidence view: a
+/// message's words and tool calls, a tool's result, or the files an
+/// instruction load held. Other entries are named by their type.
+pub fn line_text(entry: &Value) -> String {
+    match entry["type"].as_str().unwrap_or_default() {
+        "user" | "assistant" | "api-request-blob" => message_text(&entry["message"]["content"]),
+        "attachment" => attachment_text(&entry["attachment"]),
+        "system" => match entry["content"].as_str() {
+            Some(text) => text.to_string(),
+            None => format!(
+                "A system entry ({})",
+                entry["subtype"].as_str().unwrap_or("other")
+            ),
+        },
+        "api-request" => "A request sent to the model.".to_string(),
+        "" => String::new(),
+        other => format!("An entry of type {other}."),
+    }
+}
+
+fn message_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| match block["type"].as_str() {
+                Some("text") => block["text"].as_str().map(String::from),
+                Some("tool_use") => Some(format!(
+                    "{}: {}",
+                    block["name"].as_str().unwrap_or("A tool"),
+                    call_text(&block["input"])
+                )),
+                Some("tool_result") => Some(text_of(&block["content"])),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// A tool call's input: the command, or the file and what was written to it.
+fn call_text(input: &Value) -> String {
+    if let Some(command) = input["command"].as_str() {
+        return command.to_string();
+    }
+    let file = input["file_path"]
+        .as_str()
+        .or_else(|| input["notebook_path"].as_str());
+    let written = ["new_string", "content", "new_source"]
+        .iter()
+        .find_map(|key| input[*key].as_str());
+    match (file, written) {
+        (Some(file), Some(text)) => format!("{file}\n{text}"),
+        (Some(file), None) => file.to_string(),
+        _ => input.to_string(),
+    }
+}
+
+fn attachment_text(attachment: &Value) -> String {
+    match attachment["type"].as_str() {
+        Some("instructions") => attachment["files"]
+            .as_array()
+            .map(|files| {
+                files
+                    .iter()
+                    .map(|file| {
+                        format!(
+                            "{}:\n{}",
+                            file["path"].as_str().unwrap_or("A file"),
+                            file["content"].as_str().unwrap_or_default()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .unwrap_or_default(),
+        Some(other) => format!("An attachment of type {other}."),
+        None => String::new(),
+    }
 }
 
 fn read_line_number(path: &std::path::Path, line_no: u64) -> Result<String> {

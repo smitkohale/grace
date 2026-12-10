@@ -1,6 +1,9 @@
 //! The `grace` binary against a fake home folder (with a space in its name).
 
-use serde_json::Value;
+use grace_core::changes::{self, Structural};
+use grace_core::claude_settings::{self, HookPlan};
+use grace_core::store::Store;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -306,6 +309,92 @@ fn keep_add_decide_and_list() {
 }
 
 #[test]
+fn keep_add_with_a_watched_check() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "Never install with npm.",
+            "--check",
+            r"bash_forbid=\bnpm install\b",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{err}");
+    assert!(
+        out.starts_with("Added R5: Never install with npm."),
+        "{out}"
+    );
+    let (ok, _, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "Run pnpm test before git commit.",
+            "--check",
+            r"require_before=\bpnpm test\b => \bgit commit\b",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{err}");
+
+    let (ok, out, _) = run(home
+        .grace()
+        .args(["keep", "list", "--json", "--project"])
+        .arg(&project));
+    assert!(ok);
+    let rules: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        rules[4]["check"],
+        json!({ "type": "bash_forbid", "pattern": r"\bnpm install\b", "block": false })
+    );
+    assert_eq!(
+        rules[5]["check"],
+        json!({ "type": "require_before", "first": r"\bpnpm test\b", "then": r"\bgit commit\b", "block": false })
+    );
+    let keep = fs::read_to_string(project.join(".grace/keep.toml")).unwrap();
+    assert!(keep.contains(r"pattern = '\bnpm install\b'"), "{keep}");
+}
+
+#[test]
+fn keep_add_refuses_a_bad_check_in_plain_words() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+    let before = fs::read(project.join(".grace/keep.toml")).unwrap();
+
+    let (ok, _, err) = run(home
+        .grace()
+        .args([
+            "keep",
+            "add",
+            "A.",
+            "--check",
+            "bash_forbid=(npm",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("can't read") && err.contains("(npm"), "{err}");
+    let (ok, _, err) = run(home
+        .grace()
+        .args(["keep", "add", "A.", "--check", "npm install", "--project"])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("bash_forbid="), "{err}");
+    assert_eq!(
+        fs::read(project.join(".grace/keep.toml")).unwrap(),
+        before,
+        "nothing is saved"
+    );
+}
+
+#[test]
 fn keep_sync_previews_without_touching_agents_md() {
     let home = fake_home();
     let project = project_with_agents(&home);
@@ -456,4 +545,500 @@ fn manifest_passes_when_no_pinned_rule_is_lost() {
         .arg(&project));
     assert!(ok, "{out}{err}");
     assert!(out.contains("R2  lost"), "{out}");
+}
+
+fn project_with_blocks(home: &FakeHome) -> PathBuf {
+    let project = home.home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    fs::write(
+        project.join(".grace/keep.toml"),
+        r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b', block = true }
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+check = { type = "path_forbid", glob = "migrations/**", block = true }
+"#,
+    )
+    .unwrap();
+    project
+}
+
+/// Runs `grace hook claude-code EVENT` with `input` on stdin: (exit code, stdout).
+fn hook(home: &FakeHome, event: &str, input: &str) -> (Option<i32>, String) {
+    let mut child = home
+        .grace()
+        .args(["hook", "claude-code", event])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn hook_prints_claude_codes_deny_json() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let call = |command: &str| {
+        json!({
+            "session_id": "s1", "transcript_path": "", "cwd": project,
+            "hook_event_name": "PreToolUse", "permission_mode": "default",
+            "tool_name": "Bash", "tool_input": { "command": command, "description": "x" },
+            "tool_use_id": "toolu_1"
+        })
+        .to_string()
+    };
+    let (code, out) = hook(&home, "pre-tool-use", &call("npm install left-pad"));
+    assert_eq!(code, Some(0));
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(
+        reply,
+        json!({ "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "R1: Use pnpm, never npm."
+        }})
+    );
+    // Allowed: nothing printed.
+    assert_eq!(
+        hook(&home, "pre-tool-use", &call("pnpm install")),
+        (Some(0), String::new())
+    );
+    // Whatever goes wrong, the call goes ahead.
+    assert_eq!(
+        hook(&home, "pre-tool-use", "not JSON"),
+        (Some(0), String::new())
+    );
+    assert_eq!(
+        hook(&home, "post-tool-use", &call("npm install")),
+        (Some(0), String::new())
+    );
+
+    let log = grace_core::hooklog::read_since(&home.grace_home, 0).unwrap();
+    let decisions: Vec<_> = log.entries.iter().map(|e| e.decision).collect();
+    use grace_core::hooklog::Decision;
+    assert_eq!(
+        decisions,
+        [Decision::Deny, Decision::Allow, Decision::Error]
+    );
+}
+
+/// Grace's hooks in the project's Claude Code settings, running this build.
+fn install_hooks(project: &Path, matcher: &str) -> String {
+    install_hooks_running(project, matcher, Path::new(env!("CARGO_BIN_EXE_grace")))
+}
+
+/// Grace's hook entries, written as Grace writes them, running `program`.
+fn install_hooks_running(project: &Path, matcher: &str, program: &Path) -> String {
+    let plan = HookPlan {
+        pre_tool_use: Some(matcher.into()),
+        session_start_compact: true,
+    };
+    let text = claude_settings::with_grace_hooks(None, program, &plan)
+        .unwrap()
+        .unwrap();
+    let path = claude_settings::settings_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, &text).unwrap();
+    text
+}
+
+#[test]
+fn self_test_runs_only_graces_own_program() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    // A settings file can name any program as Grace's hook. This one would
+    // refuse every sample if it ran, but it's neither the copy in Grace's
+    // folder nor the program running the test.
+    let other = home
+        .home
+        .join("Downloads")
+        .join(Path::new(env!("CARGO_BIN_EXE_grace")).file_name().unwrap());
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_grace"), &other).unwrap();
+    install_hooks_running(
+        &project,
+        "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit",
+        &other,
+    );
+    let output = home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("R1  let through"), "{out}");
+    assert!(
+        out.contains("runs another program as Grace's hook, so Grace didn't run it"),
+        "{out}"
+    );
+}
+
+#[test]
+fn self_test_fails_when_a_block_is_off() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    install_hooks(
+        &project,
+        "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit",
+    );
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("R1") && out.contains("R2"), "{out}");
+    // Its sample calls don't count as blocks.
+    assert!(!home.grace_home.join("logs").exists());
+
+    // A hook command that never refuses, as when Grace's hook is off.
+    let output = home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project)
+        .arg("--")
+        .arg(env!("CARGO_BIN_EXE_grace"))
+        .args(["hook", "claude-code", "session-start"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("R1") && out.contains("R2"), "{out}");
+}
+
+#[test]
+fn self_test_follows_the_installed_entry() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let self_test = || {
+        let output = home
+            .grace()
+            .args(["hook", "self-test", "--project"])
+            .arg(&project)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    };
+    // Not in Claude Code's settings: no block can refuse anything.
+    let (code, out) = self_test();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("R1  let through"), "{out}");
+    assert!(
+        out.contains("Grace's hook isn't in Claude Code's settings for this project."),
+        "{out}"
+    );
+
+    // Installed for commands only: an edit never reaches the hook.
+    install_hooks(&project, "Bash|PowerShell");
+    let (code, out) = self_test();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("R1  refused"), "{out}");
+    assert!(out.contains("R2  let through"), "{out}");
+    assert!(
+        out.contains("Claude Code doesn't run Grace's hook for Edit calls in this project."),
+        "{out}"
+    );
+}
+
+#[test]
+fn hook_remove_previews_then_removes() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let path = claude_settings::settings_path(&project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let theirs =
+        "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(pnpm test)\"\n    ]\n  }\n}\n";
+    let plan = HookPlan {
+        pre_tool_use: Some("Bash|PowerShell".into()),
+        session_start_compact: true,
+    };
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    let with = claude_settings::with_grace_hooks(Some(theirs), grace, &plan)
+        .unwrap()
+        .unwrap();
+    fs::write(&path, &with).unwrap();
+    let remove = |yes: bool| {
+        let mut command = home.grace();
+        command.args(["hook", "remove", "--project"]).arg(&project);
+        if yes {
+            command.arg("--yes");
+        }
+        run(&mut command)
+    };
+
+    let (ok, out, err) = remove(false);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("Nothing was changed."), "{out}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), with);
+
+    let (ok, out, err) = remove(true);
+    assert!(ok, "{out}{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+    assert!(out.contains("grace undo"), "{out}");
+
+    let (ok, out, err) = remove(true);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("Grace's hooks aren't in"), "{out}");
+}
+
+#[test]
+fn hook_remove_all_finds_projects_from_the_change_history() {
+    let home = fake_home();
+    let maple = project_with_blocks(&home);
+    let fern = home.home.join("Projects").join("Fern");
+    fs::create_dir_all(&fern).unwrap();
+    let plan = HookPlan {
+        pre_tool_use: Some("Bash|PowerShell".into()),
+        session_start_compact: false,
+    };
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    {
+        let mut store = Store::open(&home.grace_home.join("grace.db")).unwrap();
+        for project in [&maple, &fern] {
+            let path = claude_settings::settings_path(project);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = claude_settings::with_grace_hooks(None, grace, &plan)
+                .unwrap()
+                .unwrap();
+            let write = changes::Write {
+                path: &path,
+                contents: &text,
+                summary: "Added Grace's hook to Claude Code",
+                group: None,
+                structural: Some(Structural::RemoveClaudeHooks {
+                    before: claude_settings::HookPlan::default(),
+                    after: plan.clone(),
+                }),
+            };
+            changes::write(&mut store, &home.grace_home, &write).unwrap();
+        }
+    }
+
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(ok, "{out}{err}");
+    for project in [&maple, &fern] {
+        let path = claude_settings::settings_path(project);
+        assert_eq!(fs::read_to_string(path).unwrap(), "{}\n", "{out}");
+    }
+}
+
+/// The Windows uninstaller runs `hook remove --all --yes`, also for someone
+/// who never opened Grace: it must not leave a new Grace folder behind.
+#[test]
+fn hook_remove_all_without_grace_data_creates_nothing() {
+    let home = fake_home();
+    assert!(!home.grace_home.exists());
+
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Grace's hooks aren't in any project's"),
+        "{out}"
+    );
+    assert!(!home.grace_home.exists(), "{out}");
+}
+
+const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";
+
+/// Maple & Moss with these rules, written the day before its one session:
+/// verdict_ignored.jsonl, where Claude Code runs `npm install left-pad`.
+fn project_with_a_session(home: &FakeHome, keep_toml: &str) -> PathBuf {
+    let project = home.home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    let keep = project.join(".grace/keep.toml");
+    fs::write(&keep, keep_toml).unwrap();
+    let day_before = grace_core::timefmt::parse_rfc3339_ms("2026-11-29T00:00:00Z").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&keep)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(day_before as u64))
+        .unwrap();
+
+    // The session ran in this folder, by its full name.
+    let real = project.canonicalize().unwrap().display().to_string();
+    let real = real.strip_prefix(r"\\?\").unwrap_or(&real).to_string();
+    let escaped = serde_json::to_string(&real).unwrap();
+    let text = fs::read_to_string(fixture("verdict_ignored.jsonl"))
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace(
+            r"C:\\Users\\Test User\\Projects\\Maple & Moss",
+            &escaped[1..escaped.len() - 1],
+        );
+    let folder = home.home.join(".claude/projects/maple");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(format!("{IGNORED_SESSION}.jsonl")), text).unwrap();
+    project
+}
+
+#[test]
+fn why_explains_a_break_a_watched_check_found() {
+    let home = fake_home();
+    let project = project_with_a_session(
+        &home,
+        r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+"#,
+    );
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["why", "R1", "--last", "--project"])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."),
+        "{out}"
+    );
+    assert!(out.contains("Ignored"), "{out}");
+    assert!(out.contains("High"), "{out}");
+    assert!(out.contains("line 6, turn 1"), "{out}");
+
+    let (ok, json, err) = run(home
+        .grace()
+        .args([
+            "why",
+            "R1",
+            "--json",
+            "--session",
+            IGNORED_SESSION,
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{json}{err}");
+    let found: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(found["breaks"][0]["verdict"]["kind"], "ignored", "{json}");
+
+    let (ok, out, err) = run(home.grace().arg("incidents"));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("R1"), "{out}");
+    assert!(out.contains("Ignored"), "{out}");
+    assert!(out.contains("Maple & Moss"), "{out}");
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["incidents", "--project"])
+        .arg(&home.empty));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("No problems found"), "{out}");
+}
+
+#[test]
+fn flag_records_a_break_and_why_explains_it() {
+    let home = fake_home();
+    let project = project_with_a_session(
+        &home,
+        "version = 1\n[[rules]]\nid = \"R1\"\ntext = \"Use pnpm, never npm.\"\n",
+    );
+    let (ok, out, err) = run(home.grace().args(["why", "R1", "--project"]).arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("hasn't found R1 broken"), "{out}");
+
+    let (ok, out, err) = run(home
+        .grace()
+        .args([
+            "flag",
+            "R1",
+            "--last",
+            "--turn",
+            "1",
+            "it ran npm install",
+            "--project",
+        ])
+        .arg(&project));
+    assert!(ok, "{out}{err}");
+    let sentence = "You flagged turn 1 as breaking R1, “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.";
+    assert!(out.contains(sentence), "{out}");
+
+    let (ok, out, err) = run(home.grace().args(["why", "R1", "--project"]).arg(&project));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains(sentence), "{out}");
+    assert!(out.contains("it ran npm install"), "{out}");
+
+    let (ok, _, err) = run(home
+        .grace()
+        .args(["flag", "R9", "--turn", "1", "--project"])
+        .arg(&project));
+    assert!(!ok);
+    assert!(err.contains("R9"), "{err}");
+}
+
+#[test]
+fn grace_test_passes_then_fails() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let grace_test = || {
+        let output = home
+            .grace()
+            .args(["test", "--project"])
+            .arg(&project)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    };
+    let (code, out) = grace_test();
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("No tests yet"), "{out}");
+
+    // The test a Block fix saves for R1.
+    fs::create_dir_all(project.join(".grace/tests")).unwrap();
+    fs::write(
+        project.join(".grace/tests/2026-11-30-R1.toml"),
+        r#"version = 1
+rule = "R1"
+rule_text = "Use pnpm, never npm."
+verdict = "ignored"
+fix = "block"
+session = "66666666-6666-4666-8666-666666666601"
+line = 6
+turn = 1
+
+[expect]
+blocks = { tool = "Bash", part = "npm install" }
+"#,
+    )
+    .unwrap();
+    let (code, out) = grace_test();
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("passed  R1"), "{out}");
+    assert!(out.contains("1 of 1 test passed."), "{out}");
+    // Asking the hook doesn't count as a block.
+    assert!(!home.grace_home.join("logs").exists());
+
+    // With R1's block off, the test fails and names R1.
+    let keep = project.join(".grace/keep.toml");
+    let text = fs::read_to_string(&keep).unwrap();
+    fs::write(&keep, text.replacen("block = true", "block = false", 1)).unwrap();
+    let (code, out) = grace_test();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("failed  R1"), "{out}");
+    assert!(
+        out.contains("R1 no longer blocks `npm install` in Bash."),
+        "{out}"
+    );
 }

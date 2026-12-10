@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
+import { RuleAdvanced } from "../components/RuleAdvanced";
 import { RulesPicker } from "../components/RulesPicker";
 import { StatusCube } from "../components/StatusCube";
 import { Button } from "../components/ui/button";
@@ -24,6 +25,7 @@ function evidenceLine(check: Check): string {
 /** A project, with its Rules tab (DESIGN §3): one status cube per tool for every rule. */
 export function ProjectPage({ id }: { id: number }) {
   const queryClient = useQueryClient();
+  const decisionsId = useId();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const project = projects.data?.find((p) => p.id === id);
   usePageTitle(project?.name);
@@ -141,6 +143,26 @@ export function ProjectPage({ id }: { id: number }) {
               ))}
             </ul>
             <AddRule projectId={id} onAdded={refresh} />
+            {rules.data.decisions.length > 0 && (
+              <section className="mt-8" aria-labelledby={decisionsId}>
+                <h3 id={decisionsId} className="font-display text-base font-semibold">
+                  {t.decisions.heading}
+                </h3>
+                <p className="text-muted">{t.decisions.help}</p>
+                <ul className="mt-2 space-y-2">
+                  {rules.data.decisions.map((decision) => (
+                    <li key={decision.id}>
+                      <Card className="px-4 py-3">
+                        <p className="break-words">
+                          <span className="mr-2 font-mono text-xs text-muted">{decision.id}</span>
+                          {decision.text}
+                        </p>
+                      </Card>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </>
         )}
       </section>
@@ -163,6 +185,7 @@ function RuleRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(rule.text);
   const delivery = check?.deliveries.find((d) => d.rule_id === rule.id);
+  const blocked = rule.blocked_this_week ?? 0;
   const update = useMutation({
     mutationFn: (edit: { text?: string; pinned?: boolean }) =>
       api.updateRule(projectId, rule.id, edit),
@@ -231,6 +254,17 @@ function RuleRow({
             </Button>
           )}
         </div>
+        {(blocked > 0 || typeof rule.open_incident === "number") && (
+          <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {blocked > 0 && <span className="text-muted">{t.advanced.blocked(blocked)}</span>}
+            {typeof rule.open_incident === "number" && (
+              <Link href={`/problems/${rule.open_incident}`} className="text-teal-strong underline">
+                {t.advanced.openIncident(rule.id)}
+              </Link>
+            )}
+          </p>
+        )}
+        <RuleAdvanced projectId={projectId} rule={rule} onChanged={onChanged} />
         {delivery && check && (
           <details className="mt-2">
             <summary className="cursor-pointer text-teal-strong">{t.project.evidence}</summary>

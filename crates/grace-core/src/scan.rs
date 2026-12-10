@@ -4,6 +4,7 @@ use crate::adapters::{Adapter, ParseStats, SessionRef};
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::fingerprint::fnv1a64;
+use crate::panics;
 use crate::store::Store;
 use crate::{Redactor, ToolId};
 use anyhow::{Context, Result};
@@ -48,7 +49,8 @@ pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>
 }
 
 /// Brings the store up to date with every adapter's sessions. One bad session
-/// never stops the scan; it is reported in `errors`.
+/// never stops the scan, even one that crashes a reader; it is reported in
+/// `errors`.
 pub fn scan(
     store: &mut Store,
     adapters: &[Box<dyn Adapter>],
@@ -82,7 +84,11 @@ pub fn scan(
                 total,
                 current: Some(session.session_id.clone()),
             });
-            match scan_session(store, adapter.as_ref(), session, redactor) {
+            // A reader that crashes on one transcript loses that session, not
+            // the scan: its transaction rolls back as the crash unwinds.
+            let outcome =
+                panics::caught(|| scan_session(store, adapter.as_ref(), session, redactor));
+            match outcome {
                 Ok(Some((added, stats))) => {
                     report.parsed += 1;
                     report.events_added += added;

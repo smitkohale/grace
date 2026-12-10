@@ -1,5 +1,6 @@
-//! The M1 API end to end, against a real local server: projects, rules, the
-//! delivery check, and changes with undo.
+//! The API end to end, against a real local server: projects, rules, the
+//! delivery check and changes with undo (M1); incidents, Fix it, flags, checks,
+//! blocks and evidence (M2).
 #![cfg(feature = "server")]
 
 use grace_core::api::{self, ApiOptions};
@@ -49,6 +50,15 @@ fn start() -> Server {
     )
     .unwrap();
 
+    serve(dir, home, project)
+}
+
+/// Serves Grace for `home`, whose projects folder is `project`'s parent.
+fn serve(dir: tempfile::TempDir, home: PathBuf, project: PathBuf) -> Server {
+    let root = dir.path().to_path_buf();
+    // A stand-in for the CLI the desktop app carries, for hook fixes to copy.
+    let cli = root.join("grace-cli");
+    fs::write(&cli, "a stand-in CLI").unwrap();
     let discovery = DiscoveryEnv {
         grace_home: root.join("grace"),
         path_dirs: vec![root.join("empty")],
@@ -65,6 +75,7 @@ fn start() -> Server {
         allowed_origins: vec![],
         discovery,
         ui: None,
+        cli: Some(cli),
     };
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -244,5 +255,496 @@ fn rules_delivery_check_and_undo_through_the_api() {
     assert!(
         body["error"].as_str().unwrap().contains("already undone"),
         "{body}"
+    );
+}
+
+const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";
+/// Where the fixtures were recorded, as their JSON writes it.
+const RECORDED_IN: &str = r"C:\\Users\\Test User\\Projects\\Maple & Moss";
+const R1_CHECKED: &str = r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+"#;
+const NO_CHECKS: &str = r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+"#;
+
+/// Maple & Moss with these rules, and verdict_ignored.jsonl's session, where
+/// Claude Code runs `npm install left-pad` (or `command`). With `watched`, the
+/// rules were written the day before the session, so its checks judge it.
+fn start_ignored(keep_toml: &str, watched: bool, command: Option<&str>) -> Server {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("Test User");
+    let project = home.join("Projects").join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    let keep = project.join(".grace/keep.toml");
+    fs::write(&keep, keep_toml).unwrap();
+    if watched {
+        let day_before = grace_core::timefmt::parse_rfc3339_ms("2026-11-29T00:00:00Z").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&keep)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(day_before as u64))
+            .unwrap();
+    }
+    let real = serde_json::to_string(&project.display().to_string()).unwrap();
+    let mut text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/claude_code/verdict_ignored.jsonl"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n")
+    .replace(RECORDED_IN, &real[1..real.len() - 1]);
+    if let Some(command) = command {
+        text = text.replace(
+            r#""command":"npm install left-pad""#,
+            &format!(r#""command":"{command}""#),
+        );
+    }
+    let sessions = home.join(".claude/projects/maple");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join(format!("{IGNORED_SESSION}.jsonl")), text).unwrap();
+    serve(dir, home, project)
+}
+
+impl Server {
+    fn project_id(&self) -> i64 {
+        self.ok("GET", "/api/projects", None)[0]["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    /// Appends to verdict_ignored.jsonl's session another `npm install
+    /// left-pad`, stamped now, and its result.
+    fn append_npm_call(&self, tool_use_id: &str) {
+        let home = self.project.parent().unwrap().parent().unwrap();
+        let file = home.join(format!(".claude/projects/maple/{IGNORED_SESSION}.jsonl"));
+        let now = grace_core::timefmt::now_rfc3339();
+        let cwd = self.project.display().to_string();
+        let call = json!({
+            "parentUuid": "u6010000-0000-4000-8000-000000000002",
+            "isSidechain": false,
+            "message": {
+                "model": "claude-opus-5-5",
+                "id": format!("msg_{tool_use_id}"),
+                "type": "message",
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": tool_use_id,
+                    "name": "Bash",
+                    "input": { "command": "npm install left-pad", "description": "Add left-pad" }
+                }],
+                "stop_reason": "tool_use"
+            },
+            "type": "assistant",
+            "uuid": format!("call-{tool_use_id}"),
+            "timestamp": now,
+            "cwd": cwd,
+            "sessionId": IGNORED_SESSION,
+            "version": "2.1.330"
+        });
+        let result = json!({
+            "parentUuid": format!("call-{tool_use_id}"),
+            "isSidechain": false,
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": tool_use_id,
+                    "content": "added 1 package",
+                    "is_error": false
+                }]
+            },
+            "uuid": format!("result-{tool_use_id}"),
+            "timestamp": now,
+            "cwd": cwd,
+            "sessionId": IGNORED_SESSION,
+            "version": "2.1.330"
+        });
+        let mut text = fs::read_to_string(&file).unwrap();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("{call}\n{result}\n"));
+        fs::write(&file, text).unwrap();
+    }
+}
+
+/// Writes `path` again, unchanged, a moment later, as an editor saving it
+/// would: its modified time moves past everything before.
+fn touch(path: &Path) {
+    std::thread::sleep(Duration::from_millis(50));
+    let bytes = fs::read(path).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+/// The file names in a list of planned changes.
+fn files(changes: &Value) -> Vec<String> {
+    changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["file"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn incident_flow() {
+    let server = start_ignored(R1_CHECKED, true, None);
+    server.scanned();
+    let scan = server.ok("GET", "/api/scan", None);
+    assert_eq!(scan["found"]["new_incidents"][0]["rule_id"], "R1", "{scan}");
+
+    let list = server.ok("GET", "/api/incidents", None);
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["rule_id"], "R1");
+    assert_eq!(list[0]["verdict"], "ignored");
+    assert_eq!(list[0]["state"], "open");
+    let id = list[0]["id"].as_i64().unwrap();
+    let project = server.project_id();
+    assert_eq!(
+        server.ok("GET", &format!("/api/incidents?project={project}"), None),
+        list
+    );
+
+    let detail = server.ok("GET", &format!("/api/incidents/{id}"), None);
+    assert_eq!(detail["label"], "Ignored");
+    assert!(
+        detail["sentence"]
+            .as_str()
+            .unwrap()
+            .contains("Claude Code ran `npm install` although R1 says"),
+        "{detail}"
+    );
+    assert!(!detail["explanation"].as_str().unwrap().is_empty());
+    assert_eq!(detail["confidence"], "high");
+    assert!(!detail["confidence_reasons"].as_array().unwrap().is_empty());
+    assert!(!detail["citations"].as_array().unwrap().is_empty());
+    assert!(!detail["timeline"].as_array().unwrap().is_empty());
+    assert_eq!(detail["breaks"][0]["tool"], "Bash");
+    assert_eq!(detail["row"]["state"], "open");
+    assert_eq!(detail["fix_group"], Value::Null);
+    assert_eq!(detail["project_id"].as_i64(), Some(project));
+
+    // Preview, then apply.
+    let keep = server.project.join(".grace/keep.toml");
+    let before = fs::read(&keep).unwrap();
+    let plan = server.ok("GET", &format!("/api/incidents/{id}/fix"), None);
+    assert_eq!(plan["kind"], "block");
+    let mut names = files(&plan["changes"]);
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "2026-11-30-R1.md",
+            "2026-11-30-R1.toml",
+            "keep.toml",
+            "settings.local.json"
+        ]
+    );
+    assert_eq!(fs::read(&keep).unwrap(), before, "preview must not write");
+
+    let applied = server.ok(
+        "POST",
+        &format!("/api/incidents/{id}/fix"),
+        Some(json!({ "files": [] })),
+    );
+    let group = applied["group_id"].as_i64().unwrap();
+    assert!(fs::read_to_string(&keep).unwrap().contains("block = true"));
+    let test = server.project.join(".grace/tests/2026-11-30-R1.toml");
+    assert!(test.exists());
+    let fixed = server.ok("GET", &format!("/api/incidents/{id}"), None);
+    assert_eq!(fixed["row"]["state"], "fixed");
+    assert_eq!(fixed["fix_group"].as_i64(), Some(group));
+    let (status, body) = server.call(
+        "POST",
+        &format!("/api/incidents/{id}/fix"),
+        Some(json!({ "files": [] })),
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("already fixed"),
+        "{body}"
+    );
+
+    // Changes carry their group, and undoing the group reopens the problem.
+    let changes = server.ok("GET", "/api/changes", None);
+    let in_group = changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["group_id"].as_i64() == Some(group))
+        .count();
+    assert_eq!(in_group, 4, "{changes}");
+    // Connections shows the group as one entry, in the fix's own words.
+    let groups = server.ok("GET", "/api/change-groups", None);
+    assert_eq!(groups[0]["id"].as_i64(), Some(group), "{groups}");
+    assert_eq!(groups[0]["summary"], plan["summary"]);
+    assert_eq!(groups[0]["changes"].as_array().unwrap().len(), 4);
+    assert_eq!(groups[0]["undone_at"], Value::Null);
+    server.ok("POST", &format!("/api/change-groups/{group}/undo"), None);
+    let groups = server.ok("GET", "/api/change-groups", None);
+    assert!(groups[0]["undone_at"].is_string(), "{groups}");
+    assert_eq!(fs::read(&keep).unwrap(), before);
+    assert!(!test.exists());
+    let reopened = server.ok("GET", &format!("/api/incidents/{id}"), None);
+    assert_eq!(reopened["row"]["state"], "open");
+    let (status, _) = server.call("POST", &format!("/api/change-groups/{group}/undo"), None);
+    assert_eq!(status, 409);
+    let (status, _) = server.call("POST", "/api/change-groups/9999/undo", None);
+    assert_eq!(status, 404);
+    let (status, _) = server.call("GET", "/api/incidents/9999", None);
+    assert_eq!(status, 404);
+}
+
+#[test]
+fn flag_flow() {
+    let server = start_ignored(NO_CHECKS, false, None);
+    server.scanned();
+    assert_eq!(server.ok("GET", "/api/incidents", None), json!([]));
+    let session = server.ok("GET", "/api/sessions", None)[0]["id"]
+        .as_i64()
+        .unwrap();
+    let flags = format!("/api/sessions/{session}/flags");
+    let flagged = server.ok(
+        "POST",
+        &flags,
+        Some(json!({ "turn": 1, "rule_id": "R1", "note": "it ran npm install" })),
+    );
+    assert_eq!(flagged["breaks"][0]["found_by"], "flag");
+    assert_eq!(flagged["breaks"][0]["note"], "it ran npm install");
+    assert_eq!(flagged["label"], "Ignored");
+    let id = flagged["row"]["id"].as_i64().unwrap();
+    assert_eq!(
+        server.ok("GET", "/api/incidents", None)[0]["id"].as_i64(),
+        Some(id)
+    );
+
+    let (status, body) = server.call("POST", &flags, Some(json!({ "turn": 1, "rule_id": "R9" })));
+    assert_eq!(status, 400, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("R9"), "{body}");
+    let (status, _) = server.call(
+        "POST",
+        "/api/sessions/9999/flags",
+        Some(json!({ "turn": 1, "rule_id": "R1" })),
+    );
+    assert_eq!(status, 404);
+
+    // A flag gets advice, and its report can be saved.
+    let plan = server.ok("GET", &format!("/api/incidents/{id}/fix"), None);
+    assert_eq!(plan["kind"], "advice");
+    assert!(
+        plan["advice"].as_str().unwrap().contains("Advanced"),
+        "{plan}"
+    );
+    let (status, _) = server.call(
+        "POST",
+        &format!("/api/incidents/{id}/fix"),
+        Some(json!({ "files": [] })),
+    );
+    assert_eq!(status, 409);
+    let saved = server.ok("POST", &format!("/api/incidents/{id}/report"), None);
+    assert!(
+        Path::new(saved["path"].as_str().unwrap()).exists(),
+        "{saved}"
+    );
+}
+
+#[test]
+fn block_switch_writes_and_undoes() {
+    let server = start_ignored(R1_CHECKED, false, None);
+    server.scanned();
+    let project = server.project_id();
+    let base = format!("/api/projects/{project}/rules");
+    let rules = server.ok("GET", &base, None);
+    let r1 = &rules["rules"][0];
+    assert_eq!(r1["check"]["type"], "bash_forbid", "{rules}");
+    assert_eq!(r1["check"]["block"], false);
+    assert_eq!(r1["suggested_check"], Value::Null);
+    assert_eq!(r1["blocked_this_week"], 0);
+    assert_eq!(r1["open_incident"], Value::Null);
+    assert_eq!(rules["rules"][1]["check"], Value::Null);
+    assert_eq!(rules["rules"][1]["suggested_check"]["type"], "path_forbid");
+
+    let keep = server.project.join(".grace/keep.toml");
+    let before = fs::read(&keep).unwrap();
+    let preview = server.ok("GET", &format!("{base}/R1/block?on=true"), None);
+    assert_eq!(
+        files(&preview["changes"]),
+        ["keep.toml", "settings.local.json"]
+    );
+    assert_eq!(fs::read(&keep).unwrap(), before, "preview must not write");
+
+    let applied = server.ok(
+        "POST",
+        &format!("{base}/R1/block"),
+        Some(json!({ "on": true, "files": [] })),
+    );
+    let group = applied["group_id"].as_i64().unwrap();
+    assert_eq!(
+        server.ok("GET", &base, None)["rules"][0]["check"]["block"],
+        true
+    );
+    let settings = server.project.join(".claude/settings.local.json");
+    assert!(
+        fs::read_to_string(&settings)
+            .unwrap()
+            .contains("hook claude-code pre-tool-use")
+    );
+
+    // The self-test runs the hook as installed: here a stand-in that can't run.
+    let tested = server.ok(
+        "POST",
+        "/api/hooks/self-test",
+        Some(json!({ "project_id": project })),
+    );
+    assert_eq!(tested[0]["rule_id"], "R1", "{tested}");
+    assert_eq!(tested[0]["refused"], false);
+
+    // Already on: nothing to change.
+    let again = server.ok(
+        "POST",
+        &format!("{base}/R1/block"),
+        Some(json!({ "on": true, "files": [] })),
+    );
+    assert_eq!(again["group_id"], Value::Null, "{again}");
+
+    server.ok("POST", &format!("/api/change-groups/{group}/undo"), None);
+    assert_eq!(fs::read(&keep).unwrap(), before);
+    assert!(!settings.exists());
+}
+
+#[test]
+fn bad_pattern_is_a_400() {
+    let server = start_ignored(R1_CHECKED, false, None);
+    server.scanned();
+    let project = server.project_id();
+    let check = format!("/api/projects/{project}/rules/R1/check");
+    let (status, body) = server.call(
+        "PUT",
+        &check,
+        Some(json!({ "check": { "type": "bash_forbid", "pattern": "npm (install" } })),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("R1's check has a pattern Grace can't read"),
+        "{body}"
+    );
+
+    let changed = server.ok(
+        "PUT",
+        &check,
+        Some(json!({ "check": { "type": "bash_forbid", "pattern": r"\bnpm (i|install)\b" } })),
+    );
+    assert_eq!(changed["check"]["pattern"], r"\bnpm (i|install)\b");
+    assert_eq!(changed["check"]["block"], false);
+    let removed = server.ok("PUT", &check, Some(json!({ "check": null })));
+    assert_eq!(removed["check"], Value::Null, "{removed}");
+    let (status, _) = server.call(
+        "PUT",
+        &format!("/api/projects/{project}/rules/R9/check"),
+        Some(json!({ "check": null })),
+    );
+    assert_eq!(status, 400);
+
+    // With its block on, a rule keeps its check until the block is off.
+    server.ok(
+        "POST",
+        &format!("/api/projects/{project}/rules/R1/block"),
+        Some(json!({ "on": true, "files": [] })),
+    );
+    let (status, body) = server.call("PUT", &check, Some(json!({ "check": null })));
+    assert_eq!(status, 409, "{body}");
+}
+
+#[test]
+fn evidence_is_redacted() {
+    let token = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    let server = start_ignored(
+        R1_CHECKED,
+        true,
+        Some(&format!("npm install left-pad --token {token}")),
+    );
+    server.scanned();
+    let id = server.ok("GET", "/api/incidents", None)[0]["id"]
+        .as_i64()
+        .unwrap();
+    let evidence = server.ok("GET", &format!("/api/incidents/{id}/evidence"), None);
+    assert!(!evidence.to_string().contains(token), "{evidence}");
+    let lines = evidence.as_array().unwrap();
+    let command = lines.iter().find(|line| line["line"] == 6).unwrap();
+    assert_eq!(command["label"], "The command that broke R1");
+    assert_eq!(command["turn"], 1);
+    assert_eq!(command["file"], format!("{IGNORED_SESSION}.jsonl"));
+    let shown = command["text"].as_str().unwrap();
+    assert!(
+        shown.contains("npm install left-pad") && shown.contains("[redacted:"),
+        "{shown}"
+    );
+    // What Claude Code sent the model just before, with R1 in it.
+    let request = lines.iter().find(|line| line["line"] == 5).unwrap();
+    assert!(
+        request["text"]
+            .as_str()
+            .unwrap()
+            .contains("Use pnpm, never npm."),
+        "{request}"
+    );
+}
+
+#[test]
+fn checks_count_from_the_moment_grace_sets_them() {
+    let server = start_ignored(NO_CHECKS, false, None);
+    server.scanned();
+    let project = server.project_id();
+    let keep = server.project.join(".grace/keep.toml");
+
+    // A check set from the Rules tab judges the calls after it, even when
+    // keep.toml is saved again before the next scan.
+    server.ok(
+        "PUT",
+        &format!("/api/projects/{project}/rules/R1/check"),
+        Some(json!({ "check": { "type": "bash_forbid", "pattern": r"\bnpm install\b" } })),
+    );
+    server.append_npm_call("toolu_after_check");
+    touch(&keep);
+    server.scanned();
+    let list = server.ok("GET", "/api/incidents", None);
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let id = list[0]["id"].as_i64().unwrap();
+
+    // So does the block Fix it turns on: a call after it got past the hook.
+    server.ok(
+        "POST",
+        &format!("/api/incidents/{id}/fix"),
+        Some(json!({ "files": [] })),
+    );
+    server.append_npm_call("toolu_after_fix");
+    touch(&keep);
+    server.scanned();
+    let detail = server.ok("GET", &format!("/api/incidents/{id}"), None);
+    let kinds: Vec<&Value> = detail["breaks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|found| &found["verdict"]["kind"])
+        .collect();
+    assert_eq!(
+        kinds,
+        [&json!("ignored"), &json!("safety_check_didnt_fire")],
+        "{detail}"
     );
 }

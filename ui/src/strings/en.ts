@@ -16,6 +16,7 @@ export const en = {
     label: "Grace",
     main: "Main",
     projects: "Projects",
+    problems: "Problems",
     sessions: "Sessions",
     connections: "Connections",
     theme: {
@@ -206,6 +207,141 @@ export const en = {
     undoLabel: (summary: string) => `Undo: ${summary}`,
     undone: "Undone",
     undoError: "I couldn't undo that. Your files are safe.",
+    files: (n: number) => plural(n, "file", "files"),
+  },
+  // DESIGN §4: the verdict labels, exactly.
+  verdict: {
+    never_loaded: "Never loaded",
+    lost_at_context_change: "Lost at a context change",
+    lost_in_handoff: "Lost in hand-off",
+    cut_short: "Cut short",
+    overridden: "Overridden",
+    safety_check_didnt_fire: "Safety check didn't fire",
+    ignored: "Ignored",
+  },
+  problems: {
+    pageTitle: "Problems",
+    title: "Problems",
+    count: (n: number) => plural(n, "problem", "problems"),
+    empty: "No problems found. When an AI breaks one of your rules, I'll show you why here.",
+    loadError: "I couldn't load your problems. Your data is safe. Try again.",
+    fixed: "Fixed",
+    broke: (n: number) => (n === 1 ? "Broke once" : `Broke ${n} times`),
+    rowLabel: (row: {
+      rule: string;
+      text: string;
+      project: string;
+      verdict: string;
+      fixed: boolean;
+      when: string;
+    }) =>
+      [`${row.rule}: ${row.text}`, row.project, row.verdict, row.fixed && "Fixed", row.when]
+        .filter((part): part is string => Boolean(part))
+        .map((part) => part.replace(/\.$/, ""))
+        .join(". "),
+  },
+  why: {
+    pageTitle: "Why it broke",
+    back: "All problems",
+    notFound: "I couldn't find this problem. It may have been removed.",
+    loadError: "I couldn't load this problem. Your data is safe. Try again.",
+    meta: (project: string, when: string) => `${project} · found ${when}`,
+    openSession: "Open the session",
+    confidence: {
+      high: "High confidence",
+      medium: "Medium confidence",
+      low: "Low confidence",
+    },
+    note: (note: string) => `Your note: ${note}`,
+    breaks: (rule: string, n: number) => `${rule} broke ${n} times in this session.`,
+    breakAt: (line: number, turn: number | null) =>
+      turn === null ? `Line ${line}` : `Line ${line}, turn ${turn}`,
+    timeline: "Timeline",
+    timelineHelp: (rule: string) =>
+      `Each context change in the session, whether ${rule} reached Claude Code there, and where it broke.`,
+    brokeHere: (rule: string) => `${rule} broke here`,
+    at: (line: number, turn: number | null) =>
+      turn === null ? `line ${line}` : `line ${line}, turn ${turn}`,
+    evidence: "Show evidence",
+    evidenceLoading: "Reading the transcript…",
+    evidenceError: "I couldn't read the transcript. Your data is safe.",
+    evidenceSource: (file: string, line: number, turn: number | null) =>
+      turn === null ? `${file}, line ${line}` : `${file}, line ${line}, turn ${turn}`,
+    fixHeading: "Fix it",
+    fixIt: "Fix it",
+    notNow: "Not now",
+    decisionLabel: "The decision, in your words",
+    saveReport: "Save report",
+    reportSaved: (path: string) => `Saved the report to ${path}.`,
+    testSaved: "I saved a test so this can't come back silently.",
+    fixed: "Fixed.",
+    undo: "Undo",
+    undone: "Undone. The problem is open again.",
+    fixError: "I couldn't make that fix. Nothing was half-written. Try again.",
+    undoError: "I couldn't undo that. Your files are safe.",
+    selfTest: "I tested the safety check:",
+    selfTestResult: (rule: string, refused: boolean, message: string) =>
+      `${rule}: ${refused ? "refused" : "let through"}. ${message}`,
+  },
+  flag: {
+    open: "This broke a rule",
+    openLabel: (turn: number) => `Turn ${turn} broke a rule`,
+    heading: (turn: number) => `Which rule did turn ${turn} break?`,
+    rule: "Rule",
+    note: "What went wrong (optional)",
+    notePlaceholder: "It ran npm install",
+    submit: "Show why",
+    cancel: "Cancel",
+    error: "I couldn't record that. Your data is safe. Try again.",
+  },
+  check: {
+    commands: (what: string) => `Commands that run “${what}”`,
+    commandsPattern: (pattern: string) => `Commands matching the pattern ${pattern}`,
+    edits: (glob: string) => `Edits in ${glob}`,
+    text: (what: string) => `Text in edits containing “${what}”`,
+    textPattern: (pattern: string) => `Text in edits matching the pattern ${pattern}`,
+    order: (first: string, then: string) => `Run “${first}” before “${then}”`,
+    onlyIn: (globs: string) => `Only in ${globs}`,
+  },
+  advanced: {
+    toggle: "Advanced",
+    toggleLabel: (id: string) => `Advanced: ${id}`,
+    noCheck: "No automatic check yet.",
+    suggestion: (words: string) => `Suggested: ${words}`,
+    useThis: "Use this",
+    addCheck: "Add a check",
+    changeCheck: "Change check",
+    removeCheck: "Remove check",
+    kind: "What counts as breaking it",
+    kinds: {
+      bash_forbid: "Commands that run",
+      path_forbid: "Edits in",
+      text_forbid: "Text in edits containing",
+      require_before: "Run one command before another",
+    },
+    words: "Words",
+    folder: "Folder or files",
+    firstField: "Run this first",
+    secondField: "Before this",
+    save: "Save check",
+    cancel: "Cancel",
+    saveError: "I couldn't save that check. Your rules are safe. Try again.",
+    block: "Block",
+    blockLabel: (id: string) => `Refuse calls that break ${id}`,
+    blockHelp: "Grace refuses the call before Claude Code runs it, in the rule's own words.",
+    turnOn: "Turn on",
+    turnOff: "Turn off",
+    blockOn: (id: string) => `Done. I'll refuse calls that break ${id}.`,
+    blockOff: (id: string) => `Done. I'll still notice when ${id} breaks.`,
+    blockError: "I couldn't change that. Your files are safe. Try again.",
+    blocked: (n: number) => (n === 1 ? "Blocked 1 time this week" : `Blocked ${n} times this week`),
+    openIncident: (id: string) => `Why ${id} broke`,
+    undo: "Undo",
+    undone: "Undone.",
+  },
+  decisions: {
+    heading: "Decisions",
+    help: "Which rule wins when two of them disagree.",
   },
   mascot: {
     hello: "Grace, a small robot, waving hello",

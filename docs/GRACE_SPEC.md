@@ -186,7 +186,7 @@ grace/
 - **Desktop app (Tauri):**
   - Tray icon and main window.
   - Runs the background watcher and the local API in-process, using grace-core.
-  - Bundles the CLI as a sidecar and installs it to `~/.grace/bin/`, so hooks and plugins can call it by a stable path. Offer to add it to PATH. Verify path handling on Windows. (Moved to M2, with the hooks that first need it; M0–M1 run the engine in-process.)
+  - Bundles the CLI as a sidecar (M2). It's copied to `~/.grace/bin/` the first time a hook needs it and again after each update, so hooks and plugins call it by a stable path that survives updates. The Windows uninstaller takes Grace's hook entries out of every project, except when an installer runs it to update Grace. Still to come: offering to add the CLI to PATH.
   - Lives in the tray. Closing the window destroys the web view, which is most of the memory, and Grace keeps watching.
 - **One local HTTP API** (axum, 127.0.0.1, random port, token). Used by the desktop window, `grace serve` and the paired browser extension.
 - **One SQLite database** (WAL mode), shared safely by the app and the CLI.
@@ -233,14 +233,15 @@ Verify each on a real machine before coding its adapter: formats change between 
   This is the delivery check's main evidence. Attachment `prompt_snapshot` also records the system prompt. For versions before 2.1.300, fall back to instruction attachments and hook logs, and say so in reports.
 - Instruction loads are `attachment` entries of type `instructions`: `files[]` with `path`, `type` (`Project` for CLAUDE.md, `AutoMem` for MEMORY.md, …) and `content`.
 - Compaction leaves a `system` entry with subtype `compact_boundary` (`compactMetadata`: `trigger` auto/manual, `preTokens`, `postTokens`, preserved segment; `parentUuid` is null and `logicalParentUuid` links back), then a `user` entry with `isCompactSummary`, `compact_file_reference` attachments for re-attached files, and a `derived-from` entry (`sessions[]` with `via: "compact"`). Resume and fork markers were not seen yet; `derived-from` with another `via` is the likely shape.
+- After a compaction, Claude Code re-attaches every instruction file that was loaded (CLAUDE.md, AGENTS.md, MEMORY.md) before the next request: seen in both compactions on 2.1.330 where files had been loaded. So "Lost at a context change" is rare for rules kept in those files (§8.3).
 - The agent's own task lists appear as tool calls: `mcp__ccd_turn__update_plan` in desktop-app sessions, TodoWrite or TaskCreate/TaskUpdate in the CLI. Support all of them.
 - User entries carry `turnPosition.promptIndex`, the turn number counted from 1. Desktop-app sessions have `entrypoint: "claude-desktop"`, and the `claude` CLI may not be installed at all.
-- Hooks are recorded as `system`/`stop_hook_summary` entries and `hook_*` attachments (`hookEvent`, `hookName`).
+- Hooks are recorded as `system`/`stop_hook_summary` entries and `hook_*` attachments (`hookEvent`, `hookName`). A PreToolUse refusal shows only in the call's `tool_result` (`is_error: true`, `PreToolUse:<tool> hook error: <reason>`). The rest of what M2's hook spike found is in §9.
 - Bookkeeping entries (`custom-title`, `last-prompt`, `cost-state`, `queue-operation`, `file-history-*`, …) carry session metadata such as the title.
 - Transcripts include the user's email (`session_context` attachment) and org IDs: redact them on ingest.
 - AGENTS.md is loaded only when no CLAUDE.md applies (2.1.277+). `@AGENTS.md` inside CLAUDE.md imports it.
 - Hooks to use: SessionStart (matchers startup/resume/clear/compact; can add context), PreCompact, PostCompact, UserPromptSubmit, PreToolUse (can deny), PostToolUse, Stop. InstructionsLoaded exists but can't block and has known bugs, so treat it as a hint only.
-- On Windows, hooks have depended on Git Bash. Make sure the hook command works from PowerShell and cmd too.
+- On Windows, hook commands run through Git Bash, in the desktop app too (2.1.334). Write the program's path in double quotes with forward slashes (§9).
 
 **Codex (CLI, IDE extension, desktop app)**
 - Rollouts: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Newer builds may write Zstandard-compressed `.jsonl.zst`: support both.
@@ -329,12 +330,12 @@ Checks, without any model, that every active rule reached the AI after each cont
 
 ### 8.3 Why it broke (Probable Cause), M2
 
-For each broken rule: why, where, the fix, and a saved test.
+For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Code.
 
 **Finding violations**
-1. Deterministic checks on tool calls. Start with four types: `bash_forbid`, `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit).
+1. Deterministic checks on tool calls. Start with four types: `bash_forbid` (Bash and PowerShell commands), `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit). A check is watched, so scans find its breaks, or blocking, so Grace's own hook refuses the call (below). Grace suggests a check from the rule's words. Plain words in a command check match only where a command starts: at the start of a line, after `&&`, `;`, `|` or a bracket, or after `sudo`, `env` and the like. So a commit message, a search or a package name that mentions them isn't a break. A written pattern matches anywhere. Each scan judges a tool call once, against the checks that were on when it ran.
 2. The user flags it: a "This broke a rule" button on any session turn, or `grace flag R1 --last --turn 41 "it ran npm install"`.
-3. An optional model judge for rules without checks (labelled as opinion).
+3. An optional model judge for rules without checks (labelled as opinion). Not in M2: it comes with AI providers (M5).
 
 **Decision procedure (no model needed)**
 1. The rule is absent from the request at the violation turn:
@@ -347,24 +348,37 @@ For each broken rule: why, where, the fix, and a saved test.
 
 Each verdict carries a confidence level with reasons, evidence links (file, line, turn) and a one-sentence summary in plain words.
 
+**Evidence:** the last request before the break, which shows what Claude Code received; without one, the instruction files loaded since the last context change, at lower confidence. A break's verdict is decided once, when it's found, and kept.
+
+**The likely verdicts** (Claude Code 2.1.330): Claude Code re-attaches instruction files after a compaction (§7.6), so rules kept in AGENTS.md or CLAUDE.md are most often **Never loaded** (CLAUDE.md shadowing AGENTS.md), **Ignored** or **Overridden**. Blocking is the fix that matters most.
+
 **Fixes** (shown in plain words with the exact diff on request; applied only after a yes; always undoable)
 
 | Verdict | Fix |
 |---|---|
-| Never loaded | Move or import the rule to where this tool reads it |
-| Lost at a context change | Pin it, and re-send it after compaction via a SessionStart(compact) or PostCompact hook |
-| Lost in hand-off | Raise the pack budget or mark the rule as always included |
-| Cut short | Shorten or split the file; for Ollama, raise the context window |
-| Overridden | Show the conflict and record which wins as a Decision |
-| Safety check didn't fire | Repair the hook config and add a hook self-test |
-| Ignored | Add a blocking safety check (PreToolUse deny) and a Quick check |
+| Never loaded | Move or import the rule to where this tool reads it (M2: Connect's AGENTS.md block, and `@AGENTS.md` in CLAUDE.md) |
+| Lost at a context change | Pin it, and re-send it after compaction via Grace's SessionStart(compact) hook |
+| Lost in hand-off | Raise the pack budget or mark the rule as always included (M4; M2 gives advice and saves the report) |
+| Cut short | Shorten or split the file (M2: advice and the report); for Ollama, raise the context window (M6) |
+| Overridden | Show the conflict and record which wins as a Decision, in the person's words (prefilled "R1 wins: …") |
+| Safety check didn't fire | Repair the hook entry and run the hook self-test; a check that didn't match gets advice to widen it |
+| Ignored | Turn on the rule's block (a PreToolUse deny), with Grace's suggested check if it has none. The Quick check comes in M7. |
+
+**Blocking: Grace's own hook** (decided with the maintainer, 2026-12-03; not Claude Code's permission rules, which can't refuse in the rule's words, check text or "run this first", or count blocks):
+- `grace hook claude-code pre-tool-use` refuses a call that a rule with Block on forbids, in the rule's words ("R1: Use pnpm, never npm."). `grace hook claude-code session-start` re-sends the pinned rules after a compaction.
+- Its entries go in the project's `.claude/settings.local.json`, only for the tools the project's blocks cover, each with a 5 s timeout. They run Grace's copy of the CLI in `~/.grace/bin` (§7.2).
+- It reads only `.grace/keep.toml`, never the database. When something inside Grace goes wrong, the call goes ahead. Every decision goes to `~/.grace/logs/hooks-YYYY-MM-DD.jsonl` (kept 30 days), which is how Grace counts blocks and tells a refused call from a break.
+- Grace's own time is 5.9 ms at p95 (budget 30 ms, §11). A refusal takes about 0.1 s end to end on Windows (§9).
+- `grace hook self-test` sends a sample call for each block through the installed entry; `grace hook remove [--all]` takes the entries out.
 
 **Outputs**
-- Incident report `.grace/incidents/<date>-<rule>.md` in a no-blame format: Summary, Timeline, Evidence, Probable Cause, Contributing factors, Fix, Test.
-- Regression test `.grace/tests/<incident>.toml` (rule, minimal transcript slice, expected verdict), run with `grace test`.
+- Incident report `.grace/incidents/<date>-<rule>.md` in a no-blame format: Summary, Timeline, Evidence, Probable Cause, Contributing factors, Fix, Test. **Cite, don't quote** (decided with the maintainer): evidence is the transcript file name, session, line and turn, and the only quoted text is the rule, the part that broke it (redacted) and the person's own note.
+- Regression test `.grace/tests/<date>-<rule>.toml`: the rule, verdict, fix and citation, and what to expect (the block still stops the matched part, the rule is pinned and re-sent, CLAUDE.md imports AGENTS.md, the Decision exists, or the hook self-test passes). No transcript text. Run with `grace test`, which exits 1 when one fails.
+- Fix it writes its changes, the report and the test as one change group, so one Undo takes it all back and reopens the problem.
 - **User sees:** the "Why it broke" screen: one sentence, the moment on a timeline, a "Fix it" button with undo, and "Show evidence" for the transcript lines.
-- CLI: `grace why R1 [--last]`, `grace incidents`, `grace test`.
+- CLI: `grace why R1 [--last|--session ID] [--json]`, `grace flag`, `grace incidents [--project]`, `grace test [--project]`, `grace hook …`.
 - **Acceptance:** one fixture per verdict, all classified correctly; every report cites line numbers.
+- **Not in M2:** the model judge (M5), the hand-off fix (M4), Cut short by Ollama's window (M6), the Quick check (M7), Codex and other tools (M4 and later), Grace's Claude Code plugin and MCP server (M4), and deleting a rule or turning notifications off (Queue).
 
 ### 8.4 Where you left off: Home, tasks, context graph (M3)
 
@@ -463,7 +477,15 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
 
 - **Detect** (read-only): known session folders, executables on PATH, versions, the Ollama API, installed browsers.
 - **Connect Claude Code (M1):** write the rules into Grace's managed block in AGENTS.md. If a CLAUDE.md exists, also offer to add an `@AGENTS.md` line to it, because Claude Code skips AGENTS.md when a CLAUDE.md applies. Each change is shown first, written only after a yes, backed up, and undoable from Connections.
-- **Connect Claude Code (from M2):** prefer Grace's Claude Code plugin, which bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Fallback: add the hooks and MCP entry to Claude Code's settings, with a backup. Desktop-only users may not have the `claude` CLI, so the fallback must work on its own.
+- **Claude Code hooks (M2):** Connect adds none. Grace adds its entries to the project's `.claude/settings.local.json`, which is per user and not committed, only when a rule's block or the re-send fix is turned on, from Fix it or the Rules tab, with the same preview and yes. If the project is a git repository that doesn't ignore that file, the preview offers a `.gitignore` line. Everything else in the file stays as it was, and undo takes out only Grace's entries, even after Claude Code saved new permissions there. An invalid file is left alone, and Grace says why.
+- **Grace's Claude Code plugin (M4):** it bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Desktop-only users may not have the `claude` CLI, so the settings-file way must keep working on its own.
+- **Claude Code hooks, as observed** (2.1.334 in the Windows desktop app; M2's hook spike, `docs/plans/m2.md` Task 2):
+  - On Windows, hook commands run through Git Bash (`bash -c`), in the desktop app too. A program path in double quotes may contain spaces. Write it with forward slashes, so bash reads no backslash as an escape. PowerShell's `& "…"` form is a bash syntax error, and Claude Code then carries on without that hook.
+  - The desktop app reads hooks from `.claude/settings.local.json`.
+  - Hook entries that match run in parallel. A tool call waits for the calls before it in the same message.
+  - A PreToolUse deny holds in default, accept-edits and auto modes, ahead of any permission prompt. The transcript records it only in the call's `tool_result`: `is_error: true` and `PreToolUse:<tool> hook error: <reason>`. A hook that prints nothing leaves no entry.
+  - PreToolUse input includes `tool_use_id`, `cwd`, `permission_mode` and `transcript_path`. The Windows shell tool is named `PowerShell`. After a compaction, SessionStart runs with `source: "compact"`, and its `additionalContext` reaches the model.
+  - A refusal takes about 0.1 s end to end on a Windows 11 laptop with 8 GB of RAM (p50 107 ms, p95 175 ms), though Grace's own share is under 2 ms (§11's budget is 30 ms). The rest is Claude Code starting the hook through Git Bash (about 40 ms) and handling its reply.
 - **Connect Codex:** install Grace's Codex plugin for the MCP server and skill (`codex plugin marketplace add …`, then install). Codex plugin hooks have been limited to manually installed desktop plugins, so add Grace's hooks to Codex's `hooks.json`/`config.toml` with a backup. Verify current support first.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).
