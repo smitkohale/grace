@@ -290,11 +290,11 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - An in-app "Send feedback" button that opens a prefilled GitHub issue.
 - Docs: `CHANGELOG.md`, `docs/ARCHITECTURE.md`, a README demo GIF.
 - Pick the registry name before the first published package.
-- A short security checklist, run before every release (spec §12).
+- Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records four gaps: Forget this session or project, a test that the API refuses other websites, checking dependencies for known vulnerabilities, and signing.
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`), and the real-session check passed. It closes with the review, CI and `v0.2.0`. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built on `m2-why-it-broke` (`docs/plans/m2.md`), and the real-session check passed. It closes with the review, CI, the security checklist on the commit to tag, and `v0.2.0`. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
