@@ -385,6 +385,36 @@ fn never_reads_credential_files() {
     assert!(err.to_string().contains("credential"), "{err}");
 }
 
+/// A message blob whose 400th byte, counted after its type, falls inside "—"
+/// (three bytes in UTF-8). A real transcript had one, and cutting the line
+/// there to look for the hash crashed the whole scan.
+#[test]
+fn a_blob_with_a_wide_character_at_byte_400_is_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = r#"{"type":"api-request-blob""#;
+    let start = r#","sessionId":"s","hash":"h-wide","message":{"role":"user","content":""#;
+    let pad = "a".repeat(399 - start.len());
+    let line = format!(r#"{prefix}{start}{pad}— and more"}}}}"#);
+    assert!(!line[prefix.len()..].is_char_boundary(400));
+    let path = write_temp(dir.path(), "wide.jsonl", &[&line]);
+
+    let mut hashes = Vec::new();
+    ClaudeCode::new(dir.path().to_path_buf())
+        .parse(
+            &session_ref(&path),
+            None,
+            &Redactor::default(),
+            &mut |item| {
+                if let Parsed::Blob(blob) = item {
+                    hashes.push(blob.hash);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(hashes, ["h-wide"]);
+}
+
 #[test]
 #[ignore = "speed check: cargo test --release -p grace-core -- --ignored"]
 fn parses_100mb_under_10s() {

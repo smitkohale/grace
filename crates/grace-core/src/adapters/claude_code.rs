@@ -226,7 +226,13 @@ impl Adapter for ClaudeCode {
 /// (possibly huge) message: `{"type":"api-request-blob","sessionId":…,"hash":"…"`.
 fn blob_hash(line: &str) -> Option<&str> {
     let rest = line.strip_prefix(r#"{"type":"api-request-blob""#)?;
-    let head = &rest[..rest.len().min(400)];
+    // Look in the first 400 bytes, ending on a whole character: the message
+    // after the hash can put "—" or an emoji right across byte 400.
+    let mut cut = rest.len().min(400);
+    while !rest.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let head = &rest[..cut];
     let start = head.find(r#""hash":""#)? + 8;
     let end = rest[start..].find('"')?;
     Some(&rest[start..start + end])
