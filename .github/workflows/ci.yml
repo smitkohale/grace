@@ -97,6 +97,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C ui build
+      - name: Grace's CLI for the app to carry (its build step needs it)
+        run: node scripts/prepare-sidecar.mjs --debug
       - run: cargo clippy -p grace-app -- -D warnings
 
   licenses:

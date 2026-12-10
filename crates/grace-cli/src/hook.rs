@@ -101,8 +101,15 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
 /// `yes` it only shows what it would change.
 pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
     let files: Vec<PathBuf> = if all {
-        let (store, _) = rules::open_store()?;
-        settings_files(&store)?
+        // Without Grace's database there's no history to read. Opening it
+        // would create it, and the uninstaller runs this for people who never
+        // opened Grace too.
+        if grace_core::paths::grace_home().join("grace.db").is_file() {
+            let (store, _) = rules::open_store()?;
+            settings_files(&store)?
+        } else {
+            Vec::new()
+        }
     } else {
         let folder = rules::project_dir(project)?;
         let project = hook::find_project(&folder).unwrap_or(folder);

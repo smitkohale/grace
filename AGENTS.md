@@ -34,7 +34,7 @@ Grace carries your context to every AI, proves your rules reached each one, and 
 Confirmed in M0 (CI runs the same; see `.github/workflows/ci.yml`).
 
 - **Rust checks** (engine and CLI): `cargo fmt --all --check && cargo clippy -p grace-core -p grace-cli --all-targets -- -D warnings && cargo test`
-- **Desktop app check:** `pnpm -C ui build`, then `cargo clippy -p grace-app -- -D warnings`. Linux also needs WebKitGTK.
+- **Desktop app check:** `pnpm -C ui build && node scripts/prepare-sidecar.mjs --debug`, then `cargo clippy -p grace-app -- -D warnings`. The script builds the CLI the app carries, which the app's build step needs. Linux also needs WebKitGTK.
 - **UI checks:** `pnpm install`, then `pnpm -C ui lint && pnpm -C ui test`
 - **End-to-end:** `cargo build -p grace-cli && pnpm -C ui build && pnpm -C ui e2e`. Locally it uses the installed Edge.
 - **Desktop app (dev):** `pnpm -C app tauri dev`

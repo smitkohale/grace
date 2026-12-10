@@ -186,7 +186,7 @@ grace/
 - **Desktop app (Tauri):**
   - Tray icon and main window.
   - Runs the background watcher and the local API in-process, using grace-core.
-  - Bundles the CLI as a sidecar and installs it to `~/.grace/bin/`, so hooks and plugins can call it by a stable path. Offer to add it to PATH. Verify path handling on Windows. (Moved to M2, with the hooks that first need it; M0–M1 run the engine in-process.)
+  - Bundles the CLI as a sidecar (M2). It's copied to `~/.grace/bin/` the first time a hook needs it and again after each update, so hooks and plugins call it by a stable path that survives updates. The Windows uninstaller takes Grace's hook entries out of every project, except when an installer runs it to update Grace. Still to come: offering to add the CLI to PATH.
   - Lives in the tray. Closing the window destroys the web view, which is most of the memory, and Grace keeps watching.
 - **One local HTTP API** (axum, 127.0.0.1, random port, token). Used by the desktop window, `grace serve` and the paired browser extension.
 - **One SQLite database** (WAL mode), shared safely by the app and the CLI.

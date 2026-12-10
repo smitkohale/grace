@@ -15,6 +15,23 @@ pub fn installed_cli(grace_home: &Path) -> PathBuf {
     grace_home.join("bin").join(NAME)
 }
 
+/// The CLI the desktop app carries next to its own program, `app_exe`
+/// (Tauri's sidecar), when it's there.
+pub fn bundled(app_exe: &Path) -> Option<PathBuf> {
+    let cli = app_exe.with_file_name(NAME);
+    cli.is_file().then_some(cli)
+}
+
+/// Updates [`installed_cli`] from `source` when a copy is there already, as
+/// after the app updates, and returns where it is. `None` when there's no
+/// copy: Grace makes one the first time a hook needs it.
+pub fn refresh(source: &Path, grace_home: &Path) -> Result<Option<PathBuf>> {
+    if !installed_cli(grace_home).is_file() {
+        return Ok(None);
+    }
+    install(source, grace_home).map(Some)
+}
+
 /// Copies `source` to [`installed_cli`] when that's missing or different,
 /// and returns where it is. The copy is written under another name and then
 /// renamed into place, so a hook starting meanwhile runs the old copy or the

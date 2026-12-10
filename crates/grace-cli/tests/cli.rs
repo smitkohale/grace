@@ -839,6 +839,22 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
     }
 }
 
+/// The Windows uninstaller runs `hook remove --all --yes`, also for someone
+/// who never opened Grace: it must not leave a new Grace folder behind.
+#[test]
+fn hook_remove_all_without_grace_data_creates_nothing() {
+    let home = fake_home();
+    assert!(!home.grace_home.exists());
+
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Grace's hooks aren't in any project's"),
+        "{out}"
+    );
+    assert!(!home.grace_home.exists(), "{out}");
+}
+
 const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";
 
 /// Maple & Moss with these rules, written the day before its one session:

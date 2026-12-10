@@ -383,6 +383,19 @@ pub fn set_fix_group(store: &Store, incident_id: i64, group: Option<i64>) -> Res
     Ok(())
 }
 
+/// The tray's status line for the latest open incident, in the words of its
+/// notification: "R1 was broken in Maple & Moss". `None` when none is open.
+pub fn status_line(store: &Store) -> Result<Option<String>> {
+    Ok(list(store, None)?
+        .into_iter()
+        .find(|row| row.state == IncidentState::Open)
+        .map(|row| broken_in(&row.rule_id, &row.project_name)))
+}
+
+fn broken_in(rule_id: &str, project: &str) -> String {
+    format!("{rule_id} was broken in {project}")
+}
+
 /// One notification for the incidents a scan opened: the rule's own words
 /// when one rule broke, a count when several did. `None` when there's nothing
 /// new.
@@ -403,7 +416,7 @@ pub fn notification(new: &[NewIncident]) -> Option<(String, String)> {
         1 => {
             let first = &new[0];
             Some((
-                format!("{} was broken in {}", first.rule_id, first.project),
+                broken_in(&first.rule_id, &first.project),
                 format!(
                     "{} Open Grace to see why.",
                     verdict::quoted(&first.rule_text)

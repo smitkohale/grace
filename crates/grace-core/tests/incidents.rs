@@ -565,6 +565,24 @@ fn incident_reopens_when_its_fix_is_undone() {
     );
 }
 
+/// The tray's status line names the latest open problem (DESIGN §3), in the
+/// words of its notification, and stops naming it once it's fixed.
+#[test]
+fn the_tray_names_the_latest_open_problem() {
+    let mut s = watched_r1(&fixture("verdict_ignored.jsonl"), false);
+    assert_eq!(incidents::status_line(&s.store).unwrap(), None);
+
+    let id = s.find().new_incidents[0].id;
+    assert_eq!(
+        incidents::status_line(&s.store).unwrap().as_deref(),
+        Some("R1 was broken in Maple & Moss")
+    );
+
+    let group = changes::begin_group(&s.store, "Fix R1").unwrap();
+    incidents::set_fix_group(&s.store, id, Some(group)).unwrap();
+    assert_eq!(incidents::status_line(&s.store).unwrap(), None);
+}
+
 #[test]
 fn notifications_name_one_rule_or_count_several() {
     let new = |id: i64, project: &str, rule_id: &str, rule_text: &str| NewIncident {

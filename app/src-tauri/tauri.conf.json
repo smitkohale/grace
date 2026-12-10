@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../../ui/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "pnpm -C ../ui dev",
-    "beforeBuildCommand": "pnpm -C ../ui build"
+    "beforeDevCommand": "node ../scripts/prepare-sidecar.mjs && pnpm -C ../ui dev",
+    "beforeBuildCommand": "node ../scripts/prepare-sidecar.mjs && pnpm -C ../ui build"
   },
   "app": {
     "windows": [
@@ -32,6 +32,7 @@
     "shortDescription": "Write your rules once. Grace carries them to every AI.",
     "longDescription": "Grace is a local-first companion for people who work with many AIs. It finds your AI sessions, proves your rules reached each AI, and shows where any rule got lost. Free, no account, no telemetry.",
     "license": "Apache-2.0",
+    "externalBin": ["binaries/grace"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -40,7 +41,7 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser", "installerHooks": "windows/hooks.nsh" }
     }
   }
 }

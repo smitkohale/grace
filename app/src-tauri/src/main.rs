@@ -2,10 +2,16 @@
 //! running in-process on 127.0.0.1 (spec §7.2). The window learns the API's
 //! address and token through the `api_info` command.
 //!
-//! Live mode (M1): Grace lives in the tray. It watches Claude Code's session
-//! folder, re-reads what changed, re-checks rules, and sends one notification
-//! when a pinned rule is lost. Closing the window destroys the web view (it's
-//! most of the memory) while Grace keeps watching; Open Grace builds it again.
+//! Live mode: Grace lives in the tray. It watches Claude Code's session
+//! folder, re-reads what changed, re-checks rules, and notifies once per
+//! pinned rule lost (M1) and once for the rules a check finds broken (M2).
+//! The tray's status line names the latest problem. Closing the window
+//! destroys the web view (it's most of the memory) while Grace keeps
+//! watching; Open Grace builds it again.
+//!
+//! The app carries Grace's CLI next to its own program (Tauri's sidecar).
+//! Fixes and blocks copy it to `~/.grace/bin`, where Grace's hooks run it,
+//! and each start brings that copy up to date after an update.
 
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,10 +20,10 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{Redactor, live, scan};
+use grace_core::{Redactor, incidents, live, scan, sidecar};
 use serde::Serialize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -46,6 +52,44 @@ const WINDOW_ORIGINS: [&str; 4] = [
 const WATCHING: &str = "Grace is watching your sessions";
 const PAUSED: &str = "Grace is paused";
 
+/// The tray's status line (DESIGN §3): the latest problem, or what Grace is
+/// doing.
+#[derive(Clone)]
+struct Status {
+    item: MenuItem<Wry>,
+    paused: Arc<AtomicBool>,
+    /// The latest pinned rule a check found lost. Lost rules are reported once,
+    /// so the line keeps naming it until a broken rule is open.
+    lost: Arc<Mutex<Option<String>>>,
+}
+
+impl Status {
+    /// Names the latest open problem, else the latest lost rule, else says
+    /// Grace is watching; while paused, says so.
+    fn show(&self, latest: Option<String>) {
+        let text = if self.paused.load(Ordering::SeqCst) {
+            PAUSED.to_string()
+        } else {
+            latest
+                .or_else(|| self.lost.lock().ok().and_then(|lost| lost.clone()))
+                .unwrap_or_else(|| WATCHING.to_string())
+        };
+        if self.item.text().ok().as_deref() != Some(text.as_str()) {
+            eprintln!("Grace's tray says: {text}");
+            let _ = self.item.set_text(text);
+        }
+    }
+}
+
+/// What one live check found.
+struct Checked {
+    alerts: Vec<live::Alert>,
+    /// One notification for the incidents this check opened.
+    broken: Option<(String, String)>,
+    /// The latest open incident, for the status line.
+    latest: Option<String>,
+}
+
 /// Keeps the watcher alive for as long as the app runs.
 struct Live {
     _watcher: Option<live::Watcher>,
@@ -70,9 +114,10 @@ fn open_window(app: &AppHandle) {
     }
 }
 
-/// Reads new session data, re-checks rules and notifies once per lost pinned rule.
-fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &MenuItem<Wry>) {
-    let result = (|| -> anyhow::Result<Vec<live::Alert>> {
+/// Reads new session data, re-checks rules and looks for broken ones. Notifies
+/// once per lost pinned rule, and once for all the rules found broken.
+fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) {
+    let result = (|| -> anyhow::Result<Checked> {
         let config = Config::load(&discovery.grace_home)?;
         let mut store = Store::open(&discovery.grace_home.join("grace.db"))?;
         let adapters = scan::adapters_for(&config, discovery);
@@ -82,21 +127,35 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &MenuItem
             &Redactor::new(config.redact_emails),
             &mut |_| {},
         )?;
-        live::new_alerts(&store)
+        let alerts = live::new_alerts(&store)?;
+        let found = incidents::find_breaks(&mut store, &discovery.grace_home)?;
+        for err in &found.errors {
+            eprintln!("Grace couldn't look for broken rules in {err}");
+        }
+        Ok(Checked {
+            alerts,
+            broken: incidents::notification(&found.new_incidents),
+            latest: incidents::status_line(&store)?,
+        })
     })();
     match result {
-        Ok(alerts) => {
-            for alert in &alerts {
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title(alert.title())
-                    .body(alert.body())
-                    .show();
+        Ok(checked) => {
+            let notify = |title: String, body: String| {
+                eprintln!("Grace notified: {title}");
+                let _ = app.notification().builder().title(title).body(body).show();
+            };
+            for alert in &checked.alerts {
+                notify(alert.title(), alert.body());
             }
-            if let Some(latest) = alerts.last() {
-                let _ = status.set_text(format!("{} in {}", latest.title(), latest.project));
+            if let Some((title, body)) = checked.broken {
+                notify(title, body);
             }
+            if let Some(alert) = checked.alerts.last()
+                && let Ok(mut lost) = status.lost.lock()
+            {
+                *lost = Some(format!("{} in {}", alert.title(), alert.project));
+            }
+            status.show(checked.latest);
         }
         Err(err) => eprintln!("Grace couldn't check your sessions: {err:#}"),
     }
@@ -111,15 +170,16 @@ fn main() {
             let port = listener.local_addr()?.port();
             let token = api::random_token();
             let discovery = DiscoveryEnv::from_system();
+            let cli = std::env::current_exe()
+                .ok()
+                .and_then(|exe| sidecar::bundled(&exe));
             let options = ApiOptions {
                 grace_home: discovery.grace_home.clone(),
                 token: token.clone(),
                 allowed_origins: WINDOW_ORIGINS.iter().map(|o| o.to_string()).collect(),
                 discovery: discovery.clone(),
                 ui: None,
-                // The CLI comes on board in M2 Task 13; until then, fixes and
-                // blocks use the copy already in Grace's folder.
-                cli: None,
+                cli: cli.clone(),
             };
             tauri::async_runtime::spawn(async move {
                 match tokio::net::TcpListener::from_std(listener) {
@@ -139,15 +199,19 @@ fn main() {
 
             // The tray (DESIGN §3): a status line, Open Grace, Pause Grace, Quit.
             let paused = Arc::new(AtomicBool::new(false));
-            let status = MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?;
+            let status = Status {
+                item: MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?,
+                paused: paused.clone(),
+                lost: Arc::default(),
+            };
             let open = MenuItem::with_id(app, "open", "Open Grace", true, None::<&str>)?;
             let pause =
                 CheckMenuItem::with_id(app, "pause", "Pause Grace", true, false, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Grace", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&status, &separator, &open, &pause, &quit])?;
+            let menu = Menu::with_items(app, &[&status.item, &separator, &open, &pause, &quit])?;
             let menu_status = status.clone();
-            let menu_paused = paused.clone();
+            let menu_discovery = discovery.clone();
             let mut tray = TrayIconBuilder::with_id("grace")
                 .tooltip("Grace")
                 .menu(&menu)
@@ -155,9 +219,15 @@ fn main() {
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "open" => open_window(app),
                     "pause" => {
-                        let now_paused = !menu_paused.load(Ordering::SeqCst);
-                        menu_paused.store(now_paused, Ordering::SeqCst);
-                        let _ = menu_status.set_text(if now_paused { PAUSED } else { WATCHING });
+                        let now_paused = !menu_status.paused.load(Ordering::SeqCst);
+                        menu_status.paused.store(now_paused, Ordering::SeqCst);
+                        menu_status.show(None);
+                        if !now_paused {
+                            // Catch up on what changed while paused.
+                            let (app, discovery) = (app.clone(), menu_discovery.clone());
+                            let status = menu_status.clone();
+                            std::thread::spawn(move || check_and_notify(&app, &discovery, &status));
+                        }
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -196,7 +266,15 @@ fn main() {
             };
             app.manage(Live { _watcher: watcher });
             let handle = app.handle().clone();
-            std::thread::spawn(move || check_and_notify(&handle, &discovery, &status));
+            std::thread::spawn(move || {
+                // After an update, bring the copy Grace's hooks run up to date.
+                if let Some(cli) = &cli
+                    && let Err(err) = sidecar::refresh(cli, &discovery.grace_home)
+                {
+                    eprintln!("Grace couldn't update its CLI for the hooks: {err:#}");
+                }
+                check_and_notify(&handle, &discovery, &status);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![api_info])

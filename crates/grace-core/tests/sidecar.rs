@@ -88,3 +88,43 @@ fn a_running_copy_is_moved_aside() {
     sidecar::install(&source, &grace_home).unwrap();
     assert_eq!(names(&grace_home.join("bin")), [NAME]);
 }
+
+/// The desktop app carries the CLI next to its own program (Tauri's sidecar).
+#[test]
+fn the_bundled_cli_is_found_next_to_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app_name = if cfg!(windows) {
+        "grace-app.exe"
+    } else {
+        "grace-app"
+    };
+    let app = dir.path().join("Grace & Co").join(app_name);
+    fs::create_dir_all(app.parent().unwrap()).unwrap();
+    fs::write(&app, b"app").unwrap();
+    assert_eq!(sidecar::bundled(&app), None);
+
+    fs::write(app.with_file_name(NAME), b"grace").unwrap();
+    assert_eq!(sidecar::bundled(&app), Some(app.with_file_name(NAME)));
+}
+
+/// After the app updates, the copy Grace's hooks run is updated too; no copy
+/// is made for someone who hasn't needed one yet.
+#[test]
+fn refresh_updates_only_a_copy_already_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let grace_home = dir.path().join("grace home");
+    let source = dir.path().join("build").join(NAME);
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, b"grace 0.2.0").unwrap();
+
+    assert_eq!(sidecar::refresh(&source, &grace_home).unwrap(), None);
+    assert!(!grace_home.exists());
+
+    let installed = sidecar::install(&source, &grace_home).unwrap();
+    fs::write(&source, b"grace 0.2.1").unwrap();
+    assert_eq!(
+        sidecar::refresh(&source, &grace_home).unwrap(),
+        Some(installed.clone())
+    );
+    assert_eq!(fs::read(&installed).unwrap(), b"grace 0.2.1");
+}

@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It's built on the branch `m2-why-it-broke`, one commit per task, and the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-10. M2's Tasks 1–12 are done; Task 12 added the screens: Problems, Why it broke with Fix it and Undo, "This broke a rule" on each turn, each rule's check and Block switch under Advanced, and fixes as one entry in Connections. Task 13, the desktop app (the CLI on board, live problems and notifications), is next. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
+**Last session:** 2026-12-10. M2's Tasks 1–13 are done; Task 13 put Grace's CLI inside the desktop app, and live mode now notifies when a check finds a rule broken, with the tray naming the latest problem. Task 14 is next: the real-session check (it needs you), the docs and version 0.2.0. The M1 handoff (decisions, code map) is `docs/HANDOFF.md`.
 
 ## Done
 
@@ -241,6 +241,15 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - **Rules tab:** each rule's check in plain words under Advanced, Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes. Each rule also shows how often its block refused a call this week and links to its open problem. The project's decisions are listed.
   - **Connections:** a fix, or a Block switch, shows as one entry with one Undo, from the new `GET /api/change-groups`.
   - The end-to-end tests now wait for the first screen's redirect before moving on; one run lost that race in the M1 rules flow.
+- **Task 13, the desktop app: done** (2026-12-10).
+  - The app carries Grace's CLI (Tauri's sidecar). Fix it and the Block switch copy it to `~/.grace/bin` for the hooks, and each start brings that copy up to date after an update. Nobody gets a copy before a hook needs one.
+  - After each scan, live mode also looks for broken rules and sends one notification for what it found ("R1 was broken in Maple & Moss"). The tray's status line names the latest open problem. Turning Pause off checks at once.
+  - The Windows uninstaller takes Grace's hook entries out of every project, but not when an installer runs it to update Grace (Tauri's "Uninstall before installing"): the entries run the copy in `~/.grace/bin`, which stays. `grace hook remove --all` no longer creates Grace's folder for someone who never opened Grace.
+  - `scripts/prepare-sidecar.mjs` builds the CLI for Tauri before `tauri dev` and `tauri build`. The desktop check (AGENTS.md) and CI's desktop job run it first, with `--debug`.
+  - Tried on this machine with scratch folders and the debug build: a fresh session running `npm install` in a watched project gave one notification and the tray line "R1 was broken in Maple & Moss". A second `npm install` in the same session joined that problem without another notification.
+  - Memory: 132.1 MB with the window open, 5.9 MB in the tray (budgets 250 and 60).
+  - Windows installer, built locally: 7.57 MB (budget 20), up from 4.14 MB in `v0.1.0`, since it now carries the CLI.
+  - Not checked yet: CI, since the branch isn't pushed; and, from the next installer, the toast on screen and the uninstaller itself.
 
 ## Queue
 
