@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M2, Why it broke. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0 and M1 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-11. M2 is merged into `main`: pull request #1 after CI passed (`c7ebc45`), then #2 with the serde_json security fix and `docs/ARCHITECTURE.md` (`e1ee4b4`). The release commit dates 0.2.0's changelog entry, and the security checklist ran on it. Everything passes except one item that needs your call: the email address on the two merge commits (below). Still to do: that call, then the `v0.2.0` tag with your OK, which builds the draft installers; then Queue items 1 and 3. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
+**Last session:** 2026-12-11. M2 is tagged `v0.2.0` at `8a1c5d2`, the commit that dates its changelog entry and passed the security checklist, and it's on `main`. CI passed there, and the release workflow built the draft release: Windows 6.99 MB, macOS 17.12 MB and Linux `.deb` 9.53 MB, each within the 20 MB budget. The merge commits' email address stays as it is (your call). Next: Queue items 1 and 3, installing from the `v0.2.0` draft and then publishing it, and item 7, GitHub's email privacy setting; then M3's plan. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -28,6 +28,7 @@
   - See `docs/adr/0001-stack-mascot-free.md`.
 - **Grace's own hook, though a refusal takes about 0.1 s** (maintainer, 2026-12-04). The hook spike measured p50 107 ms and p95 175 ms end to end, over the M2 plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Claude Code's deny rules would skip that cost, but they can't refuse in the rule's words, check text or "run this first", or count blocks. The hook only runs for the tools a block covers, in projects with a block.
 - **Explain and block; cite, don't quote** (maintainer, 2026-12-03, with the M2 design). Fix it for an Ignored rule turns on a block for it. Reports and tests in a project's `.grace/` folder cite the transcript (file, session, line, turn) and quote only the rule, the part that broke it and the person's own note. The full evidence stays in the app.
+- **M2's merge commits keep their email address** (maintainer, 2026-12-11). GitHub made the merge commits for pull requests #1 and #2 with the account's personal address. Changing them would mean rewriting `main`, and GitHub would still show them on the pull requests. Queue item 7 keeps later merges on the no-reply address.
 
 ## Discovery findings (2026-11-27)
 
@@ -277,25 +278,38 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 - **Merged into `main`** (2026-12-11): pull request #1 (`c7ebc45`), then #2 (`e1ee4b4`) with serde_json 1.0.157, for the one advisory that reached Grace (RUSTSEC-2026-0650), and `docs/ARCHITECTURE.md`. CI passed on both.
 - **The security checklist on the release commit** (2026-12-11), the commit that also dates 0.2.0's entry in `CHANGELOG.md`:
   - Passed: every search in sections 1–6 and 8; the checklist's tests (credential files, redaction, the API guard, writes and undo, the hook); the Rust checks (267 tests), the desktop check, the UI checks (77) and end to end (20); the licenses; both speed budgets; `pnpm audit` (nothing found); and `cargo deny check advisories` (the 4 known findings, none of which reach Grace).
-  - Needs your call: the two merge commits GitHub made for #1 and #2 have a personal email address as their author, because the GitHub account's email privacy setting is off. Every other commit uses the no-reply address. Changing them means rewriting `main`.
-  - Section 9 waits for the tag: the release workflow builds the installers and checks their size.
+  - The two merge commits GitHub made for #1 and #2 have a personal email address as their author, because the GitHub account's email privacy setting is off. Every other commit uses the no-reply address. The maintainer chose to leave them, since changing them means rewriting `main` (Decisions).
+  - Section 9 passed once tagged: each installer job built from `8a1c5d2`, with the CLI inside built in the same job, and the draft release's notes say the installers aren't signed and how to open them.
+- **Tagged `v0.2.0`** (2026-12-11) at `8a1c5d2`, pushed to `main` as a fast-forward, so GitHub made no merge commit. CI passed on `main`, all 7 checks; the CLI is 8.83 MB of its 15 MB. The release workflow built one draft release (private until published):
+
+  | Installer | Size |
+  |---|---|
+  | Windows | 6.99 MB |
+  | macOS (universal) | 17.12 MB |
+  | Linux `.deb` | 9.53 MB |
+  | Linux `.AppImage` | 83.94 MB |
+
+  - Windows and macOS grew since `v0.1.0` (4.14 MB and 10.21 MB), because each installer now carries Grace's CLI. Linux builds again, with the tray library the release workflow now installs.
+  - macOS carries the app and the CLI for both Apple chips, so it's at 17.12 of its 20 MB, already stripped and built with LTO. Watch it in M3. If it needs room, separate downloads for Intel and Apple silicon would each carry one copy instead of two.
 
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
-**Close M0 and M1**
-1. Maintainer: install the Windows build from the `v0.2.0` draft once it's tagged, rather than the [`v0.1.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-dbbf6b04a12c919dc37b): `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
+**Close M0, M1 and M2**
+1. Maintainer: install the Windows build from the [`v0.2.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-650019111e9f8ba8e939), rather than the `v0.1.0` draft: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
    - **In a fresh Windows account** (M0's done-when): reach the Sessions list in under 2 minutes with no terminal. Note how long the window takes to appear (budget 1 s).
    - **In your own account:** set up rules for a real project, and Connect. Then check:
      - that a notification appears after a compaction loses a pinned rule;
      - that closing the window keeps Grace in the tray, and clicking the tray icon brings it back;
      - that Ctrl and + zooms the window.
+   - **From M2:** that a broken rule's notification appears on screen, and that uninstalling takes Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
 3. Publish `v0.2.0` rather than `v0.1.0`, for the same reason. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. A crash anywhere in the scan job now ends it with an error instead of leaving it "running" (M2's review, `76d8ab0`), and that error is one this item should show.
+7. Maintainer: in GitHub's email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my email", so the merge commits GitHub makes for pull requests use the no-reply address. M2's two merge commits stay as they are.
 
 **Before the private alpha (after M2)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
@@ -305,7 +319,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Pick the registry name before the first published package.
 - Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities in CI, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
 - Done 2026-12-11: the checklist's vulnerability check, by hand on `f70664d`. The UI's npm packages have none. Of 7 known vulnerabilities in the Rust crates, one reached Grace: RUSTSEC-2026-0650 in serde_json 1.0.154, where a crafted key in one tool call's input made Grace's transcript parse overflow the stack and end the whole program (one made-up line crashed `grace sessions`). Fixed the same day: serde_json is 1.0.157 and the yanked serde and pin-project-lite versions are replaced, in `Cargo.lock` only, and `survives_a_line_built_to_overflow_the_stack` in `crates/grace-core/tests/claude_code.rs` guards it. The 4 left can't reach Grace, for the reasons under "Dependency findings" in the checklist.
-- Done 2026-12-11: the whole checklist on the `v0.2.0` release commit (M2 progress above, and the checklist's Runs table).
+- Done 2026-12-11: the whole checklist on the `v0.2.0` release commit, section 9 once it was tagged (M2 progress above, and the checklist's Runs table).
 
 **Small problems from M2's review, for later**
 - A call declined at Claude Code's permission prompt still counts as a break, and notifies.
@@ -323,7 +337,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built and merged into `main` (`docs/plans/m2.md`). CI and the security checklist passed, apart from the merge commits' email address, which waits for your call. It closes with the `v0.2.0` tag. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`); closes with Queue items 1 and 3. Then the private alpha and the first five-person user test.
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
@@ -339,4 +353,3 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 - When a block was on and a message also asked for the call, the verdict says Overridden, as spec §8.3 orders them, so Fix it records a decision instead of repairing the hook. Should a failed block come first? (Raised by M2's review.)
 - Claude Code ran the spike's hooks through Git Bash. On a computer without Git Bash, does it run them through PowerShell, and does Grace's quoting still work there?
 - M2's review suggests a hook health check: notice when Grace's entries are gone from `settings.local.json`, or `disableAllHooks` is on, and offer one action, "Put Grace's hooks back". Before the alpha, or later?
-- The two merge commits GitHub made for M2's pull requests carry a personal email address as their author. Leave them, since they're already public, and turn on GitHub's "Keep my email addresses private" so later merges use the no-reply address? Or rewrite `main` to change them?
