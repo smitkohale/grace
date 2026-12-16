@@ -4,11 +4,13 @@
 //! and turns each line into normalized events and context changes. Verified
 //! against Claude Code 2.1.330. Unknown entry types are logged, never fatal.
 
-use super::{Adapter, BlobRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
+use super::{
+    Adapter, BlobRef, EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
+};
 use crate::fingerprint::fnv1a64;
 use crate::{
-    Boundary, BoundaryKind, Event, EventKind, Redactor, ToolId, paths, prefix_chars, timefmt,
-    truncate_chars,
+    Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId, paths, prefix_chars,
+    timefmt, truncate_chars,
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -19,8 +21,11 @@ use std::path::{Path, PathBuf};
 /// 1: first release of the M0 parser (turns counted from `promptIndex`, 1-based).
 // 2: blob index, and requests keep their base and tail hashes (M1).
 // 3: tool calls, user messages and tool results keep their line's byte offset (M2).
-const PARSER_VERSION: u32 = 3;
+// 4: each task's words and status, and the files edits changed (M3).
+const PARSER_VERSION: u32 = 4;
 const SUMMARY_CHARS: usize = 160;
+/// Edited files' paths are kept whole up to this many characters.
+const PATH_CHARS: usize = 400;
 const TITLE_CHARS: usize = 80;
 const PROMPT_CHARS: usize = 200;
 /// How much text to look at before summarizing (secrets are redacted within it).
@@ -73,6 +78,13 @@ const TASK_TOOLS: &[&str] = &[
     "TodoWrite",
     "TaskCreate",
     "TaskUpdate",
+];
+/// Tools whose call changes a file, with the input key that names the file.
+const EDIT_TOOLS: &[(&str, &str)] = &[
+    ("Edit", "file_path"),
+    ("Write", "file_path"),
+    ("MultiEdit", "file_path"),
+    ("NotebookEdit", "notebook_path"),
 ];
 
 /// Reads Claude Code transcripts under `<claude home>/projects`.
@@ -282,6 +294,20 @@ impl Parser<'_> {
         self.redactor.summary(text, max)
     }
 
+    /// The current turn, once the first prompt has started one.
+    fn turn(&self) -> Option<u32> {
+        (self.state.turn > 0).then_some(self.state.turn)
+    }
+
+    /// Counts a tool input whose shape Grace doesn't know, for the drift log.
+    fn unknown_input(&mut self, tool: &str) {
+        *self
+            .stats
+            .unknown
+            .entry(format!("tool_input/{tool}"))
+            .or_insert(0) += 1;
+    }
+
     fn entry(&mut self, e: &Value, sink: Sink) -> Result<()> {
         self.observe(e);
         match str_at(e, "type").unwrap_or("(no type)") {
@@ -393,7 +419,7 @@ impl Parser<'_> {
             kind: ev.kind,
             label: ev.label,
             line_no: self.state.line_no,
-            turn: (self.state.turn > 0).then_some(self.state.turn),
+            turn: self.turn(),
             timestamp: timestamp(e),
             uuid: str_at(e, "uuid").map(String::from),
             parent_uuid: str_at(e, "parentUuid").map(String::from),
@@ -492,7 +518,55 @@ impl Parser<'_> {
             ev(EventKind::ToolResult, "user/tool_result", summary, detail),
             e,
             sink,
-        )
+        )?;
+
+        if name == "TaskCreate" {
+            self.task_created(id, &text, is_error, sink)?;
+        }
+        // An edit counts once its result says it worked.
+        if let Some(index) = self
+            .state
+            .pending_edits
+            .iter()
+            .position(|(known, _)| known == id)
+        {
+            let (_, edit) = self.state.pending_edits.remove(index);
+            if !is_error {
+                sink(Parsed::Edit(edit))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// TaskCreate's result gives the new task its number ("Task #4 created
+    /// successfully: …"), which TaskUpdate uses. A failed TaskCreate added
+    /// nothing, so its task comes off the list again.
+    fn task_created(&mut self, id: &str, result: &str, is_error: bool, sink: Sink) -> Result<()> {
+        let Some(index) = self
+            .state
+            .pending_creates
+            .iter()
+            .position(|(known, _)| known == id)
+        else {
+            return Ok(());
+        };
+        let (_, number) = self.state.pending_creates.remove(index);
+        let Some(task) = self
+            .state
+            .tasks
+            .iter()
+            .position(|task| task.key.as_deref() == Some(number.as_str()))
+        else {
+            return Ok(());
+        };
+        if is_error {
+            self.state.tasks.remove(task);
+            return sink(Parsed::Tasks(self.state.tasks.clone()));
+        }
+        if let Some(given) = task_number(result) {
+            self.state.tasks[task].key = Some(given);
+        }
+        Ok(())
     }
 
     fn tool_name(&self, id: &str) -> Option<&str> {
@@ -650,7 +724,7 @@ impl Parser<'_> {
         )?;
 
         if TASK_TOOLS.contains(&name.as_str()) {
-            let (summary, detail) = task_summary(&name, input);
+            let (summary, detail, changed) = self.apply_task_tool(&name, &id, input, e);
             let summary = self.clean(&summary, SUMMARY_CHARS);
             let update = ev(
                 EventKind::TaskUpdate,
@@ -666,8 +740,260 @@ impl Parser<'_> {
                 e,
                 sink,
             )?;
+            if changed {
+                sink(Parsed::Tasks(self.state.tasks.clone()))?;
+            }
+        }
+        let edited = EDIT_TOOLS
+            .iter()
+            .find(|(tool, _)| *tool == name)
+            .and_then(|(_, key)| str_at(input, key));
+        if let Some(path) = edited {
+            let edit = EditRef {
+                path: self.clean(path, PATH_CHARS),
+                line_no: self.state.line_no,
+                turn: self.turn(),
+                timestamp: timestamp(e),
+            };
+            self.state.pending_edits.push((id.clone(), edit));
+            if self.state.pending_edits.len() > REMEMBERED_TOOL_IDS {
+                self.state.pending_edits.remove(0);
+            }
         }
         Ok(())
+    }
+
+    /// Applies one task tool call to the session's task list. Returns the
+    /// event's summary and detail, and whether the list changed.
+    fn apply_task_tool(
+        &mut self,
+        tool: &str,
+        id: &str,
+        input: &Value,
+        e: &Value,
+    ) -> (String, Value, bool) {
+        let at = Stamp {
+            line_no: self.state.line_no,
+            turn: self.turn(),
+            timestamp: timestamp(e),
+        };
+        match tool {
+            "TaskCreate" => {
+                let Some(subject) =
+                    str_at(input, "subject").or_else(|| str_at(input, "description"))
+                else {
+                    self.unknown_input(tool);
+                    return ("Task added: a task".into(), json!({ "tool": tool }), false);
+                };
+                // Claude Code numbers tasks in the order they're added. Its
+                // result confirms the number (`task_created`).
+                self.state.task_creates += 1;
+                let number = self.state.task_creates.to_string();
+                self.state
+                    .pending_creates
+                    .push((id.to_string(), number.clone()));
+                if self.state.pending_creates.len() > REMEMBERED_TOOL_IDS {
+                    self.state.pending_creates.remove(0);
+                }
+                let task = TaskItem {
+                    text: self.clean(subject, SUMMARY_CHARS),
+                    status: TaskStatus::Pending,
+                    line_no: at.line_no,
+                    turn: at.turn,
+                    timestamp: at.timestamp,
+                    key: Some(number),
+                };
+                self.state.tasks.push(task);
+                (
+                    format!("Task added: {subject}"),
+                    json!({ "tool": tool }),
+                    true,
+                )
+            }
+            "TaskUpdate" => {
+                let status = str_at(input, "status").unwrap_or("updated");
+                let detail = json!({ "tool": tool, "status": status });
+                let number = match &input["taskId"] {
+                    Value::String(number) => number.clone(),
+                    Value::Number(number) => number.to_string(),
+                    _ => {
+                        self.unknown_input(tool);
+                        return (format!("Task ?: {status}"), detail, false);
+                    }
+                };
+                let summary = format!("Task {number}: {status}");
+                let changed = self.update_task(tool, &number, input, at);
+                (summary, detail, changed)
+            }
+            _ => {
+                let changed = if let Some(items) = input["items"]
+                    .as_array()
+                    .or_else(|| input["todos"].as_array())
+                {
+                    self.replace_tasks(tool, items, at)
+                } else if tool == "mcp__ccd_turn__update_plan"
+                    && (input["advance"].as_bool() == Some(true)
+                        || input["done"].is_array()
+                        || input["start"].is_u64())
+                {
+                    self.step_plan(input, &at)
+                } else {
+                    self.unknown_input(tool);
+                    return (
+                        "Task list progress updated".into(),
+                        json!({ "tool": tool }),
+                        false,
+                    );
+                };
+                let tasks = &self.state.tasks;
+                let count = |status| tasks.iter().filter(|task| task.status == status).count();
+                let (total, done, active) = (
+                    tasks.len(),
+                    count(TaskStatus::Completed),
+                    count(TaskStatus::InProgress),
+                );
+                let noun = if total == 1 { "item" } else { "items" };
+                (
+                    format!("Task list: {total} {noun}, {done} done, {active} in progress"),
+                    json!({ "tool": tool, "items": total, "done": done, "in_progress": active }),
+                    changed,
+                )
+            }
+        }
+    }
+
+    /// A whole new list, from the desktop app's plan or TodoWrite. A task left
+    /// as it was keeps the line where it last changed.
+    fn replace_tasks(&mut self, tool: &str, items: &[Value], at: Stamp) -> bool {
+        let previous = std::mem::take(&mut self.state.tasks);
+        let mut unmatched = previous.clone();
+        let mut tasks = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(text) = str_at(item, "content")
+                .or_else(|| str_at(item, "text"))
+                .or_else(|| str_at(item, "subject"))
+            else {
+                self.unknown_input(tool);
+                continue;
+            };
+            let text = self.clean(text, SUMMARY_CHARS);
+            let status = match str_at(item, "status").and_then(TaskStatus::parse) {
+                Some(status) => status,
+                None => {
+                    self.unknown_input(tool);
+                    TaskStatus::Pending
+                }
+            };
+            let kept = unmatched
+                .iter()
+                .position(|task| task.text == text && task.status == status)
+                .map(|index| unmatched.remove(index));
+            tasks.push(kept.unwrap_or_else(|| TaskItem {
+                text,
+                status,
+                line_no: at.line_no,
+                turn: at.turn,
+                timestamp: at.timestamp.clone(),
+                key: None,
+            }));
+        }
+        let changed = tasks.len() != previous.len()
+            || tasks
+                .iter()
+                .zip(&previous)
+                .any(|(new, old)| new.text != old.text || new.status != old.status);
+        self.state.tasks = tasks;
+        changed
+    }
+
+    /// The desktop app's plan, a step at a time: `advance` finishes the task
+    /// in progress and starts the next one; `done` and `start` name tasks by
+    /// number, from 1.
+    fn step_plan(&mut self, input: &Value, at: &Stamp) -> bool {
+        let tasks = &mut self.state.tasks;
+        let mut changed = false;
+        let mut set = |task: &mut TaskItem, status| {
+            if task.status != status {
+                task.status = status;
+                at.apply(task);
+                changed = true;
+            }
+        };
+        if input["advance"].as_bool() == Some(true) {
+            let mut from = 0;
+            if let Some(index) = tasks
+                .iter()
+                .position(|task| task.status == TaskStatus::InProgress)
+            {
+                set(&mut tasks[index], TaskStatus::Completed);
+                from = index + 1;
+            }
+            let next = (from..tasks.len())
+                .chain(0..from)
+                .find(|&index| tasks[index].status == TaskStatus::Pending);
+            if let Some(index) = next {
+                set(&mut tasks[index], TaskStatus::InProgress);
+            }
+        }
+        let numbered = |n: &Value| {
+            n.as_u64()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|index| usize::try_from(index).ok())
+        };
+        for index in input["done"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(numbered)
+        {
+            if let Some(task) = tasks.get_mut(index) {
+                set(task, TaskStatus::Completed);
+            }
+        }
+        if let Some(task) = numbered(&input["start"]).and_then(|index| tasks.get_mut(index)) {
+            set(task, TaskStatus::InProgress);
+        }
+        changed
+    }
+
+    /// TaskUpdate: one task's status or words, found by its number. A task
+    /// Grace hasn't seen, such as one from another session, is skipped.
+    fn update_task(&mut self, tool: &str, number: &str, input: &Value, at: Stamp) -> bool {
+        let Some(index) = self
+            .state
+            .tasks
+            .iter()
+            .position(|task| task.key.as_deref() == Some(number))
+        else {
+            return false;
+        };
+        let mut changed = false;
+        match str_at(input, "status") {
+            Some("deleted") => {
+                self.state.tasks.remove(index);
+                return true;
+            }
+            Some(status) => match TaskStatus::parse(status) {
+                Some(status) if status != self.state.tasks[index].status => {
+                    self.state.tasks[index].status = status;
+                    changed = true;
+                }
+                Some(_) => {}
+                None => self.unknown_input(tool),
+            },
+            None => {}
+        }
+        if let Some(subject) = str_at(input, "subject") {
+            let text = self.clean(subject, SUMMARY_CHARS);
+            if text != self.state.tasks[index].text {
+                self.state.tasks[index].text = text;
+                changed = true;
+            }
+        }
+        if changed {
+            at.apply(&mut self.state.tasks[index]);
+        }
+        changed
     }
 
     fn system(&mut self, e: &Value, sink: Sink) -> Result<()> {
@@ -1013,47 +1339,29 @@ fn tool_preview(input: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn task_summary(tool: &str, input: &Value) -> (String, Value) {
-    if let Some(items) = input["items"]
-        .as_array()
-        .or_else(|| input["todos"].as_array())
-    {
-        let count = |status: &str| {
-            items
-                .iter()
-                .filter(|item| str_at(item, "status") == Some(status))
-                .count()
-        };
-        let (total, done, active) = (items.len(), count("completed"), count("in_progress"));
-        let noun = if total == 1 { "item" } else { "items" };
-        let summary = format!("Task list: {total} {noun}, {done} done, {active} in progress");
-        let detail = json!({ "tool": tool, "items": total, "done": done, "in_progress": active });
-        return (summary, detail);
+/// Where a task last changed.
+struct Stamp {
+    line_no: u64,
+    turn: Option<u32>,
+    timestamp: Option<String>,
+}
+
+impl Stamp {
+    fn apply(&self, task: &mut TaskItem) {
+        task.line_no = self.line_no;
+        task.turn = self.turn;
+        task.timestamp = self.timestamp.clone();
     }
-    match tool {
-        "TaskCreate" => {
-            let subject = str_at(input, "subject")
-                .or_else(|| str_at(input, "description"))
-                .unwrap_or("a task");
-            (format!("Task added: {subject}"), json!({ "tool": tool }))
-        }
-        "TaskUpdate" => {
-            let status = str_at(input, "status").unwrap_or("updated");
-            let id = match &input["taskId"] {
-                Value::String(id) => id.clone(),
-                Value::Number(id) => id.to_string(),
-                _ => "?".to_string(),
-            };
-            (
-                format!("Task {id}: {status}"),
-                json!({ "tool": tool, "status": status }),
-            )
-        }
-        _ => (
-            "Task list progress updated".to_string(),
-            json!({ "tool": tool }),
-        ),
-    }
+}
+
+/// The number in TaskCreate's result: "Task #4 created successfully: …".
+fn task_number(result: &str) -> Option<String> {
+    let start = result.find('#')? + 1;
+    let digits: String = result[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    (!digits.is_empty()).then_some(digits)
 }
 
 /// `150000` → `150k`.

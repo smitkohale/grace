@@ -1,8 +1,10 @@
 //! Claude Code adapter v0 against synthetic fixtures shaped like 2.1.330 transcripts.
 
-use grace_core::adapters::{Adapter, ClaudeCode, ParseOutcome, ParseState, Parsed, SessionRef};
+use grace_core::adapters::{
+    Adapter, ClaudeCode, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, TaskItem,
+};
 use grace_core::paths::is_credential_file;
-use grace_core::{Boundary, BoundaryKind, Event, EventKind, Redactor, ToolId};
+use grace_core::{Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,17 +30,23 @@ fn session_ref(path: &Path) -> SessionRef {
 struct Run {
     events: Vec<Event>,
     boundaries: Vec<Boundary>,
+    /// The session's task list after each update.
+    tasks: Vec<Vec<TaskItem>>,
+    edits: Vec<EditRef>,
     outcome: ParseOutcome,
 }
 
 fn parse_with(path: &Path, state: Option<ParseState>) -> Run {
     let adapter = ClaudeCode::new(path.parent().unwrap().to_path_buf());
     let (mut events, mut boundaries) = (Vec::new(), Vec::new());
+    let (mut tasks, mut edits) = (Vec::new(), Vec::new());
     let mut sink = |item: Parsed| -> anyhow::Result<()> {
         match item {
             Parsed::Event(event) => events.push(event),
             Parsed::Boundary(boundary) => boundaries.push(boundary),
             Parsed::Blob(_) => {}
+            Parsed::Tasks(list) => tasks.push(list),
+            Parsed::Edit(edit) => edits.push(edit),
         }
         Ok(())
     };
@@ -48,6 +56,8 @@ fn parse_with(path: &Path, state: Option<ParseState>) -> Run {
     Run {
         events,
         boundaries,
+        tasks,
+        edits,
         outcome,
     }
 }
@@ -380,6 +390,227 @@ fn task_updates_from_three_tools() {
             "Task added: Write docs",
         ]
     );
+}
+
+/// `(words, status, line)` for each task in a list.
+fn task_rows(list: &[TaskItem]) -> Vec<(&str, TaskStatus, u64)> {
+    list.iter()
+        .map(|task| (task.text.as_str(), task.status, task.line_no))
+        .collect()
+}
+
+/// Where you left off needs each task's words and status as the agent last
+/// left them (M3). The desktop app's plan sends its whole list, then
+/// `advance`, or `done` and `start` by number. Each task keeps the line where
+/// it last changed, so it links back to that turn.
+#[test]
+fn keeps_the_desktop_plan_as_it_was_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_temp(
+        dir.path(),
+        "plan.jsonl",
+        &[
+            r#"{"type":"user","message":{"role":"user","content":"Ship the release"},"origin":{"kind":"human"},"timestamp":"2026-12-17T10:00:00.000Z"}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"p1","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"Date the changelog","status":"in_progress"},{"content":"Run the checklist","status":"pending"},{"content":"Tag v0.3.0","status":"pending"}],"scope":"first_task"}}]},"timestamp":"2026-12-17T10:00:01.000Z"}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"p2","name":"mcp__ccd_turn__update_plan","input":{"advance":true}}]},"timestamp":"2026-12-17T10:05:00.000Z"}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"p3","name":"mcp__ccd_turn__update_plan","input":{"done":[2],"start":3}}]},"timestamp":"2026-12-17T10:09:00.000Z"}"#,
+        ],
+    );
+    let run = parse(&path);
+    assert_eq!(run.tasks.len(), 3, "one list per update");
+    let last = run.tasks.last().unwrap();
+    assert_eq!(
+        task_rows(last),
+        [
+            ("Date the changelog", TaskStatus::Completed, 3),
+            ("Run the checklist", TaskStatus::Completed, 4),
+            ("Tag v0.3.0", TaskStatus::InProgress, 4),
+        ]
+    );
+    assert_eq!(last[2].turn, Some(1));
+    assert_eq!(
+        last[2].timestamp.as_deref(),
+        Some("2026-12-17T10:09:00.000Z")
+    );
+    let summaries: Vec<_> = run
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::TaskUpdate)
+        .map(|e| e.summary.as_str())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            "Task list: 3 items, 0 done, 1 in progress",
+            "Task list: 3 items, 1 done, 1 in progress",
+            "Task list: 3 items, 2 done, 1 in progress",
+        ]
+    );
+}
+
+/// TodoWrite replaces the whole list, and a task it leaves as it was keeps
+/// its line. TaskCreate adds one task and TaskUpdate changes one, by the
+/// number Claude Code gives it in TaskCreate's result. Words are redacted.
+#[test]
+fn keeps_todo_lists_and_single_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_temp(
+        dir.path(),
+        "todos.jsonl",
+        &[
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"w1","name":"TodoWrite","input":{"todos":[{"content":"Read the spec","status":"completed","activeForm":"Reading the spec"},{"content":"Rotate sk-ant-api03-AbCdEf0123456789AbCdEf0123456789","status":"in_progress","activeForm":"Rotating"}]}}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"w2","name":"TodoWrite","input":{"todos":[{"content":"Read the spec","status":"completed","activeForm":"Reading the spec"},{"content":"Rotate sk-ant-api03-AbCdEf0123456789AbCdEf0123456789","status":"completed","activeForm":"Rotating"},{"content":"Build it","status":"pending","activeForm":"Building it"}]}}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"c1","name":"TaskCreate","input":{"subject":"Write docs","description":"For the CLI"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"Task #4 created successfully: Write docs"}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"c2","name":"TaskCreate","input":{"subject":"Drop me"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c2","content":"Task #5 created successfully: Drop me"}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"u1","name":"TaskUpdate","input":{"taskId":"4","status":"in_progress"}}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"u2","name":"TaskUpdate","input":{"taskId":"5","status":"deleted"}}]}}"#,
+        ],
+    );
+    let run = parse(&path);
+    let last = run.tasks.last().unwrap();
+    assert_eq!(
+        task_rows(last),
+        [
+            ("Read the spec", TaskStatus::Completed, 1),
+            ("Rotate [redacted:api-key]", TaskStatus::Completed, 2),
+            ("Build it", TaskStatus::Pending, 2),
+            ("Write docs", TaskStatus::InProgress, 7),
+        ]
+    );
+    let dump = format!("{:?}{:?}", run.tasks, run.outcome.state);
+    assert!(!dump.contains("sk-ant-api03"), "a task leaked a secret");
+
+    // Without a number in the result, tasks are numbered in the order they
+    // were added, as Claude Code numbers them.
+    let path = write_temp(
+        dir.path(),
+        "numbers.jsonl",
+        &[
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"c1","name":"TaskCreate","input":{"subject":"First"}}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"c2","name":"TaskCreate","input":{"subject":"Second"}}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"u1","name":"TaskUpdate","input":{"taskId":"2","status":"completed"}}]}}"#,
+        ],
+    );
+    let run = parse(&path);
+    assert_eq!(
+        task_rows(run.tasks.last().unwrap()),
+        [
+            ("First", TaskStatus::Pending, 1),
+            ("Second", TaskStatus::Completed, 3),
+        ]
+    );
+}
+
+/// Files changed come from edits that worked: Edit, Write, MultiEdit and
+/// NotebookEdit. An edit that failed or was refused changed nothing.
+#[test]
+fn keeps_the_files_each_edit_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_temp(
+        dir.path(),
+        "edits.jsonl",
+        &[
+            r#"{"type":"user","message":{"role":"user","content":"Fix the loader"},"origin":{"kind":"human"}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/home/test/maple/src/main.rs","old_string":"a","new_string":"b"}}]},"timestamp":"2026-12-17T11:00:00.000Z"}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e1","content":"The file has been updated."}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"e2","name":"Write","input":{"file_path":"/home/test/maple/README.md","content":"x"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e2","is_error":true,"content":"File has not been read yet."}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"e3","name":"MultiEdit","input":{"file_path":"/home/test/maple/src/main.rs","edits":[]}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e3","content":"Applied 0 edits."}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"e4","name":"NotebookEdit","input":{"notebook_path":"/home/test/maple/notes.ipynb","new_source":"x"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e4","content":"Updated cell."}]}}"#,
+        ],
+    );
+    let run = parse(&path);
+    let edits: Vec<_> = run
+        .edits
+        .iter()
+        .map(|edit| (edit.path.as_str(), edit.line_no))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            ("/home/test/maple/src/main.rs", 2),
+            ("/home/test/maple/src/main.rs", 6),
+            ("/home/test/maple/notes.ipynb", 8),
+        ]
+    );
+    assert_eq!(run.edits[0].turn, Some(1));
+    assert_eq!(
+        run.edits[0].timestamp.as_deref(),
+        Some("2026-12-17T11:00:00.000Z")
+    );
+}
+
+/// A growing transcript is read in pieces. The task list, and an edit whose
+/// result arrives in the next piece, carry over from one read to the next.
+#[test]
+fn tasks_and_edits_carry_over_between_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let first_half = [
+        r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"p1","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"A","status":"in_progress"},{"content":"B","status":"pending"}]}}]}}"#,
+        r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/home/test/maple/a.rs","old_string":"a","new_string":"b"}}]}}"#,
+    ];
+    let path = write_temp(dir.path(), "growing.jsonl", &first_half);
+    let first = parse(&path);
+    assert!(
+        first.edits.is_empty(),
+        "the edit's result isn't written yet"
+    );
+
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(
+        file,
+        r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"e1","content":"The file has been updated."}}]}}}}"#
+    )
+    .unwrap();
+    writeln!(
+        file,
+        r#"{{"type":"assistant","message":{{"model":"claude-opus-5-5","role":"assistant","content":[{{"type":"tool_use","id":"p2","name":"mcp__ccd_turn__update_plan","input":{{"advance":true}}}}]}}}}"#
+    )
+    .unwrap();
+    drop(file);
+    let second = parse_with(&path, Some(first.outcome.state.clone()));
+    assert_eq!(
+        task_rows(second.tasks.last().unwrap()),
+        [
+            ("A", TaskStatus::Completed, 4),
+            ("B", TaskStatus::InProgress, 4)
+        ]
+    );
+    let edits: Vec<_> = second
+        .edits
+        .iter()
+        .map(|edit| (edit.path.as_str(), edit.line_no))
+        .collect();
+    assert_eq!(edits, [("/home/test/maple/a.rs", 2)]);
+}
+
+/// A task tool input Grace doesn't recognise is counted for the drift log,
+/// never fatal, and the session reads on.
+#[test]
+fn an_unknown_task_tool_shape_is_counted_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_temp(
+        dir.path(),
+        "odd-plan.jsonl",
+        &[
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"p1","name":"mcp__ccd_turn__update_plan","input":{"rows":[{"title":"A"}]}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"after"},"origin":{"kind":"human"}}"#,
+        ],
+    );
+    let run = parse(&path);
+    assert_eq!(
+        run.outcome
+            .stats
+            .unknown
+            .get("tool_input/mcp__ccd_turn__update_plan"),
+        Some(&1)
+    );
+    assert!(run.tasks.is_empty());
+    assert!(run.events.iter().any(|e| e.summary == "after"));
 }
 
 #[test]

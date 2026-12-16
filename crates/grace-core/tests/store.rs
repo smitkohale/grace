@@ -1,8 +1,10 @@
 //! The SQLite store: migrations, writes, queries and drift records.
 
-use grace_core::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
+use grace_core::adapters::{
+    EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
+};
 use grace_core::store::{SessionQuery, Store};
-use grace_core::{Boundary, BoundaryKind, Event, EventKind, ToolId};
+use grace_core::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -74,10 +76,10 @@ fn migrations_are_idempotent() {
     let path = dir.path().join("new folder").join("grace.db");
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 7);
+        assert_eq!(store.schema_version().unwrap(), 8);
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 7);
+    assert_eq!(store.schema_version().unwrap(), 8);
 }
 
 /// On a first run, a scan and a screen open the new database at the same
@@ -104,7 +106,7 @@ fn a_new_database_opened_twice_at_once_is_migrated_once() {
                 .join()
                 .unwrap()
                 .unwrap_or_else(|err| panic!("round {round}: {err:#}"));
-            assert_eq!(version, 7);
+            assert_eq!(version, 8);
         }
     }
 }
@@ -273,4 +275,72 @@ fn lists_projects_with_their_sessions() {
         "Maple & Moss"
     );
     assert!(store.project(999).unwrap().is_none());
+}
+
+/// Where you left off (M3) reads each session's task list as the agent last
+/// left it, and the files its edits changed, from the store. A new list
+/// replaces the old one; each file is kept once, with its edit count and its
+/// latest edit. Reading a session again from the start clears both.
+#[test]
+fn keeps_each_sessions_latest_tasks_and_its_edits() {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = |text: &str, status, line_no| TaskItem {
+        text: text.into(),
+        status,
+        line_no,
+        turn: Some(1),
+        timestamp: Some("2026-12-17T10:00:00.000Z".into()),
+        key: None,
+    };
+    let edit = |path: &str, line_no| EditRef {
+        path: path.into(),
+        line_no,
+        turn: Some(1),
+        timestamp: None,
+    };
+    store
+        .write_session(&session("a.jsonl"), None, false, |writer| {
+            writer.push(Parsed::Tasks(vec![task("Plan", TaskStatus::InProgress, 2)]))?;
+            writer.push(Parsed::Edit(edit("/p/a.rs", 3)))?;
+            writer.push(Parsed::Tasks(vec![
+                task("Plan", TaskStatus::Completed, 4),
+                task("Build", TaskStatus::InProgress, 4),
+            ]))?;
+            writer.push(Parsed::Edit(edit("/p/a.rs", 5)))?;
+            writer.push(Parsed::Edit(edit("/p/b.rs", 6)))?;
+            Ok(outcome("Tasks", 0))
+        })
+        .unwrap();
+    let id = store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
+
+    let tasks: Vec<_> = store
+        .session_tasks(id)
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.text, t.status, t.line_no))
+        .collect();
+    assert_eq!(
+        tasks,
+        [
+            ("Plan".to_string(), TaskStatus::Completed, 4),
+            ("Build".to_string(), TaskStatus::InProgress, 4),
+        ]
+    );
+    let edits: Vec<_> = store
+        .session_edits(id)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.path, e.edits, e.line_no))
+        .collect();
+    // The most recently edited file first.
+    assert_eq!(
+        edits,
+        [("/p/b.rs".to_string(), 1, 6), ("/p/a.rs".to_string(), 2, 5)]
+    );
+
+    store
+        .write_session(&session("a.jsonl"), None, true, |_| Ok(outcome("Tasks", 0)))
+        .unwrap();
+    assert!(store.session_tasks(id).unwrap().is_empty());
+    assert!(store.session_edits(id).unwrap().is_empty());
 }

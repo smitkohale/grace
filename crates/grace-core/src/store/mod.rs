@@ -4,7 +4,7 @@
 mod migrations;
 
 use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
-use crate::{BoundaryKind, EventKind, ToolId, timefmt};
+use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, timefmt};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
@@ -105,6 +105,29 @@ pub struct ProjectRow {
     pub name: String,
     pub sessions: i64,
     pub last_active_at: Option<String>,
+}
+
+/// One task in a session's latest task list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TaskRow {
+    pub idx: u32,
+    pub text: String,
+    pub status: TaskStatus,
+    /// Where the task last changed.
+    pub line_no: u64,
+    pub turn: Option<u32>,
+    pub timestamp: Option<String>,
+}
+
+/// One file a session's edits changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EditRow {
+    pub path: String,
+    pub edits: u32,
+    /// The latest edit's line.
+    pub line_no: u64,
+    pub turn: Option<u32>,
+    pub timestamp: Option<String>,
 }
 
 /// Result of [`Store::write_session`].
@@ -269,6 +292,8 @@ impl Store {
                     tx.execute("DELETE FROM events WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM boundaries WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM blobs WHERE session_ref = ?1", [id])?;
+                    tx.execute("DELETE FROM session_tasks WHERE session_ref = ?1", [id])?;
+                    tx.execute("DELETE FROM session_edits WHERE session_ref = ?1", [id])?;
                     tx.execute(
                         "UPDATE sessions SET event_count = 0, bad_lines = 0, parse_state = NULL WHERE id = ?1",
                         [id],
@@ -342,6 +367,44 @@ impl Store {
             version: outcome.state.info.version.clone(),
             stats: outcome.stats,
         })
+    }
+
+    /// A session's task list as the agent last left it, in list order.
+    pub fn session_tasks(&self, session_ref: i64) -> Result<Vec<TaskRow>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT idx, text, status, line_no, turn, ts FROM session_tasks
+             WHERE session_ref = ?1 ORDER BY idx",
+        )?;
+        let rows = stmt.query_map([session_ref], |row| {
+            let status: String = row.get(2)?;
+            Ok(TaskRow {
+                idx: row.get(0)?,
+                text: row.get(1)?,
+                status: TaskStatus::parse(&status).unwrap_or(TaskStatus::Pending),
+                line_no: row.get::<_, i64>(3)? as u64,
+                turn: row.get(4)?,
+                timestamp: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The files a session's edits changed, most recently edited first.
+    pub fn session_edits(&self, session_ref: i64) -> Result<Vec<EditRow>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path, edits, line_no, turn, ts FROM session_edits
+             WHERE session_ref = ?1 ORDER BY line_no DESC",
+        )?;
+        let rows = stmt.query_map([session_ref], |row| {
+            Ok(EditRow {
+                path: row.get(0)?,
+                edits: row.get(1)?,
+                line_no: row.get::<_, i64>(2)? as u64,
+                turn: row.get(3)?,
+                timestamp: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Sessions, most recently active first.
@@ -592,6 +655,44 @@ impl SessionWriter<'_> {
                         blob.hash,
                         blob.line_no as i64,
                         blob.offset as i64,
+                    ])?;
+            }
+            Parsed::Tasks(tasks) => {
+                // Each list is the whole list, so it replaces the last one.
+                self.conn
+                    .prepare_cached("DELETE FROM session_tasks WHERE session_ref = ?1")?
+                    .execute([self.session_ref])?;
+                let mut insert = self.conn.prepare_cached(
+                    "INSERT INTO session_tasks (session_ref, idx, text, status, line_no, turn, ts)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )?;
+                for (idx, task) in tasks.iter().enumerate() {
+                    insert.execute(params![
+                        self.session_ref,
+                        idx as i64,
+                        task.text,
+                        task.status.as_str(),
+                        task.line_no as i64,
+                        task.turn,
+                        task.timestamp,
+                    ])?;
+                }
+            }
+            Parsed::Edit(edit) => {
+                self.conn
+                    .prepare_cached(
+                        "INSERT INTO session_edits (session_ref, path, edits, line_no, turn, ts)
+                         VALUES (?1, ?2, 1, ?3, ?4, ?5)
+                         ON CONFLICT (session_ref, path) DO UPDATE SET
+                            edits = edits + 1, line_no = excluded.line_no,
+                            turn = excluded.turn, ts = excluded.ts",
+                    )?
+                    .execute(params![
+                        self.session_ref,
+                        edit.path,
+                        edit.line_no as i64,
+                        edit.turn,
+                        edit.timestamp,
                     ])?;
             }
         }

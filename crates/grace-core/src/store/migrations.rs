@@ -193,4 +193,38 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE UNIQUE INDEX breaks_flagged_turn ON breaks(incident_id, turn)
         WHERE found_by = 'flag';
     ",
+    // v8 (M3): where you left off. Each session's task list as the agent last
+    // left it, the files its edits changed, and the tasks people add
+    // themselves, kept on this computer only.
+    r"
+    CREATE TABLE session_tasks (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        idx INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL,
+        line_no INTEGER NOT NULL,
+        turn INTEGER,
+        ts TEXT,
+        PRIMARY KEY (session_ref, idx)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE session_edits (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        edits INTEGER NOT NULL,
+        line_no INTEGER NOT NULL,
+        turn INTEGER,
+        ts TEXT,
+        PRIMARY KEY (session_ref, path)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE user_tasks (
+        id INTEGER PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        done_at TEXT
+    );
+    CREATE INDEX user_tasks_project ON user_tasks(project_path);
+    ",
 ];

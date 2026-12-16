@@ -34,5 +34,5 @@ pub mod timefmt;
 pub mod verdict;
 pub mod window_theme;
 
-pub use event::{Boundary, BoundaryKind, Event, EventKind, ToolId};
+pub use event::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId};
 pub use redact::{Redactor, one_line, prefix_chars, truncate_chars};

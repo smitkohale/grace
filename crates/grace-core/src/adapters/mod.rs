@@ -2,7 +2,7 @@
 
 pub mod claude_code;
 
-use crate::{Boundary, Event, Redactor, ToolId};
+use crate::{Boundary, Event, Redactor, TaskStatus, ToolId};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -61,6 +61,17 @@ pub struct ParseState {
     pub custom_title: Option<String>,
     pub summary_title: Option<String>,
     pub info: SessionInfo,
+    /// The session's task list so far, so the next read updates it.
+    pub tasks: Vec<TaskItem>,
+    /// How many tasks TaskCreate added, which numbers them when its result
+    /// doesn't.
+    pub task_creates: u32,
+    /// TaskCreate calls whose result isn't read yet: tool use id and the
+    /// task's number so far.
+    pub pending_creates: Vec<(String, String)>,
+    /// Edits whose result isn't read yet, by tool use id. An edit counts
+    /// only once its result says it worked.
+    pub pending_edits: Vec<(String, EditRef)>,
 }
 
 impl ParseState {
@@ -83,6 +94,36 @@ pub enum Parsed {
     /// Where a message blob sits in the file, so a request's messages can be
     /// read back later without keeping their text (see `evidence`).
     Blob(BlobRef),
+    /// The session's whole task list after an update.
+    Tasks(Vec<TaskItem>),
+    /// A file that one of the AI's edits changed.
+    Edit(EditRef),
+}
+
+/// One task in a session's task list, as the agent last left it. Its words
+/// are redacted. `line_no`, `turn` and `timestamp` say where it last changed,
+/// so it links back to that turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskItem {
+    pub text: String,
+    pub status: TaskStatus,
+    pub line_no: u64,
+    pub turn: Option<u32>,
+    pub timestamp: Option<String>,
+    /// The tool's own name for the task, such as the number TaskCreate gave
+    /// it, so later updates find it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+/// A file edit that worked, at its tool call's line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditRef {
+    /// The edited file's path, redacted.
+    pub path: String,
+    pub line_no: u64,
+    pub turn: Option<u32>,
+    pub timestamp: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

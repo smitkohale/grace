@@ -84,6 +84,15 @@ str_enum! {
 }
 
 str_enum! {
+    /// Where a task in an agent's task list stands.
+    pub enum TaskStatus {
+        Pending => "pending",
+        InProgress => "in_progress",
+        Completed => "completed",
+    }
+}
+
+str_enum! {
     /// A moment the AI's context changes (UI label: "context change").
     pub enum BoundaryKind {
         SessionStart => "session_start",
