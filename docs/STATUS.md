@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-17. M2 is tagged `v0.2.0`, and its installers are within budget in a private draft. You chose an early preview: `v0.2.0` goes public once your install check passes (Queue item 1). The README's download steps, a problem-report form and the release notes are ready on the branch `early-preview`. Then: publishing (item 3), Windows signing (item 4), GitHub's email privacy (item 7) and five testers (item 8); M3's plan after that. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
+**Last session:** 2026-12-17. `v0.2.0` is public as an early preview, a GitHub pre-release, and the README has its download steps and a "Report a problem" form. You asked to publish before your install check, so the release CLI's first scan was checked on your real sessions instead (M2 progress). Next: install the Windows build yourself before you send the link to anyone (Queue item 1), then Windows signing (item 4), GitHub's email privacy (item 7) and five testers (item 8). M3's plan is being written in a separate session. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -29,7 +29,7 @@
 - **Grace's own hook, though a refusal takes about 0.1 s** (maintainer, 2026-12-04). The hook spike measured p50 107 ms and p95 175 ms end to end, over the M2 plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Claude Code's deny rules would skip that cost, but they can't refuse in the rule's words, check text or "run this first", or count blocks. The hook only runs for the tools a block covers, in projects with a block.
 - **Explain and block; cite, don't quote** (maintainer, 2026-12-03, with the M2 design). Fix it for an Ignored rule turns on a block for it. Reports and tests in a project's `.grace/` folder cite the transcript (file, session, line, turn) and quote only the rule, the part that broke it and the person's own note. The full evidence stays in the app.
 - **M2's merge commits keep their email address** (maintainer, 2026-12-11). GitHub made the merge commits for pull requests #1 and #2 with the account's personal address. Changing them would mean rewriting `main`, and GitHub would still show them on the pull requests. Queue item 7 keeps later merges on the no-reply address.
-- **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` goes public as a GitHub pre-release once the maintainer's install check passes, and the first five-person test runs on it. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
+- **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` went public as a GitHub pre-release, and the first five-person test runs on it. The maintainer asked for it to be published before their own install check, so the release CLI's first scan was checked on real sessions instead, and the maintainer installs the Windows build before sending the link to anyone. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
 
 ## Discovery findings (2026-11-27)
 
@@ -292,27 +292,30 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 
   - Windows and macOS grew since `v0.1.0` (4.14 MB and 10.21 MB), because each installer now carries Grace's CLI. Linux builds again, with the tray library the release workflow now installs.
   - macOS carries the app and the CLI for both Apple chips, so it's at 17.12 of its 20 MB, already stripped and built with LTO. Watch it in M3. If it needs room, separate downloads for Intel and Apple silicon would each carry one copy instead of two.
+- **Published as an early preview** (2026-12-17), at the maintainer's request and before their own install check: [`v0.2.0`](https://github.com/smitkohale/grace/releases/tag/v0.2.0), a pre-release with the release notes and the four installers above.
+  - **The check before publishing.** The release build of `grace` 0.2.0 (the tagged code: `cargo build --release` found nothing to compile) ran its first scan on this machine's real data, with its data in a temporary folder: 6 Claude Code sessions, 198 MB, read in 2.4 s with no errors. The broken-rule check took 0.13 s and found none, and `~/.grace` wasn't created. That covers the crash `v0.1.0` had on a real transcript, but not the installer or the window: that's Queue item 1.
+  - Editing the draft's notes through GitHub's API without its tag name detached it from `v0.2.0`, and its tag showed as `untagged-…`. Publishing with `tag_name` set put it back, and the tag itself never moved. Pass the tag name with every edit to a draft release.
 
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0, M1 and M2**
-1. Maintainer: install the Windows build from the [`v0.2.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-650019111e9f8ba8e939) and try it. Publishing (item 3) waits for the first part. Use `v0.2.0`, not `v0.1.0`: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
-   - **Before publishing, in your own account (about 20 minutes):**
+1. Maintainer: install the Windows build from the [`v0.2.0` release](https://github.com/smitkohale/grace/releases/tag/v0.2.0) and try it, before you send the link to anyone (item 8). Use `v0.2.0`, not `v0.1.0`: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
+   - **Before you send the link to anyone, in your own account (about 20 minutes):**
      - install it, accepting the "unknown publisher" warning the way testers will;
      - finish setup and reach your Claude Code sessions, noting how long the window takes to appear (budget 1 s) and how long setup takes (budget 2 minutes);
      - set up rules for a real project, and Connect;
      - close the window, check that Grace stays in the tray, and bring it back from the tray icon;
      - try Ctrl and + to zoom.
-   - **After publishing, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
+   - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
-3. Publish `v0.2.0` as a pre-release once item 1's first part passes. The release notes are ready in the draft, and the README's download steps on the branch `early-preview`, which merges into `main` when the release is public.
-4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
+3. Done 2026-12-17: `v0.2.0` published as a pre-release, at your request before item 1 (M2 progress), and the README's download steps and problem form merged into `main`.
+4. Maintainer: apply for free Windows signing (SignPath Foundation), now that `v0.2.0` is public.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. A crash anywhere in the scan job now ends it with an error instead of leaving it "running" (M2's review, `76d8ab0`), and that error is one this item should show.
 7. Maintainer: in GitHub's email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my email", so the merge commits GitHub makes for pull requests use the no-reply address. M2's two merge commits stay as they are.
-8. Maintainer: find five people who didn't build Grace. Once `v0.2.0` is public, send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
+8. Maintainer: find five people who didn't build Grace. Once item 1's first part passes, send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
 **Before the public beta (after M3)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
@@ -340,7 +343,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`); closes with Queue items 1 and 3. Then the early preview and the first five-person user test (Queue items 3 and 8).
+- M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.
@@ -350,9 +353,8 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 ## Open questions
 
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
-- When to apply for free Windows signing (after the first public releases).
-- macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the alpha?
+- macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the public beta?
 - Does a Claude Code session that's already running pick up a block turned on mid-session? The real-session check asked an idle session, which Claude Code started again after the block was on. If running sessions keep the hooks they started with, the Block switch and Fix it's block should say the block starts with the next session.
 - When a block was on and a message also asked for the call, the verdict says Overridden, as spec §8.3 orders them, so Fix it records a decision instead of repairing the hook. Should a failed block come first? (Raised by M2's review.)
 - Claude Code ran the spike's hooks through Git Bash. On a computer without Git Bash, does it run them through PowerShell, and does Grace's quoting still work there?
-- M2's review suggests a hook health check: notice when Grace's entries are gone from `settings.local.json`, or `disableAllHooks` is on, and offer one action, "Put Grace's hooks back". Before the alpha, or later?
+- M2's review suggests a hook health check: notice when Grace's entries are gone from `settings.local.json`, or `disableAllHooks` is on, and offer one action, "Put Grace's hooks back". Before the public beta, or later?
