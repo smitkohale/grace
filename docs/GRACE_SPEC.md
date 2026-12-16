@@ -124,7 +124,7 @@ Integration policy: interoperate through files, CLIs, plugins and MCP, with no h
 - M8 Find the moment
 - M9 Scoreboard, plus Antigravity and Cursor support
 
-**Releases:** private alpha after M2, public beta after M3, launch after M4 with the hand-off demo.
+**Releases:** an early preview after M2, published on GitHub as a pre-release for the first user test, with the website, auto-update and in-app feedback button following before the public beta (maintainer, 2026-12-17); public beta after M3; launch after M4 with the hand-off demo.
 
 **Not now:** cloud sync, accounts, teams, mobile apps, payments, background scraping of web chats, our own vector memory database, model training.
 

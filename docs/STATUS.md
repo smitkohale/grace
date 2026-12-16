@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-11. M2 is tagged `v0.2.0` at `8a1c5d2`, the commit that dates its changelog entry and passed the security checklist, and it's on `main`. CI passed there, and the release workflow built the draft release: Windows 6.99 MB, macOS 17.12 MB and Linux `.deb` 9.53 MB, each within the 20 MB budget. The merge commits' email address stays as it is (your call). Next: Queue items 1 and 3, installing from the `v0.2.0` draft and then publishing it, and item 7, GitHub's email privacy setting; then M3's plan. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2026-12-17. M2 is tagged `v0.2.0`, and its installers are within budget in a private draft. You chose an early preview: `v0.2.0` goes public once your install check passes (Queue item 1). The README's download steps, a problem-report form and the release notes are ready on the branch `early-preview`. Then: publishing (item 3), Windows signing (item 4), GitHub's email privacy (item 7) and five testers (item 8); M3's plan after that. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -29,6 +29,7 @@
 - **Grace's own hook, though a refusal takes about 0.1 s** (maintainer, 2026-12-04). The hook spike measured p50 107 ms and p95 175 ms end to end, over the M2 plan's 100 ms gate. Grace's own share is under 2 ms; the rest is Claude Code starting the hook through Git Bash and handling its reply. Claude Code's deny rules would skip that cost, but they can't refuse in the rule's words, check text or "run this first", or count blocks. The hook only runs for the tools a block covers, in projects with a block.
 - **Explain and block; cite, don't quote** (maintainer, 2026-12-03, with the M2 design). Fix it for an Ignored rule turns on a block for it. Reports and tests in a project's `.grace/` folder cite the transcript (file, session, line, turn) and quote only the rule, the part that broke it and the person's own note. The full evidence stays in the app.
 - **M2's merge commits keep their email address** (maintainer, 2026-12-11). GitHub made the merge commits for pull requests #1 and #2 with the account's personal address. Changing them would mean rewriting `main`, and GitHub would still show them on the pull requests. Queue item 7 keeps later merges on the no-reply address.
+- **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` goes public as a GitHub pre-release once the maintainer's install check passes, and the first five-person test runs on it. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
 
 ## Discovery findings (2026-11-27)
 
@@ -297,24 +298,26 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0, M1 and M2**
-1. Maintainer: install the Windows build from the [`v0.2.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-650019111e9f8ba8e939), rather than the `v0.1.0` draft: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
-   - **In a fresh Windows account** (M0's done-when): reach the Sessions list in under 2 minutes with no terminal. Note how long the window takes to appear (budget 1 s).
-   - **In your own account:** set up rules for a real project, and Connect. Then check:
-     - that a notification appears after a compaction loses a pinned rule;
-     - that closing the window keeps Grace in the tray, and clicking the tray icon brings it back;
-     - that Ctrl and + zooms the window.
-   - **From M2:** that a broken rule's notification appears on screen, and that uninstalling takes Grace's hook entries out of your projects.
+1. Maintainer: install the Windows build from the [`v0.2.0` draft](https://github.com/smitkohale/grace/releases/tag/untagged-650019111e9f8ba8e939) and try it. Publishing (item 3) waits for the first part. Use `v0.2.0`, not `v0.1.0`: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
+   - **Before publishing, in your own account (about 20 minutes):**
+     - install it, accepting the "unknown publisher" warning the way testers will;
+     - finish setup and reach your Claude Code sessions, noting how long the window takes to appear (budget 1 s) and how long setup takes (budget 2 minutes);
+     - set up rules for a real project, and Connect;
+     - close the window, check that Grace stays in the tray, and bring it back from the tray icon;
+     - try Ctrl and + to zoom.
+   - **After publishing, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
-3. Publish `v0.2.0` rather than `v0.1.0`, for the same reason. Then change the README's "Not ready to install yet" to a download link with the "Run anyway" and "Open Anyway" steps.
+3. Publish `v0.2.0` as a pre-release once item 1's first part passes. The release notes are ready in the draft, and the README's download steps on the branch `early-preview`, which merges into `main` when the release is public.
 4. Maintainer: apply for free Windows signing (SignPath Foundation) once a release is public.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. A crash anywhere in the scan job now ends it with an error instead of leaving it "running" (M2's review, `76d8ab0`), and that error is one this item should show.
 7. Maintainer: in GitHub's email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my email", so the merge commits GitHub makes for pull requests use the no-reply address. M2's two merge commits stay as they are.
+8. Maintainer: find five people who didn't build Grace. Once `v0.2.0` is public, send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
-**Before the private alpha (after M2)**
+**Before the public beta (after M3)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
-- An in-app "Send feedback" button that opens a prefilled GitHub issue.
+- An in-app "Send feedback" button that opens a prefilled GitHub issue. Until then, the README's "Report a problem" link opens the issue form in `.github/ISSUE_TEMPLATE/problem.yml`.
 - Docs: a README demo GIF. Done 2026-12-11: `CHANGELOG.md`, from 0.0.1 to 0.2.0 (each release dates its entry when it's tagged), and `docs/ARCHITECTURE.md`, how the code fits together as of 0.2.0, which replaces `docs/HANDOFF.md` §4 as the code map.
 - Pick the registry name before the first published package.
 - Done 2026-12-10: the security checklist, `docs/SECURITY_CHECKLIST.md`, run before every release (spec §12). A dry run on `c928803` passed every search and the license check; the tests weren't rerun. It records three gaps: Forget this session or project, checking dependencies for known vulnerabilities in CI, and signing. A fourth, a test that the API refuses other websites, was closed on 2026-12-11 by `crates/grace-core/tests/api_guard.rs`.
@@ -337,7 +340,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
-- M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`); closes with Queue items 1 and 3. Then the private alpha and the first five-person user test.
+- M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`); closes with Queue items 1 and 3. Then the early preview and the first five-person user test (Queue items 3 and 8).
 - M3 Where you left off. Then the public beta.
 - M4 Hand-off (Codex, "Continue in…"). Then the launch.
 - M5–M9 as in the spec.

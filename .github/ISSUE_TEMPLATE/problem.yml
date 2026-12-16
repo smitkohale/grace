@@ -1,0 +1,36 @@
+name: Report a problem
+description: Something in Grace didn't work, or didn't make sense.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Grace. This page is public, so please don't paste transcripts, rules, file contents or anything private. We never need them to look into a problem.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what happened, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Grace version
+      description: It's in the name of the file you downloaded, for example Grace_0.2.0_x64-setup.exe.
+      placeholder: "0.2.0"
+  - type: dropdown
+    id: computer
+    attributes:
+      label: Your computer
+      options:
+        - Windows
+        - Mac
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: Optional. If a screenshot helps, paste it here, after checking that it shows nothing private.
