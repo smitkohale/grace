@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 /// The store, with new session data read and new breaks found. Projects and
 /// sessions that couldn't be checked are named on stderr.
-fn checked_store() -> Result<Store> {
+pub(crate) fn checked_store() -> Result<Store> {
     let (mut store, grace_home) = scanned_store()?;
     let found = incidents::find_breaks(&mut store, &grace_home)?;
     for error in &found.errors {

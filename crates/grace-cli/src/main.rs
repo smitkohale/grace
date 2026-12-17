@@ -3,6 +3,7 @@
 
 mod assets;
 mod hook;
+mod left_off;
 mod output;
 mod problems;
 mod rules;
@@ -151,6 +152,19 @@ enum Command {
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
+    },
+    /// Where you left off in a project: the last session, what you last
+    /// asked, files changed, open tasks and problems, and a next step.
+    Resume {
+        /// A project's name or folder (default: the project you're in, or
+        /// the one you worked on last).
+        project: Option<String>,
+        /// Print JSON instead of a summary.
+        #[arg(long)]
+        json: bool,
+        /// Don't read new session data first.
+        #[arg(long)]
+        no_scan: bool,
     },
     /// The rules your AIs broke, newest first.
     Incidents {
@@ -346,6 +360,11 @@ fn main() -> ExitCode {
             project,
         } => rules::project_dir(project)
             .and_then(|dir| problems::flag(&dir, &rule, turn, note.as_deref(), session)),
+        Command::Resume {
+            project,
+            json,
+            no_scan,
+        } => left_off::resume(project, json, no_scan),
         Command::Incidents { project, json } => problems::list(project, json),
         Command::Changes => rules::list_changes(),
         Command::Undo { id } => rules::undo(id),

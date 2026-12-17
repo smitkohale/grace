@@ -226,5 +226,7 @@ pub const MIGRATIONS: &[&str] = &[
         done_at TEXT
     );
     CREATE INDEX user_tasks_project ON user_tasks(project_path);
+    -- A session moved into a worktree can leave a copy of its transcript.
+    CREATE INDEX sessions_session_id ON sessions(session_id);
     ",
 ];

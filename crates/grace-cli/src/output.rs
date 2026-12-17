@@ -2,9 +2,10 @@
 
 use grace_core::discover::DoctorReport;
 use grace_core::incidents::{BreakRow, IncidentDetail, IncidentRow, IncidentState};
+use grace_core::resume::{self, Card, Cite, FileChange};
 use grace_core::store::SessionRow;
 use grace_core::verdict::{Citation, Confidence};
-use grace_core::{timefmt, truncate_chars};
+use grace_core::{TaskStatus, timefmt, truncate_chars};
 
 fn count(n: u32, noun: &str) -> String {
     if n == 1 {
@@ -175,6 +176,123 @@ fn cite(citation: &Citation) -> String {
         Some(turn) => format!("{place}, turn {turn}"),
         None => place,
     }
+}
+
+/// Where you left off in one project, as `grace resume` prints it.
+pub fn resume(card: &Card, now_ms: i64) -> String {
+    let session = &card.last_session;
+    let when = session
+        .last_active_at
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms)
+        .map(|ms| format!(", {}", relative_time(now_ms - ms)))
+        .unwrap_or_default();
+    let mut out = format!("Where you left off in {}{when}\n\n", card.project.name);
+    let mut row = |label: &str, lines: Vec<String>| {
+        for (n, line) in lines.iter().enumerate() {
+            let label = if n == 0 { label } else { "" };
+            out += &format!("  {label:<15}{line}\n");
+        }
+    };
+    // Where an item came from: its line, and its session when that isn't
+    // the last one.
+    let place = |at: &Cite| {
+        let session = match at.session_ref == session.session_ref {
+            true => String::new(),
+            false => "another session, ".into(),
+        };
+        match at.turn {
+            Some(turn) => format!("{session}line {}, turn {turn}", at.line_no),
+            None => format!("{session}line {}", at.line_no),
+        }
+    };
+    let more = |shown: usize, total: usize| match total.saturating_sub(shown) {
+        0 => None,
+        rest => Some(format!("and {rest} more")),
+    };
+
+    let mut last = vec![session.tool.display_name().to_string()];
+    let started = session
+        .started_at
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms);
+    match (session.duration_ms, started) {
+        // A session resumed over days didn't take days of work.
+        (Some(ms), _) if ms < 86_400_000 => last.push(resume::duration_text(ms)),
+        (_, Some(started)) => last.push(format!("started {}", relative_time(now_ms - started))),
+        _ => {}
+    }
+    last.push(count(session.turns, "turn"));
+    row(
+        "Last session",
+        vec![last.join(", "), format!("session {}", session.session_id)],
+    );
+    if let Some(asked) = &card.last_asked {
+        row(
+            "You asked",
+            vec![format!("“{}” ({})", asked.text, place(&asked.at))],
+        );
+    }
+    let files = &card.files_changed;
+    if files.total > 0 {
+        let mut lines: Vec<String> = files
+            .recent
+            .iter()
+            .take(5)
+            .map(|file| match file.edits {
+                1 => file.path.clone(),
+                edits => format!("{} ({edits} edits)", file.path),
+            })
+            .collect();
+        lines.extend(more(lines.len(), files.total));
+        row("Files changed", lines);
+    }
+    if !card.open_tasks.is_empty() {
+        let mut lines: Vec<String> = card
+            .open_tasks
+            .iter()
+            .take(8)
+            .map(|task| match task.status {
+                TaskStatus::InProgress => {
+                    format!("{} (in progress, {})", task.text, place(&task.at))
+                }
+                _ => format!("{} ({})", task.text, place(&task.at)),
+            })
+            .collect();
+        lines.extend(more(lines.len(), card.open_tasks.len()));
+        row("Open tasks", lines);
+    }
+    if !card.open_problems.is_empty() {
+        let lines = card
+            .open_problems
+            .iter()
+            .map(|problem| format!("{} broke: “{}”", problem.rule_id, problem.rule_text))
+            .collect();
+        row("Problems", lines);
+    }
+    if let Some(uncommitted) = &card.uncommitted
+        && !uncommitted.files.is_empty()
+    {
+        let mut lines: Vec<String> = uncommitted
+            .files
+            .iter()
+            .take(5)
+            .map(|file| {
+                let change = match file.change {
+                    FileChange::Added => "added",
+                    FileChange::Modified => "changed",
+                    FileChange::Deleted => "deleted",
+                    FileChange::Renamed => "renamed",
+                    FileChange::Untracked => "new",
+                };
+                format!("{} ({change})", file.path)
+            })
+            .collect();
+        lines.extend(more(lines.len(), uncommitted.files.len()));
+        row("Uncommitted", lines);
+    }
+    row("Next step", vec![card.next_step.sentence()]);
+    out
 }
 
 pub fn relative_time(ago_ms: i64) -> String {

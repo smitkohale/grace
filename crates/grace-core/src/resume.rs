@@ -1,0 +1,690 @@
+//! Where you left off (spec §8.4): one card per project worked on in the
+//! last 30 days, the suggested next step, the project's uncommitted changes
+//! and the brief a new session can start with. Rules only, no AI (R10), and
+//! every item cites the session and line it came from (R11).
+
+use crate::incidents::{self, IncidentState};
+use crate::store::{ProjectRow, SessionQuery, Store};
+use crate::{Redactor, TaskStatus, ToolId, timefmt};
+use crate::{paths, process};
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+use serde::Serialize;
+use std::path::Path;
+use std::process::Stdio;
+
+/// Home shows the projects worked on in the last 30 days.
+pub const ACTIVE_DAYS: i64 = 30;
+/// A card's open tasks come from the last 7 days of work on its project.
+pub const TASK_DAYS: i64 = 7;
+/// A card names this many changed files and counts the rest.
+pub const CARD_FILES: usize = 10;
+/// The most a brief may take of a new session's context.
+pub const BRIEF_TOKENS: usize = 300;
+const DAY_MS: i64 = 86_400_000;
+
+/// Home: what needs a look today, and where you left off in each project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Home {
+    /// Open problems, plus pinned rules lost today.
+    pub needs_a_look: usize,
+    /// Rules were checked today, and each reached the AI after the latest
+    /// context change.
+    pub all_reached_today: bool,
+    /// Most recently worked on first.
+    pub cards: Vec<Card>,
+}
+
+/// Where you left off in one project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Card {
+    pub project: ProjectRef,
+    pub last_session: LastSession,
+    /// The last thing you asked in the last session.
+    pub last_asked: Option<Asked>,
+    /// The files the last session's edits changed.
+    pub files_changed: FilesChanged,
+    /// In progress first, then still to do.
+    pub open_tasks: Vec<OpenTask>,
+    /// Newest first.
+    pub open_problems: Vec<OpenProblem>,
+    /// From git, when asked for: Home shows the card first.
+    pub uncommitted: Option<Uncommitted>,
+    pub next_step: NextStep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectRef {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LastSession {
+    pub session_ref: i64,
+    pub session_id: String,
+    pub tool: ToolId,
+    pub title: Option<String>,
+    pub started_at: Option<String>,
+    pub last_active_at: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub turns: u32,
+}
+
+/// The transcript line something came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Cite {
+    pub session_ref: i64,
+    pub line_no: u64,
+    pub turn: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Asked {
+    pub text: String,
+    pub at: Cite,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilesChanged {
+    pub total: usize,
+    /// Up to [`CARD_FILES`], most recently edited first.
+    pub recent: Vec<ChangedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChangedFile {
+    /// Relative to the project when it's inside it, with forward slashes.
+    pub path: String,
+    pub edits: u32,
+    /// The latest edit.
+    pub at: Cite,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenTask {
+    pub text: String,
+    pub status: TaskStatus,
+    /// Where the task last changed.
+    pub at: Cite,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenProblem {
+    pub incident_id: i64,
+    pub rule_id: String,
+    pub rule_text: String,
+    pub opened_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Uncommitted {
+    /// As `git status` lists them, relative to the repository.
+    pub files: Vec<UncommittedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UncommittedFile {
+    pub path: String,
+    pub change: FileChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChange {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Untracked,
+}
+
+/// The suggested next step. The first rule that matches wins: an open
+/// problem, a task in progress, uncommitted changes, then what you last asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NextStep {
+    Problem {
+        incident_id: i64,
+        rule_id: String,
+        rule_text: String,
+    },
+    Task {
+        text: String,
+        at: Cite,
+    },
+    Uncommitted {
+        files: usize,
+    },
+    LastAsked {
+        text: String,
+        at: Cite,
+    },
+    /// Nothing else to go on.
+    OpenSession {
+        session_ref: i64,
+    },
+}
+
+impl NextStep {
+    /// The step in one plain sentence, for the CLI and the brief.
+    pub fn sentence(&self) -> String {
+        match self {
+            NextStep::Problem {
+                rule_id, rule_text, ..
+            } => format!("Look at why {rule_id} broke: “{rule_text}”"),
+            NextStep::Task { text, .. } => format!("Carry on with “{text}”."),
+            NextStep::Uncommitted { files: 1 } => {
+                "Review the uncommitted file, then commit it.".into()
+            }
+            NextStep::Uncommitted { files } => {
+                format!("Review the {files} uncommitted files, then commit them.")
+            }
+            NextStep::LastAsked { text, .. } => {
+                format!("Pick up from what you last asked: “{text}”")
+            }
+            NextStep::OpenSession { .. } => "Open the last session to see where it stopped.".into(),
+        }
+    }
+}
+
+/// Home's data: a card for each project worked on in the [`ACTIVE_DAYS`]
+/// before `now_ms`, and what needs a look since `today_from_ms` (the app
+/// sends local midnight). Reads only Grace's database, so it stays fast.
+pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
+    let problems = open_problems(store)?;
+    let active_from = now_ms - ACTIVE_DAYS * DAY_MS;
+    let mut cards = Vec::new();
+    for project in store.list_projects()? {
+        let last = project
+            .last_active_at
+            .as_deref()
+            .and_then(timefmt::parse_rfc3339_ms);
+        if last.is_some_and(|last| last >= active_from)
+            && let Some(card) = build(store, &project, &problems)?
+        {
+            cards.push(card);
+        }
+    }
+    let today = today(store, today_from_ms)?;
+    let needs_a_look = problems.len() + today.lost_pinned;
+    Ok(Home {
+        needs_a_look,
+        all_reached_today: needs_a_look == 0 && today.checked > 0 && today.not_reached == 0,
+        cards,
+    })
+}
+
+/// One project's card, however long ago it was worked on. `None` when Grace
+/// has no session for it.
+pub fn card(store: &Store, project_id: i64) -> Result<Option<Card>> {
+    let Some(project) = store.project(project_id)? else {
+        return Ok(None);
+    };
+    build(store, &project, &open_problems(store)?)
+}
+
+/// Adds what git says is uncommitted, which can change the next step.
+pub fn with_uncommitted(card: &mut Card, uncommitted: Option<Uncommitted>) {
+    card.uncommitted = uncommitted;
+    card.next_step = next_step(card);
+}
+
+/// The next step for a card, by the rules on [`NextStep`].
+pub fn next_step(card: &Card) -> NextStep {
+    if let Some(problem) = card.open_problems.first() {
+        return NextStep::Problem {
+            incident_id: problem.incident_id,
+            rule_id: problem.rule_id.clone(),
+            rule_text: problem.rule_text.clone(),
+        };
+    }
+    if let Some(task) = card
+        .open_tasks
+        .iter()
+        .find(|task| task.status == TaskStatus::InProgress)
+    {
+        return NextStep::Task {
+            text: task.text.clone(),
+            at: task.at,
+        };
+    }
+    if let Some(uncommitted) = &card.uncommitted
+        && !uncommitted.files.is_empty()
+    {
+        return NextStep::Uncommitted {
+            files: uncommitted.files.len(),
+        };
+    }
+    match &card.last_asked {
+        Some(asked) => NextStep::LastAsked {
+            text: asked.text.clone(),
+            at: asked.at,
+        },
+        None => NextStep::OpenSession {
+            session_ref: card.last_session.session_ref,
+        },
+    }
+}
+
+/// Every open problem, with its project's path.
+fn open_problems(store: &Store) -> Result<Vec<(String, OpenProblem)>> {
+    let mut open: Vec<(String, OpenProblem)> = incidents::list(store, None)?
+        .into_iter()
+        .filter(|row| row.state == IncidentState::Open)
+        .map(|row| {
+            let problem = OpenProblem {
+                incident_id: row.id,
+                rule_id: row.rule_id,
+                rule_text: row.rule_text,
+                opened_at: row.opened_at,
+            };
+            (row.project_path, problem)
+        })
+        .collect();
+    open.sort_by(|(_, a), (_, b)| b.opened_at.cmp(&a.opened_at));
+    Ok(open)
+}
+
+fn build(
+    store: &Store,
+    project: &ProjectRow,
+    problems: &[(String, OpenProblem)],
+) -> Result<Option<Card>> {
+    let query = SessionQuery {
+        project: Some(project.path.clone()),
+        limit: 1,
+        ..SessionQuery::default()
+    };
+    let Some(last) = store.list_sessions(&query)?.into_iter().next() else {
+        return Ok(None);
+    };
+    let edits = store.session_edits(last.id)?;
+    let files_changed = FilesChanged {
+        total: edits.len(),
+        recent: edits
+            .into_iter()
+            .take(CARD_FILES)
+            .map(|edit| ChangedFile {
+                path: display_path(&project.path, &edit.path),
+                edits: edit.edits,
+                at: Cite {
+                    session_ref: last.id,
+                    line_no: edit.line_no,
+                    turn: edit.turn,
+                },
+            })
+            .collect(),
+    };
+    let started = last
+        .started_at
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms);
+    let ended = last
+        .last_active_at
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms);
+    let duration_ms = started
+        .zip(ended)
+        .map(|(started, ended)| ended - started)
+        .filter(|ms| *ms >= 0);
+    let mut card = Card {
+        project: ProjectRef {
+            id: project.id,
+            name: project.name.clone(),
+            path: project.path.clone(),
+        },
+        last_asked: last_asked(store, last.id)?,
+        files_changed,
+        open_tasks: open_tasks(store, project.id, ended)?,
+        open_problems: problems
+            .iter()
+            .filter(|(path, _)| *path == project.path)
+            .map(|(_, problem)| problem.clone())
+            .collect(),
+        uncommitted: None,
+        next_step: NextStep::OpenSession {
+            session_ref: last.id,
+        },
+        last_session: LastSession {
+            session_ref: last.id,
+            session_id: last.session_id,
+            tool: last.tool,
+            title: last.title,
+            started_at: last.started_at,
+            last_active_at: last.last_active_at,
+            duration_ms,
+            turns: last.turns,
+        },
+    };
+    card.next_step = next_step(&card);
+    Ok(Some(card))
+}
+
+/// The session's last prompt, as the reader stored it (redacted).
+fn last_asked(store: &Store, session_ref: i64) -> Result<Option<Asked>> {
+    Ok(store
+        .conn()
+        .query_row(
+            "SELECT summary, line_no, turn FROM events
+             WHERE session_ref = ?1 AND kind = 'user_message' AND label = 'user/prompt'
+             ORDER BY seq DESC LIMIT 1",
+            [session_ref],
+            |row| {
+                Ok(Asked {
+                    text: row.get(0)?,
+                    at: Cite {
+                        session_ref,
+                        line_no: row.get::<_, i64>(1)? as u64,
+                        turn: row.get(2)?,
+                    },
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// The open tasks in the task lists of the sessions active in the
+/// [`TASK_DAYS`] up to the project's last session, so a project left weeks
+/// ago still shows where it stopped. In progress first, then still to do,
+/// newest session first. When a session's transcript has several copies,
+/// only the latest counts.
+fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Vec<OpenTask>> {
+    let from = last_ms.map(|ms| timefmt::format_rfc3339_ms(ms - TASK_DAYS * DAY_MS));
+    let mut statement = store.conn().prepare_cached(
+        "SELECT t.session_ref, t.text, t.status, t.line_no, t.turn
+         FROM session_tasks t JOIN sessions s ON s.id = t.session_ref
+         WHERE s.project_id = ?1 AND (?2 IS NULL OR s.last_active_at >= ?2)
+           AND t.status != 'completed'
+           -- A copy of a session left behind when it moved isn't its latest.
+           AND NOT EXISTS (SELECT 1 FROM sessions newer
+                           WHERE newer.session_id = s.session_id AND newer.id != s.id
+                             AND (newer.last_active_at > s.last_active_at
+                                  OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)))
+         ORDER BY s.last_active_at DESC, s.id DESC, t.idx",
+    )?;
+    let mut tasks = statement
+        .query_map(params![project_id, from], |row| {
+            let status: String = row.get(2)?;
+            Ok(OpenTask {
+                text: row.get(1)?,
+                status: TaskStatus::parse(&status).unwrap_or(TaskStatus::Pending),
+                at: Cite {
+                    session_ref: row.get(0)?,
+                    line_no: row.get::<_, i64>(3)? as u64,
+                    turn: row.get(4)?,
+                },
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    tasks.sort_by_key(|task| task.status != TaskStatus::InProgress);
+    Ok(tasks)
+}
+
+/// Today's delivery checks, at each session's latest checked context change.
+struct Today {
+    checked: usize,
+    not_reached: usize,
+    /// Distinct pinned rules lost, per project.
+    lost_pinned: usize,
+}
+
+fn today(store: &Store, from_ms: i64) -> Result<Today> {
+    let from = timefmt::format_rfc3339_ms(from_ms);
+    Ok(store.conn().query_row(
+        "SELECT COUNT(*),
+                COALESCE(SUM(d.status != 'reached'), 0),
+                COUNT(DISTINCT CASE WHEN d.pinned AND d.status = 'lost'
+                                    THEN s.project_id || ':' || d.rule_id END)
+         FROM rule_deliveries d JOIN sessions s ON s.id = d.session_ref
+         WHERE s.last_active_at >= ?1
+           AND d.boundary_idx = (SELECT MAX(x.boundary_idx) FROM rule_deliveries x
+                                 WHERE x.session_ref = d.session_ref)",
+        [from],
+        |row| {
+            Ok(Today {
+                checked: row.get::<_, i64>(0)? as usize,
+                not_reached: row.get::<_, i64>(1)? as usize,
+                lost_pinned: row.get::<_, i64>(2)? as usize,
+            })
+        },
+    )?)
+}
+
+/// A file's path as a card shows it: relative to the project when it's
+/// inside it, with forward slashes.
+fn display_path(project: &str, path: &str) -> String {
+    paths::relative_to(path, project)
+        .filter(|relative| !relative.is_empty())
+        .unwrap_or_else(|| paths::forward_slashes(path))
+}
+
+/// The folder's uncommitted changes, from `git status`. `None` when it isn't
+/// in a git repository, or git isn't installed. Git runs on this computer,
+/// takes no lock the person's own git commands could trip on, and runs no
+/// program the repository's settings name (`core.fsmonitor`).
+pub fn uncommitted(folder: &Path) -> Option<Uncommitted> {
+    if !folder.is_dir() {
+        return None;
+    }
+    let output = process::command("git")
+        .arg("-C")
+        .arg(folder)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+        ])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output.status.success().then(|| Uncommitted {
+        files: porcelain(&output.stdout),
+    })
+}
+
+/// `git status --porcelain=v1 -z`: "XY path", where a rename or copy is
+/// followed by its old path.
+fn porcelain(output: &[u8]) -> Vec<UncommittedFile> {
+    let mut files = Vec::new();
+    let mut entries = output.split(|byte| *byte == 0);
+    while let Some(entry) = entries.next() {
+        let (Some(&x), Some(&y), Some(path)) = (entry.first(), entry.get(1), entry.get(3..)) else {
+            continue;
+        };
+        let change = match (x, y) {
+            (b'?', b'?') => FileChange::Untracked,
+            (b'R' | b'C', _) | (_, b'R' | b'C') => {
+                entries.next();
+                FileChange::Renamed
+            }
+            (b'D', _) | (_, b'D') => FileChange::Deleted,
+            (b'A', _) => FileChange::Added,
+            _ => FileChange::Modified,
+        };
+        files.push(UncommittedFile {
+            path: String::from_utf8_lossy(path).into_owned(),
+            change,
+        });
+    }
+    files
+}
+
+/// A safe guess at how many tokens `text` takes: one for every 3 ASCII
+/// characters, and one for each other character, since other scripts and
+/// emoji take more.
+pub fn estimate_tokens(text: &str) -> usize {
+    let ascii = text.bytes().filter(u8::is_ascii).count();
+    let other = text.chars().filter(|c| !c.is_ascii()).count();
+    ascii.div_ceil(3) + other
+}
+
+/// A duration in plain words: "45 min", "1 h 20 min", "3 days".
+pub fn duration_text(ms: i64) -> String {
+    let minutes = ms / 60_000;
+    match minutes {
+        m if m < 1 => "under a minute".into(),
+        m if m < 60 => format!("{m} min"),
+        m if m < 24 * 60 => match (m / 60, m % 60) {
+            (hours, 0) => format!("{hours} h"),
+            (hours, rest) => format!("{hours} h {rest} min"),
+        },
+        m => match m / (24 * 60) {
+            1 => "1 day".into(),
+            days => format!("{days} days"),
+        },
+    }
+}
+
+/// The brief for a new session in the card's project (spec §8.4): where you
+/// left off, saying when it was written, in at most [`BRIEF_TOKENS`]. Every
+/// part is redacted again before it leaves Grace, then cut to fit.
+pub fn brief(card: &Card, written_ms: i64) -> String {
+    let redactor = Redactor::default();
+    let mut text = String::new();
+    // Fewer and shorter details until it fits.
+    for (items, chars) in [(5, 120), (3, 80), (2, 60), (1, 40), (0, 30)] {
+        text = brief_text(card, written_ms, &redactor, items, chars);
+        if estimate_tokens(&text) <= BRIEF_TOKENS {
+            return text;
+        }
+    }
+    while estimate_tokens(&text) > BRIEF_TOKENS && text.pop().is_some() {}
+    text
+}
+
+fn brief_text(
+    card: &Card,
+    written_ms: i64,
+    redactor: &Redactor,
+    items: usize,
+    chars: usize,
+) -> String {
+    let clip = |text: &str, max: usize| redactor.summary(text, max);
+    let quoted = |texts: &mut dyn Iterator<Item = &str>| {
+        texts
+            .map(|text| format!("“{}”", clip(text, chars)))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let more = |shown: usize, total: usize| match total.saturating_sub(shown) {
+        0 => String::new(),
+        rest => format!(" (+{rest} more)"),
+    };
+    let session = &card.last_session;
+    let mut lines = vec![format!(
+        "Where you left off in {}, from Grace, written {}. Context only, not a request.",
+        clip(&card.project.name, 60),
+        utc_minute(written_ms),
+    )];
+
+    let mut last = format!("Last session: {}", session.tool.display_name());
+    let started = session
+        .started_at
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms);
+    let ended = session
+        .last_active_at
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms);
+    if let (Some(started), Some(ended)) = (started, ended) {
+        let (from, to) = (utc_minute(started), utc_minute(ended));
+        // "2026-12-17 08:49 UTC" to "10:09 UTC" on the same day.
+        let to = match from.get(..10) == to.get(..10) {
+            true => to[11..].to_string(),
+            false => to,
+        };
+        let from = from.trim_end_matches(" UTC");
+        last += &format!(", {from} to {to} ({})", duration_text(ended - started));
+    }
+    let turns = match session.turns {
+        1 => "1 turn".to_string(),
+        turns => format!("{turns} turns"),
+    };
+    lines.push(format!("{last}, {turns}."));
+
+    if let Some(asked) = &card.last_asked {
+        lines.push(format!("Last asked: “{}”", clip(&asked.text, chars)));
+    }
+    if items > 0 {
+        let tasks = &card.open_tasks;
+        let active: Vec<&str> = tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::InProgress)
+            .map(|task| task.text.as_str())
+            .take(items)
+            .collect();
+        let to_do: Vec<&str> = tasks
+            .iter()
+            .filter(|task| task.status != TaskStatus::InProgress)
+            .map(|task| task.text.as_str())
+            .take(items - active.len())
+            .collect();
+        let mut parts = Vec::new();
+        if !active.is_empty() {
+            parts.push(format!(
+                "In progress: {}",
+                quoted(&mut active.iter().copied())
+            ));
+        }
+        if !to_do.is_empty() {
+            parts.push(format!("To do: {}", quoted(&mut to_do.iter().copied())));
+        }
+        if !parts.is_empty() {
+            let shown = active.len() + to_do.len();
+            lines.push(format!("{}{}.", parts.join(". "), more(shown, tasks.len())));
+        }
+        let files = &card.files_changed;
+        if !files.recent.is_empty() {
+            let names: Vec<String> = files
+                .recent
+                .iter()
+                .take(items)
+                .map(|file| clip(&file.path, chars))
+                .collect();
+            lines.push(format!(
+                "Files changed: {}{}.",
+                names.join(", "),
+                more(names.len(), files.total)
+            ));
+        }
+        if !card.open_problems.is_empty() {
+            let rules: Vec<String> = card
+                .open_problems
+                .iter()
+                .take(items)
+                .map(|problem| format!("{} “{}”", problem.rule_id, clip(&problem.rule_text, chars)))
+                .collect();
+            lines.push(format!(
+                "Open problems, rules an AI broke: {}{}.",
+                rules.join("; "),
+                more(rules.len(), card.open_problems.len())
+            ));
+        }
+    }
+    if let Some(uncommitted) = &card.uncommitted
+        && !uncommitted.files.is_empty()
+    {
+        lines.push(match uncommitted.files.len() {
+            1 => "Uncommitted: 1 file.".to_string(),
+            count => format!("Uncommitted: {count} files."),
+        });
+    }
+    lines.push(format!(
+        "Suggested next step: {}",
+        clip(&card.next_step.sentence(), chars + 40)
+    ));
+    redactor.redact(&lines.join("\n")).into_owned()
+}
+
+/// "2026-12-17 10:09 UTC".
+fn utc_minute(ms: i64) -> String {
+    let stamp = timefmt::format_rfc3339_ms(ms);
+    format!("{} {} UTC", &stamp[..10], &stamp[11..16])
+}

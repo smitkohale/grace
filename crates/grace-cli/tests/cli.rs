@@ -1042,3 +1042,71 @@ blocks = { tool = "Bash", part = "npm install" }
         "{out}"
     );
 }
+
+#[test]
+fn resume_says_where_you_left_off() {
+    let home = fake_home();
+    let out = home
+        .grace()
+        .args(["resume", "--json"])
+        .current_dir(&home.empty)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let card: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        card["project"]["name"], "Maple & Moss",
+        "the latest project"
+    );
+    assert_eq!(
+        card["last_session"]["session_id"],
+        "11111111-1111-4111-8111-111111111111"
+    );
+    assert_eq!(card["last_asked"]["text"], "Now add a test");
+    assert_eq!(card["last_asked"]["at"]["line_no"], 13);
+    assert_eq!(card["last_asked"]["at"]["turn"], 2);
+    assert_eq!(card["open_tasks"][0]["text"], "Fix the loader");
+    assert_eq!(card["open_tasks"][0]["status"], "in_progress");
+    assert_eq!(card["open_tasks"][0]["at"]["line_no"], 9);
+    assert_eq!(card["open_tasks"][1]["text"], "Add a test");
+    assert_eq!(card["next_step"]["kind"], "task");
+    assert_eq!(card["next_step"]["text"], "Fix the loader");
+    assert_eq!(
+        card["uncommitted"],
+        Value::Null,
+        "the project's folder isn't on this computer"
+    );
+
+    let out = home
+        .grace()
+        .args(["resume", "maple & moss", "--no-scan"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.starts_with("Where you left off in Maple & Moss"),
+        "{text}"
+    );
+    assert!(
+        text.contains("“Now add a test” (line 13, turn 2)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Fix the loader (in progress, line 9, turn 1)"),
+        "{text}"
+    );
+    assert!(text.contains("Carry on with “Fix the loader”."), "{text}");
+
+    let out = home
+        .grace()
+        .args(["resume", "Nowhere", "--no-scan"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("“Nowhere”"), "{error}");
+}
