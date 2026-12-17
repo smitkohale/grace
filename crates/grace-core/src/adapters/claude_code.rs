@@ -356,8 +356,13 @@ impl Parser<'_> {
     /// Session-wide facts carried on most entries.
     fn observe(&mut self, e: &Value) {
         let info = &mut self.state.info;
-        if info.project_path.is_none()
-            && let Some(cwd) = str_at(e, "cwd").filter(|cwd| !cwd.is_empty())
+        // The session's project: its first folder, or the folder it moved to
+        // later, but not the subfolders `cd` goes into along the way.
+        if let Some(cwd) = str_at(e, "cwd").filter(|cwd| !cwd.is_empty())
+            && info
+                .project_path
+                .as_deref()
+                .is_none_or(|folder| paths::relative_to(cwd, folder).is_none())
         {
             info.project_path = Some(cwd.to_string());
         }
@@ -469,12 +474,15 @@ impl Parser<'_> {
         if text.trim().is_empty() {
             return Ok(());
         }
-        let human = e["isMeta"].as_bool() != Some(true) && is_human(e);
+        // The person's own words. The desktop app adds its notices to their
+        // message in `<system-reminder>` tags, and sometimes sends one alone.
+        let words = person_words(&message["content"], PROMPT_CHARS * 4 + 64);
+        let human = e["isMeta"].as_bool() != Some(true) && is_human(e) && !words.trim().is_empty();
         if human {
             if prompt_index.is_none() {
                 self.state.turn += 1;
             }
-            let prompt = self.clean(&text, PROMPT_CHARS);
+            let prompt = self.clean(&words, PROMPT_CHARS);
             if self.state.info.first_prompt.is_none() {
                 self.state.info.first_prompt = Some(prompt.clone());
             }
@@ -482,7 +490,7 @@ impl Parser<'_> {
             self.state.info.turns = self.state.info.turns.max(self.state.turn);
         }
         let label = if human { "user/prompt" } else { "user/meta" };
-        let summary = self.clean(&text, SUMMARY_CHARS);
+        let summary = self.clean(if human { &words } else { &text }, SUMMARY_CHARS);
         self.push(
             ev(
                 EventKind::UserMessage,
@@ -1304,6 +1312,54 @@ fn content_text(content: &Value, limit: usize) -> String {
         }
         _ => {}
     }
+    out
+}
+
+/// A message's text without the `<system-reminder>` notices in it, up to
+/// about `limit` characters.
+fn person_words(content: &Value, limit: usize) -> String {
+    let mut out = String::new();
+    let mut add = |text: &str| {
+        // Notices are short, so this window always reaches the words after one.
+        let words = without_notices(prefix_chars(text, limit * 4 + 16_384));
+        let words = words.trim();
+        if words.is_empty() || out.chars().count() >= limit {
+            return;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(prefix_chars(words, limit));
+    };
+    match content {
+        Value::String(text) => add(text),
+        Value::Array(blocks) => {
+            for block in blocks {
+                if str_at(block, "type") == Some("text") {
+                    add(str_at(block, "text").unwrap_or_default());
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// `text` with each `<system-reminder>…</system-reminder>` taken out. An
+/// unclosed one runs to the end.
+fn without_notices(text: &str) -> String {
+    const OPEN: &str = "<system-reminder>";
+    const CLOSE: &str = "</system-reminder>";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN) {
+        out.push_str(&rest[..start]);
+        rest = match rest[start..].find(CLOSE) {
+            Some(end) => &rest[start + end + CLOSE.len()..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
     out
 }
 

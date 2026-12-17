@@ -5,6 +5,7 @@ use grace_core::adapters::{
 };
 use grace_core::paths::is_credential_file;
 use grace_core::{Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
+use serde_json::json;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -611,6 +612,99 @@ fn an_unknown_task_tool_shape_is_counted_not_fatal() {
     );
     assert!(run.tasks.is_empty());
     assert!(run.events.iter().any(|e| e.summary == "after"));
+}
+
+#[test]
+fn a_prompt_is_the_persons_words_without_the_apps_notices() {
+    let dir = tempfile::tempdir().unwrap();
+    // The desktop app puts its own notices in the person's message, before
+    // their words, and sometimes sends a notice on its own.
+    let notice = format!(
+        "<system-reminder>\n{}\n</system-reminder>",
+        "Your message to another session was not delivered. ".repeat(20)
+    );
+    let both = json!({
+        "type": "user",
+        "message": { "role": "user", "content": [
+            { "type": "text", "text": notice },
+            { "type": "text", "text": "Leave it to the other" },
+        ]},
+        "origin": { "kind": "human" },
+        "timestamp": "2026-12-17T10:00:00.000Z",
+    })
+    .to_string();
+    let alone = json!({
+        "type": "user",
+        "message": { "role": "user", "content": notice },
+        "origin": { "kind": "human" },
+        "timestamp": "2026-12-17T10:01:00.000Z",
+    })
+    .to_string();
+    let path = write_temp(
+        dir.path(),
+        "notices.jsonl",
+        &[
+            r#"{"type":"user","message":{"role":"user","content":"Publish it"},"origin":{"kind":"human"},"timestamp":"2026-12-17T09:00:00.000Z"}"#,
+            &both,
+            &alone,
+        ],
+    );
+    let run = parse(&path);
+    let prompts: Vec<(&str, &str, Option<u32>)> = run
+        .events
+        .iter()
+        .map(|event| (event.label.as_str(), event.summary.as_str(), event.turn))
+        .collect();
+    assert_eq!(prompts.len(), 3, "every message keeps its event");
+    assert_eq!(prompts[0], ("user/prompt", "Publish it", Some(1)));
+    assert_eq!(
+        prompts[1],
+        ("user/prompt", "Leave it to the other", Some(2))
+    );
+    assert_eq!(prompts[2].0, "user/meta", "a notice alone isn't a prompt");
+    assert_eq!(prompts[2].2, Some(2), "nor a turn");
+    let info = &run.outcome.state.info;
+    assert_eq!(info.last_prompt.as_deref(), Some("Leave it to the other"));
+    assert_eq!(info.turns, 2);
+}
+
+#[test]
+fn a_session_belongs_to_the_folder_it_moved_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = |cwd: &str, minute: u32| {
+        json!({
+            "type": "user",
+            "message": { "role": "user", "content": format!("Prompt {minute}") },
+            "origin": { "kind": "human" },
+            "cwd": cwd,
+            "timestamp": format!("2026-12-17T10:{minute:02}:00.000Z"),
+        })
+        .to_string()
+    };
+    // Moved from OneDrive to C:\dev mid-session, with `cd` into subfolders
+    // on both sides, then into a worktree inside the project.
+    let lines = [
+        line(r"C:\Users\Test User\OneDrive\Desktop\Grace", 0),
+        line(r"C:\Users\Test User\OneDrive\Desktop\Grace\ui", 1),
+        line(r"C:\dev\grace\ui", 2),
+        line(r"C:\dev\grace", 3),
+        line(r"C:\DEV\grace\crates", 4),
+        line(r"C:\dev\grace\.claude\worktrees\m3", 5),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let path = write_temp(dir.path(), "moved.jsonl", &lines);
+    let run = parse(&path);
+    assert_eq!(
+        run.outcome.state.info.project_path.as_deref(),
+        Some(r"C:\dev\grace"),
+        "the folder it moved to, not the subfolders it went into"
+    );
+
+    let stays = write_temp(dir.path(), "stays.jsonl", &lines[..2]);
+    assert_eq!(
+        parse(&stays).outcome.state.info.project_path.as_deref(),
+        Some(r"C:\Users\Test User\OneDrive\Desktop\Grace")
+    );
 }
 
 #[test]

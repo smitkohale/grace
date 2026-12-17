@@ -55,6 +55,35 @@ pub fn is_credential_file(path: &Path) -> bool {
     CREDENTIAL_FILES.contains(&name.as_str()) || name == ".env" || name.starts_with(".env.")
 }
 
+/// `path` written with forward slashes, without Windows' `\\?\` prefix.
+pub fn forward_slashes(path: &str) -> String {
+    path.trim_start_matches(r"\\?\").replace('\\', "/")
+}
+
+/// `path` relative to `folder`, with forward slashes, when it's `folder` ("")
+/// or inside it. Paths that start with a drive letter ignore case, as
+/// Windows does. Works on path text from any system.
+pub fn relative_to(path: &str, folder: &str) -> Option<String> {
+    let path = forward_slashes(path);
+    let folder = forward_slashes(folder);
+    let folder = folder.trim_end_matches('/');
+    if folder.is_empty() {
+        return None;
+    }
+    let windows = folder.as_bytes().get(1) == Some(&b':');
+    let start = path.get(..folder.len())?;
+    let same = match windows {
+        true => start.eq_ignore_ascii_case(folder),
+        false => start == folder,
+    };
+    match path.as_bytes().get(folder.len()) {
+        _ if !same => None,
+        None => Some(String::new()),
+        Some(b'/') => Some(path[folder.len() + 1..].trim_end_matches('/').to_string()),
+        Some(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
