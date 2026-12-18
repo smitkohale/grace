@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-17. `v0.2.0` is public as an early preview, a GitHub pre-release, and the README has its download steps and a "Report a problem" form. You asked to publish before your install check, so the release CLI's first scan was checked on your real sessions instead (M2 progress). Next: install the Windows build yourself before you send the link to anyone (Queue item 1), then Windows signing (item 4), GitHub's email privacy (item 7) and five testers (item 8). M3's plan is being written in a separate session. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2026-12-18. The Windows install check (Queue item 1's first part) was done on the maintainer's machine: install, setup, Connect and undo, the tray and zoom all work, within the memory budgets. It found three things to fix before sending the link to testers (M2 progress, "The Windows install check"): opening Grace while she's in the tray starts a second copy, the window takes about 1.5 s to appear against a 1 s budget, and Windows 11 hides her tray icon behind the ^ arrow. Next: those fixes as `0.2.1`, then five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3's plan is being written in a separate session. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -295,6 +295,22 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 - **Published as an early preview** (2026-12-17), at the maintainer's request and before their own install check: [`v0.2.0`](https://github.com/smitkohale/grace/releases/tag/v0.2.0), a pre-release with the release notes and the four installers above.
   - **The check before publishing.** The release build of `grace` 0.2.0 (the tagged code: `cargo build --release` found nothing to compile) ran its first scan on this machine's real data, with its data in a temporary folder: 6 Claude Code sessions, 198 MB, read in 2.4 s with no errors. The broken-rule check took 0.13 s and found none, and `~/.grace` wasn't created. That covers the crash `v0.1.0` had on a real transcript, but not the installer or the window: that's Queue item 1.
   - Editing the draft's notes through GitHub's API without its tag name detached it from `v0.2.0`, and its tag showed as `untagged-…`. Publishing with `tag_name` set put it back, and the tag itself never moved. Pass the tag name with every edit to a draft release.
+- **The Windows install check** (2026-12-17 and 18), Queue item 1's first part, done on the maintainer's own account with the published installer:
+  - **Passed.**
+    - The download matched the release: 7,327,385 bytes and its SHA-256.
+    - The silent install took 2.6 s with exit code 0. It installed for this user only, to `%LOCALAPPDATA%\Grace`, as version 0.2.0. It added a Start menu shortcut and a desktop shortcut.
+    - Setup went from Grace's first start to finished in 38 s, done by the maintainer, against the 2-minute budget.
+    - Connect on a throwaway project with one rule wrote AGENTS.md with Grace's block, after a preview. `grace undo` then removed the file again.
+    - Closing the window kept Grace in the tray, a left-click on the tray icon brought her back, and Ctrl and + zoomed, with Ctrl and 0 resetting it.
+    - Memory (private working set, WebView2 included): 114 MB with the window open on Projects, against 250 MB; 4.8 MB in the tray, against 60 MB.
+  - **To fix in `0.2.1`, before sending the link to testers:**
+    - **A second copy.** Opening Grace from a shortcut while she's in the tray starts a second copy, with its own tray icon and watcher, so notifications could come twice. A single-instance guard should bring the running window forward instead. `tauri-plugin-single-instance` (MIT or Apache-2.0) does this and needs the maintainer's OK as a new dependency (R6).
+    - **The window is slow to appear.** Started the way a double-click starts it, the window appeared after 1.46 s and the page could draw after 2.43 s, against the 1 s budget (spec §11). This was one run on this machine, and it includes Windows starting the app.
+    - **The tray icon is hidden.** Windows 11 puts a new app's tray icon behind the ^ arrow next to the clock. Someone who closes the window may think Grace quit. The release notes and README should say where she is, or the first close should say so in a notification.
+  - **Not checked:**
+    - The "unknown publisher" warning (SmartScreen), which shows only for a browser download.
+    - The tray icon's right-click menu, including Quit.
+    - Notifications, uninstalling, and a fresh Windows account. These stay under "Later".
 
 ## Queue
 
@@ -302,12 +318,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
 **Close M0, M1 and M2**
 1. Maintainer: install the Windows build from the [`v0.2.0` release](https://github.com/smitkohale/grace/releases/tag/v0.2.0) and try it, before you send the link to anyone (item 8). Use `v0.2.0`, not `v0.1.0`: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
-   - **Before you send the link to anyone, in your own account (about 20 minutes):**
-     - install it, accepting the "unknown publisher" warning the way testers will;
-     - finish setup and reach your Claude Code sessions, noting how long the window takes to appear (budget 1 s) and how long setup takes (budget 2 minutes);
-     - set up rules for a real project, and Connect;
-     - close the window, check that Grace stays in the tray, and bring it back from the tray icon;
-     - try Ctrl and + to zoom.
+   - **Before you send the link to anyone:** done on 2026-12-18, except for the "unknown publisher" warning (M2 progress, "The Windows install check"). It found three things to fix first, as `0.2.1`: a second copy of Grace, a slow window and a hidden tray icon.
    - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
 3. Done 2026-12-17: `v0.2.0` published as a pre-release, at your request before item 1 (M2 progress), and the README's download steps and problem form merged into `main`.
