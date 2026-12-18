@@ -1110,3 +1110,69 @@ fn resume_says_where_you_left_off() {
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(error.contains("“Nowhere”"), "{error}");
 }
+
+#[test]
+fn tasks_lists_the_agents_tasks_and_yours() {
+    let home = fake_home();
+    let run = |args: &[&str]| {
+        let out = home
+            .grace()
+            .args(args)
+            .current_dir(&home.empty)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let added = run(&["tasks", "add", "Call the café", "--project", "Maple & Moss"]);
+    assert!(added.contains("Added task 1 to Maple & Moss"), "{added}");
+    run(&[
+        "tasks",
+        "add",
+        "Write the changelog",
+        "--project",
+        "maple & moss",
+        "--no-scan",
+    ]);
+    let done = run(&["tasks", "done", "1", "--no-scan"]);
+    assert!(done.contains("Done: Call the café"), "{done}");
+
+    let list: Value = serde_json::from_str(&run(&[
+        "tasks",
+        "--project",
+        "Maple & Moss",
+        "--json",
+        "--no-scan",
+    ]))
+    .unwrap();
+    assert_eq!(list["yours"][0]["text"], "Write the changelog");
+    assert_eq!(list["yours"][1]["text"], "Call the café");
+    assert!(list["yours"][1]["done_at"].is_string());
+    let agents = &list["sessions"][0];
+    assert_eq!(agents["session_id"], "11111111-1111-4111-8111-111111111111");
+    assert_eq!(agents["tasks"][0]["text"], "Fix the loader");
+    assert_eq!(agents["tasks"][0]["at"]["line_no"], 9);
+
+    let text = run(&["tasks", "--project", "Maple & Moss", "--no-scan"]);
+    assert!(text.starts_with("Tasks in Maple & Moss"), "{text}");
+    assert!(text.contains("[ ] 2  Write the changelog"), "{text}");
+    assert!(text.contains("[x] 1  Call the café"), "{text}");
+    assert!(
+        text.contains("Fix the loader (in progress, line 9, turn 1)"),
+        "{text}"
+    );
+
+    let undone = run(&["tasks", "done", "1", "--undo", "--no-scan"]);
+    assert!(undone.contains("Not done: Call the café"), "{undone}");
+    let out = home
+        .grace()
+        .args(["tasks", "done", "99", "--no-scan"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no task 99"));
+}

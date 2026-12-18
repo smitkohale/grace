@@ -223,7 +223,9 @@ pub const MIGRATIONS: &[&str] = &[
         project_path TEXT NOT NULL,
         text TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        done_at TEXT
+        done_at TEXT,
+        -- Kept until then so Undo can bring it back.
+        deleted_at TEXT
     );
     CREATE INDEX user_tasks_project ON user_tasks(project_path);
     -- A session moved into a worktree can leave a copy of its transcript.

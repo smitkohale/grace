@@ -31,6 +31,7 @@ pub mod resume;
 pub mod scan;
 pub mod sidecar;
 pub mod store;
+pub mod tasks;
 pub mod timefmt;
 pub mod verdict;
 pub mod window_theme;

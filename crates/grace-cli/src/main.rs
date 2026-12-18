@@ -166,6 +166,21 @@ enum Command {
         #[arg(long)]
         no_scan: bool,
     },
+    /// A project's tasks: each AI session's task list, and yours.
+    Tasks {
+        #[command(subcommand)]
+        action: Option<TasksAction>,
+        /// A project's name or folder (default: the project you're in, or
+        /// the one you worked on last).
+        #[arg(long, global = true)]
+        project: Option<String>,
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
+        /// Don't read new session data first.
+        #[arg(long, global = true)]
+        no_scan: bool,
+    },
     /// The rules your AIs broke, newest first.
     Incidents {
         /// Only this project folder's.
@@ -365,6 +380,16 @@ fn main() -> ExitCode {
             json,
             no_scan,
         } => left_off::resume(project, json, no_scan),
+        Command::Tasks {
+            action,
+            project,
+            json,
+            no_scan,
+        } => match action {
+            None => left_off::list_tasks(project, json, no_scan),
+            Some(TasksAction::Add { text }) => left_off::add_task(&text, project, no_scan),
+            Some(TasksAction::Done { id, undo }) => left_off::finish_task(id, undo, no_scan),
+        },
         Command::Incidents { project, json } => problems::list(project, json),
         Command::Changes => rules::list_changes(),
         Command::Undo { id } => rules::undo(id),
@@ -469,4 +494,21 @@ fn open_browser(url: &str) {
     if opened.is_err() {
         println!("Couldn't open a browser. Copy the address above into one.");
     }
+}
+
+#[derive(Subcommand)]
+enum TasksAction {
+    /// Add a task of your own to the project.
+    Add {
+        /// What to do.
+        text: String,
+    },
+    /// Mark one of your tasks done.
+    Done {
+        /// The task's number, from `grace tasks`.
+        id: i64,
+        /// Mark it not done again.
+        #[arg(long)]
+        undo: bool,
+    },
 }

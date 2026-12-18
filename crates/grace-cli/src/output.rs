@@ -4,6 +4,7 @@ use grace_core::discover::DoctorReport;
 use grace_core::incidents::{BreakRow, IncidentDetail, IncidentRow, IncidentState};
 use grace_core::resume::{self, Card, Cite, FileChange};
 use grace_core::store::SessionRow;
+use grace_core::tasks::TaskList;
 use grace_core::verdict::{Citation, Confidence};
 use grace_core::{TaskStatus, timefmt, truncate_chars};
 
@@ -262,6 +263,16 @@ pub fn resume(card: &Card, now_ms: i64) -> String {
         lines.extend(more(lines.len(), card.open_tasks.len()));
         row("Open tasks", lines);
     }
+    if !card.your_tasks.is_empty() {
+        let mut lines: Vec<String> = card
+            .your_tasks
+            .iter()
+            .take(5)
+            .map(|task| format!("{}  {}", task.id, task.text))
+            .collect();
+        lines.extend(more(lines.len(), card.your_tasks.len()));
+        row("Your tasks", lines);
+    }
     if !card.open_problems.is_empty() {
         let lines = card
             .open_problems
@@ -308,6 +319,46 @@ pub fn relative_time(ago_ms: i64) -> String {
         m if m < 86_400 => "1 month ago".into(),
         m => format!("{} months ago", m / 43_200),
     }
+}
+
+/// A project's tasks, as `grace tasks` prints them.
+pub fn tasks(project: &str, list: &TaskList, now_ms: i64) -> String {
+    let mut out = format!(
+        "Tasks in {project}
+\n  Yours\n"
+    );
+    if list.yours.is_empty() {
+        out += "    None yet. Add one with `grace tasks add \"…\"`.\n";
+    }
+    for task in &list.yours {
+        let mark = if task.done_at.is_some() { "[x]" } else { "[ ]" };
+        out += &format!("    {mark} {}  {}\n", task.id, task.text);
+    }
+    for session in &list.sessions {
+        let when = session
+            .last_active_at
+            .as_deref()
+            .and_then(timefmt::parse_rfc3339_ms)
+            .map(|ms| format!(", {}", relative_time(now_ms - ms)))
+            .unwrap_or_default();
+        out += &format!(
+            "\n  {}, session {}{when}\n",
+            session.tool.display_name(),
+            session.session_id
+        );
+        for task in &session.tasks {
+            let place = match task.at.turn {
+                Some(turn) => format!("line {}, turn {turn}", task.at.line_no),
+                None => format!("line {}", task.at.line_no),
+            };
+            out += &match task.status {
+                TaskStatus::InProgress => format!("    [>] {} (in progress, {place})\n", task.text),
+                TaskStatus::Completed => format!("    [x] {} ({place})\n", task.text),
+                _ => format!("    [ ] {} ({place})\n", task.text),
+            };
+        }
+    }
+    out
 }
 
 #[cfg(test)]

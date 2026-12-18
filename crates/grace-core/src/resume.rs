@@ -6,7 +6,7 @@
 use crate::incidents::{self, IncidentState};
 use crate::store::{ProjectRow, SessionQuery, Store};
 use crate::{Redactor, TaskStatus, ToolId, timefmt};
-use crate::{paths, process};
+use crate::{paths, process, tasks};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -46,6 +46,8 @@ pub struct Card {
     pub files_changed: FilesChanged,
     /// In progress first, then still to do.
     pub open_tasks: Vec<OpenTask>,
+    /// The open tasks you added in Grace, in the order you added them.
+    pub your_tasks: Vec<tasks::UserTask>,
     /// Newest first.
     pub open_problems: Vec<OpenProblem>,
     /// From git, when asked for: Home shows the card first.
@@ -338,6 +340,7 @@ fn build(
         last_asked: last_asked(store, last.id)?,
         files_changed,
         open_tasks: open_tasks(store, project.id, ended)?,
+        your_tasks: tasks::open(store, &project.path)?,
         open_problems: problems
             .iter()
             .filter(|(path, _)| *path == project.path)
@@ -639,6 +642,19 @@ fn brief_text(
         if !parts.is_empty() {
             let shown = active.len() + to_do.len();
             lines.push(format!("{}{}.", parts.join(". "), more(shown, tasks.len())));
+        }
+        if !card.your_tasks.is_empty() {
+            let shown: Vec<&str> = card
+                .your_tasks
+                .iter()
+                .take(items)
+                .map(|task| task.text.as_str())
+                .collect();
+            lines.push(format!(
+                "To-dos the person added: {}{}.",
+                quoted(&mut shown.iter().copied()),
+                more(shown.len(), card.your_tasks.len())
+            ));
         }
         let files = &card.files_changed;
         if !files.recent.is_empty() {
