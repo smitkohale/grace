@@ -748,3 +748,91 @@ fn checks_count_from_the_moment_grace_sets_them() {
         "{detail}"
     );
 }
+
+#[test]
+fn home_tasks_and_overview_through_the_api() {
+    let server = start();
+    server.scanned();
+    let home = server.ok("GET", "/api/home?today_from=0", None);
+    let card = &home["cards"][0];
+    assert_eq!(card["project"]["name"], "Maple & Moss");
+    assert!(card["next_step"]["kind"].is_string(), "{card}");
+    let id = card["project"]["id"].as_i64().unwrap();
+    assert_eq!(server.call("GET", "/api/home?today_from=x", None).0, 400);
+
+    let tasks = format!("/api/projects/{id}/tasks");
+    let added = server.ok("POST", &tasks, Some(json!({ "text": "Call the café" })));
+    assert_eq!(added["text"], "Call the café");
+    let task = added["id"].as_i64().unwrap();
+    let (status, error) = server.call("POST", &tasks, Some(json!({ "text": "  " })));
+    assert_eq!(status, 400);
+    assert_eq!(error["error"], "Write the task first.");
+
+    let done = server.ok(
+        "PATCH",
+        &format!("{tasks}/{task}"),
+        Some(json!({ "done": true })),
+    );
+    assert!(done["done_at"].is_string());
+    let list = server.ok("GET", &tasks, None);
+    assert_eq!(list["yours"][0]["id"], task);
+    assert!(list["sessions"].is_array());
+
+    let deleted = server.ok("DELETE", &format!("{tasks}/{task}"), None);
+    assert_eq!(deleted["text"], "Call the café");
+    assert_eq!(server.ok("GET", &tasks, None)["yours"], json!([]));
+    server.ok("POST", &format!("{tasks}/{task}/restore"), None);
+    assert_eq!(server.ok("GET", &tasks, None)["yours"][0]["id"], task);
+    assert_eq!(
+        server
+            .call(
+                "PATCH",
+                &format!("{tasks}/999"),
+                Some(json!({ "done": true }))
+            )
+            .0,
+        404
+    );
+    assert_eq!(server.call("GET", "/api/projects/999/tasks", None).0, 404);
+
+    let overview = server.ok("GET", &format!("/api/projects/{id}/overview"), None);
+    assert_eq!(overview["project"]["id"], id);
+    let kinds: Vec<&str> = overview["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"task_added"), "{kinds:?}");
+
+    // The fixture's project folder isn't a git repository.
+    let uncommitted = server.ok("GET", &format!("/api/projects/{id}/uncommitted"), None);
+    assert_eq!(uncommitted, Value::Null);
+    let _ = &server.project;
+}
+
+#[test]
+fn the_api_allows_patch_and_delete_from_the_window() {
+    let server = start();
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    write!(
+        stream,
+        "OPTIONS /api/home HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}\r\nAccess-Control-Request-Method: DELETE\r\nConnection: close\r\n\r\n",
+        server.port, server.port
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let allowed = response
+        .lines()
+        .find(|line| {
+            line.to_ascii_lowercase()
+                .starts_with("access-control-allow-methods")
+        })
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        allowed.contains("PATCH") && allowed.contains("DELETE"),
+        "{response}"
+    );
+}

@@ -8,7 +8,7 @@ use grace_core::adapters::{
 };
 use grace_core::resume::{self, Card};
 use grace_core::store::{SessionQuery, Store};
-use grace_core::{Event, EventKind, TaskStatus, ToolId, timefmt};
+use grace_core::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId, timefmt};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,8 @@ pub struct Spec<'a> {
     pub tasks: &'a [(&'a str, TaskStatus, u64)],
     /// Each edit's file, relative to the project or absolute, and line.
     pub edits: &'a [(&'a str, u64)],
+    /// Context changes: kind, line and when.
+    pub boundaries: &'a [(BoundaryKind, u64, &'a str)],
 }
 
 pub struct Fixture {
@@ -104,6 +106,15 @@ impl Fixture {
                         line_no: *line,
                         turn: Some(1),
                         timestamp: Some(spec.ended.into()),
+                    }))?;
+                }
+                for (kind, line, at) in spec.boundaries {
+                    writer.push(Parsed::Boundary(Boundary {
+                        kind: *kind,
+                        event_seq: 0,
+                        line_no: *line,
+                        timestamp: Some((*at).into()),
+                        detail: json!({}),
                     }))?;
                 }
                 let mut state = ParseState::new(spec.id);

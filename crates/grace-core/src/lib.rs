@@ -21,6 +21,7 @@ pub mod incidents;
 pub mod keep;
 pub mod live;
 pub mod manifest;
+pub mod overview;
 pub mod panics;
 pub mod paths;
 pub mod process;

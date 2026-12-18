@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod incidents;
+mod left_off;
 mod rules;
 
 /// One file of the web UI, for `grace serve`.
@@ -98,6 +99,21 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/sessions/{id}", get(session_detail))
         .route("/api/sessions/{id}/manifest", get(rules::session_manifest))
         .route("/api/sessions/{id}/flags", post(incidents::flag))
+        .route("/api/home", get(left_off::home))
+        .route("/api/projects/{id}/overview", get(left_off::overview))
+        .route(
+            "/api/projects/{id}/tasks",
+            get(left_off::list_tasks).post(left_off::add_task),
+        )
+        .route(
+            "/api/projects/{id}/tasks/{task}",
+            patch(left_off::update_task).delete(left_off::delete_task),
+        )
+        .route(
+            "/api/projects/{id}/tasks/{task}/restore",
+            post(left_off::restore_task),
+        )
+        .route("/api/projects/{id}/uncommitted", get(left_off::uncommitted))
         .route("/api/projects", get(rules::list_projects))
         .route(
             "/api/projects/{id}/rules",
@@ -194,7 +210,7 @@ fn with_cors(mut response: Response, origin: Option<&str>) -> Response {
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, POST, PUT, OPTIONS"),
+            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
         );
         headers.insert(
             header::ACCESS_CONTROL_MAX_AGE,
