@@ -1,6 +1,6 @@
 # Status
 
-**Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
+**Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3, Where you left off, is being built on the branch `m3-where-you-left-off` in its own worktree, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`).
 **Last session:** 2026-12-28. `0.2.1` is public as an early preview (M2 progress): one Grace at a time, no white flash at start, and a note that says where she goes when her window closes. They come from the Windows install check of 2026-12-17 and 18. Next: five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3 is being built in a separate session, on the branch `m3-where-you-left-off`. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
@@ -329,6 +329,15 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
     - Not tried by hand: macOS and Linux.
   - **A flaky UI test explained.** "Find your tools" failed in full runs on a busy computer because its first query for a role can take longer than the test library's limit of 1 s. The limit is now 4 s.
   - **All checks pass:** Rust (270 tests), the desktop app's lint, the UI (87), end to end (28, with the tray note in both themes and at three window sizes), the licenses, and the security checklist's searches. Checking for vulnerabilities found one more that isn't urgent: zbus, on Linux only (the checklist's Dependency findings). Its fix needs Rust 1.87 and one more crate, so it waits for the maintainer's OK.
+
+## M3 progress (2026-12-17)
+
+Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands.
+
+- Done: Tasks 0 to 4. Reader v4 keeps each task's words and status, and the files each edit changed. `grace resume` and `grace tasks` work, and the API has Home, a project's Overview, tasks with Undo, and uncommitted changes.
+- Checking on this machine's real sessions found three things, fixed in reader v4: the desktop app's notices were shown as what you asked, a session stayed with the folder it started in after the project moved, and a session moved into a worktree leaves a copy of its transcript.
+- Next: Task 5, the screens (Home, Overview, Tasks); then the brief on start with its switch (Task 6), the tray line and speed test (Task 7), and shipping `v0.3.0` with your OK (Task 8).
+- A first full read of every session took 4 minutes with a debug build while another session was building, against 13 s before. Later reads take about 1 s. Task 7's speed test measures the release build.
 
 ## Queue
 
