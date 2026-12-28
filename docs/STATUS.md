@@ -334,22 +334,30 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 
 Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands. The branch is only on this computer: nothing is pushed.
 
-- **Done:** Tasks 0 to 7, and Task 8's end-to-end test and docs.
+- **Done:** Tasks 0 to 7, and Task 8's end-to-end test and docs. It's on top of `0.2.1`.
   - Reader v4 keeps each task's words and status, and the files each edit changed.
   - Home, the Overview and Tasks tabs, `grace resume` and `grace tasks`.
   - The brief on start, with its switch and Undo (Task 6). Grace's own test gets the note through, but no real Claude Code session has tried it yet.
   - The tray says where you last worked, and CI times Home's data and the rule check behind it (Task 7; the numbers are in the plan).
-- **Checked on 2026-12-28:** 323 Rust tests, 23 end-to-end tests, lint and licenses. The desktop app compiles, opens on Home with made-up data, and its tray line went from "1 hour ago" to "2 hours ago" by itself. The full UI suite (101 tests) passed before the tray work, and no screen has changed since.
 - **Found on the way, and fixed:**
   - On this machine's real sessions (reader v4): the desktop app's notices were shown as what you asked, a session stayed with the folder it started in after the project moved, and a session moved into a worktree can leave an older copy of its transcript, which Sessions listed twice.
   - The rule check took 80 s on a 72 MB session in a debug build. Each context change is now checked once.
   - Two checks ending at the same moment could collide while writing a brief.
+- **Reviewed on 2026-12-28, before the pull request.** Each fix has a test that failed first:
+  - Tasks added together could swap numbers, a prompt after a very long notice wasn't counted, and one visit to a parent folder moved a session there for good.
+  - Lost rules stayed on Home after the project's rules were gone, and a replaced transcript kept its old results.
+  - Uncommitted files came from the whole repository, not only the project's folder. Reading them could also run a filter named in the repository's own git settings; now it runs none of them.
+  - The Overview, `grace manifest`, `why` and `flag` missed a session that had moved to another folder. `grace hook remove` and `self-test` missed a brief in a project inside another one.
+  - Turning the brief on said "I couldn't change that" when only the try had failed.
+- **Checked on 2026-12-28, after those fixes:** 337 Rust tests, 111 UI tests, 31 end-to-end tests, lint, licenses, the desktop app's lint, and the security checklist's searches and tests. Also:
+  - **A first scan of this machine's real sessions** with a release build: 8 sessions in 2.8 s, no unreadable lines, and each filed under its own project.
+  - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
+  - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Eight other runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
 - **Next, in this order:**
-  1. 0.2.1 lands on `main` first: pull request #3, from the other session.
-  2. Rebase M3 on it. Both change this file, the changelog, `app/src-tauri/src/main.rs`, ARCHITECTURE, DESIGN and the spec's list of what `~/.grace` holds.
-  3. Every check again, the full UI suite included, and a first scan of this machine's real sessions with a release build.
-  4. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
-  5. The pull request, CI and the security checklist, then `v0.3.0` with the maintainer's OK.
+  1. With the maintainer's OK, the pull request, then CI.
+  2. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
+  3. The security checklist on the commit to tag, then `v0.3.0` with the maintainer's OK.
+- **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
 
 ## Queue
 
