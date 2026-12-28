@@ -278,6 +278,16 @@ pub fn card(store: &Store, project_id: i64) -> Result<Option<Card>> {
     build(store, &project, &open_problems(store)?)
 }
 
+/// Where the person last worked, for the tray: "Last worked in Maple & Moss,
+/// 2 hours ago". `None` before the first session.
+pub fn last_worked(store: &Store, now_ms: i64) -> Result<Option<String>> {
+    Ok(store.list_projects()?.into_iter().find_map(|project| {
+        let last = timefmt::parse_rfc3339_ms(project.last_active_at.as_deref()?)?;
+        let ago = timefmt::relative_time(now_ms - last);
+        Some(format!("Last worked in {}, {ago}", project.name))
+    }))
+}
+
 /// Adds what git says is uncommitted, which can change the next step.
 pub fn with_uncommitted(card: &mut Card, uncommitted: Option<Uncommitted>) {
     card.uncommitted = uncommitted;

@@ -122,6 +122,22 @@ pub fn system_time_ms(time: SystemTime) -> Option<i64> {
         .and_then(|d| i64::try_from(d.as_millis()).ok())
 }
 
+/// How long ago something was, in plain words: "2 hours ago".
+pub fn relative_time(ago_ms: i64) -> String {
+    let minutes = ago_ms / 60_000;
+    match minutes {
+        m if m < 1 => "just now".into(),
+        1 => "1 minute ago".into(),
+        m if m < 60 => format!("{m} minutes ago"),
+        m if m < 120 => "1 hour ago".into(),
+        m if m < 1_440 => format!("{} hours ago", m / 60),
+        m if m < 2_880 => "yesterday".into(),
+        m if m < 43_200 => format!("{} days ago", m / 1_440),
+        m if m < 86_400 => "1 month ago".into(),
+        m => format!("{} months ago", m / 43_200),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +190,18 @@ mod tests {
         for ms in [0, 951_782_400_000, 1_709_208_000_123, 1_795_419_929_927] {
             assert_eq!(parse_rfc3339_ms(&format_rfc3339_ms(ms)), Some(ms));
         }
+    }
+
+    #[test]
+    fn relative_times() {
+        let minute = 60_000;
+        assert_eq!(relative_time(10_000), "just now");
+        assert_eq!(relative_time(minute), "1 minute ago");
+        assert_eq!(relative_time(5 * minute), "5 minutes ago");
+        assert_eq!(relative_time(3 * 60 * minute), "3 hours ago");
+        assert_eq!(relative_time(30 * 60 * minute), "yesterday");
+        assert_eq!(relative_time(4 * 24 * 60 * minute), "4 days ago");
+        assert_eq!(relative_time(75 * 24 * 60 * minute), "2 months ago");
     }
 
     #[test]

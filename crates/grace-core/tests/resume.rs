@@ -709,6 +709,33 @@ fn a_lost_rule_that_also_broke_needs_one_look() {
     );
 }
 
+/// The tray's status line when nothing needs a look (DESIGN §3).
+#[test]
+fn the_tray_says_where_you_last_worked() {
+    let mut f = Fixture::new();
+    assert_eq!(resume::last_worked(&f.store, ms(NOW)).unwrap(), None);
+    for (name, id, ended) in [
+        ("Maple & Moss", "m1", "2026-12-17T10:00:00.000Z"),
+        ("Fern", "f1", "2026-12-16T10:00:00.000Z"),
+    ] {
+        let folder = f.project(name);
+        f.session(
+            &folder,
+            Spec {
+                id,
+                started: "2026-12-16T09:00:00.000Z",
+                ended,
+                prompts: &[("Go on", 2)],
+                ..Spec::default()
+            },
+        );
+    }
+    assert_eq!(
+        resume::last_worked(&f.store, ms(NOW)).unwrap().as_deref(),
+        Some("Last worked in Maple & Moss, 2 hours ago")
+    );
+}
+
 #[test]
 fn the_brief_says_where_you_left_off_within_300_tokens() {
     let mut f = Fixture::new();

@@ -60,6 +60,21 @@ impl Fixture {
 
     /// Stores a session and returns its reference.
     pub fn session(&mut self, project: &Path, spec: Spec<'_>) -> i64 {
+        let source_file = self.write(project, spec);
+        self.store
+            .list_sessions(&SessionQuery {
+                limit: 10_000,
+                ..SessionQuery::default()
+            })
+            .unwrap()
+            .into_iter()
+            .find(|row| row.source_file == source_file)
+            .unwrap()
+            .id
+    }
+
+    /// Stores a session and returns its transcript's path.
+    pub fn write(&mut self, project: &Path, spec: Spec<'_>) -> String {
         let source = SessionRef {
             tool: ToolId::ClaudeCode,
             session_id: spec.id.into(),
@@ -130,16 +145,7 @@ impl Fixture {
                 })
             })
             .unwrap();
-        self.store
-            .list_sessions(&SessionQuery {
-                limit: 10_000,
-                ..SessionQuery::default()
-            })
-            .unwrap()
-            .into_iter()
-            .find(|row| row.source_file == source_file)
-            .unwrap()
-            .id
+        source_file
     }
 
     pub fn home(&self) -> resume::Home {

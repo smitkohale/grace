@@ -39,6 +39,9 @@ jobs:
       - name: Parse speed (100 MB in under 10 s)
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --release -p grace-core --test claude_code -- --ignored
+      - name: Home speed (a month of 20 projects within 250 ms)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --release -p grace-core --test home_speed -- --ignored --nocapture --test-threads=1
       - name: Hook speed (Grace's own time within 30 ms at p95)
         run: cargo test --release -p grace-cli --test hook_speed -- --ignored --nocapture
 

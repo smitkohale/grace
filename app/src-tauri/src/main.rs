@@ -5,9 +5,9 @@
 //! Live mode: Grace lives in the tray. It watches Claude Code's session
 //! folder, re-reads what changed, re-checks rules, and notifies once per
 //! pinned rule lost (M1) and once for the rules a check finds broken (M2).
-//! The tray's status line names the latest problem. Closing the window
-//! destroys the web view (it's most of the memory) while Grace keeps
-//! watching; Open Grace builds it again.
+//! The tray's status line names the latest problem, or else says where you
+//! left off (M3). Closing the window destroys the web view (it's most of the
+//! memory) while Grace keeps watching; Open Grace builds it again.
 //!
 //! The app carries Grace's CLI next to its own program (Tauri's sidecar).
 //! Fixes and blocks copy it to `~/.grace/bin`, where Grace's hooks run it,
@@ -23,7 +23,9 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{Redactor, incidents, live, panics, paths, scan, sidecar, window_theme};
+use grace_core::{
+    Redactor, briefs, incidents, live, panics, paths, resume, scan, sidecar, timefmt, window_theme,
+};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -55,9 +57,12 @@ const WINDOW_ORIGINS: [&str; 4] = [
 
 const WATCHING: &str = "Grace is watching your sessions";
 const PAUSED: &str = "Grace is paused";
+/// How often the status line is written again: "2 hours ago" goes out of date
+/// by itself.
+const STATUS_EVERY: Duration = Duration::from_secs(60);
 
-/// The tray's status line (DESIGN §3): the latest problem, or what Grace is
-/// doing.
+/// The tray's status line (DESIGN §3): the latest problem, else where you left
+/// off, else what Grace is doing.
 #[derive(Clone)]
 struct Status {
     item: MenuItem<Wry>,
@@ -65,23 +70,63 @@ struct Status {
     /// The latest pinned rule a check found lost. Lost rules are reported once,
     /// so the line keeps naming it until a broken rule is open.
     lost: Arc<Mutex<Option<String>>>,
+    /// What the line says now.
+    shown: Arc<Mutex<String>>,
 }
 
 impl Status {
-    /// Names the latest open problem, else the latest lost rule, else says
-    /// Grace is watching; while paused, says so.
-    fn show(&self, latest: Option<String>) {
+    /// Writes the line on the main thread, which owns the menu. Each update
+    /// waits its turn there, so a check that ends just after a click on Pause
+    /// can't write over "Grace is paused".
+    fn show(&self, latest: Latest) {
+        let status = self.clone();
+        let app = self.item.app_handle();
+        if let Err(err) = app.run_on_main_thread(move || status.write(latest)) {
+            eprintln!("Grace couldn't update her tray: {err}");
+        }
+    }
+
+    /// Names the latest open problem, else the latest lost rule, else where
+    /// you last worked, else says Grace is watching; while paused, says so.
+    /// Only on the main thread: from another one, `set_text` would wait for it
+    /// with `shown` locked.
+    fn write(&self, latest: Latest) {
         let text = if self.paused.load(Ordering::SeqCst) {
             PAUSED.to_string()
         } else {
             latest
+                .problem
                 .or_else(|| self.lost.lock().ok().and_then(|lost| lost.clone()))
+                .or(latest.worked)
                 .unwrap_or_else(|| WATCHING.to_string())
         };
-        if self.item.text().ok().as_deref() != Some(text.as_str()) {
+        let Ok(mut shown) = self.shown.lock() else {
+            return;
+        };
+        if *shown != text {
             eprintln!("Grace's tray says: {text}");
-            let _ = self.item.set_text(text);
+            // A menu reads "&" as the mark of a shortcut key, and "&&" as "&".
+            let _ = self.item.set_text(text.replace('&', "&&"));
+            *shown = text;
         }
+    }
+}
+
+/// What Grace's database gives the status line.
+#[derive(Default)]
+struct Latest {
+    /// The latest open incident.
+    problem: Option<String>,
+    /// Where the person last worked.
+    worked: Option<String>,
+}
+
+impl Latest {
+    fn read(store: &Store) -> anyhow::Result<Latest> {
+        Ok(Latest {
+            problem: incidents::status_line(store)?,
+            worked: resume::last_worked(store, timefmt::now_ms())?,
+        })
     }
 }
 
@@ -90,8 +135,8 @@ struct Checked {
     alerts: Vec<live::Alert>,
     /// One notification for the incidents this check opened.
     broken: Option<(String, String)>,
-    /// The latest open incident, for the status line.
-    latest: Option<String>,
+    /// For the status line.
+    latest: Latest,
 }
 
 /// Keeps the watcher alive for as long as the app runs.
@@ -172,10 +217,11 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
         for err in &found.errors {
             eprintln!("Grace couldn't look for broken rules in {err}");
         }
+        briefs::refresh_or_log(&store, &discovery.grace_home);
         Ok(Checked {
             alerts,
             broken: incidents::notification(&found.new_incidents),
-            latest: incidents::status_line(&store)?,
+            latest: Latest::read(&store)?,
         })
     });
     match result {
@@ -256,6 +302,7 @@ fn main() {
                 item: MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?,
                 paused: paused.clone(),
                 lost: Arc::default(),
+                shown: Arc::new(Mutex::new(WATCHING.to_string())),
             };
             let open = MenuItem::with_id(app, "open", "Open Grace", true, None::<&str>)?;
             let pause =
@@ -274,7 +321,7 @@ fn main() {
                     "pause" => {
                         let now_paused = !menu_status.paused.load(Ordering::SeqCst);
                         menu_status.paused.store(now_paused, Ordering::SeqCst);
-                        menu_status.show(None);
+                        menu_status.show(Latest::default());
                         if !now_paused {
                             // Catch up on what changed while paused.
                             let (app, discovery) = (app.clone(), menu_discovery.clone());
@@ -318,6 +365,19 @@ fn main() {
                 }
             };
             app.manage(Live { _watcher: watcher });
+            let (line, db) = (status.clone(), discovery.grace_home.join("grace.db"));
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(STATUS_EVERY);
+                    if line.paused.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    match Store::open(&db).and_then(|store| Latest::read(&store)) {
+                        Ok(latest) => line.show(latest),
+                        Err(err) => eprintln!("Grace couldn't update her tray: {err:#}"),
+                    }
+                }
+            });
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 // After an update, bring the copy Grace's hooks run up to date.
