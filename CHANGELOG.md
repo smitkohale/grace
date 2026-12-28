@@ -2,7 +2,7 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
-## 0.2.1: Fixes from the first install (unreleased)
+## 0.2.1: Fixes from the first install (2026-12-28, early preview)
 
 ### Fixed
 
