@@ -25,6 +25,13 @@ describe("TrayNote", () => {
     expect(screen.getByText(/menu bar/)).toBeInTheDocument();
   });
 
+  it("sends Linux users to the icon's menu, since a click only opens that", () => {
+    desktop();
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    render(<TrayNote />);
+    expect(screen.getByText(/system tray, then Open Grace\./)).toBeInTheDocument();
+  });
+
   it("goes away for good once dismissed", () => {
     desktop();
     const { unmount } = render(<TrayNote />);

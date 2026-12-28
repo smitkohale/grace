@@ -29,7 +29,7 @@ export const en = {
     closing: "Closing this window doesn't stop me: I keep watching from the tray.",
     windows: "To open me again, click ^ next to the clock, then my icon.",
     mac: "To open me again, click my icon in the menu bar at the top of the screen.",
-    linux: "To open me again, click my icon in the system tray.",
+    linux: "To open me again, click my icon in the system tray, then Open Grace.",
     dismiss: "Got it",
   },
   onboarding: {
