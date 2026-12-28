@@ -1,6 +1,6 @@
 # Architecture
 
-How Grace is built today, as of 0.2.1 (M2). The spec ([`GRACE_SPEC.md`](GRACE_SPEC.md) §6–7) describes where Grace is going; this file describes the code as it is. When the parts, or the way they fit together, change, update this file in the same commit.
+How Grace is built today, as of 0.3.0 (M3). The spec ([`GRACE_SPEC.md`](GRACE_SPEC.md) §6–7) describes where Grace is going; this file describes the code as it is. When the parts, or the way they fit together, change, update this file in the same commit.
 
 ## 1. The big picture
 
@@ -8,7 +8,7 @@ Grace is one engine with three ways in:
 
 - **grace-core** (`crates/grace-core`), the engine: a Rust library that reads sessions, checks rules, explains breaks and changes files safely. None of it needs an AI (R10).
 - **The desktop app** (`app/src-tauri`): runs the engine and its local API in-process, and lives in the tray.
-- **The CLI** (`crates/grace-cli`, the `grace` program): commands for power users and CI, `grace serve` for a browser, and the hook that Claude Code runs before tool calls.
+- **The CLI** (`crates/grace-cli`, the `grace` program): commands for power users and CI, `grace serve` for a browser, and the hook that Claude Code runs before tool calls and when a session starts.
 - **The web UI** (`ui/`): React screens, shown in the desktop window or a browser. It reaches the engine only through the local API.
 
 ```
@@ -23,9 +23,10 @@ local API (axum), inside the desktop app or grace serve
   ▼                                          │
 grace-core, the engine ◄─────────────────────┘
   read sessions → delivery check → find breaks → why it broke → Fix it, blocks, undo
+                └► where you left off: cards, tasks, next step, brief on start
   │
   ├─ reads   transcripts in ~/.claude/projects, AGENTS.md, CLAUDE.md, .grace/keep.toml
-  ├─ keeps   ~/.grace: the database, settings, backups, hook log, CLI copy
+  ├─ keeps   ~/.grace: the database, settings, backups, hook log, briefs, CLI copy
   └─ writes  .grace/ in each project; and, each shown first with Undo:
              Grace's block in AGENTS.md, the @AGENTS.md line in CLAUDE.md,
              Grace's hook entries in .claude/settings.local.json
@@ -39,6 +40,8 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 
 | On screen | Brand name | In the code |
 |---|---|---|
+| Where you left off (Home) | | `resume.rs`; a project on it is a `Card` |
+| Tell new sessions where you left off | | a brief, `briefs.rs` |
 | Rules | Keep | `keep.rs`, `.grace/keep.toml` |
 | Connect | | `connect.rs` |
 | Delivery check | Manifest | `manifest.rs`, table `rule_deliveries` |
@@ -48,6 +51,7 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | Why it broke | Probable Cause | `verdict.rs` |
 | Fix it | | `fixes.rs` |
 | Block | | a check's `block`, `hook.rs` |
+| Your tasks, From your AI sessions | | `tasks.rs`, tables `user_tasks` and `session_tasks` |
 
 DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index, Hand-off) belong to later milestones.
 
@@ -56,7 +60,7 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 | Folder | What's there |
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
-| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `hook.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
+| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
 | `app/src-tauri/` | The desktop app, all in `src/main.rs`, with `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `tests/fixtures/claude_code/` | Tiny synthetic transcripts. |
@@ -72,7 +76,7 @@ Planned in the spec but not built yet: adapters for other tools (Codex comes wit
 All paths are under `crates/grace-core/src/`. Each module starts with a comment saying what it does and why.
 
 **Reading sessions**
-- `adapters/`: the `Adapter` trait (spec §7.3) and `claude_code.rs`, the only adapter so far. It reads a transcript once, line by line, and turns it into events and context changes (`event.rs`). It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising `PARSER_VERSION` makes Grace read every session again once. Entry types it doesn't know are counted in the `drift` table, never fatal.
+- `adapters/`: the `Adapter` trait (spec §7.3) and `claude_code.rs`, the only adapter so far. It reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising `PARSER_VERSION` makes Grace read every session again once. Entry types it doesn't know are counted in the `drift` table, never fatal.
 - `redact.rs`: removes secrets and personal data before anything is stored or shown. Replacements read `[redacted:<kind>]`.
 - `scan.rs`: finds every adapter's sessions, reads only what changed, and stores it. One bad session never stops a scan, even one that crashes a reader.
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
@@ -95,8 +99,14 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `fixes.rs`: one Fix it for each verdict (4.4).
 - `report.rs` and `regression.rs`: the report in `.grace/incidents/` and the test in `.grace/tests/` that each fix saves, and `grace test`.
 
+**Where you left off (M3)**
+- `resume.rs`: Home's status and cards, the suggested next step, git's uncommitted changes, the brief's text and the tray's "Last worked in…" (4.8).
+- `tasks.rs`: each session's task list, and the tasks people add themselves.
+- `overview.rs`: a project's last 7 days, as one timeline.
+- `briefs.rs`: the switch for the brief on start, and the files it keeps in `~/.grace/briefs`.
+
 **Blocking (M2)**
-- `hook.rs`: what Claude Code runs (4.5). `hook/sample.rs` makes the self-test's sample calls.
+- `hook.rs`: what Claude Code runs (4.5): the check before a tool call, and what a new session is told. `hook/sample.rs` makes the self-test's sample calls.
 - `hooklog.rs`: one JSON line per hook decision.
 - `claude_settings.rs`: Grace's entries in `.claude/settings.local.json`, leaving everything else in the file as it was.
 - `sidecar.rs`: the CLI copy in `~/.grace/bin` that those entries run.
@@ -108,6 +118,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `mod.rs`: the router, the guard (section 6), the scan job, sessions, settings and discovery.
 - `rules.rs`: projects, rules, checks, blocks, the delivery check, Connect, changes and undo, and the self-test.
 - `incidents.rs`: problems, their evidence, Fix it, reports and flags.
+- `left_off.rs`: Home, a project's Overview, its tasks, its uncommitted changes and the brief's switch.
 
 **Helpers:** `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a), `panics.rs` (a crash becomes an error), `process.rs` (starting programs without a console window on Windows) and `window_theme.rs` (whether the desktop window was last light or dark, so the next one starts in that colour).
 
@@ -117,16 +128,18 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 A scan brings the database up to date with the transcripts.
 
-1. Something starts it: the desktop app (at start, then 2 s after session files change), the UI (`POST /api/scan`, then it polls `GET /api/scan`), or a CLI command that reads sessions (`sessions`, `manifest`, `flag`, `why`, `incidents`).
+1. Something starts it: the desktop app (at start, then 2 s after session files change), the UI (`POST /api/scan`, then it polls `GET /api/scan`), or a CLI command that reads sessions (`sessions`, `resume`, `tasks`, `manifest`, `flag`, `why`, `incidents`).
 2. `scan::adapters_for` picks the adapters for the tools in Grace's settings, and each one finds its sessions.
-3. For each new or grown session, the adapter reads on from where it stopped, redacting as it goes. Each session's new events, context changes and blob index are written in one transaction.
-4. After a scan in the desktop app or the API, `incidents::find_breaks` looks for broken rules (4.3), and so do `grace why` and `grace incidents`. The desktop app also re-runs the delivery check (4.2).
+3. For each new or grown session, the adapter reads on from where it stopped, redacting as it goes. Each session's new events, context changes, tasks, edited files and blob index are written in one transaction.
+4. After a scan, the desktop app and the API re-run the delivery check (4.2), look for broken rules with `incidents::find_breaks` (4.3), and write the briefs (4.8). `grace why` and `grace incidents` do the last two.
+
+A session that moved into a git worktree can leave an older copy of its transcript behind. The view `latest_sessions` has each session once, by its latest copy, for the tasks and the Overview, and `Store::list_sessions` lists each session once in the same way.
 
 ### 4.2 The delivery check
 
 For each context change (a session's start, each compaction, a resume, a model switch), `manifest.rs` takes the first request sent afterwards, plus the instruction files loaded since. `evidence.rs` rebuilds that request's messages from the transcript. Each active rule is then **reached**, **cut short**, **changed** or **lost**, ignoring whitespace and markdown. The check also lists which instruction files loaded, and notices when CLAUDE.md shadows AGENTS.md.
 
-Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Live mode re-checks each project's latest session after every scan, and notifies once per lost pinned rule (`alerts` remembers which). `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
+Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
 
 ### 4.3 Finding breaks and deciding why
 
@@ -147,8 +160,8 @@ People can also flag a turn that no check caught (`POST /api/sessions/{id}/flags
 1. Turning on a rule's Block (`/api/projects/{id}/rules/{rule_id}/block`, or the fix for Ignored) sets `block` on its check in `keep.toml`. It also adds a PreToolUse entry to the project's `.claude/settings.local.json` for the tools the blocks cover, such as `Bash|PowerShell`. The fix for Lost at a context change adds a SessionStart entry for compactions. Each entry runs the CLI copy in `~/.grace/bin`, which the block or fix puts there. The changes are shown first and undone together.
 2. Before each covered tool call, Claude Code runs `grace hook claude-code pre-tool-use` with the call on stdin.
 3. The hook finds the nearest folder with `.grace/keep.toml`, and checks the call against the rules with Block on. A match is refused in the rule's own words: "R1: Use pnpm, never npm." Every decision goes to the hook log. The hook never opens the database and always exits 0. When something of Grace's own goes wrong, the call goes ahead and the error goes to the log.
-4. After a compaction, `grace hook claude-code session-start` sends the pinned rules back.
-5. `grace hook self-test` (and `POST /api/hooks/self-test`) sends a sample call for each block through the entry as Claude Code would run it, and checks that it's refused. It runs the entry only if it starts Grace's own program.
+4. After a compaction, `grace hook claude-code session-start` sends the pinned rules back. When a session starts, resumes or is cleared, it sends the project's brief, if that's on (4.8).
+5. `grace hook self-test` (and `POST /api/hooks/self-test`) sends a sample call for each block through the entry as Claude Code would run it, and checks that it's refused. It starts a sample session for the brief too, and checks that the note comes back. It runs the entry only if it starts Grace's own program.
 
 Grace's own time must stay within 30 ms at p95, and CI tests it. A refusal takes about 0.1 s end to end, mostly Claude Code starting the hook through Git Bash (spec §9). The Windows uninstaller runs `grace hook remove --all`, except when an installer is updating Grace.
 
@@ -156,7 +169,7 @@ Grace's own time must stay within 30 ms at p95, and CI tests it. A refusal takes
 
 Every file Grace writes outside `~/.grace` goes through `changes.rs`. Grace backs the file up in `~/.grace/backups/` and records the change, and Connections can undo it. Changes made together, such as one Fix it, form a group that's undone as a whole or not at all.
 
-Undo puts back the exact bytes when the file is as Grace left it. If someone edited it since, undo takes out just Grace's part when the change says what that is: its block in AGENTS.md, a line it added, a rule's pin and check, a decision, or its hook entries. It keeps a copy of the file first. A file Grace created and someone has since changed is left alone, since it's theirs now. Otherwise undo refuses and names the file.
+Undo puts back the exact bytes when the file is as Grace left it. If someone edited it since, undo takes out just Grace's part when the change says what that is: its block in AGENTS.md, a line it added, a rule's pin and check, a decision, or its hook entries, the brief's included. It keeps a copy of the file first. A file Grace created and someone has since changed is left alone, since it's theirs now. Otherwise undo refuses and names the file.
 
 `keep.toml` is Grace's own file in the project. A rule edit saves it directly, through a temporary file. A fix or a block also records it in its change group, so undo puts it back too.
 
@@ -172,9 +185,19 @@ At start, the desktop app (`app/src-tauri/src/main.rs`):
 
 The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms.
 
+The tray's status line names the latest open problem, else the latest lost pinned rule, else where you last worked (`Status` in `main.rs`). It's written again every minute, so "2 hours ago" stays true.
+
 Closing the window destroys the web view, which is most of Grace's memory, and Grace keeps watching from the tray. Quit really quits.
 
 Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). That counts every copy on the computer, `tauri dev` and copies with their own `GRACE_HOME` included. The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
+
+### 4.8 Where you left off
+
+1. `resume::home` builds Home from the database alone: a card for each project worked on in the last 30 days, and what needs a look today. Git's uncommitted changes come from a second request for each card (`GET /api/projects/{id}/uncommitted`), so a slow repository never holds Home back.
+2. `next_step` picks each card's next step by fixed rules, with no AI. The first that applies: an open problem, the task in progress, uncommitted changes, what you last asked.
+3. Turning on a project's brief (`/api/projects/{id}/brief`) adds a SessionStart entry to `.claude/settings.local.json`, shown first and undone like any other change, and copies the CLI to `~/.grace/bin`. Grace then tries the entry at once, and says so if the note wouldn't get through.
+4. After each scan, `briefs::refresh` writes the brief of each project that has it on, and removes the rest. A brief has at most 300 tokens, is redacted, and says when it was written.
+5. When a session starts, resumes or is cleared, the hook reads that file and hands it to Claude Code, which sends it to its AI with the chat. The hook never opens the database, so it stays as fast as the block check.
 
 ## 5. What Grace keeps, and where
 
@@ -189,6 +212,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | `logs/hooks-YYYY-MM-DD.jsonl` | The hook's decisions, kept 30 days. |
 | `state/` | The hook's notes for each session, for "run this first" checks. |
 | `bin/` | The CLI copy that Grace's hook entries run. |
+| `briefs/` | "Where you left off" for new sessions, one file for each project that has it on. |
 
 **Each project's `.grace/`**, safe to commit and share: `keep.toml`, reports in `incidents/` and tests in `tests/`.
 
@@ -205,8 +229,9 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 5 | M1 | `alerts` | Problems already notified |
 | 6 | M2 | `change_groups` | Changes undone together, and how to take out just Grace's part |
 | 7 | M2 | `check_periods`, `check_progress`, `incidents`, `breaks` | When each check was on, how far each session was judged, and the breaks |
+| 8 | M3 | `session_tasks`, `session_edits`, `user_tasks`; the view `latest_sessions`; `rule_deliveries.rule_text` | Each session's task list and the files it edited, your own tasks, each session once, and the words each rule was checked with |
 
-Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it.
+Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 
 ## 6. Security boundaries
 
@@ -222,8 +247,8 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **Engine and CLI:** unit tests sit in each module. Integration tests are in `crates/grace-core/tests/`, one file per area, and in `crates/grace-cli/tests/` (the commands, the hook's speed and the uninstaller step). Snapshots (`insta`) are in `crates/grace-core/tests/snapshots/`. The API's tests need the `server` feature: plain `cargo test` turns it on through the CLI, and on its own the engine needs `cargo test -p grace-core --all-features`.
 - **Fixtures:** `tests/fixtures/claude_code/` holds tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, and each verdict. Never commit real transcripts (R9).
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
-- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2) and onboarding, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
-- **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, the CLI within 15 MB, and the installers' sizes at release.
+- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3) and onboarding, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
+- **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
 ## 8. Building and releasing
 

@@ -64,12 +64,22 @@ Grace's engine is sophisticated. Users should never feel that.
 - People can zoom the desktop window with Ctrl or Cmd and + or −.
 
 ### Home: "Where you left off"
-- Grace greets the user with today's status: "All rules reached your AIs today" or "1 thing needs a look".
-- One card per active project: last tool and when, what you last asked, files changed, open tasks, problems.
-- Buttons: **Continue in…** (Claude Code, Codex, ChatGPT, Claude, Gemini) and **Open project**.
+- Grace greets the user with today's status: "All rules reached your AIs today." or "1 thing needs a look.", with each thing named and linked to where to look. She promises only what was checked: with no rules checked today she says "Nothing needs a look today."
+- One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". Uncommitted changes appear a moment after the card, since git can be slow.
+- Each card ends with one **Next step**, and a link to act on it: "Look at why R1 broke", "Carry on with “Add the tea list”.", "Review the 3 uncommitted files, then commit them.", or "Pick up from what you last asked".
+- Buttons: **Open project**, and from M4 **Continue in…** (Claude Code, Codex, ChatGPT, Claude, Gemini).
+- Empty state, with Grace: "No sessions in the last 30 days. Start a chat in Claude Code and I'll pick it up." During the first scan she says she's still reading.
 
 ### Project
-- Tabs: **Overview** (timeline + small context graph), **Rules**, **Tasks**, **Problems**, **Sessions**.
+- Tabs: **Overview**, **Rules**, **Tasks**, **Problems**, **Sessions**. (M3 has the first three. Problems and Sessions are screens of their own, in the sidebar.)
+
+### Overview tab
+- **Tell new sessions where you left off:** a switch, off until the person turns it on. It shows the exact note and the change to Claude Code's settings first, then waits for a yes. Once it's on, "What the note says now" shows the current one.
+- The last 7 days as a timeline, by day, newest first: sessions, context changes, problems, decisions and tasks. A line opens the session at the line it came from. The small context graph joins it after the public beta.
+
+### Tasks tab
+- **Your tasks** first: add, tick and delete, with Undo. They stay on this computer, and the tab says so.
+- **From your AI sessions:** each session's task list as the AI last left it, with done tasks folded away.
 
 ### Rules tab
 - Each rule is a row with one status cube per connected tool: reached, cut short, lost, not checked yet (section 6).
@@ -103,7 +113,7 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Tray / menu bar
 - A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
-- The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss".
+- The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss". With no problem, it says where you left off: "Last worked in Maple & Moss, 2 hours ago".
 - Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
 - Only one Grace runs. Opening her again, from a shortcut or the Start menu, brings her window back.
 - Windows 11 hides a new app's tray icon behind the ^ next to the clock. Until it's dismissed, a note in the desktop window's sidebar says that closing it doesn't stop Grace, and where her icon is: "Closing this window doesn't stop me: I keep watching from the tray. To open me again, click ^ next to the clock, then my icon." On a Mac it names the menu bar.

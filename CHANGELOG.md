@@ -2,6 +2,31 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
+## 0.3.0: Where you left off (not released yet)
+
+Open Grace, and Home says where you were in every project: what you last asked, what's left to do, and what to do next. None of this uses AI.
+
+### Added
+
+- **Home.** It's the first thing you see. Grace says whether every rule reached your AIs today, and names each thing that needs a look. Below that is a card for each project from the last 30 days: the last session, what you last asked, the files it changed, open tasks and problems, uncommitted changes, and one suggested next step.
+- **Overview**, on each project's page: the last 7 days as a timeline of sessions, context changes, problems, decisions and tasks. A line opens the session where it happened.
+- **Tasks**, on each project's page: the task lists your AI kept in its sessions, and your own tasks, which you can add, tick and delete, with Undo. Your own tasks stay on this computer, not in the project.
+- **Tell new sessions where you left off.** A switch on a project's Overview, off until you turn it on. New and resumed Claude Code sessions in that project then start with a short note: what you last asked, what's left to do, the files changed and any open problems. Grace shows you the exact note and the change to Claude Code's settings first, tries it at once, and you can undo it.
+- **The tray** says where you last worked when nothing is wrong: "Last worked in Maple & Moss, 2 hours ago".
+- **CLI:** `grace resume` prints where you left off in a project, and `grace tasks` lists its tasks. `grace tasks add` and `grace tasks done` keep your own.
+
+### Changed
+
+- Grace opens on Home instead of Projects.
+- After every scan Grace checks each project's rules against its latest session, so Home can say what was lost without you opening the project. Each context change is checked once, which makes a long session's check many times faster.
+- Grace reads every session again once after this update, for the tasks and edited files she didn't keep before.
+
+### Fixed
+
+- A session that moved into a git worktree was listed twice in Sessions, since Claude Code can leave the old copy of its transcript behind.
+- What Claude Code's desktop app adds to a chat no longer shows as something you asked.
+- An "&" in a project's name was missing in the tray.
+
 ## 0.2.1: Fixes from the first install (2026-12-28, early preview)
 
 ### Fixed

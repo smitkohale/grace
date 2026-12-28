@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { contrastProblems } from "./contrast";
+import { expectSameFiles, snapshot } from "./files";
 import { open } from "./open";
 
 // M2's done-when, end to end: a watched check finds a break, Why it broke
@@ -15,27 +16,6 @@ const IGNORED_SESSION = "66666666-6666-4666-8666-666666666601";
 
 type Project = { id: number; name: string; path: string; has_rules: boolean };
 let project: Project;
-
-/** Every file under `folder`, by path, with its bytes. */
-function snapshot(folder: string): Map<string, Buffer> {
-  const files = new Map<string, Buffer>();
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) walk(path);
-      else files.set(relative(folder, path), readFileSync(path));
-    }
-  };
-  walk(folder);
-  return files;
-}
-
-function expectSameFiles(before: Map<string, Buffer>, after: Map<string, Buffer>) {
-  expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-  for (const [name, bytes] of before) {
-    expect(after.get(name)?.equals(bytes), `${name} is back byte for byte`).toBe(true);
-  }
-}
 
 test.describe.configure({ mode: "serial" });
 

@@ -112,7 +112,7 @@ Integration policy: interoperate through files, CLIs, plugins and MCP, with no h
 - M2 Why it broke
 
 **Phase 2: Remember (across tools)**
-- M3 Where you left off: Home, tasks, context graph
+- M3 Where you left off: Home, tasks and the brief on start. The context graph waits until after the public beta (maintainer, 2026-12-17).
 - M4 Hand-off: Codex, MCP, "Continue in…" (the flagship demo)
 
 **Phase 3: Assist and reach**
@@ -215,7 +215,7 @@ Every event keeps `source_file` (through its session), `line_no`, `turn` and `ti
 
 ### 7.5 Storage
 
-- **Global** `~/.grace/` (override with `GRACE_HOME`): `grace.db`, `config.toml`, `window-theme`, `logs/`, `snapshots/`, `backups/` (for undo), `bin/`.
+- **Global** `~/.grace/` (override with `GRACE_HOME`): `grace.db`, `config.toml`, `window-theme`, `logs/`, `snapshots/`, `backups/` (for undo), `bin/`, `briefs/`.
 - **Per project** `<repo>/.grace/`: `keep.toml`, `incidents/`, `tests/`. Safe to commit and share.
 - **Tables** (first draft, refine in M0): `projects`, `sessions`, `events`, `boundaries`, `rules`, `rule_deliveries`, `decisions`, `tasks`, `incidents`, `checkpoints`, `changes` (every edit Grace made, for undo), `chat_messages`, `captures`, `provider_configs` (no secrets).
 
@@ -380,22 +380,27 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 - **Acceptance:** one fixture per verdict, all classified correctly; every report cites line numbers.
 - **Not in M2:** the model judge (M5), the hand-off fix (M4), Cut short by Ollama's window (M6), the Quick check (M7), Codex and other tools (M4 and later), Grace's Claude Code plugin and MCP server (M4), and deleting a rule or turning notifications off (Queue).
 
-### 8.4 Where you left off: Home, tasks, context graph (M3)
+### 8.4 Where you left off: Home, tasks, brief on start (M3)
 
 Shows what you worked on and where you left off, across tools.
 
+- **Home:** today's status first: each broken rule and each pinned rule that got lost today, or "All rules reached your AIs today". Then a card for each project worked on in the last 30 days, newest first.
 - **Project card:**
   - last session: tool, when, how long
   - what you last asked
-  - files changed (from tool calls and `git diff --stat`)
-  - open tasks and open problems
-  - a suggested next step (rule-based; an optional model summary can be added later)
-- **Tasks:** one list merging the agents' own task lists (Claude Code's task tools, Codex's plan updates) with tasks the user adds. Each task links back to its session.
-- **Context graph:** the last 7 days, with nodes for project, session, task, file, decision, rule and problem. Clicking a node shows its evidence. Keep it small and readable.
-- **Brief on start (opt-in per project):** a SessionStart hook injects a "where you left off" brief of at most 300 tokens into a new agent session. This is how context follows you between tools.
-- **User sees:** the Home screen, the Tasks tab, the Overview tab and the tray summary.
-- CLI: `grace resume [project]`, `grace tasks`.
-- **Acceptance:** Home renders in under 1 s with 30 days of sessions; graph links are correct on fixtures; everything works with no model.
+  - files changed: from that session's edits. What git says is uncommitted loads just after the card.
+  - open tasks, from the last 7 days of work on the project, and open problems
+  - a suggested next step. The first that applies: an open problem, the task in progress, uncommitted changes, what you last asked. (An optional model summary can be added later.)
+- **Tasks:** the agents' own task lists (Claude Code's task tools; Codex's plan updates with M4), next to tasks the user adds. An agent's task links to the line of its session where it was last set. The user's own tasks stay in Grace's database on this computer: nothing is written into the project, so they aren't shared through git.
+- **Overview:** the last 7 days of a project as a timeline: sessions, context changes, problems, decisions and tasks, each linked to where it happened.
+- **Brief on start (opt-in per project):** a new agent session starts with a "where you left off" brief of at most 300 tokens. This is how context follows you between tools.
+  - Grace writes the brief to `~/.grace/briefs/` after each scan, only for projects with the switch on. Her SessionStart hook sends that file at a session's start, resume and clear, so the hook never opens the database. After a compaction it sends the pinned rules instead (§8.3).
+  - The brief says when it was written, since it can be out of date when Grace isn't running. It leaves uncommitted changes out for the same reason.
+  - The switch shows the exact brief and the change to `.claude/settings.local.json` first, has Undo, and tries the hook at once.
+- **Context graph (after the public beta):** the last 7 days, with nodes for project, session, task, file, decision, rule and problem. Clicking a node shows its evidence. Keep it small and readable.
+- **User sees:** the Home screen, the Tasks tab, the Overview tab and the tray's status line.
+- CLI: `grace resume [project]`, `grace tasks`, `grace tasks add "…"`, `grace tasks done ID`.
+- **Acceptance:** Home renders in under 1 s with 30 days of sessions; everything works with no model. With the graph: its links are correct on fixtures.
 
 ### 8.5 Hand-off: Codex, MCP, "Continue in…" (M4), the flagship
 

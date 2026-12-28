@@ -330,14 +330,26 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - **A flaky UI test explained.** "Find your tools" failed in full runs on a busy computer because its first query for a role can take longer than the test library's limit of 1 s. The limit is now 4 s.
   - **All checks pass:** Rust (270 tests), the desktop app's lint, the UI (87), end to end (28, with the tray note in both themes and at three window sizes), the licenses, and the security checklist's searches. Checking for vulnerabilities found one more that isn't urgent: zbus, on Linux only (the checklist's Dependency findings). Its fix needs Rust 1.87 and one more crate, so it waits for the maintainer's OK.
 
-## M3 progress (2026-12-17)
+## M3 progress (started 2026-12-17, last worked on 2026-12-28)
 
-Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands.
+Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands. The branch is only on this computer: nothing is pushed.
 
-- Done: Tasks 0 to 4. Reader v4 keeps each task's words and status, and the files each edit changed. `grace resume` and `grace tasks` work, and the API has Home, a project's Overview, tasks with Undo, and uncommitted changes.
-- Checking on this machine's real sessions found three things, fixed in reader v4: the desktop app's notices were shown as what you asked, a session stayed with the folder it started in after the project moved, and a session moved into a worktree leaves a copy of its transcript.
-- Next: Task 5, the screens (Home, Overview, Tasks); then the brief on start with its switch (Task 6), the tray line and speed test (Task 7), and shipping `v0.3.0` with your OK (Task 8).
-- A first full read of every session took 4 minutes with a debug build while another session was building, against 13 s before. Later reads take about 1 s. Task 7's speed test measures the release build.
+- **Done:** Tasks 0 to 7, and Task 8's end-to-end test and docs.
+  - Reader v4 keeps each task's words and status, and the files each edit changed.
+  - Home, the Overview and Tasks tabs, `grace resume` and `grace tasks`.
+  - The brief on start, with its switch and Undo (Task 6). Grace's own test gets the note through, but no real Claude Code session has tried it yet.
+  - The tray says where you last worked, and CI times Home's data and the rule check behind it (Task 7; the numbers are in the plan).
+- **Checked on 2026-12-28:** 323 Rust tests, 23 end-to-end tests, lint and licenses. The desktop app compiles, opens on Home with made-up data, and its tray line went from "1 hour ago" to "2 hours ago" by itself. The full UI suite (101 tests) passed before the tray work, and no screen has changed since.
+- **Found on the way, and fixed:**
+  - On this machine's real sessions (reader v4): the desktop app's notices were shown as what you asked, a session stayed with the folder it started in after the project moved, and a session moved into a worktree can leave an older copy of its transcript, which Sessions listed twice.
+  - The rule check took 80 s on a 72 MB session in a debug build. Each context change is now checked once.
+  - Two checks ending at the same moment could collide while writing a brief.
+- **Next, in this order:**
+  1. 0.2.1 lands on `main` first: pull request #3, from the other session.
+  2. Rebase M3 on it. Both change this file, the changelog, `app/src-tauri/src/main.rs`, ARCHITECTURE, DESIGN and the spec's list of what `~/.grace` holds.
+  3. Every check again, the full UI suite included, and a first scan of this machine's real sessions with a release build.
+  4. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
+  5. The pull request, CI and the security checklist, then `v0.3.0` with the maintainer's OK.
 
 ## Queue
 
