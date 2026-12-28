@@ -133,10 +133,15 @@ impl Server {
         value
     }
 
-    fn scanned(&self) {
+    /// Scans and returns how it went.
+    fn scan(&self) -> Value {
         self.call("POST", "/api/scan", None);
         let started = Instant::now();
-        while self.ok("GET", "/api/scan", None)["running"] == true {
+        loop {
+            let job = self.ok("GET", "/api/scan", None);
+            if job["running"] == false {
+                return job;
+            }
             assert!(
                 started.elapsed() < Duration::from_secs(30),
                 "scan never finished"
@@ -144,6 +149,37 @@ impl Server {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+
+    /// Scans, and fails with the scan's own error if it has one.
+    fn scanned(&self) {
+        let job = self.scan();
+        assert_eq!(job["error"], Value::Null, "{job}");
+        assert_eq!(job["last"]["unread"], json!([]), "{job}");
+    }
+}
+
+#[test]
+fn a_scan_that_fails_says_why_until_one_works() {
+    let server = start();
+    server.scanned();
+
+    let config = server._dir.path().join("grace/config.toml");
+    fs::write(&config, "onboarding_done = ").unwrap();
+    let job = server.scan();
+    let error = job["error"].as_str().unwrap_or_default();
+    assert!(error.contains("isn't valid TOML"), "{job}");
+    assert_eq!(job["last"]["sessions_found"], 1, "the last one that worked");
+    fs::remove_file(&config).unwrap();
+    server.scanned();
+
+    // Claude Code's session folder is there, but can't be listed.
+    let sessions = server._dir.path().join("Test User/.claude/projects");
+    fs::remove_dir_all(&sessions).unwrap();
+    fs::write(&sessions, "not a folder").unwrap();
+    let job = server.scan();
+    assert_eq!(job["last"]["unread"][0]["tool"], "claude_code", "{job}");
+    let why = job["last"]["unread"][0]["why"].as_str().unwrap_or_default();
+    assert!(why.contains("couldn't list"), "{job}");
 }
 
 #[test]

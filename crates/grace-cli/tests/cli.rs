@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 fn fixture(name: &str) -> PathBuf {
@@ -163,14 +163,13 @@ fn http(port: u16, request: &str) -> (u16, String) {
     (status, body)
 }
 
-#[test]
-fn serve_requires_token_and_local_host() {
-    let home = fake_home();
+/// Starts `grace serve` and waits until it says where it runs.
+fn serve(home: &FakeHome, stderr: Stdio) -> (Child, BufReader<ChildStdout>, u16) {
     let mut child = home
         .grace()
         .args(["serve", "--port", "0", "--token", "test-token"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .spawn()
         .unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
@@ -183,6 +182,62 @@ fn serve_requires_token_and_local_host() {
         .and_then(|port| port.parse().ok())
         .unwrap_or_else(|| panic!("no port in {first:?}"));
     assert!(first.contains("#token=test-token"), "{first}");
+    (child, reader, port)
+}
+
+#[test]
+fn serve_logs_a_check_that_failed() {
+    let home = fake_home();
+    fs::create_dir_all(&home.grace_home).unwrap();
+    fs::write(home.grace_home.join("config.toml"), "onboarding_done = ").unwrap();
+    let (mut child, reader, port) = serve(&home, Stdio::piped());
+    let call = |method: &str| {
+        let head = format!("{method} /api/scan HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n");
+        let auth = "Authorization: Bearer test-token\r\nContent-Length: 0\r\n";
+        http(port, &format!("{head}{auth}Connection: close\r\n\r\n")).1
+    };
+    call("POST");
+    for _ in 0..200 {
+        if call("GET").contains("\"running\":false") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    let mut log = String::new();
+    let mut stderr = child.stderr.take().unwrap();
+    stderr.read_to_string(&mut log).unwrap();
+    let _ = child.wait();
+    drop(reader);
+    assert!(
+        log.contains("Grace couldn't check your sessions: "),
+        "{log}"
+    );
+    assert!(log.contains("isn't valid TOML"), "{log}");
+}
+
+#[test]
+fn commands_name_a_tool_they_cannot_read() {
+    let home = fake_home();
+    let projects = home.home.join(".claude/projects");
+    fs::remove_dir_all(&projects).unwrap();
+    fs::write(&projects, "not a folder").unwrap();
+    // Neither may pass off finding nothing as there being nothing.
+    for command in ["sessions", "incidents"] {
+        let out = home.grace().arg(command).output().unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            log.contains("Couldn't read Claude Code's sessions: couldn't list"),
+            "{command}: {log}"
+        );
+        assert!(!log.contains("Couldn't read a session"), "{command}: {log}");
+    }
+}
+
+#[test]
+fn serve_requires_token_and_local_host() {
+    let home = fake_home();
+    let (mut child, reader, port) = serve(&home, Stdio::null());
 
     let get = |path: &str, extra: &str| {
         http(

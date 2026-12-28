@@ -56,7 +56,18 @@ struct ScanJob {
     last: Option<ScanReport>,
     /// What looking for broken rules after the last scan turned up.
     found: Option<crate::incidents::Findings>,
+    /// Why the last scan didn't finish, if it didn't.
     error: Option<String>,
+}
+
+impl ScanJob {
+    /// A new scan. What the last one said stays until this one ends.
+    fn start(&mut self) {
+        self.running = true;
+        self.done = 0;
+        self.total = 0;
+        self.current = None;
+    }
 }
 
 struct AppState {
@@ -378,12 +389,7 @@ async fn start_scan(State(state): State<Shared>) -> Response {
         if job.running {
             return Json(json!({ "started": false, "running": true })).into_response();
         }
-        *job = ScanJob {
-            running: true,
-            last: job.last.take(),
-            found: job.found.take(),
-            ..ScanJob::default()
-        };
+        job.start();
     }
     let worker = state.clone();
     tokio::task::spawn_blocking(move || run_scan(&worker));
@@ -393,6 +399,7 @@ async fn start_scan(State(state): State<Shared>) -> Response {
 /// Reads new session data, checks whether the rules reached each project's
 /// latest session, looks for rules it broke, then writes the briefs for new
 /// sessions. A crash ends the job with an error, so the next scan can start.
+/// What went wrong is logged as well as shown.
 fn run_scan(state: &AppState) {
     let result = crate::panics::caught(|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
         let config = Config::load(&state.opts.grace_home)?;
@@ -414,24 +421,24 @@ fn run_scan(state: &AppState) {
     });
     let mut job = state.job();
     job.running = false;
+    job.error = None;
     match result {
         Ok((report, found)) => {
+            for unread in &report.unread {
+                eprintln!("Grace couldn't read {unread}");
+            }
             job.last = Some(report);
+            // Without this scan's findings, the last one's would read as its.
+            job.found = None;
             match found {
-                Ok(found) => {
-                    job.found = Some(found);
-                    job.error = None;
-                }
-                Err(err) => {
-                    // Last scan's findings would read as this one's.
-                    job.found = None;
-                    job.error = Some(format!(
-                        "Grace read your sessions but couldn't look for broken rules: {err:#}"
-                    ));
-                }
+                Ok(found) => job.found = Some(found),
+                Err(err) => job.error = Some(format!("couldn't look for broken rules: {err:#}")),
             }
         }
         Err(err) => job.error = Some(format!("{err:#}")),
+    }
+    if let Some(error) = &job.error {
+        eprintln!("Grace couldn't check your sessions: {error}");
     }
 }
 
@@ -560,5 +567,21 @@ mod tests {
         assert!(token_matches(&headers, "abc"));
         assert!(!token_matches(&headers, "abd"));
         assert!(!token_matches(&headers, "abcd"));
+    }
+
+    #[test]
+    fn a_new_scan_keeps_what_the_last_one_said_until_it_ends() {
+        let mut job = ScanJob {
+            done: 3,
+            total: 3,
+            last: Some(ScanReport::default()),
+            error: Some("disk I/O error".into()),
+            ..ScanJob::default()
+        };
+        job.start();
+        assert!(job.running);
+        assert_eq!((job.done, job.total), (0, 0));
+        assert!(job.last.is_some());
+        assert_eq!(job.error.as_deref(), Some("disk I/O error"));
     }
 }

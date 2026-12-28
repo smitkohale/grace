@@ -23,9 +23,7 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{
-    Redactor, briefs, incidents, live, panics, paths, resume, scan, sidecar, timefmt, window_theme,
-};
+use grace_core::{incidents, live, panics, paths, resume, sidecar, timefmt, window_theme};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -57,8 +55,9 @@ const WINDOW_ORIGINS: [&str; 4] = [
 
 const WATCHING: &str = "Grace is watching your sessions";
 const PAUSED: &str = "Grace is paused";
+const FAILED: &str = "Grace couldn't check your sessions";
 /// How often the status line is written again: "2 hours ago" goes out of date
-/// by itself.
+/// by itself. A check that failed is tried again as often.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
 
 /// The tray's status line (DESIGN §3): the latest problem, else where you left
@@ -67,6 +66,9 @@ const STATUS_EVERY: Duration = Duration::from_secs(60);
 struct Status {
     item: MenuItem<Wry>,
     paused: Arc<AtomicBool>,
+    /// Whether the last check failed. Until one works, the rest of what the
+    /// line could say may be out of date.
+    failed: Arc<AtomicBool>,
     /// The latest pinned rule a check found lost. Lost rules are reported once,
     /// so the line keeps naming it until a broken rule is open.
     lost: Arc<Mutex<Option<String>>>,
@@ -87,12 +89,14 @@ impl Status {
     }
 
     /// Names the latest open problem, else the latest lost rule, else where
-    /// you last worked, else says Grace is watching; while paused, says so.
-    /// Only on the main thread: from another one, `set_text` would wait for it
-    /// with `shown` locked.
+    /// you last worked, else says Grace is watching; while paused or after a
+    /// failed check, says so. Only on the main thread: from another one,
+    /// `set_text` would wait for it with `shown` locked.
     fn write(&self, latest: Latest) {
         let text = if self.paused.load(Ordering::SeqCst) {
             PAUSED.to_string()
+        } else if self.failed.load(Ordering::SeqCst) {
+            FAILED.to_string()
         } else {
             latest
                 .problem
@@ -128,15 +132,6 @@ impl Latest {
             worked: resume::last_worked(store, timefmt::now_ms())?,
         })
     }
-}
-
-/// What one live check found.
-struct Checked {
-    alerts: Vec<live::Alert>,
-    /// One notification for the incidents this check opened.
-    broken: Option<(String, String)>,
-    /// For the status line.
-    latest: Latest,
 }
 
 /// Keeps the watcher alive for as long as the app runs.
@@ -199,52 +194,37 @@ fn open_window(app: &AppHandle) {
 }
 
 /// Reads new session data, re-checks rules and looks for broken ones. Notifies
-/// once per lost pinned rule, and once for all the rules found broken. A crash
-/// is reported like any other failure, and the next change is checked again.
+/// once per lost pinned rule, and once for all the rules found broken, even
+/// when a later step fails. The tray says when a check failed; a crash counts
+/// as one, and the next change is checked again.
 fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) {
-    let result = panics::caught(|| -> anyhow::Result<Checked> {
+    let mut found = live::Found::default();
+    let latest = panics::caught(|| {
         let config = Config::load(&discovery.grace_home)?;
         let mut store = Store::open(&discovery.grace_home.join("grace.db"))?;
-        let adapters = scan::adapters_for(&config, discovery);
-        scan::scan(
-            &mut store,
-            &adapters,
-            &Redactor::new(config.redact_emails),
-            &mut |_| {},
-        )?;
-        let alerts = live::new_alerts(&store)?;
-        let found = incidents::find_breaks(&mut store, &discovery.grace_home)?;
-        for err in &found.errors {
-            eprintln!("Grace couldn't look for broken rules in {err}");
-        }
-        briefs::refresh_or_log(&store, &discovery.grace_home);
-        Ok(Checked {
-            alerts,
-            broken: incidents::notification(&found.new_incidents),
-            latest: Latest::read(&store)?,
-        })
+        live::check(&mut store, &config, discovery, &mut found)?;
+        Latest::read(&store)
     });
-    match result {
-        Ok(checked) => {
-            let notify = |title: String, body: String| {
-                eprintln!("Grace notified: {title}");
-                let _ = app.notification().builder().title(title).body(body).show();
-            };
-            for alert in &checked.alerts {
-                notify(alert.title(), alert.body());
-            }
-            if let Some((title, body)) = checked.broken {
-                notify(title, body);
-            }
-            if let Some(alert) = checked.alerts.last()
-                && let Ok(mut lost) = status.lost.lock()
-            {
-                *lost = Some(format!("{} in {}", alert.title(), alert.project));
-            }
-            status.show(checked.latest);
-        }
-        Err(err) => eprintln!("Grace couldn't check your sessions: {err:#}"),
+    let notify = |title: String, body: String| {
+        eprintln!("Grace notified: {title}");
+        let _ = app.notification().builder().title(title).body(body).show();
+    };
+    for alert in &found.alerts {
+        notify(alert.title(), alert.body());
     }
+    if let Some((title, body)) = incidents::notification(&found.incidents) {
+        notify(title, body);
+    }
+    if let Some(alert) = found.alerts.last()
+        && let Ok(mut lost) = status.lost.lock()
+    {
+        *lost = Some(format!("{} in {}", alert.title(), alert.project));
+    }
+    status.failed.store(latest.is_err(), Ordering::SeqCst);
+    status.show(latest.unwrap_or_else(|err| {
+        eprintln!("Grace couldn't check your sessions: {err:#}");
+        Latest::default()
+    }));
 }
 
 fn main() {
@@ -301,6 +281,7 @@ fn main() {
             let status = Status {
                 item: MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?,
                 paused: paused.clone(),
+                failed: Arc::default(),
                 lost: Arc::default(),
                 shown: Arc::new(Mutex::new(WATCHING.to_string())),
             };
@@ -366,10 +347,17 @@ fn main() {
             };
             app.manage(Live { _watcher: watcher });
             let (line, db) = (status.clone(), discovery.grace_home.join("grace.db"));
+            let (retry_handle, retry_discovery) = (app.handle().clone(), discovery.clone());
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(STATUS_EVERY);
                     if line.paused.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    // Hours can pass before a session changes, and what went
+                    // wrong may be over by now.
+                    if line.failed.load(Ordering::SeqCst) {
+                        check_and_notify(&retry_handle, &retry_discovery, &line);
                         continue;
                     }
                     match Store::open(&db).and_then(|store| Latest::read(&store)) {

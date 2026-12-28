@@ -49,6 +49,7 @@ impl Setup {
         )
         .unwrap();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.unread.is_empty(), "{:?}", report.unread);
         report
     }
 
@@ -124,6 +125,30 @@ fn a_session_that_crashes_the_reader_is_reported_and_the_rest_are_read() {
     let sessions = s.store.list_sessions(&SessionQuery::default()).unwrap();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].event_count, 17);
+}
+
+#[test]
+fn a_tool_whose_sessions_cannot_be_listed_is_named_and_loses_none() {
+    let mut s = setup();
+    fs::write(&s.file, fixture_text("basic.jsonl")).unwrap();
+    s.run();
+    // Something's there, but it can't be listed.
+    fs::remove_dir_all(&s.root).unwrap();
+    fs::write(&s.root, "not a folder").unwrap();
+    let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(s.root.clone()))];
+
+    let report = scan(&mut s.store, &adapters, &Redactor::default(), &mut |_| {}).unwrap();
+    assert_eq!(report.unread.len(), 1, "{:?}", report.unread);
+    assert_eq!(report.unread[0].tool, ToolId::ClaudeCode);
+    assert!(
+        report.unread[0].why.contains("couldn't list"),
+        "{:?}",
+        report.unread
+    );
+    // It isn't one bad session among good ones.
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let sessions = s.store.list_sessions(&SessionQuery::default()).unwrap();
+    assert_eq!(sessions.len(), 1, "what was read before is kept");
 }
 
 #[test]

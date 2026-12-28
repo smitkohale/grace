@@ -2,10 +2,13 @@
 //! what changed, re-checks rules, and alerts once when a pinned rule is lost
 //! after a context change. Nothing here needs an AI.
 
+use crate::config::Config;
+use crate::discover::DiscoveryEnv;
+use crate::incidents::{self, NewIncident};
 use crate::manifest::{self, Status};
 use crate::store::Store;
-use crate::timefmt;
-use anyhow::{Context, Result};
+use crate::{Redactor, briefs, scan, timefmt};
+use anyhow::{Context, Result, bail};
 use notify::{RecursiveMode, Watcher as _};
 use rusqlite::params;
 use serde::Serialize;
@@ -47,11 +50,48 @@ impl Alert {
     }
 }
 
+/// What a live check turned up to notify about.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub alerts: Vec<Alert>,
+    /// Incidents opened for rules it found broken.
+    pub incidents: Vec<NewIncident>,
+}
+
+/// Reads new session data, re-checks rules and looks for broken ones, adding
+/// what it finds to `found` as it goes. Notify about that even if this fails:
+/// Grace remembers each finding, so no later check brings it up again.
+pub fn check(
+    store: &mut Store,
+    config: &Config,
+    env: &DiscoveryEnv,
+    found: &mut Found,
+) -> Result<()> {
+    let adapters = scan::adapters_for(config, env);
+    let redactor = Redactor::new(config.redact_emails);
+    let report = scan::scan(store, &adapters, &redactor, &mut |_| {})?;
+    found.alerts = new_alerts(store)?;
+    let broken = incidents::find_breaks(store, &env.grace_home)?;
+    found.incidents = broken.new_incidents;
+    for err in &broken.errors {
+        eprintln!("Grace couldn't look for broken rules in {err}");
+    }
+    briefs::refresh_or_log(store, &env.grace_home);
+    if !report.unread.is_empty() {
+        let unread: Vec<String> = report.unread.iter().map(ToString::to_string).collect();
+        bail!("couldn't read {}", unread.join("; "));
+    }
+    Ok(())
+}
+
 /// Re-checks every project with rules against its latest session and returns
 /// the lost pinned rules not alerted before, remembering them.
 pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
     let mut alerts = Vec::new();
-    for latest in manifest::check_latest(store)? {
+    let checks = manifest::check_latest(store)?;
+    // All or none: an alert saved before one that fails would never be shown.
+    let tx = store.conn().unchecked_transaction()?;
+    for latest in checks {
         let (project, found) = (&latest.project, &latest.manifest);
         let Some(check) = found
             .checks
@@ -65,7 +105,7 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
             if !delivery.pinned || delivery.status != Status::Lost {
                 continue;
             }
-            let inserted = store.conn().execute(
+            let inserted = tx.execute(
                 "INSERT OR IGNORE INTO alerts (session_ref, boundary_idx, rule_id, notified_at) VALUES (?1, ?2, ?3, ?4)",
                 params![found.session_ref, check.boundary_idx, delivery.rule_id, timefmt::now_rfc3339()],
             )?;
@@ -89,6 +129,7 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
             });
         }
     }
+    tx.commit()?;
     Ok(alerts)
 }
 

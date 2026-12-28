@@ -10,11 +10,8 @@ mod rules;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use grace_core::Redactor;
 use grace_core::api::{self, ApiOptions};
-use grace_core::config::Config;
 use grace_core::discover::{self, DiscoveryEnv};
-use grace_core::scan;
 use grace_core::store::{SessionQuery, Store};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -425,17 +422,11 @@ fn sessions(
     json: bool,
     no_scan: bool,
 ) -> Result<()> {
-    let env = DiscoveryEnv::from_system();
-    let config = Config::load(&env.grace_home)?;
-    let mut store = Store::open(&env.grace_home.join("grace.db"))?;
-    if !no_scan {
-        let adapters = scan::adapters_for(&config, &env);
-        let redactor = Redactor::new(config.redact_emails);
-        let report = scan::scan(&mut store, &adapters, &redactor, &mut |_| {})?;
-        for error in &report.errors {
-            eprintln!("Couldn't read a session: {error}");
-        }
-    }
+    let store = if no_scan {
+        Store::open(&DiscoveryEnv::from_system().grace_home.join("grace.db"))?
+    } else {
+        rules::scanned_store()?.0
+    };
     let rows = store.list_sessions(&SessionQuery {
         q: search,
         project,

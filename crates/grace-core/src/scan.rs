@@ -10,6 +10,7 @@ use crate::{Redactor, ToolId};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -34,9 +35,25 @@ pub struct ScanReport {
     pub events_added: u64,
     /// Entry types no adapter recognized (format drift), by label.
     pub unknown: BTreeMap<String, u64>,
-    /// One plain line per session or tool that couldn't be read.
+    /// One plain line per session that couldn't be read.
     pub errors: Vec<String>,
+    /// Tools none of whose sessions could be read. What was read before stays.
+    pub unread: Vec<UnreadTool>,
     pub duration_ms: u64,
+}
+
+/// A tool whose sessions couldn't even be listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadTool {
+    pub tool: ToolId,
+    pub why: String,
+}
+
+impl fmt::Display for UnreadTool {
+    /// Follows "couldn't read ".
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}'s sessions: {}", self.tool.display_name(), self.why)
+    }
 }
 
 /// The adapters to scan with, given the user's settings. M0 reads Claude Code only.
@@ -50,7 +67,7 @@ pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>
 
 /// Brings the store up to date with every adapter's sessions. One bad session
 /// never stops the scan, even one that crashes a reader; it is reported in
-/// `errors`.
+/// `errors`. Nor does a tool whose sessions can't be listed, in `unread`.
 pub fn scan(
     store: &mut Store,
     adapters: &[Box<dyn Adapter>],
@@ -64,9 +81,8 @@ pub fn scan(
         let sessions = match adapter.discover() {
             Ok(sessions) => sessions,
             Err(err) => {
-                report
-                    .errors
-                    .push(format!("{}: {err:#}", tool.display_name()));
+                let why = format!("{err:#}");
+                report.unread.push(UnreadTool { tool, why });
                 continue;
             }
         };
