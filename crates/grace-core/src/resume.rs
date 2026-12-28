@@ -10,8 +10,9 @@ use crate::{paths, process, tasks};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 /// Home shows the projects worked on in the last 30 days.
 pub const ACTIVE_DAYS: i64 = 30;
@@ -561,31 +562,83 @@ fn display_path(project: &str, path: &str) -> String {
 
 /// The folder's uncommitted changes, from `git status`. `None` when it isn't
 /// in a git repository, or git isn't installed. Git runs on this computer,
-/// takes no lock the person's own git commands could trip on, and runs no
-/// program the repository's settings name (`core.fsmonitor`).
+/// takes no lock the person's own git commands could trip on, fetches nothing,
+/// and runs no program the repository's settings name: not `core.fsmonitor`,
+/// not its filters, and nothing in its submodules.
 pub fn uncommitted(folder: &Path) -> Option<Uncommitted> {
     if !folder.is_dir() {
         return None;
     }
-    let output = process::command("git")
-        .arg("-C")
-        .arg(folder)
+    let mut status = git(folder);
+    status.args(["-c", "core.fsmonitor=false"]);
+    for filter in own_filters(folder)? {
+        for off in ["clean=", "process=", "required=false"] {
+            status.arg("-c").arg(format!("filter.{filter}.{off}"));
+        }
+    }
+    let output = status
         .args([
-            "-c",
-            "core.fsmonitor=false",
             "status",
             "--porcelain=v1",
             "-z",
             "--untracked-files=normal",
+            "--ignore-submodules=dirty",
+            // Only this folder's, when the repository is bigger.
+            "--",
+            ".",
         ])
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
         .ok()?;
     output.status.success().then(|| Uncommitted {
         files: porcelain(&output.stdout),
     })
+}
+
+fn git(folder: &Path) -> Command {
+    let mut command = process::command("git");
+    command
+        .arg("-C")
+        .arg(folder)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+/// The filters the repository's own settings define, by name. The person's
+/// own, such as Git LFS, aren't among them. `None` when git can't say, or one
+/// has a name that can't be turned off on the command line.
+fn own_filters(folder: &Path) -> Option<BTreeSet<String>> {
+    let output = git(folder)
+        .args(["config", "--show-scope", "--name-only", "-z"])
+        .args(["--get-regexp", r"^filter\."])
+        .output()
+        .ok()?;
+    match output.status.code() {
+        Some(0) => {}
+        // Nothing is set.
+        Some(1) => return Some(BTreeSet::new()),
+        _ => return None,
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let mut parts = text.split('\0');
+    let mut filters = BTreeSet::new();
+    while let (Some(scope), Some(key)) = (parts.next(), parts.next()) {
+        if !matches!(scope, "local" | "worktree") {
+            continue;
+        }
+        let name = key
+            .strip_prefix("filter.")
+            .and_then(|rest| rest.rsplit_once('.'));
+        if let Some((name, _)) = name {
+            if name.contains('=') {
+                return None;
+            }
+            filters.insert(name.to_string());
+        }
+    }
+    Some(filters)
 }
 
 /// `git status --porcelain=v1 -z`: "XY path", where a rename or copy is

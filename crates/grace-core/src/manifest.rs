@@ -423,17 +423,18 @@ pub struct LatestCheck {
 /// Checks the latest session of each project with rules, and saves the
 /// results, so Home and the tray can say whether the rules arrived. A project
 /// whose rules or transcript can't be read is left out: its own page has the
-/// message.
+/// message. One without rules any more has its old results removed.
 pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
     let mut checks = Vec::new();
     for project in store.list_projects()? {
         let folder = PathBuf::from(&project.path);
-        let rules = Keep::load(&folder)
-            .ok()
-            .flatten()
-            .and_then(|keep| keep.rules().ok())
-            .unwrap_or_default();
+        let loaded = Keep::load(&folder).and_then(|keep| keep.map(|keep| keep.rules()).transpose());
+        let Ok(rules) = loaded else {
+            continue;
+        };
+        let rules = rules.unwrap_or_default();
         if rules.is_empty() {
+            forget(store, project.id)?;
             continue;
         }
         let latest = store.list_sessions(&SessionQuery {
@@ -455,6 +456,16 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
         });
     }
     Ok(checks)
+}
+
+/// Removes what was saved for a project's sessions.
+fn forget(store: &Store, project_id: i64) -> Result<()> {
+    store.conn().execute(
+        "DELETE FROM rule_deliveries
+         WHERE session_ref IN (SELECT id FROM sessions WHERE project_id = ?1)",
+        [project_id],
+    )?;
+    Ok(())
 }
 
 /// Saves the results, replacing earlier ones for the session.

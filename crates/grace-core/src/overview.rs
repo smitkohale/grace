@@ -108,7 +108,7 @@ pub fn overview(store: &Store, project_id: i64, now_ms: i64) -> Result<Option<Ov
 
 fn sessions(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<TimelineItem>> {
     let mut statement = store.conn().prepare_cached(
-        "SELECT id, tool, title, last_prompt, last_active_at FROM latest_sessions
+        "SELECT id, tool, title, last_prompt, last_active_at FROM project_sessions
          WHERE project_id = ?1 AND last_active_at >= ?2",
     )?;
     let items = statement
@@ -130,7 +130,7 @@ fn sessions(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<Timel
 fn context_changes(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<TimelineItem>> {
     let mut statement = store.conn().prepare_cached(
         "SELECT b.session_ref, b.line_no, b.kind, b.ts
-         FROM boundaries b JOIN latest_sessions s ON s.id = b.session_ref
+         FROM boundaries b JOIN project_sessions s ON s.id = b.session_ref
          WHERE s.project_id = ?1 AND b.ts >= ?2 AND b.kind != 'session_start'
          ORDER BY b.ts DESC, b.idx DESC",
     )?;
@@ -163,7 +163,7 @@ fn finished_by_agents(
 ) -> Result<Vec<TimelineItem>> {
     let mut statement = store.conn().prepare_cached(
         "SELECT t.session_ref, t.line_no, t.turn, t.text, t.ts
-         FROM session_tasks t JOIN latest_sessions s ON s.id = t.session_ref
+         FROM session_tasks t JOIN project_sessions s ON s.id = t.session_ref
          WHERE s.project_id = ?1 AND t.ts >= ?2 AND t.status = ?3
          ORDER BY t.ts DESC, t.idx DESC",
     )?;

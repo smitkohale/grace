@@ -185,3 +185,27 @@ fn an_older_copy_of_a_session_adds_nothing_to_the_overview() {
         .collect();
     assert_eq!(refs, [latest; 4], "{items:?}");
 }
+
+#[test]
+fn a_session_that_moved_still_happened_in_its_first_folder() {
+    let mut f = Fixture::new();
+    let (maple, moved) = (f.project("Maple & Moss"), f.project("m3"));
+    let compacted = [(BoundaryKind::Compaction, 5, "2026-12-16T09:10:00.000Z")];
+    let mut copy = |folder: &Path, file, ended| {
+        let spec = Spec {
+            id: "moved",
+            file: Some(file),
+            started: "2026-12-16T09:00:00.000Z",
+            ended,
+            tasks: &[("Fix the loader", TaskStatus::Completed, 7)],
+            boundaries: &compacted,
+            ..Spec::default()
+        };
+        f.write(folder, spec);
+    };
+    copy(&maple, "older", "2026-12-16T09:20:00.000Z");
+    copy(&maple, "left behind", "2026-12-16T09:30:00.000Z");
+    copy(&moved, "latest", "2026-12-16T10:00:00.000Z");
+    assert_eq!(timeline(&f, &maple).len(), 3, "each thing once");
+    assert_eq!(timeline(&f, &moved).len(), 3);
+}

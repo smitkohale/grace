@@ -985,3 +985,57 @@ fn reading_uncommitted_changes_runs_nothing_the_repository_names() {
         "git ran the repository's fsmonitor program"
     );
 }
+
+#[test]
+fn uncommitted_changes_are_the_projects_own() {
+    if !has_git() {
+        eprintln!("git isn't installed, so this test can't run");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (web, api) = (dir.path().join("web"), dir.path().join("api"));
+    git(dir.path(), &["init", "-q"]);
+    for folder in [&web, &api] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(api.join("a.txt"), "a\n").unwrap();
+    assert_eq!(resume::uncommitted(&web).unwrap().files, []);
+    assert_eq!(resume::uncommitted(&api).unwrap().files.len(), 1);
+}
+
+#[test]
+fn reading_uncommitted_changes_runs_no_filter_the_repository_names() {
+    if !has_git() {
+        eprintln!("git isn't installed, so this test can't run");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join(".gitattributes"), "*.txt filter=tea\n").unwrap();
+    fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "."]);
+    // The same size with a new time, so git has to read the file again.
+    for (name, asks) in [
+        ("tea", ["clean", "process"]),
+        ("te=a", ["clean", "process"]),
+    ] {
+        fs::write(
+            repo.join(".gitattributes"),
+            format!("*.txt filter={name}\n"),
+        )
+        .unwrap();
+        for ask in asks {
+            let key = format!("filter.{name}.{ask}");
+            git(&repo, &["config", &key, "echo ran > ../ran.txt"]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(repo.join("a.txt"), "b\n").unwrap();
+            resume::uncommitted(&repo);
+            assert!(
+                !dir.path().join("ran.txt").exists(),
+                "git ran the repository's {key}"
+            );
+        }
+    }
+}

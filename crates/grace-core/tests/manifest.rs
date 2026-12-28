@@ -260,3 +260,17 @@ fn a_lost_rule_is_settled_once_the_context_changes_again() {
     fs::remove_file(s.transcript()).unwrap();
     assert_eq!(s.check(&rules()).unwrap(), found);
 }
+
+#[test]
+fn a_replaced_transcript_is_checked_again() {
+    let text = fixture("delivery.jsonl");
+    let mut s = scanned_text(&text);
+    let r1 = &rules()[..1];
+    let found = s.check(r1).unwrap();
+    assert_eq!(statuses(&found.checks[0]), [("R1", Status::Reached, 5)]);
+
+    // The same lines, but this time the rule was never sent.
+    s.write(&text.replace("Use pnpm, never npm.", "Tea."));
+    let found = s.check(r1).unwrap();
+    assert_eq!(statuses(&found.checks[0]), [("R1", Status::Lost, 5)]);
+}

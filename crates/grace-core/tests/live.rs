@@ -4,9 +4,9 @@
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::keep::Keep;
-use grace_core::live;
 use grace_core::scan::scan;
-use grace_core::store::Store;
+use grace_core::store::{SessionQuery, Store};
+use grace_core::{live, manifest};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -184,4 +184,24 @@ fn the_watcher_keeps_going_after_a_check_crashes() {
         Ok(2),
         "the next change is still checked"
     );
+}
+
+#[test]
+fn a_project_whose_rules_are_gone_has_no_lost_rule() {
+    let mut s = setup(true);
+    s.scan();
+    assert_eq!(live::new_alerts(&s.store).unwrap().len(), 1);
+    let session = s.store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
+    let saved = |s: &Setup| manifest::saved(&s.store, session).unwrap().len();
+    assert!(saved(&s) > 0);
+
+    // A rules file that can't be read says nothing about the rules.
+    let keep = Keep::path_for(&s.project);
+    fs::write(&keep, "not toml [").unwrap();
+    live::new_alerts(&s.store).unwrap();
+    assert!(saved(&s) > 0);
+
+    fs::remove_file(&keep).unwrap();
+    live::new_alerts(&s.store).unwrap();
+    assert_eq!(saved(&s), 0, "Home would keep saying a rule was lost");
 }

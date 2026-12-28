@@ -238,6 +238,16 @@ pub const MIGRATIONS: &[&str] = &[
         WHERE newer.session_id = s.session_id AND newer.id != s.id
           AND (newer.last_active_at > s.last_active_at
                OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)));
+    -- The same for each project: what happened in the folder a session left
+    -- still happened there.
+    CREATE VIEW project_sessions AS
+    SELECT * FROM sessions s
+    WHERE NOT EXISTS (
+        SELECT 1 FROM sessions newer
+        WHERE newer.session_id = s.session_id AND newer.id != s.id
+          AND newer.project_id = s.project_id
+          AND (newer.last_active_at > s.last_active_at
+               OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)));
 
     -- The rule's words when they were checked, so each context change is
     -- checked once for them.

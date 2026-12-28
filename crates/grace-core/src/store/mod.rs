@@ -294,6 +294,7 @@ impl Store {
                     tx.execute("DELETE FROM blobs WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM session_tasks WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM session_edits WHERE session_ref = ?1", [id])?;
+                    tx.execute("DELETE FROM rule_deliveries WHERE session_ref = ?1", [id])?;
                     tx.execute(
                         "UPDATE sessions SET event_count = 0, bad_lines = 0, parse_state = NULL WHERE id = ?1",
                         [id],
@@ -438,7 +439,18 @@ impl Store {
         Ok(rows)
     }
 
-    /// A session with its context changes and up to `limit` events after `after_seq`.
+    /// One session, by Grace's number for it.
+    pub fn session(&self, id: i64) -> Result<Option<SessionRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{SESSION_SELECT} WHERE s.id = ?1"),
+                [id],
+                session_row,
+            )
+            .optional()?)
+    }
+
     /// Projects Grace has seen sessions for, most recently active first.
     pub fn list_projects(&self) -> Result<Vec<ProjectRow>> {
         let mut statement = self.conn.prepare(&format!(
@@ -459,21 +471,14 @@ impl Store {
             .optional()?)
     }
 
+    /// A session with its context changes and up to `limit` events after `after_seq`.
     pub fn session_detail(
         &self,
         id: i64,
         after_seq: Option<u64>,
         limit: u32,
     ) -> Result<Option<SessionDetail>> {
-        let session = self
-            .conn
-            .query_row(
-                &format!("{SESSION_SELECT} WHERE s.id = ?1"),
-                [id],
-                session_row,
-            )
-            .optional()?;
-        let Some(session) = session else {
+        let Some(session) = self.session(id)? else {
             return Ok(None);
         };
 

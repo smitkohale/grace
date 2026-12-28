@@ -133,7 +133,7 @@ A scan brings the database up to date with the transcripts.
 3. For each new or grown session, the adapter reads on from where it stopped, redacting as it goes. Each session's new events, context changes, tasks, edited files and blob index are written in one transaction.
 4. After a scan, the desktop app and the API re-run the delivery check (4.2), look for broken rules with `incidents::find_breaks` (4.3), and write the briefs (4.8). `grace why` and `grace incidents` do the last two.
 
-A session that moved into a git worktree can leave an older copy of its transcript behind. The view `latest_sessions` has each session once, by its latest copy, for the tasks and the Overview, and `Store::list_sessions` lists each session once in the same way.
+A session that moved into a git worktree can leave an older copy of its transcript behind. The view `latest_sessions` has each session once, by its latest copy, for the task lists. `project_sessions` has each once for each project, for the Overview: what happened in the first folder still happened there. `Store::list_sessions` does one or the other, depending on whether it's asked for a project.
 
 ### 4.2 The delivery check
 
@@ -229,7 +229,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 5 | M1 | `alerts` | Problems already notified |
 | 6 | M2 | `change_groups` | Changes undone together, and how to take out just Grace's part |
 | 7 | M2 | `check_periods`, `check_progress`, `incidents`, `breaks` | When each check was on, how far each session was judged, and the breaks |
-| 8 | M3 | `session_tasks`, `session_edits`, `user_tasks`; the view `latest_sessions`; `rule_deliveries.rule_text` | Each session's task list and the files it edited, your own tasks, each session once, and the words each rule was checked with |
+| 8 | M3 | `session_tasks`, `session_edits`, `user_tasks`; the views `latest_sessions` and `project_sessions`; `rule_deliveries.rule_text` | Each session's task list and the files it edited, your own tasks, each session once, and the words each rule was checked with |
 
 Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 
