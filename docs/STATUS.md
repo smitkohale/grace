@@ -330,9 +330,9 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
   - **A flaky UI test explained.** "Find your tools" failed in full runs on a busy computer because its first query for a role can take longer than the test library's limit of 1 s. The limit is now 4 s.
   - **All checks pass:** Rust (270 tests), the desktop app's lint, the UI (87), end to end (28, with the tray note in both themes and at three window sizes), the licenses, and the security checklist's searches. Checking for vulnerabilities found one more that isn't urgent: zbus, on Linux only (the checklist's Dependency findings). Its fix needs Rust 1.87 and one more crate, so it waits for the maintainer's OK.
 
-## M3 progress (started 2026-12-17, last worked on 2026-12-28)
+## M3 progress (started 2026-12-17, last worked on 2026-12-29)
 
-Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands. The branch is only on this computer: nothing is pushed.
+Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands. It's been in a pull request on GitHub since 2026-12-29.
 
 - **Done:** Tasks 0 to 7, and Task 8's end-to-end test and docs. It's on top of `0.2.1`.
   - Reader v4 keeps each task's words and status, and the files each edit changed.
@@ -355,7 +355,7 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
   - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Six more runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
 - **Next, in this order:**
-  1. With the maintainer's OK, the pull request, then CI. If only the macOS job fails because GitHub had no free runner, run that job again.
+  1. CI on the pull request. If only the macOS job fails because GitHub had no free runner, run that job again.
      - It goes onto `main` as a fast-forward, like `0.2.0` and `0.2.1`, not with GitHub's merge button. While email privacy is off (item 7), GitHub's merge commit would carry a private address.
   2. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
   3. The security checklist on the commit to tag, then `v0.3.0` with the maintainer's OK.
