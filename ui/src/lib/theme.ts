@@ -13,6 +13,15 @@ export function themeChoice(): ThemeChoice {
 export function applyTheme(choice: ThemeChoice = themeChoice()): void {
   const dark = choice === "dark" || (choice === "system" && Boolean(darkQuery()?.matches));
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  // Only colours are at stake, so a window that can't be told is no problem.
+  tellWindow(dark).catch(() => {});
+}
+
+/** The desktop window takes the page's theme, and starts in it next time. */
+async function tellWindow(dark: boolean): Promise<void> {
+  if (!("__TAURI_INTERNALS__" in window)) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("page_theme", { dark });
 }
 
 export function setThemeChoice(choice: ThemeChoice): void {

@@ -109,7 +109,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `rules.rs`: projects, rules, checks, blocks, the delivery check, Connect, changes and undo, and the self-test.
 - `incidents.rs`: problems, their evidence, Fix it, reports and flags.
 
-**Helpers:** `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a), `panics.rs` (a crash becomes an error) and `process.rs` (starting programs without a console window on Windows).
+**Helpers:** `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a), `panics.rs` (a crash becomes an error), `process.rs` (starting programs without a console window on Windows) and `window_theme.rs` (whether the desktop window was last light or dark, so the next one starts in that colour).
 
 ## 4. How the parts work together
 
@@ -165,13 +165,16 @@ Undo puts back the exact bytes when the file is as Grace left it. If someone edi
 At start, the desktop app (`app/src-tauri/src/main.rs`):
 
 1. binds a random port on 127.0.0.1, makes a fresh token, and runs the local API in-process;
-2. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
-3. watches `~/.claude/projects`, and 2 s after changes settle it scans, re-checks rules and looks for breaks (`check_and_notify`);
-4. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
+2. opens the window, unless another Grace is running;
+3. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
+4. watches `~/.claude/projects`, and 2 s after changes settle it scans, re-checks rules and looks for breaks (`check_and_notify`);
+5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
 
 The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms.
 
 Closing the window destroys the web view, which is most of Grace's memory, and Grace keeps watching from the tray. Quit really quits.
+
+Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
 
 ## 5. What Grace keeps, and where
 
@@ -181,6 +184,7 @@ Closing the window destroys the web view, which is most of Grace's memory, and G
 |---|---|
 | `grace.db` | The database, below. |
 | `config.toml` | Grace's settings. |
+| `window-theme` | Whether the desktop window was last light or dark. |
 | `backups/` | A copy of each file from before Grace changed it. |
 | `logs/hooks-YYYY-MM-DD.jsonl` | The hook's decisions, kept 30 days. |
 | `state/` | The hook's notes for each session, for "run this first" checks. |

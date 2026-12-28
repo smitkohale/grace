@@ -32,6 +32,7 @@ pub mod sidecar;
 pub mod store;
 pub mod timefmt;
 pub mod verdict;
+pub mod window_theme;
 
 pub use event::{Boundary, BoundaryKind, Event, EventKind, ToolId};
 pub use redact::{Redactor, one_line, prefix_chars, truncate_chars};

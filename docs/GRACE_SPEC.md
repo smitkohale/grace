@@ -215,7 +215,7 @@ Every event keeps `source_file` (through its session), `line_no`, `turn` and `ti
 
 ### 7.5 Storage
 
-- **Global** `~/.grace/` (override with `GRACE_HOME`): `grace.db`, `config.toml`, `logs/`, `snapshots/`, `backups/` (for undo), `bin/`.
+- **Global** `~/.grace/` (override with `GRACE_HOME`): `grace.db`, `config.toml`, `window-theme`, `logs/`, `snapshots/`, `backups/` (for undo), `bin/`.
 - **Per project** `<repo>/.grace/`: `keep.toml`, `incidents/`, `tests/`. Safe to commit and share.
 - **Tables** (first draft, refine in M0): `projects`, `sessions`, `events`, `boundaries`, `rules`, `rule_deliveries`, `decisions`, `tasks`, `incidents`, `checkpoints`, `changes` (every edit Grace made, for undo), `chat_messages`, `captures`, `provider_configs` (no secrets).
 

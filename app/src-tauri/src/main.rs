@@ -12,6 +12,9 @@
 //! The app carries Grace's CLI next to its own program (Tauri's sidecar).
 //! Fixes and blocks copy it to `~/.grace/bin`, where Grace's hooks run it,
 //! and each start brings that copy up to date after an update.
+//!
+//! Only one Grace runs at a time: opening her again while she's in the tray
+//! brings her window back instead of starting a second copy.
 
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -20,14 +23,15 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{Redactor, incidents, live, panics, scan, sidecar};
+use grace_core::{Redactor, incidents, live, panics, paths, scan, sidecar, window_theme};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, Wry};
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, RunEvent, Theme, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_notification::NotificationExt;
 
 #[derive(Clone, Serialize)]
@@ -95,7 +99,29 @@ struct Live {
     _watcher: Option<live::Watcher>,
 }
 
-/// Shows the window, building it again if it was closed.
+/// The page background (`--paper` in `ui/src/styles.css`), painted behind the
+/// page so the window isn't blank white while the web view starts.
+/// `ui/src/window-colours.test.ts` checks these match the UI.
+const PAPER_LIGHT: Color = Color(0xf7, 0xf1, 0xeb, 0xff);
+const PAPER_DARK: Color = Color(0x1f, 0x1d, 0x1b, 0xff);
+
+fn paper(dark: bool) -> Color {
+    if dark { PAPER_DARK } else { PAPER_LIGHT }
+}
+
+/// The page says which theme it shows. The window behind it takes the same
+/// colour, and the next window starts in it.
+#[tauri::command]
+fn page_theme(window: WebviewWindow, dark: bool) {
+    let _ = window.set_background_color(Some(paper(dark)));
+    if let Err(err) = window_theme::remember(&paths::grace_home(), dark) {
+        eprintln!("Grace couldn't remember the window's theme: {err:#}");
+    }
+}
+
+/// Shows the window, building it again if it was closed. It's painted in the
+/// theme it last had from its first frame. Nothing says which theme that is
+/// before the very first window, so that one stays hidden until it's built.
 fn open_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -106,8 +132,21 @@ fn open_window(app: &AppHandle) {
     let Some(config) = app.config().app.windows.first() else {
         return;
     };
-    match WebviewWindowBuilder::from_config(app, config).and_then(|builder| builder.build()) {
+    let dark = window_theme::was_dark(&paths::grace_home());
+    let window = WebviewWindowBuilder::from_config(app, config).and_then(|builder| {
+        match dark {
+            Some(dark) => builder.background_color(paper(dark)),
+            None => builder.visible(false),
+        }
+        .build()
+    });
+    match window {
         Ok(window) => {
+            if dark.is_none() {
+                let dark = matches!(window.theme(), Ok(Theme::Dark));
+                let _ = window.set_background_color(Some(paper(dark)));
+                let _ = window.show();
+            }
             let _ = window.set_focus();
         }
         Err(err) => eprintln!("Grace couldn't open its window: {err}"),
@@ -164,6 +203,17 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
 
 fn main() {
     tauri::Builder::default()
+        // First, so a second start hands over before doing anything else. The
+        // second copy waits for this to return, and Grace may still be building
+        // her first window, so the event loop opens the window afterwards. From
+        // this thread it would run at once, hence the other one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || open_window(&handle));
+            });
+        }))
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
@@ -197,6 +247,8 @@ fn main() {
                 base_url: format!("http://127.0.0.1:{port}"),
                 token,
             });
+            // As soon as the page can ask for the API's address.
+            open_window(app.handle());
 
             // The tray (DESIGN §3): a status line, Open Grace, Pause Grace, Quit.
             let paused = Arc::new(AtomicBool::new(false));
@@ -278,7 +330,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api_info])
+        .invoke_handler(tauri::generate_handler![api_info, page_theme])
         .build(tauri::generate_context!())
         .expect("Grace couldn't start")
         .run(|_app, event| {

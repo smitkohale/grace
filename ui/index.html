@@ -6,6 +6,13 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>Grace</title>
+    <!-- Until Grace's script sets data-theme, follow the system, so dark mode
+         doesn't flash light. The colour is the dark --paper in src/styles.css. -->
+    <style>
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]), html:not([data-theme]) body { background: #1f1d1b; }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
