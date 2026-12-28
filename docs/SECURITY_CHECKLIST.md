@@ -42,7 +42,7 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 
 ## 6. Your files change only with a backup and Undo (R12, R4)
 
-- [ ] **Direct writes touch only Grace's own files.** Each hit of this search is a test, or writes Grace's config, hook log or notes in Grace's folder, the project's `.grace/keep.toml`, or the CLI copy in Grace's folder. Every other change goes through `changes::write`, which backs the file up and can be undone.
+- [ ] **Direct writes touch only Grace's own files.** Each hit of this search is a test, or writes Grace's config, window theme, hook log or notes in Grace's folder, the project's `.grace/keep.toml`, or the CLI copy in Grace's folder. Every other change goes through `changes::write`, which backs the file up and can be undone.
   ```
   git grep -n -E "fs::write\(|File::create\(|OpenOptions::new\(|fs::copy\(|fs::rename\(|fs::remove_file\(" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src | grep -v changes.rs
   ```
@@ -73,13 +73,14 @@ What spec §12 asks for that isn't built yet. At each release, check that none h
 
 ## Dependency findings
 
-Known vulnerabilities in Grace's dependencies at the last check (section 8), and whether each can reach Grace. Last checked on 2026-12-11, on the `v0.2.0` release commit; the findings were the same as at `f70664d` with serde_json 1.0.157.
+Known vulnerabilities in Grace's dependencies at the last check (section 8), and whether each can reach Grace. Last checked on 2026-12-28, on the code of `0.2.1`. The zbus finding is new since `v0.2.0`; the others are the same.
 
 | Advisory | Crate | Can it reach Grace? | Fix |
 |---|---|---|---|
 | RUSTSEC-2026-0009 | time 0.3.45 | No: it needs RFC 2822 parsing, and none of the five crates that use `time` (cookie, plist, mac-notification-sys, tauri-codegen, tauri-plugin-notification) parses that format. | time 0.3.47 needs Rust 1.88, and the workspace's `rust-version` is 1.85 |
 | RUSTSEC-2026-0194, RUSTSEC-2026-0195 | quick-xml 0.38.4 | No: only `plist` uses it, to read Grace's own `Info.plist` on macOS, and `plist` uses neither `attributes()` nor `NsReader`. | None yet: plist 1.8.0 needs quick-xml 0.38 |
 | RUSTSEC-2026-0459 | libsqlite3-sys 0.38.2 (SQLite 3.53.2) | Not in practice: it needs Grace to open a crafted database and `-wal` pair, but Grace opens only its own `~/.grace/grace.db`, so an attacker would already need to write in Grace's folder. | None yet: rusqlite 0.40.2 needs libsqlite3-sys 0.38 |
+| RUSTSEC-2026-0724 | zbus 5.13.2 | Only on Linux, and only as a nuisance: another program running as the same person could cut Grace off from the desktop's messages. Until she's restarted, her notifications would stop, and opening her again wouldn't bring her window back. It gives access to nothing. | zbus 5.19.1 needs Rust 1.87 and adds a crate, `zcheapstr`; the workspace's `rust-version` is 1.85 |
 
 Fixed on 2026-12-11 by updating serde_json to 1.0.157: RUSTSEC-2026-0650, which let one crafted transcript line crash Grace's scan (see Runs), and RUSTSEC-2026-0649 and RUSTSEC-2026-0659, which couldn't reach Grace. The same `cargo update` replaced versions their authors had withdrawn: serde, serde_core and serde_derive 1.0.229 (now 1.0.230) and pin-project-lite 0.2.18 (now 0.2.19).
 

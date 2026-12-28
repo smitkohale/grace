@@ -38,7 +38,7 @@ Confirmed in M0 (CI runs the same; see `.github/workflows/ci.yml`).
 - **Desktop app check:** `pnpm -C ui build && node scripts/prepare-sidecar.mjs --debug`, then `cargo clippy -p grace-app -- -D warnings`. The script builds the CLI the app carries, which the app's build step needs. Linux also needs WebKitGTK.
 - **UI checks:** `pnpm install`, then `pnpm -C ui lint && pnpm -C ui test`
 - **End-to-end:** `cargo build -p grace-cli && pnpm -C ui build && pnpm -C ui e2e`. Locally it uses the installed Edge.
-- **Desktop app (dev):** `pnpm -C app tauri dev`
+- **Desktop app (dev):** `pnpm -C app tauri dev`. Quit an installed Grace first (tray, Quit Grace): only one Grace runs at a time, so the dev copy would hand over to it and exit.
 - **CLI:** `cargo run -p grace-cli -- --help`
 - **Web UI without the desktop app:** `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`
 - **Mascot model:** `blender -b --factory-startup -P assets/brand/mascot/build_grace.py -- --out assets/brand/mascot/grace.glb`. Add `--compare FILE` for a front view aligned to the master render.

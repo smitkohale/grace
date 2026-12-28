@@ -174,7 +174,7 @@ The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) a
 
 Closing the window destroys the web view, which is most of Grace's memory, and Grace keeps watching from the tray. Quit really quits.
 
-Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
+Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). That counts every copy on the computer, `tauri dev` and copies with their own `GRACE_HOME` included. The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
 
 ## 5. What Grace keeps, and where
 
