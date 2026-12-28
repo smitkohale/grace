@@ -352,7 +352,7 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
 - **Checked on 2026-12-28, after those fixes:** 337 Rust tests, 111 UI tests, 31 end-to-end tests, lint, licenses, the desktop app's lint, and the security checklist's searches and tests. Also:
   - **A first scan of this machine's real sessions** with a release build: 8 sessions in 2.8 s, no unreadable lines, and each filed under its own project.
   - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
-  - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Eight other runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
+  - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Six more runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
 - **Next, in this order:**
   1. With the maintainer's OK, the pull request, then CI.
   2. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
