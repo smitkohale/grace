@@ -205,7 +205,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
                         "flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-2.5",
                         // Its focus ring goes inside: the card clips what's outside.
                         isCited &&
-                          "border-l-4 border-l-teal-strong bg-paper pl-3 -outline-offset-2",
+                          "border-l-4 border-l-teal-strong bg-paper pl-3 -outline-offset-2!",
                       )}
                     >
                       <Icon
