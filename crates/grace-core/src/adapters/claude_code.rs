@@ -357,14 +357,23 @@ impl Parser<'_> {
     fn observe(&mut self, e: &Value) {
         let info = &mut self.state.info;
         // The session's project: its first folder, or the folder it moved to
-        // later, but not the subfolders `cd` goes into along the way.
-        if let Some(cwd) = str_at(e, "cwd").filter(|cwd| !cwd.is_empty())
-            && info
-                .project_path
-                .as_deref()
-                .is_none_or(|folder| paths::relative_to(cwd, folder).is_none())
-        {
-            info.project_path = Some(cwd.to_string());
+        // later, but not the subfolders `cd` goes into along the way. Back in
+        // its first folder, that's the project again, also when it had gone
+        // to a folder above it.
+        if let Some(cwd) = str_at(e, "cwd").filter(|cwd| !cwd.is_empty()) {
+            let first = self
+                .state
+                .first_folder
+                .get_or_insert_with(|| cwd.to_string());
+            let inside = |folder: &str| paths::relative_to(cwd, folder).is_some();
+            let project = info.project_path.as_deref();
+            if inside(first) {
+                if project != Some(first.as_str()) {
+                    info.project_path = Some(first.clone());
+                }
+            } else if !project.is_some_and(inside) {
+                info.project_path = Some(cwd.to_string());
+            }
         }
         if let Some(version) = str_at(e, "version") {
             info.version = Some(version.to_string());
@@ -559,22 +568,21 @@ impl Parser<'_> {
             return Ok(());
         };
         let (_, number) = self.state.pending_creates.remove(index);
-        let Some(task) = self
-            .state
-            .tasks
-            .iter()
-            .position(|task| task.key.as_deref() == Some(number.as_str()))
-        else {
+        let Some(task) = self.task_keyed(&pending_key(id, &number)) else {
             return Ok(());
         };
         if is_error {
             self.state.tasks.remove(task);
             return sink(Parsed::Tasks(self.state.tasks.clone()));
         }
-        if let Some(given) = task_number(result) {
-            self.state.tasks[task].key = Some(given);
-        }
+        self.state.tasks[task].key = Some(task_number(result).unwrap_or(number));
         Ok(())
+    }
+
+    /// Where the task with this key is in the list.
+    fn task_keyed(&self, key: &str) -> Option<usize> {
+        let mut tasks = self.state.tasks.iter();
+        tasks.position(|task| task.key.as_deref() == Some(key))
     }
 
     fn tool_name(&self, id: &str) -> Option<&str> {
@@ -793,15 +801,19 @@ impl Parser<'_> {
                     self.unknown_input(tool);
                     return ("Task added: a task".into(), json!({ "tool": tool }), false);
                 };
-                // Claude Code numbers tasks in the order they're added. Its
-                // result confirms the number (`task_created`).
+                // Claude Code numbers tasks in the order they're added, but
+                // can be ahead of this count. Until its result gives the
+                // number (`task_created`), the task goes by its call.
                 self.state.task_creates += 1;
                 let number = self.state.task_creates.to_string();
                 self.state
                     .pending_creates
                     .push((id.to_string(), number.clone()));
                 if self.state.pending_creates.len() > REMEMBERED_TOOL_IDS {
-                    self.state.pending_creates.remove(0);
+                    let (id, number) = self.state.pending_creates.remove(0);
+                    if let Some(task) = self.task_keyed(&pending_key(&id, &number)) {
+                        self.state.tasks[task].key = Some(number);
+                    }
                 }
                 let task = TaskItem {
                     text: self.clean(subject, SUMMARY_CHARS),
@@ -809,7 +821,7 @@ impl Parser<'_> {
                     line_no: at.line_no,
                     turn: at.turn,
                     timestamp: at.timestamp,
-                    key: Some(number),
+                    key: Some(pending_key(id, &number)),
                 };
                 self.state.tasks.push(task);
                 (
@@ -967,12 +979,13 @@ impl Parser<'_> {
     /// TaskUpdate: one task's status or words, found by its number. A task
     /// Grace hasn't seen, such as one from another session, is skipped.
     fn update_task(&mut self, tool: &str, number: &str, input: &Value, at: Stamp) -> bool {
-        let Some(index) = self
-            .state
-            .tasks
-            .iter()
-            .position(|task| task.key.as_deref() == Some(number))
-        else {
+        // A number Claude Code gave wins over one Grace expects.
+        let expected = || {
+            let mut pending = self.state.pending_creates.iter();
+            let (id, _) = pending.find(|(_, expected)| expected == number)?;
+            self.task_keyed(&pending_key(id, number))
+        };
+        let Some(index) = self.task_keyed(number).or_else(expected) else {
             return false;
         };
         let mut changed = false;
@@ -1315,13 +1328,18 @@ fn content_text(content: &Value, limit: usize) -> String {
     out
 }
 
+/// A task's key until Claude Code gives it a number: the call that added it,
+/// and the number it probably gets.
+fn pending_key(id: &str, number: &str) -> String {
+    format!("{id} #{number}")
+}
+
 /// A message's text without the `<system-reminder>` notices in it, up to
 /// about `limit` characters.
 fn person_words(content: &Value, limit: usize) -> String {
     let mut out = String::new();
     let mut add = |text: &str| {
-        // Notices are short, so this window always reaches the words after one.
-        let words = without_notices(prefix_chars(text, limit * 4 + 16_384));
+        let words = without_notices(text);
         let words = words.trim();
         if words.is_empty() || out.chars().count() >= limit {
             return;

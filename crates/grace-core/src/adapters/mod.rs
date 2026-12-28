@@ -58,6 +58,8 @@ pub struct ParseState {
     pub started: bool,
     /// Recent `(tool_use_id, tool name)` pairs, so results can name their tool.
     pub tool_names: Vec<(String, String)>,
+    /// The folder the session started in, which it can come back to.
+    pub first_folder: Option<String>,
     pub custom_title: Option<String>,
     pub summary_title: Option<String>,
     pub info: SessionInfo,
@@ -67,7 +69,7 @@ pub struct ParseState {
     /// doesn't.
     pub task_creates: u32,
     /// TaskCreate calls whose result isn't read yet: tool use id and the
-    /// task's number so far.
+    /// number the task probably gets.
     pub pending_creates: Vec<(String, String)>,
     /// Edits whose result isn't read yet, by tool use id. An edit counts
     /// only once its result says it worked.

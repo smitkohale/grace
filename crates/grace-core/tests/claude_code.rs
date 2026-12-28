@@ -504,6 +504,31 @@ fn keeps_todo_lists_and_single_tasks() {
     );
 }
 
+/// Claude Code can be ahead of Grace's count, for example after a subagent
+/// added tasks. Two tasks added at once then keep their own numbers.
+#[test]
+fn tasks_added_together_keep_their_own_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_temp(
+        dir.path(),
+        "together.jsonl",
+        &[
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"c1","name":"TaskCreate","input":{"subject":"First"}},{"type":"tool_use","id":"c2","name":"TaskCreate","input":{"subject":"Second"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"Task #2 created successfully: First"}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c2","content":"Task #3 created successfully: Second"}]}}"#,
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"u1","name":"TaskUpdate","input":{"taskId":"2","status":"completed"}}]}}"#,
+        ],
+    );
+    let run = parse(&path);
+    assert_eq!(
+        task_rows(run.tasks.last().unwrap()),
+        [
+            ("First", TaskStatus::Completed, 4),
+            ("Second", TaskStatus::Pending, 1),
+        ]
+    );
+}
+
 /// Files changed come from edits that worked: Edit, Write, MultiEdit and
 /// NotebookEdit. An edit that failed or was refused changed nothing.
 #[test]
@@ -666,6 +691,53 @@ fn a_prompt_is_the_persons_words_without_the_apps_notices() {
     let info = &run.outcome.state.info;
     assert_eq!(info.last_prompt.as_deref(), Some("Leave it to the other"));
     assert_eq!(info.turns, 2);
+}
+
+#[test]
+fn a_prompt_after_a_very_long_notice_still_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = format!(
+        "<system-reminder>\n{}\n</system-reminder>\nFix the login page",
+        "a long notice ".repeat(3_000)
+    );
+    let line = json!({
+        "type": "user",
+        "message": { "role": "user", "content": text },
+        "origin": { "kind": "human" },
+        "timestamp": "2026-12-17T10:00:00.000Z",
+    })
+    .to_string();
+    let run = parse(&write_temp(dir.path(), "long.jsonl", &[&line]));
+    let info = &run.outcome.state.info;
+    assert_eq!(info.last_prompt.as_deref(), Some("Fix the login page"));
+    assert_eq!(info.turns, 1);
+}
+
+#[test]
+fn a_session_that_visits_a_parent_folder_goes_back_to_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = |name: &str, folders: &[&str]| {
+        let lines: Vec<String> = folders
+            .iter()
+            .map(|cwd| {
+                json!({
+                    "type": "user",
+                    "message": { "role": "user", "content": "Go on" },
+                    "origin": { "kind": "human" },
+                    "cwd": cwd,
+                })
+                .to_string()
+            })
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let run = parse(&write_temp(dir.path(), name, &lines));
+        run.outcome.state.info.project_path.unwrap()
+    };
+    let (repo, app) = (r"C:\dev\shop", r"C:\dev\shop\app");
+    assert_eq!(project("back.jsonl", &[app, repo, app]), app);
+    let below = r"C:\dev\shop\app\src";
+    assert_eq!(project("below.jsonl", &[app, repo, below]), app);
+    assert_eq!(project("moved.jsonl", &[app, repo]), repo, "it moved there");
 }
 
 #[test]
