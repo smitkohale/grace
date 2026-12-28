@@ -271,13 +271,9 @@ fn installed_entry(
 /// folder isn't in a repository, or git already ignores the file. Git runs
 /// locally.
 pub fn gitignore_change(project: &Path) -> Option<PlannedChange> {
-    let status = process::command("git")
-        .arg("-C")
-        .arg(project)
+    let status = process::git(project)?
         .args(["check-ignore", "-q", "--", IGNORE_LINE])
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .status()
         .ok()?;
     // 0: ignored already. 1: not ignored. Anything else: not a repository.

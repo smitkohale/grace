@@ -1312,6 +1312,41 @@ fn resume_says_where_you_left_off() {
     assert!(error.contains("“Nowhere”"), "{error}");
 }
 
+/// On a Mac without Apple's developer tools, starting git opens a window that
+/// offers to install them, and Home asks about every project by itself.
+#[test]
+fn git_is_started_only_for_a_project_in_a_repository() {
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("git isn't installed, so this test can't run");
+        return;
+    }
+    let home = fake_home();
+    let project = project_with_a_session(&home, "version = 1\n");
+    // Git writes here whenever it's started.
+    let trace = home.home.join("git trace.txt");
+    let starts_git = || {
+        let mut command = home.grace();
+        command
+            .arg("resume")
+            .current_dir(&project)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_TRACE", &trace);
+        let (ok, out, err) = run(&mut command);
+        assert!(ok, "{out}{err}");
+        trace.exists()
+    };
+    assert!(!starts_git(), "git has nothing to say about this folder");
+
+    let made = Command::new("git")
+        .arg("-C")
+        .arg(&project)
+        .args(["init", "-q"])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert!(starts_git(), "a repository's changes come from git");
+}
+
 #[test]
 fn tasks_lists_the_agents_tasks_and_yours() {
     let home = fake_home();

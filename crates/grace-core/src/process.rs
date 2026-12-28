@@ -3,13 +3,30 @@
 //! flash a console window unless asked not to.
 
 use std::ffi::OsStr;
-use std::process::Command;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// A command for `program` that opens no console window.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     hide_console_window(&mut command);
     command
+}
+
+/// Git, to run in `folder`. `None` when neither it nor a folder above it is a
+/// repository, so git is never started only to say so: on a Mac without
+/// Apple's developer tools, that opens a window offering to install them.
+pub fn git(folder: &Path) -> Option<Command> {
+    let full = folder.canonicalize().ok()?;
+    if !full.ancestors().any(|dir| dir.join(".git").exists()) {
+        return None;
+    }
+    let mut git = command("git");
+    git.arg("-C")
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    Some(git)
 }
 
 #[cfg(windows)]
