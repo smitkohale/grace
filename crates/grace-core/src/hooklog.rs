@@ -3,6 +3,7 @@
 //! days. Scans read it to tell a call the hook refused from a break, and to
 //! see whether a block was on when a rule broke. Only the hook writes it.
 
+use crate::paths;
 use crate::timefmt;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -145,7 +146,7 @@ impl HookLog {
 
     /// How many calls the hook refused for this project's rule since `since_ms`.
     pub fn blocked(&self, project: &str, rule_id: &str, since_ms: i64) -> usize {
-        let project = folder_key(project);
+        let project = paths::folder_key(project);
         self.entries
             .iter()
             .filter(|entry| {
@@ -154,7 +155,7 @@ impl HookLog {
                     && entry
                         .project
                         .as_deref()
-                        .is_some_and(|p| folder_key(p) == project)
+                        .is_some_and(|p| paths::folder_key(p) == project)
                     && timefmt::parse_rfc3339_ms(&entry.ts).is_some_and(|ms| ms >= since_ms)
             })
             .count()
@@ -247,21 +248,6 @@ fn log_day(name: &str) -> Option<&str> {
         && bytes[7] == b'-'
         && date.chars().all(|c| c.is_ascii_digit() || c == '-'))
     .then_some(date)
-}
-
-/// One folder's spelling for comparing: `/` between folders, no trailing `/`,
-/// and no case on Windows.
-fn folder_key(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    let path = path
-        .strip_prefix("//?/")
-        .unwrap_or(&path)
-        .trim_end_matches('/');
-    if cfg!(windows) {
-        path.to_lowercase()
-    } else {
-        path.to_string()
-    }
 }
 
 /// Removes logs and per-session notes older than 30 days. Best effort: a file

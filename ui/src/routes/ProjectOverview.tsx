@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useId } from "react";
 import { Link } from "wouter";
+import { BriefSwitch } from "../components/BriefSwitch";
 import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -110,7 +111,10 @@ function Day({ day, items }: { day: string; items: OverviewItem[] }) {
   );
 }
 
-/** A project's Overview tab (DESIGN §3): the last 7 days, newest first. */
+/**
+ * A project's Overview tab (DESIGN §3): the switch for new sessions, then the
+ * last 7 days, newest first.
+ */
 export function ProjectOverview({ id }: { id: number }) {
   const headingId = useId();
   useScan();
@@ -121,25 +125,28 @@ export function ProjectOverview({ id }: { id: number }) {
   const items = overview.data?.items;
 
   return (
-    <section className="mt-8" aria-labelledby={headingId}>
-      <h2 id={headingId} className="font-display text-lg font-semibold">
-        {t.overview.heading}
-      </h2>
-      {overview.isPending && <Skeleton className="mt-3 h-32" />}
-      {overview.isError && (
-        <p role="alert" className="mt-3 text-coral">
-          {t.overview.loadError}
-        </p>
-      )}
-      {items && items.length === 0 && <p className="mt-1 text-muted">{t.overview.empty}</p>}
-      {items && items.length > 0 && (
-        <>
-          <p className="text-muted">{t.overview.help}</p>
-          {byDay(items).map(([day, happened]) => (
-            <Day key={day} day={day} items={happened} />
-          ))}
-        </>
-      )}
-    </section>
+    <>
+      <BriefSwitch projectId={id} />
+      <section className="mt-8" aria-labelledby={headingId}>
+        <h2 id={headingId} className="font-display text-lg font-semibold">
+          {t.overview.heading}
+        </h2>
+        {overview.isPending && <Skeleton className="mt-3 h-32" />}
+        {overview.isError && (
+          <p role="alert" className="mt-3 text-coral">
+            {t.overview.loadError}
+          </p>
+        )}
+        {items && items.length === 0 && <p className="mt-1 text-muted">{t.overview.empty}</p>}
+        {items && items.length > 0 && (
+          <>
+            <p className="text-muted">{t.overview.help}</p>
+            {byDay(items).map(([day, happened]) => (
+              <Day key={day} day={day} items={happened} />
+            ))}
+          </>
+        )}
+      </section>
+    </>
   );
 }

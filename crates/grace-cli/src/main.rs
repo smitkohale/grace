@@ -205,7 +205,8 @@ enum HookAction {
     /// Code's input, answers on stdout, and always exits 0.
     ClaudeCode { event: String },
     /// Send a sample call for each rule with Block on through the hook, and
-    /// check that it's refused. Exits with 1 when one isn't.
+    /// check that it's refused; and check that a new session gets where you
+    /// left off, when that's on. Exits with 1 when one doesn't work.
     SelfTest {
         /// The project folder (default: this folder).
         #[arg(long)]

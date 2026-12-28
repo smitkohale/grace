@@ -1,14 +1,17 @@
 //! Grace's hook for Claude Code (design §6). Claude Code runs `grace hook
 //! claude-code pre-tool-use` before each tool call the project's blocks
-//! cover, and `grace hook claude-code session-start` after a compaction.
+//! cover, and `grace hook claude-code session-start` after a compaction, or
+//! when a session starts in a project with the brief on.
 //!
-//! The hook reads only the project's `.grace/keep.toml`, writes only its log
-//! and per-session notes under `~/.grace`, and never opens the database.
+//! The hook reads only the project's `.grace/keep.toml` and its brief, writes
+//! only its log and per-session notes under `~/.grace`, and never opens the
+//! database.
 //! When something of Grace's own goes wrong, the call goes ahead and the
 //! error goes to the log: a broken Grace never stops someone's work.
 
 mod sample;
 
+use crate::briefs;
 use crate::checks::{COMMAND_TOOLS, Call, Check, CheckKind, Compiled, OrderState};
 use crate::hooklog::{self, Decision, Entry};
 use crate::keep::{self, Keep, Rule};
@@ -22,7 +25,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -85,12 +88,15 @@ pub fn pre_tool_use(input: &HookInput, grace_home: &Path) -> Reply {
 }
 
 /// After a compaction, sends the project's pinned rules back to the model in
-/// the block's format. Other starts get nothing.
+/// the block's format. Other starts get the project's brief, when it's on.
 pub fn session_start(input: &HookInput, grace_home: &Path) -> Reply {
     let started = Instant::now();
     let project = input.cwd.as_deref().and_then(find_project);
-    let outcome = match (&project, input.source.as_deref()) {
-        (Some(project), Some("compact")) => pinned_block(project),
+    let outcome = match (input.source.as_deref(), &project, &input.cwd) {
+        (Some("compact"), Some(project), _) => pinned_block(project),
+        (Some("startup" | "resume" | "clear"), _, Some(cwd)) => {
+            briefs::read(grace_home, cwd).map(|brief| brief.map_or(Reply::Allow, Reply::Context))
+        }
         _ => Ok(Reply::Allow),
     };
     log(
@@ -177,6 +183,30 @@ pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResul
         })
         .collect();
     Ok(results)
+}
+
+/// Runs `command`, the hook as installed, as if a session started in
+/// `project`, with a made-up brief in a temporary Grace folder. The error says
+/// why a real one wouldn't arrive.
+pub fn test_brief(project: &Path, command: &[String]) -> Result<Result<(), String>> {
+    const SAMPLE: &str = "Grace's self-test: where you left off.";
+    let home = TempHome::new()?;
+    briefs::write(&home.0, project, SAMPLE)?;
+    let input = json!({
+        "session_id": "grace-self-test", "transcript_path": "", "cwd": project,
+        "hook_event_name": "SessionStart", "source": "startup",
+    });
+    let answer = match run_command(command, &input, &home.0) {
+        Ok(answer) => answer,
+        Err(why) => return Ok(Err(why)),
+    };
+    let reply: Value = serde_json::from_str(&answer.stdout).unwrap_or_default();
+    Ok(
+        match reply["hookSpecificOutput"]["additionalContext"] == SAMPLE {
+            true => Ok(()),
+            false => Err("Grace's hook ran, but didn't answer with the brief.".into()),
+        },
+    )
 }
 
 /// A rule with Block on, ready to check calls.
@@ -388,23 +418,27 @@ impl Drop for TempHome {
 /// Claude Code stops waiting for a hook after the entry's timeout.
 const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Runs the hook command once, as Claude Code would: whether it refused the
-/// call, and what it said (or why not).
-fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, String) {
+/// What a hook command did, as Claude Code would see it.
+struct Answer {
+    status: ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+/// Runs the hook command once, as Claude Code would. The error says why it
+/// gave no answer.
+fn run_command(command: &[String], input: &Value, grace_home: &Path) -> Result<Answer, String> {
     let Some((program, args)) = command.split_first() else {
-        return (false, "There's no hook command to run.".into());
+        return Err("There's no hook command to run.".into());
     };
-    let spawned = process::command(program)
+    let mut child = process::command(program)
         .args(args)
         .env("GRACE_HOME", grace_home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(err) => return (false, format!("Grace couldn't start the hook: {err}.")),
-    };
+        .spawn()
+        .map_err(|err| format!("Grace couldn't start the hook: {err}."))?;
     let stdout = child.stdout.take().map(read_all);
     let stderr = child.stderr.take().map(read_all);
     if let Some(mut stdin) = child.stdin.take() {
@@ -427,14 +461,27 @@ fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, Stri
         String::from_utf8_lossy(&bytes).trim().to_string()
     };
     let (stdout, stderr) = (joined(stdout), joined(stderr));
-    let Some(status) = status else {
-        return (
-            false,
-            "The hook didn't answer within 5 seconds, so Claude Code would let the call through."
+    match status {
+        Some(status) => Ok(Answer {
+            status,
+            stdout,
+            stderr,
+        }),
+        None => Err(
+            "The hook didn't answer within 5 seconds, so Claude Code would go on without it."
                 .into(),
-        );
+        ),
+    }
+}
+
+/// Runs the hook command with one tool call: whether it refused the call, and
+/// what it said (or why not).
+fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, String) {
+    let answer = match run_command(command, input, grace_home) {
+        Ok(answer) => answer,
+        Err(why) => return (false, why),
     };
-    if let Ok(reply) = serde_json::from_str::<Value>(&stdout) {
+    if let Ok(reply) = serde_json::from_str::<Value>(&answer.stdout) {
         let output = &reply["hookSpecificOutput"];
         if output["permissionDecision"] == "deny" {
             let reason = output["permissionDecisionReason"]
@@ -444,13 +491,16 @@ fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, Stri
         }
     }
     // Claude Code also treats exit code 2 as a refusal, with stderr as the reason.
-    if status.code() == Some(2) {
-        return (true, stderr);
+    if answer.status.code() == Some(2) {
+        return (true, answer.stderr);
     }
-    let why = if status.success() {
+    let why = if answer.status.success() {
         "It let the call through.".to_string()
     } else {
-        format!("The hook failed ({status}), so Claude Code would let the call through.")
+        format!(
+            "The hook failed ({}), so Claude Code would let the call through.",
+            answer.status
+        )
     };
     (false, why)
 }

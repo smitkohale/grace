@@ -1,7 +1,11 @@
-//! Where you left off (M3): Home's cards, a project's Overview, its tasks
-//! and its uncommitted changes.
+//! Where you left off (M3): Home's cards, a project's Overview, its tasks,
+//! its uncommitted changes and its brief for new sessions.
 
+use super::rules::{SwitchQuery, SwitchRequest, bad_input};
 use super::{ApiError, ApiResult, Shared, blocking_api};
+use crate::briefs;
+use crate::claude_settings;
+use crate::fixes::{AppliedSwitch, SwitchPlan};
 use crate::overview::{self, Overview};
 use crate::resume::{self, Home, Uncommitted};
 use crate::store::Store;
@@ -10,7 +14,7 @@ use crate::timefmt;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use rusqlite::OptionalExtension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path as FsPath;
 
 #[derive(Debug, Deserialize)]
@@ -171,6 +175,88 @@ pub(super) async fn uncommitted(
         let store = Store::open(&db)?;
         let folder = folder(&store, id)?;
         Ok(Json(resume::uncommitted(FsPath::new(&folder))))
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Brief {
+    /// Whether new Claude Code sessions in the project get it.
+    on: bool,
+    /// What a session starting now would get; `null` before the project's
+    /// first session.
+    text: Option<String>,
+}
+
+pub(super) async fn brief(State(state): State<Shared>, Path(id): Path<i64>) -> ApiResult<Brief> {
+    let db = state.db_path();
+    blocking_api(move || {
+        let store = Store::open(&db)?;
+        let folder = folder(&store, id)?;
+        Ok(Json(Brief {
+            on: briefs::is_on(FsPath::new(&folder)),
+            text: briefs::text(&store, id, timefmt::now_ms())?,
+        }))
+    })
+    .await
+}
+
+/// What turning a project's brief on or off would change, before anything is
+/// written.
+pub(super) async fn brief_preview(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+    Query(query): Query<SwitchQuery>,
+) -> ApiResult<SwitchPlan> {
+    let db = state.db_path();
+    let grace_home = state.opts.grace_home.clone();
+    let cli = state.opts.cli.clone();
+    blocking_api(move || {
+        let project = Store::open(&db)?.project(id)?.ok_or(ApiError::NotFound)?;
+        briefs::plan(&grace_home, cli.as_deref(), &project, query.on)
+            .map(Json)
+            .map_err(bad_input)
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct AppliedBrief {
+    #[serde(flatten)]
+    switch: AppliedSwitch,
+    /// Why a new session wouldn't get the brief, when Grace tried it after
+    /// turning it on.
+    problem: Option<String>,
+}
+
+/// Turns a project's brief on or off as one group of changes, undone
+/// together, and tries it when it's on.
+pub(super) async fn brief_apply(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+    Json(request): Json<SwitchRequest>,
+) -> ApiResult<AppliedBrief> {
+    let db = state.db_path();
+    let grace_home = state.opts.grace_home.clone();
+    let cli = state.opts.cli.clone();
+    blocking_api(move || {
+        let mut store = Store::open(&db)?;
+        let project = store.project(id)?.ok_or(ApiError::NotFound)?;
+        let switch = briefs::apply(
+            &mut store,
+            &grace_home,
+            cli.as_deref(),
+            &project,
+            request.on,
+            &request.files,
+            timefmt::now_ms(),
+        )
+        .map_err(bad_input)?;
+        let tried = claude_settings::test_brief(FsPath::new(&project.path), &grace_home)?;
+        Ok(Json(AppliedBrief {
+            switch,
+            problem: tried.and_then(Result::err),
+        }))
     })
     .await
 }

@@ -854,6 +854,45 @@ fn home_knows_after_a_scan_whether_the_rules_arrived() {
 }
 
 #[test]
+fn the_brief_switch_shows_its_note_and_undoes() {
+    let server = start();
+    server.scanned();
+    let url = format!("/api/projects/{}/brief", server.project_id());
+    let folder = server._dir.path().join("grace").join("briefs");
+    let written = || fs::read_dir(&folder).map_or(0, |found| found.count());
+
+    let now = server.ok("GET", &url, None);
+    assert_eq!(now["on"], false);
+    let note = now["text"].as_str().unwrap();
+    assert!(
+        note.starts_with("Where you left off in Maple & Moss, from Grace, written "),
+        "{note}"
+    );
+    let plan = server.ok("GET", &format!("{url}/preview?on=true"), None);
+    assert_eq!(files(&plan["changes"]), ["settings.local.json"]);
+    let settings = server.project.join(".claude/settings.local.json");
+    assert!(!settings.exists(), "preview must not write");
+    server.scanned();
+    assert_eq!(written(), 0, "nobody asked for it");
+
+    let on = json!({ "on": true, "files": [] });
+    let applied = server.ok("POST", &url, Some(on));
+    // Grace tried it at once. Here the hook is a stand-in that can't run.
+    assert!(applied["problem"].is_string(), "{applied}");
+    assert_eq!(server.ok("GET", &url, None)["on"], true);
+    assert_eq!(written(), 1);
+    fs::remove_dir_all(&folder).unwrap();
+    server.scanned();
+    assert_eq!(written(), 1, "each scan writes it");
+
+    let undo = format!("/api/change-groups/{}/undo", applied["group_id"]);
+    server.ok("POST", &undo, None);
+    assert_eq!(server.ok("GET", &url, None)["on"], false);
+    assert_eq!((settings.exists(), written()), (false, 0));
+    assert_eq!(server.call("GET", "/api/projects/99/brief", None).0, 404);
+}
+
+#[test]
 fn a_session_opens_at_the_line_a_finding_cites() {
     let server = start();
     server.scanned();

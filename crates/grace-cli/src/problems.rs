@@ -5,20 +5,23 @@
 use crate::output;
 use crate::rules::{canonical, comparable, find_session, scanned_store};
 use anyhow::{Context, Result};
+use grace_core::briefs;
 use grace_core::hook::find_project;
 use grace_core::incidents;
 use grace_core::regression;
 use grace_core::store::Store;
 use std::path::{Path, PathBuf};
 
-/// The store, with new session data read and new breaks found. Projects and
-/// sessions that couldn't be checked are named on stderr.
+/// The store, with new session data read, new breaks found and the briefs for
+/// new sessions written. Projects and sessions that couldn't be checked are
+/// named on stderr.
 pub(crate) fn checked_store() -> Result<Store> {
     let (mut store, grace_home) = scanned_store()?;
     let found = incidents::find_breaks(&mut store, &grace_home)?;
     for error in &found.errors {
         eprintln!("Couldn't check for broken rules: {error}");
     }
+    briefs::refresh_or_log(&store, &grace_home);
     Ok(store)
 }
 

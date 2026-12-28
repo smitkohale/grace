@@ -1,11 +1,11 @@
-//! `grace hook`: what Claude Code runs before tool calls and after a
-//! compaction, and a test that each block works.
+//! `grace hook`: what Claude Code runs before tool calls and when a session
+//! starts or is compacted, and a test that it works.
 
 use crate::rules;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use grace_core::changes;
 use grace_core::claude_settings;
-use grace_core::hook::{self, HookInput};
+use grace_core::hook::{self, HookInput, SelfTestResult};
 use grace_core::paths;
 use grace_core::store::Store;
 use std::ffi::OsStr;
@@ -39,28 +39,46 @@ pub fn claude_code(event: &OsStr) {
     }
 }
 
-/// Sends a sample call for each rule with Block on through `command`, by
-/// default the hook in the project's Claude Code settings, and prints what
-/// happened. `Ok(false)` when a block let its call through or couldn't be
-/// tested.
+/// Tests Grace's hook: that each rule with Block on refuses a sample call sent
+/// through `command`, by default the hook in the project's Claude Code
+/// settings, and that a new session gets the project's brief when it's on.
+/// `Ok(false)` when one of them doesn't work or couldn't be tested.
 pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool> {
     let folder = rules::project_dir(project)?;
-    let project = hook::find_project(&folder).ok_or_else(|| {
-        anyhow!(
+    let grace_home = paths::grace_home();
+    let with_rules = hook::find_project(&folder);
+    let brief = match command.is_empty() {
+        true => claude_settings::test_brief(with_rules.as_deref().unwrap_or(&folder), &grace_home)?,
+        false => None,
+    };
+    let blocks = match &with_rules {
+        Some(project) if command.is_empty() => claude_settings::self_test(project, &grace_home)?,
+        Some(project) => hook::self_test(project, &command)?,
+        // The brief needs no rules.
+        None if brief.is_some() => Vec::new(),
+        None => bail!(
             "{} has no rules yet. Run `grace init` there first.",
             folder.display()
-        )
-    })?;
-    let results = if command.is_empty() {
-        claude_settings::self_test(&project, &paths::grace_home())?
-    } else {
-        hook::self_test(&project, &command)?
+        ),
     };
-    if results.is_empty() {
+    if blocks.is_empty() && brief.is_none() {
         println!("No rule has Block on, so there's nothing to test.");
         return Ok(true);
     }
-    for result in &results {
+    let refused = blocks.is_empty() || print_blocks(&blocks);
+    match &brief {
+        None => {}
+        Some(Ok(())) => println!("A new session gets the note on where you left off."),
+        Some(Err(why)) => println!(
+            "A new session doesn't get the note on where you left off. {why}\nTo repair it, turn it off and on again on the project's Overview tab in Grace."
+        ),
+    }
+    Ok(refused && !matches!(brief, Some(Err(_))))
+}
+
+/// Prints what each block did with its sample call; whether all refused.
+fn print_blocks(results: &[SelfTestResult]) -> bool {
+    for result in results {
         let status = match (result.refused, result.sample.is_empty()) {
             (true, _) => "refused",
             (false, false) => "let through",
@@ -93,7 +111,7 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
         };
         println!("To repair Grace's hook, turn Block off and on again for {ids} in Grace.");
     }
-    Ok(refused == results.len())
+    refused == results.len()
 }
 
 /// Takes Grace's hooks out of Claude Code's settings: the project's, or

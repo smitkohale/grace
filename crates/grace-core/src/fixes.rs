@@ -207,7 +207,7 @@ fn check_cli(plan: &FixPlan, grace_home: &Path, cli: Option<&Path>) -> Result<()
 
 /// Grace's hook runs the CLI in Grace's folder: it has to be there, or `cli`
 /// has to be there to copy.
-fn hook_ready(grace_home: &Path, cli: Option<&Path>) -> Result<()> {
+pub(crate) fn hook_ready(grace_home: &Path, cli: Option<&Path>) -> Result<()> {
     if cli.is_none() && !sidecar::installed_cli(grace_home).is_file() {
         bail!(
             "Grace's safety check program isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
@@ -286,31 +286,28 @@ fn keep_change(keep: &Keep, before: String, rule: &Rule, summary: String) -> Opt
 
 /// Claude Code's settings with Grace's hooks as `plan`, run from the CLI in
 /// Grace's folder.
-fn hook_settings(project: &Path, grace_home: &Path, plan: &HookPlan) -> Result<Vec<PlannedChange>> {
+pub(crate) fn hook_settings(
+    project: &Path,
+    grace_home: &Path,
+    plan: &HookPlan,
+) -> Result<Vec<PlannedChange>> {
     claude_settings::planned(project, &sidecar::installed_cli(grace_home), plan)
 }
 
-/// Whether the re-send hook is in the project's settings now, so rewriting
-/// them keeps it.
-fn resend_installed(project: &Path) -> Result<bool> {
-    Ok(read_optional(&claude_settings::settings_path(project))?
-        .is_some_and(|text| claude_settings::installed(&text).session_start_compact))
-}
-
-/// Turning a rule's block on or off from the Rules tab, as shown before
-/// anything is written: keep.toml, and Grace's hooks in Claude Code's settings
-/// to match.
+/// Turning something of Grace's in Claude Code on or off, as shown before
+/// anything is written: a rule's block (keep.toml and Grace's hooks) or a
+/// project's brief (its hook).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BlockPlan {
+pub struct SwitchPlan {
     pub on: bool,
     /// What it does, in plain words.
     pub summary: String,
-    /// Empty when the block is already so.
+    /// Empty when it's already so.
     pub changes: Vec<PlannedChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AppliedBlock {
+pub struct AppliedSwitch {
     /// `None` when nothing needed changing.
     pub group_id: Option<i64>,
     pub changes: Vec<Change>,
@@ -325,7 +322,7 @@ pub fn plan_block(
     project: &Path,
     rule_id: &str,
     on: bool,
-) -> Result<BlockPlan> {
+) -> Result<SwitchPlan> {
     let (mut keep, before) = load_keep(project)?;
     let rule = keep
         .rules()?
@@ -364,7 +361,7 @@ pub fn plan_block(
     let mut changes: Vec<PlannedChange> = keep_change(&keep, before, &rule, what)
         .into_iter()
         .collect();
-    let hooks = claude_settings::plan_for(&keep.rules()?, resend_installed(project)?);
+    let hooks = claude_settings::plan_for(&keep.rules()?, &claude_settings::installed_in(project)?);
     changes.extend(hook_settings(project, grace_home, &hooks)?);
     let summary = match (on, &rule.check) {
         (true, None) => format!(
@@ -377,7 +374,7 @@ pub fn plan_block(
             format!("Stop refusing calls that break {rule_id}. Grace still notices when it breaks.")
         }
     };
-    Ok(BlockPlan {
+    Ok(SwitchPlan {
         on,
         summary,
         changes,
@@ -395,27 +392,44 @@ pub fn apply_block(
     rule_id: &str,
     on: bool,
     files: &[String],
-) -> Result<AppliedBlock> {
-    let mut plan = plan_block(grace_home, cli, project, rule_id, on)?;
+) -> Result<AppliedSwitch> {
+    let plan = plan_block(grace_home, cli, project, rule_id, on)?;
+    let path = project.to_string_lossy();
+    apply_switch(store, grace_home, cli, &path, plan, files)
+}
+
+/// Makes a switch's changes as one change group, copying `cli` into Grace's
+/// folder when it's turned on. Optional changes are made only when `files`
+/// names them.
+pub(crate) fn apply_switch(
+    store: &mut Store,
+    grace_home: &Path,
+    cli: Option<&Path>,
+    project_path: &str,
+    mut plan: SwitchPlan,
+    files: &[String],
+) -> Result<AppliedSwitch> {
     plan.changes
         .retain(|change| !change.optional || files.contains(&change.file));
     if plan.changes.is_empty() {
-        return Ok(AppliedBlock {
+        return Ok(AppliedSwitch {
             group_id: None,
             changes: Vec::new(),
         });
     }
-    if on && let Some(cli) = cli {
+    if plan.on
+        && let Some(cli) = cli
+    {
         sidecar::install(cli, grace_home)?;
     }
     let (group, changes) = write_group(
         store,
         grace_home,
-        &project.to_string_lossy(),
+        project_path,
         &plan.summary,
         &plan.changes,
     )?;
-    Ok(AppliedBlock {
+    Ok(AppliedSwitch {
         group_id: Some(group),
         changes,
     })
@@ -566,8 +580,10 @@ impl Fixer<'_> {
         hook_settings(self.project, self.grace_home, plan)
     }
 
-    fn resend_installed(&self) -> Result<bool> {
-        resend_installed(self.project)
+    /// Grace's hooks as `rules` need them; the SessionStart ones stay as they are.
+    fn hooks_for(&self, rules: &[Rule]) -> Result<HookPlan> {
+        let now = claude_settings::installed_in(self.project)?;
+        Ok(claude_settings::plan_for(rules, &now))
     }
 
     /// Never loaded: Grace's block in AGENTS.md and `@AGENTS.md` in
@@ -619,7 +635,10 @@ impl Fixer<'_> {
             .keep_change(&keep, before, format!("Pin {id} in keep.toml"))
             .into_iter()
             .collect();
-        changes.extend(self.settings(&claude_settings::plan_for(&keep.rules()?, true))?);
+        changes.extend(self.settings(&HookPlan {
+            session_start_compact: true,
+            ..self.hooks_for(&keep.rules()?)?
+        })?);
         Ok(FixPlan {
             kind: FixKind::PinAndResend,
             summary: format!(
@@ -724,10 +743,7 @@ impl Fixer<'_> {
                 "{id}'s block is off now, so there's no safety check to repair. To turn it back on, use Advanced on the Rules tab."
             )));
         }
-        let changes = self.settings(&claude_settings::plan_for(
-            &self.rules,
-            self.resend_installed()?,
-        ))?;
+        let changes = self.settings(&self.hooks_for(&self.rules)?)?;
         let summary = if changes.is_empty() {
             format!(
                 "Grace's safety check is in Claude Code's settings now. Grace will test that it refuses {id}'s sample call."
@@ -786,10 +802,7 @@ impl Fixer<'_> {
         };
         let mut changes: Vec<PlannedChange> =
             self.keep_change(&keep, before, what).into_iter().collect();
-        changes.extend(self.settings(&claude_settings::plan_for(
-            &keep.rules()?,
-            self.resend_installed()?,
-        ))?);
+        changes.extend(self.settings(&self.hooks_for(&keep.rules()?)?)?);
         Ok(FixPlan {
             kind: FixKind::Block,
             summary: format!(

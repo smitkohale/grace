@@ -1,12 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { api, type CheckKind, errorMessage, type Rule } from "../lib/api";
 import { checkWords, patternToPlain, plainToPattern } from "../lib/checks";
 import { t } from "../strings/en";
-import { ChangesPreview, chosenOptional } from "./ChangesPreview";
+import { PreviewSwitch } from "./PreviewSwitch";
 import { Button } from "./ui/button";
-import { Skeleton } from "./ui/skeleton";
-import { Switch } from "./ui/switch";
 
 type Kind = CheckKind["type"];
 const KINDS: Kind[] = ["bash_forbid", "path_forbid", "text_forbid", "require_before"];
@@ -94,10 +92,15 @@ export function RuleAdvanced({
           </p>
         )}
         {(check || suggestion) && (
-          <BlockSwitch
-            projectId={projectId}
-            ruleId={rule.id}
+          <PreviewSwitch
             on={check?.block ?? false}
+            label={t.advanced.block}
+            name={t.advanced.blockLabel(rule.id)}
+            help={t.advanced.blockHelp}
+            previewKey={["block-preview", projectId, rule.id]}
+            preview={(on) => api.blockPreview(projectId, rule.id, on)}
+            apply={(on, files) => api.setBlock(projectId, rule.id, on, files)}
+            done={(on) => (on ? t.advanced.blockOn(rule.id) : t.advanced.blockOff(rule.id))}
             onChanged={onChanged}
           />
         )}
@@ -247,135 +250,5 @@ function CheckEditor({
         </Button>
       </div>
     </form>
-  );
-}
-
-function BlockSwitch({
-  projectId,
-  ruleId,
-  on,
-  onChanged,
-}: {
-  projectId: number;
-  ruleId: string;
-  on: boolean;
-  onChanged: () => void;
-}) {
-  const queryClient = useQueryClient();
-  // The state asked for, while its changes are shown.
-  const [want, setWant] = useState<boolean | null>(null);
-  const [skipped, setSkipped] = useState<string[]>([]);
-  const [done, setDone] = useState<{ on: boolean; group: number | null } | null>(null);
-  const [undone, setUndone] = useState(false);
-  const preview = useQuery({
-    queryKey: ["block-preview", projectId, ruleId, want],
-    queryFn: () => api.blockPreview(projectId, ruleId, want ?? true),
-    enabled: want !== null,
-    gcTime: 0,
-  });
-  const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["changes"] });
-    await queryClient.invalidateQueries({ queryKey: ["change-groups"] });
-    onChanged();
-  };
-  const apply = useMutation({
-    mutationFn: (next: boolean) =>
-      api.setBlock(projectId, ruleId, next, chosenOptional(preview.data?.changes ?? [], skipped)),
-    onSuccess: async (result, next) => {
-      setWant(null);
-      setSkipped([]);
-      setDone({ on: next, group: result.group_id });
-      await refresh();
-    },
-  });
-  const undo = useMutation({
-    mutationFn: (group: number) => api.undoGroup(group),
-    onSuccess: async () => {
-      setDone(null);
-      setUndone(true);
-      await refresh();
-    },
-  });
-
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <Switch
-          checked={want ?? on}
-          onCheckedChange={(next) => {
-            setWant(next);
-            setDone(null);
-            setUndone(false);
-          }}
-          disabled={want !== null || apply.isPending}
-          aria-label={t.advanced.blockLabel(ruleId)}
-        />
-        <span aria-hidden="true">{t.advanced.block}</span>
-      </div>
-      <p className="text-sm text-muted">{t.advanced.blockHelp}</p>
-      {want !== null && (
-        <div className="space-y-3 rounded-control border border-line p-3">
-          {preview.isPending && <Skeleton className="h-16" />}
-          {preview.isError && (
-            <p role="alert" className="text-coral">
-              {errorMessage(preview.error, t.advanced.blockError)}
-            </p>
-          )}
-          {preview.data && (
-            <>
-              <p className="break-words">{preview.data.summary}</p>
-              {preview.data.changes.length > 0 && (
-                <ChangesPreview
-                  changes={preview.data.changes}
-                  skipped={skipped}
-                  onSkippedChange={setSkipped}
-                />
-              )}
-            </>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={() => apply.mutate(want)} disabled={!preview.data || apply.isPending}>
-              {want ? t.advanced.turnOn : t.advanced.turnOff}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setWant(null);
-                setSkipped([]);
-              }}
-              disabled={apply.isPending}
-            >
-              {t.advanced.cancel}
-            </Button>
-          </div>
-          {apply.isError && (
-            <p role="alert" className="text-coral">
-              {errorMessage(apply.error, t.advanced.blockError)}
-            </p>
-          )}
-        </div>
-      )}
-      {done && (
-        <div role="status" className="flex flex-wrap items-center gap-3">
-          <span>{done.on ? t.advanced.blockOn(ruleId) : t.advanced.blockOff(ruleId)}</span>
-          {done.group !== null && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => done.group !== null && undo.mutate(done.group)}
-              disabled={undo.isPending}
-            >
-              {t.advanced.undo}
-            </Button>
-          )}
-        </div>
-      )}
-      {undone && <p role="status">{t.advanced.undone}</p>}
-      {undo.isError && (
-        <p role="alert" className="text-coral">
-          {errorMessage(undo.error, t.connections.undoError)}
-        </p>
-      )}
-    </div>
   );
 }

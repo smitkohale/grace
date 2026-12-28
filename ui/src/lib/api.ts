@@ -244,7 +244,7 @@ export const api = {
       body: JSON.stringify({ check }),
     }),
   blockPreview: (project: number, ruleId: string, on: boolean) =>
-    request<BlockPlan>(`/api/projects/${project}/rules/${ruleId}/block?on=${on}`),
+    request<SwitchPlan>(`/api/projects/${project}/rules/${ruleId}/block?on=${on}`),
   home: (todayFrom: number) => request<HomeData>(`/api/home?today_from=${todayFrom}`),
   overview: (project: number) => request<Overview>(`/api/projects/${project}/overview`),
   tasks: (project: number) => request<TaskList>(`/api/projects/${project}/tasks`),
@@ -264,8 +264,16 @@ export const api = {
     request<UserTask>(`/api/projects/${project}/tasks/${task}/restore`, { method: "POST" }),
   uncommitted: (project: number) =>
     request<Uncommitted | null>(`/api/projects/${project}/uncommitted`),
+  brief: (project: number) => request<Brief>(`/api/projects/${project}/brief`),
+  briefPreview: (project: number, on: boolean) =>
+    request<SwitchPlan>(`/api/projects/${project}/brief/preview?on=${on}`),
+  setBrief: (project: number, on: boolean, files: string[]) =>
+    request<AppliedSwitch>(`/api/projects/${project}/brief`, {
+      method: "POST",
+      body: JSON.stringify({ on, files }),
+    }),
   setBlock: (project: number, ruleId: string, on: boolean, files: string[]) =>
-    request<AppliedBlock>(`/api/projects/${project}/rules/${ruleId}/block`, {
+    request<AppliedSwitch>(`/api/projects/${project}/rules/${ruleId}/block`, {
       method: "POST",
       body: JSON.stringify({ on, files }),
     }),
@@ -508,16 +516,26 @@ export interface AppliedFix {
   self_test: SelfTestResult[] | null;
 }
 
-export interface BlockPlan {
+/** What a switch that changes files would do: a rule's block or a project's brief. */
+export interface SwitchPlan {
   on: boolean;
   summary: string;
-  /** Empty when the block is already so. */
+  /** Empty when it's already so. */
   changes: PlannedChange[];
 }
 
-export interface AppliedBlock {
+export interface AppliedSwitch {
   group_id: number | null;
   changes: Change[];
+  /** The brief only: why a new session wouldn't get it, when Grace tried it. */
+  problem?: string | null;
+}
+
+/** Where you left off, for new Claude Code sessions in a project (M3). */
+export interface Brief {
+  on: boolean;
+  /** What a session starting now would get; null before the first session. */
+  text: string | null;
 }
 
 /** The plain-words message from an API error, when it has one. */

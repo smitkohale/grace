@@ -1,11 +1,14 @@
 //! Grace's hook against the spec's budget (§11): at most 30 ms of Grace's own
 //! time per call, at p95. It runs the release binary 100 times against 5
-//! blocks: `cargo test --release -p grace-cli --test hook_speed -- --ignored --nocapture`.
+//! blocks, and 100 times for a new session with the brief on:
+//! `cargo test --release -p grace-cli --test hook_speed -- --ignored --nocapture`.
 
-use grace_core::hooklog::{self, Decision};
+use grace_core::briefs;
+use grace_core::hooklog::{self, Decision, Entry};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -36,6 +39,44 @@ fn percentile(values: &mut [f64], p: f64) -> f64 {
     values.sort_by(f64::total_cmp);
     let rank = ((p * values.len() as f64).ceil() as usize).clamp(1, values.len());
     values[rank - 1]
+}
+
+/// Runs the hook once: how long it took from start to exit, in ms, and what
+/// it printed.
+fn call(grace_home: &Path, event: &str, input: &Value) -> (f64, Vec<u8>) {
+    let started = Instant::now();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_grace"))
+        .args(["hook", "claude-code", event])
+        .env("GRACE_HOME", grace_home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    (started.elapsed().as_secs_f64() * 1000.0, output.stdout)
+}
+
+/// Prints how long `what` took, and fails when it's over the budget.
+fn within_budget(what: &str, entries: &[&Entry], mut wall: Vec<f64>) {
+    let mut own: Vec<f64> = entries.iter().map(|e| e.ms).collect();
+    let (own_50, own_95) = (percentile(&mut own, 0.5), percentile(&mut own, 0.95));
+    let (wall_50, wall_95) = (percentile(&mut wall, 0.5), percentile(&mut wall, 0.95));
+    println!(
+        "hook, {what}: Grace's own time p50 {own_50:.2} ms, p95 {own_95:.2} ms; \
+         start to exit p50 {wall_50:.1} ms, p95 {wall_95:.1} ms"
+    );
+    assert!(
+        own_95 <= 30.0,
+        "{what}: Grace's own time is {own_95:.2} ms at p95, over the 30 ms budget"
+    );
 }
 
 #[test]
@@ -87,43 +128,33 @@ fn the_hook_answers_within_budget() {
             "hook_event_name": "PreToolUse", "permission_mode": "default",
             "tool_name": tool, "tool_input": tool_input, "tool_use_id": format!("toolu_{n}")
         });
-        let started = Instant::now();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_grace"))
-            .args(["hook", "claude-code", "pre-tool-use"])
-            .env("GRACE_HOME", &grace_home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        wall.push(started.elapsed().as_secs_f64() * 1000.0);
-        assert!(output.status.success());
+        wall.push(call(&grace_home, "pre-tool-use", &input).0);
+    }
+
+    // A session starting three folders below the project.
+    let note = "Where you left off in Maple & Moss. ".repeat(32);
+    briefs::write(&grace_home, &project, &note).unwrap();
+    let below = project.join("src").join("menu").join("tea");
+    let mut start_wall = Vec::new();
+    for n in 0..100 {
+        let input = json!({
+            "session_id": format!("start-{n}"), "transcript_path": "", "cwd": below,
+            "hook_event_name": "SessionStart", "source": "startup",
+        });
+        let (ms, printed) = call(&grace_home, "session-start", &input);
+        assert!(!printed.is_empty(), "a new session gets the brief");
+        start_wall.push(ms);
     }
 
     let log = hooklog::read_since(&grace_home, 0).unwrap();
-    assert_eq!(log.entries.len(), 100);
-    let denied = log
-        .entries
+    let (starts, calls): (Vec<&Entry>, Vec<&Entry>) =
+        log.entries.iter().partition(|e| e.tool == "SessionStart");
+    assert_eq!((calls.len(), starts.len()), (100, 100));
+    let denied = calls
         .iter()
         .filter(|e| e.decision == Decision::Deny)
         .count();
     assert!(denied >= 80, "only {denied} of 100 calls were refused");
-    let mut own: Vec<f64> = log.entries.iter().map(|e| e.ms).collect();
-    let (own_50, own_95) = (percentile(&mut own, 0.5), percentile(&mut own, 0.95));
-    let (wall_50, wall_95) = (percentile(&mut wall, 0.5), percentile(&mut wall, 0.95));
-    println!(
-        "hook, 100 calls against 5 blocks: Grace's own time p50 {own_50:.2} ms, p95 {own_95:.2} ms; \
-         start to exit p50 {wall_50:.1} ms, p95 {wall_95:.1} ms"
-    );
-    assert!(
-        own_95 <= 30.0,
-        "Grace's own time is {own_95:.2} ms at p95, over the 30 ms budget"
-    );
+    within_budget("100 calls against 5 blocks", &calls, wall);
+    within_budget("100 new sessions with the brief", &starts, start_wall);
 }

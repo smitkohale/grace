@@ -289,6 +289,16 @@ export const en = {
     taskDone: (text: string) => `Finished “${text}”`,
     yourTaskDone: (text: string) => `You finished “${text}”`,
   },
+  brief: {
+    label: "Tell new sessions where you left off",
+    help: "When you start or resume a Claude Code session in this project, it gets a short note: what you last asked, what's left to do, the files changed and any open problems. Claude Code sends the note to its AI along with your chat.",
+    now: "What the note says now",
+    on: "Done. The next session in this project starts with the note.",
+    off: "Done. New sessions here start without the note.",
+    problem: (why: string) => `It's on, but when I tried it, the note didn't get through. ${why}`,
+    loadError:
+      "I couldn't check whether new sessions get the note. Your files are safe. Try again.",
+  },
   tasks: {
     yours: "Your tasks",
     yoursHelp: "Kept on this computer, not in the project.",
@@ -437,15 +447,18 @@ export const en = {
     block: "Block",
     blockLabel: (id: string) => `Refuse calls that break ${id}`,
     blockHelp: "Grace refuses the call before Claude Code runs it, in the rule's own words.",
-    turnOn: "Turn on",
-    turnOff: "Turn off",
     blockOn: (id: string) => `Done. I'll refuse calls that break ${id}.`,
     blockOff: (id: string) => `Done. I'll still notice when ${id} breaks.`,
-    blockError: "I couldn't change that. Your files are safe. Try again.",
     blocked: (n: number) => (n === 1 ? "Blocked 1 time this week" : `Blocked ${n} times this week`),
     openIncident: (id: string) => `Why ${id} broke`,
+  },
+  changeSwitch: {
+    turnOn: "Turn on",
+    turnOff: "Turn off",
+    cancel: "Cancel",
     undo: "Undo",
     undone: "Undone.",
+    error: "I couldn't change that. Your files are safe. Try again.",
   },
   decisions: {
     heading: "Decisions",

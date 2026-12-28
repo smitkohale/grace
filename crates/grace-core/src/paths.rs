@@ -84,6 +84,21 @@ pub fn relative_to(path: &str, folder: &str) -> Option<String> {
     }
 }
 
+/// One folder's spelling for comparing: `/` between folders, no trailing `/`,
+/// and no case on Windows.
+pub(crate) fn folder_key(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let path = path
+        .strip_prefix("//?/")
+        .unwrap_or(&path)
+        .trim_end_matches('/');
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

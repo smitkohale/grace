@@ -11,6 +11,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       overview: vi.fn(),
+      brief: vi.fn(async () => ({ on: true, text: null })),
       startScan: vi.fn(async () => ({ started: true })),
       scanStatus: vi.fn(async () => ({
         running: false,
@@ -68,6 +69,9 @@ it("shows the last 7 days by day, each line linked to where it came from", async
   });
   renderWithQuery(<ProjectOverview id={7} />);
   const today = within(await screen.findByRole("region", { name: "Today" }));
+  expect(
+    await screen.findByRole("switch", { name: "Tell new sessions where you left off" }),
+  ).toBeChecked();
   expect(
     today.getByRole("link", { name: "Worked on “Fix the sprite sheet” in Claude Code" }),
   ).toHaveAttribute("href", "/sessions/3");

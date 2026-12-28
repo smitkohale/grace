@@ -24,6 +24,7 @@ fn plan(matcher: Option<&str>, compact: bool) -> HookPlan {
     HookPlan {
         pre_tool_use: matcher.map(String::from),
         session_start_compact: compact,
+        session_start_brief: false,
     }
 }
 
@@ -192,19 +193,28 @@ fn matcher_follows_the_blocks() {
     let watched = rule("R5", r#"{ type = "bash_forbid", pattern = '\bnpm\b' }"#);
     let all = format!("{COMMANDS}|{EDITS}");
 
-    assert_eq!(plan_for(&rules(&watched), false), HookPlan::default());
-    assert_eq!(plan_for(&rules(&watched), true), plan(None, true));
     assert_eq!(
-        plan_for(&rules(&format!("{npm}{order}")), false),
+        plan_for(&rules(&watched), &HookPlan::default()),
+        HookPlan::default()
+    );
+    assert_eq!(
+        plan_for(&rules(&watched), &plan(None, true)),
+        plan(None, true)
+    );
+    assert_eq!(
+        plan_for(&rules(&format!("{npm}{order}")), &HookPlan::default()),
         plan(Some(COMMANDS), false)
     );
-    assert_eq!(plan_for(&rules(&path), false), plan(Some(EDITS), false));
     assert_eq!(
-        plan_for(&rules(&format!("{text}{npm}")), false),
+        plan_for(&rules(&path), &HookPlan::default()),
+        plan(Some(EDITS), false)
+    );
+    assert_eq!(
+        plan_for(&rules(&format!("{text}{npm}")), &HookPlan::default()),
         plan(Some(&all), false)
     );
     assert_eq!(
-        plan_for(&rules(&format!("{watched}{path}{npm}")), true),
+        plan_for(&rules(&format!("{watched}{path}{npm}")), &plan(None, true)),
         plan(Some(&all), true)
     );
 }
@@ -303,6 +313,50 @@ fn undo_takes_out_only_what_its_change_did() {
     // ...unless the change being undone took it out: undoing a block turned
     // off puts its hook back.
     assert_eq!(undo(&none, &commands, &none, Some(COMMANDS)), commands);
+}
+
+#[test]
+fn the_brief_has_its_own_entry_next_to_the_re_send_one() {
+    let resend = plan(Some(COMMANDS), true);
+    let all = HookPlan {
+        session_start_brief: true,
+        ..resend.clone()
+    };
+    let with = with_grace_hooks(Some(CLAUDE_CODES), &cli(), &all)
+        .unwrap()
+        .unwrap();
+    assert_eq!(installed(&with), all);
+    let written: serde_json::Value = serde_json::from_str(&with).unwrap();
+    let starts = written["hooks"]["SessionStart"].as_array().unwrap();
+    let matchers: Vec<&str> = starts
+        .iter()
+        .map(|group| group["matcher"].as_str().unwrap())
+        .collect();
+    assert_eq!(matchers, ["compact", "startup|resume|clear"]);
+    assert_eq!(
+        starts[1]["hooks"][0]["command"],
+        hook_command(&cli(), "session-start")
+    );
+    assert_eq!(with_grace_hooks(Some(&with), &cli(), &all).unwrap(), None);
+
+    // Undoing the brief's change keeps the rest, and the other way around.
+    let undone = with_change_undone(&with, &cli(), &resend, &all, Some(COMMANDS.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(installed(&undone), resend);
+    let brief = HookPlan {
+        session_start_brief: true,
+        ..HookPlan::default()
+    };
+    let undone = with_change_undone(&with, &cli(), &brief, &all, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(installed(&undone), brief);
+
+    // A change recorded before the brief existed still reads.
+    let old: HookPlan =
+        serde_json::from_str(r#"{"pre_tool_use":"Bash","session_start_compact":true}"#).unwrap();
+    assert_eq!(old, plan(Some("Bash"), true));
 }
 
 #[test]

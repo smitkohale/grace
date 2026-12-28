@@ -3,11 +3,12 @@
 //! block, and undoing a group of changes.
 
 use super::{ApiError, ApiResult, Shared, blocking, blocking_api};
+use crate::briefs;
 use crate::changes::{self, Change};
 use crate::checks::{self, Check, CheckKind};
-use crate::claude_settings;
+use crate::claude_settings::{self, HookPlan};
 use crate::connect::{self, PlannedChange};
-use crate::fixes::{self, AppliedBlock, BlockPlan};
+use crate::fixes::{self, AppliedSwitch, SwitchPlan};
 use crate::hook::SelfTestResult;
 use crate::hooklog;
 use crate::incidents::{self, IncidentState};
@@ -63,7 +64,7 @@ fn existing_keep(folder: &FsPath) -> Result<Keep, ApiError> {
 }
 
 /// Rule edits fail on bad input (no words, unknown ID): that's the caller's to fix.
-fn bad_input(err: anyhow::Error) -> ApiError {
+pub(super) fn bad_input(err: anyhow::Error) -> ApiError {
     ApiError::BadRequest(format!("{err:#}"))
 }
 
@@ -405,9 +406,10 @@ pub(super) async fn undo_change(
             return Err(ApiError::NotFound);
         }
         // Refusals (already undone, edited since) are for the person to read.
-        changes::undo(&mut store, &grace_home, id)
-            .map(Json)
-            .map_err(|err| ApiError::Conflict(format!("{err:#}")))
+        let undone = changes::undo(&mut store, &grace_home, id)
+            .map_err(|err| ApiError::Conflict(format!("{err:#}")))?;
+        briefs::refresh_or_log(&store, &grace_home);
+        Ok(Json(undone))
     })
     .await
 }
@@ -439,10 +441,8 @@ pub(super) async fn set_check(
         let block = rule.check.as_ref().is_some_and(|check| check.block);
         let check = edit.check.map(|kind| Check { kind, block });
         let saved = keep.set_check(&rule_id, check.as_ref()).map_err(bad_input)?;
-        if block
-            && claude_settings::plan_for(&keep.rules()?, false)
-                != claude_settings::plan_for(&before, false)
-        {
+        let hooks = |rules: &[Rule]| claude_settings::plan_for(rules, &HookPlan::default());
+        if block && hooks(&keep.rules()?) != hooks(&before) {
             return Err(ApiError::Conflict(match check {
                 None => format!("{rule_id}'s block is on. Turn it off first, then remove the check."),
                 Some(_) => format!(
@@ -460,8 +460,8 @@ pub(super) async fn set_check(
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct BlockQuery {
-    on: bool,
+pub(super) struct SwitchQuery {
+    pub(super) on: bool,
 }
 
 /// What turning a rule's block on or off would change, before anything is
@@ -469,8 +469,8 @@ pub(super) struct BlockQuery {
 pub(super) async fn block_preview(
     State(state): State<Shared>,
     Path((id, rule_id)): Path<(i64, String)>,
-    Query(query): Query<BlockQuery>,
-) -> ApiResult<BlockPlan> {
+    Query(query): Query<SwitchQuery>,
+) -> ApiResult<SwitchPlan> {
     let db = state.db_path();
     let grace_home = state.opts.grace_home.clone();
     let cli = state.opts.cli.clone();
@@ -490,19 +490,19 @@ pub(super) async fn block_preview(
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct BlockRequest {
-    on: bool,
+pub(super) struct SwitchRequest {
+    pub(super) on: bool,
     /// Which optional previewed files to change, such as `.gitignore`.
     #[serde(default)]
-    files: Vec<String>,
+    pub(super) files: Vec<String>,
 }
 
 /// Turns a rule's block on or off as one group of changes, undone together.
 pub(super) async fn block_apply(
     State(state): State<Shared>,
     Path((id, rule_id)): Path<(i64, String)>,
-    Json(request): Json<BlockRequest>,
-) -> ApiResult<AppliedBlock> {
+    Json(request): Json<SwitchRequest>,
+) -> ApiResult<AppliedSwitch> {
     let db = state.db_path();
     let grace_home = state.opts.grace_home.clone();
     let cli = state.opts.cli.clone();
@@ -546,9 +546,10 @@ pub(super) async fn undo_group(
             return Err(ApiError::NotFound);
         }
         // Refusals (already undone, edited since) are for the person to read.
-        changes::undo_group(&mut store, &grace_home, id)
-            .map(Json)
-            .map_err(|err| ApiError::Conflict(format!("{err:#}")))
+        let undone = changes::undo_group(&mut store, &grace_home, id)
+            .map_err(|err| ApiError::Conflict(format!("{err:#}")))?;
+        briefs::refresh_or_log(&store, &grace_home);
+        Ok(Json(undone))
     })
     .await
 }

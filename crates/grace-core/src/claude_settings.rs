@@ -23,6 +23,9 @@ use std::process::Stdio;
 
 /// What marks a hook entry as Grace's own.
 const MARK: &str = "hook claude-code";
+/// The starts that re-send pinned rules, and the ones that get the brief.
+const COMPACT: &str = "compact";
+const BRIEF: &str = "startup|resume|clear";
 /// How many seconds Claude Code waits for Grace's hook.
 const TIMEOUT: u64 = 5;
 /// What Grace adds to `.gitignore`.
@@ -38,6 +41,10 @@ pub struct HookPlan {
     pub pre_tool_use: Option<String>,
     /// SessionStart after a compaction, to re-send the pinned rules.
     pub session_start_compact: bool,
+    /// SessionStart for a new, resumed or cleared session, to say where you
+    /// left off. Changes recorded before M3 don't have it.
+    #[serde(default)]
+    pub session_start_brief: bool,
 }
 
 /// Grace's PreToolUse hook as installed: the tools Claude Code runs it for,
@@ -73,9 +80,9 @@ pub fn hook_command(cli: &Path, event: &str) -> String {
     format!("{quoted}\" {MARK} {event}")
 }
 
-/// The hooks the rules need: PreToolUse for the tools their blocks cover,
-/// and SessionStart after a compaction when `resend` is on.
-pub fn plan_for(rules: &[Rule], resend: bool) -> HookPlan {
+/// The hooks the rules need: PreToolUse for the tools their blocks cover. The
+/// SessionStart hooks stay as they are in `now`.
+pub fn plan_for(rules: &[Rule], now: &HookPlan) -> HookPlan {
     let blocks: Vec<&CheckKind> = rules
         .iter()
         .filter_map(|rule| rule.check.as_ref())
@@ -101,7 +108,7 @@ pub fn plan_for(rules: &[Rule], resend: bool) -> HookPlan {
     }
     HookPlan {
         pre_tool_use: (!tools.is_empty()).then(|| tools.join("|")),
-        session_start_compact: resend,
+        ..now.clone()
     }
 }
 
@@ -126,7 +133,10 @@ pub fn with_grace_hooks(
         entry("PreToolUse", matcher, "pre-tool-use");
     }
     if plan.session_start_compact {
-        entry("SessionStart", "compact", "session-start");
+        entry("SessionStart", COMPACT, "session-start");
+    }
+    if plan.session_start_brief {
+        entry("SessionStart", BRIEF, "session-start");
     }
     let mut found = graces_groups(&root);
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -170,14 +180,15 @@ pub fn with_change_undone(
     } else {
         None
     };
-    let session_start_compact = match (before.session_start_compact, after.session_start_compact) {
+    let start_hook = |of: fn(&HookPlan) -> bool| match (of(before), of(after)) {
         (false, true) => false,
         (true, false) => true,
-        _ => now.session_start_compact,
+        _ => of(&now),
     };
     let plan = HookPlan {
         pre_tool_use,
-        session_start_compact,
+        session_start_compact: start_hook(|plan| plan.session_start_compact),
+        session_start_brief: start_hook(|plan| plan.session_start_brief),
     };
     with_grace_hooks(Some(current), cli, &plan)
 }
@@ -206,27 +217,49 @@ pub fn installed(current: &str) -> HookPlan {
         };
         match event.as_str() {
             "PreToolUse" if runs("pre-tool-use") => plan.pre_tool_use = Some(matcher.into()),
-            "SessionStart" if runs("session-start") && matcher == "compact" => {
-                plan.session_start_compact = true;
-            }
+            "SessionStart" if runs("session-start") => match matcher {
+                COMPACT => plan.session_start_compact = true,
+                BRIEF => plan.session_start_brief = true,
+                _ => {}
+            },
             _ => {}
         }
     }
     plan
 }
 
+/// Grace's hooks in the project's settings as they are.
+pub fn installed_in(project: &Path) -> Result<HookPlan> {
+    let current = read_text(&settings_path(project))?;
+    Ok(current.as_deref().map(installed).unwrap_or_default())
+}
+
 /// Grace's PreToolUse hook in the settings, as Claude Code would run it.
 pub fn installed_hook(current: &str) -> Option<InstalledHook> {
+    installed_entry(current, "PreToolUse", |_| true)
+}
+
+/// Grace's first entry for `event` whose matcher `wanted` takes, as Claude
+/// Code would run it.
+fn installed_entry(
+    current: &str,
+    event: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<InstalledHook> {
     let root = parse(Some(current)).ok()?;
     graces_groups(&root)
         .into_iter()
-        .filter(|(event, _)| event == "PreToolUse")
+        .filter(|(found, _)| found == event)
         .find_map(|(_, group)| {
+            let matcher = group["matcher"].as_str().unwrap_or_default();
+            if !wanted(matcher) {
+                return None;
+            }
             let command = group_hooks(&group)
                 .filter(|hook| is_graces(hook))
                 .find_map(|hook| split_command(command(hook)?))?;
             Some(InstalledHook {
-                matcher: group["matcher"].as_str().unwrap_or_default().to_string(),
+                matcher: matcher.to_string(),
                 command,
             })
         })
@@ -330,6 +363,23 @@ pub fn self_test(project: &Path, grace_home: &Path) -> Result<Vec<SelfTestResult
     Ok(results)
 }
 
+/// Whether a new session in `project` gets its brief, tried through the entry
+/// in Claude Code's settings with a made-up one. `None` when the brief is off;
+/// otherwise the reason when it wouldn't arrive.
+pub fn test_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), String>>> {
+    let current = read_text(&settings_path(project))?.unwrap_or_default();
+    if !installed(&current).session_start_brief {
+        return Ok(None);
+    }
+    let entry = installed_entry(&current, "SessionStart", |matcher| matcher == BRIEF);
+    Ok(Some(match entry {
+        Some(hook) if runs_grace(&hook.command, grace_home) => {
+            hook::test_brief(project, &hook.command)?
+        }
+        _ => Err("Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.".into()),
+    }))
+}
+
 /// Whether `command` starts Grace's own program: the copy in `grace_home`,
 /// or the one running now.
 fn runs_grace(command: &[String], grace_home: &Path) -> bool {
@@ -357,6 +407,9 @@ fn summary(before: &HookPlan, plan: &HookPlan) -> String {
     if plan.session_start_compact {
         purposes.push("re-send pinned rules after a compaction");
     }
+    if plan.session_start_brief {
+        purposes.push("tell new sessions where you left off");
+    }
     if purposes.is_empty() {
         return "Take Grace's hooks out of Claude Code".into();
     }
@@ -366,7 +419,11 @@ fn summary(before: &HookPlan, plan: &HookPlan) -> String {
     } else {
         format!("Update Grace's {hooks} in")
     };
-    format!("{start} Claude Code, to {}", purposes.join(" and "))
+    let purposes = match purposes.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => purposes.concat(),
+    };
+    format!("{start} Claude Code, to {purposes}")
 }
 
 /// Whether a hook entry's matcher covers `tool`, as Claude Code reads it:

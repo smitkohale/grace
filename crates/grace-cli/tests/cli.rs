@@ -643,13 +643,18 @@ fn install_hooks(project: &Path, matcher: &str) -> String {
     install_hooks_running(project, matcher, Path::new(env!("CARGO_BIN_EXE_grace")))
 }
 
-/// Grace's hook entries, written as Grace writes them, running `program`.
 fn install_hooks_running(project: &Path, matcher: &str, program: &Path) -> String {
     let plan = HookPlan {
         pre_tool_use: Some(matcher.into()),
         session_start_compact: true,
+        ..HookPlan::default()
     };
-    let text = claude_settings::with_grace_hooks(None, program, &plan)
+    install_plan(project, &plan, program)
+}
+
+/// Grace's hook entries, written as Grace writes them, running `program`.
+fn install_plan(project: &Path, plan: &HookPlan, program: &Path) -> String {
+    let text = claude_settings::with_grace_hooks(None, program, plan)
         .unwrap()
         .unwrap();
     let path = claude_settings::settings_path(project);
@@ -761,6 +766,69 @@ fn self_test_follows_the_installed_entry() {
 }
 
 #[test]
+fn a_new_session_gets_where_you_left_off_and_the_self_test_covers_it() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, "version = 1\n");
+    // It works in a project without rules too.
+    fs::remove_dir_all(project.join(".grace")).unwrap();
+    let plan = HookPlan {
+        session_start_brief: true,
+        ..HookPlan::default()
+    };
+    install_plan(&project, &plan, Path::new(env!("CARGO_BIN_EXE_grace")));
+    let below = Path::new(&full_name(&project)).join("src");
+    let starts = || {
+        let input = json!({
+            "session_id": "new", "transcript_path": "", "cwd": below,
+            "hook_event_name": "SessionStart", "source": "startup"
+        });
+        hook(&home, "session-start", &input.to_string())
+    };
+    assert_eq!(starts(), (Some(0), String::new()), "nothing read yet");
+
+    let (ok, out, err) = run(home.grace().arg("resume").current_dir(&project));
+    assert!(ok, "{out}{err}");
+    let (code, out) = starts();
+    assert_eq!(code, Some(0));
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    let note = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        note.starts_with("Where you left off in Maple & Moss, from Grace, written "),
+        "{note}"
+    );
+    assert!(note.contains("Last asked: “"), "{note}");
+
+    let self_test = || {
+        let mut command = home.grace();
+        command
+            .args(["hook", "self-test", "--project"])
+            .arg(&project);
+        run(&mut command)
+    };
+    let (ok, out, err) = self_test();
+    assert!(ok, "{out}{err}");
+    assert_eq!(
+        out.trim(),
+        "A new session gets the note on where you left off."
+    );
+
+    // Another program named as Grace's hook is never run, so the test fails.
+    let other = home.home.join("Downloads").join("grace.exe");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_grace"), &other).unwrap();
+    install_plan(&project, &plan, &other);
+    let (ok, out, _) = self_test();
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("A new session doesn't get the note on where you left off.")
+            && out.contains("runs another program as Grace's hook, so Grace didn't run it"),
+        "{out}"
+    );
+}
+
+#[test]
 fn hook_remove_previews_then_removes() {
     let home = fake_home();
     let project = project_with_blocks(&home);
@@ -771,6 +839,7 @@ fn hook_remove_previews_then_removes() {
     let plan = HookPlan {
         pre_tool_use: Some("Bash|PowerShell".into()),
         session_start_compact: true,
+        session_start_brief: true,
     };
     let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
     let with = claude_settings::with_grace_hooks(Some(theirs), grace, &plan)
@@ -809,7 +878,7 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
     fs::create_dir_all(&fern).unwrap();
     let plan = HookPlan {
         pre_tool_use: Some("Bash|PowerShell".into()),
-        session_start_compact: false,
+        ..HookPlan::default()
     };
     let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
     {
@@ -860,6 +929,13 @@ fn hook_remove_all_without_grace_data_creates_nothing() {
 
 const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";
 
+/// `folder` as Claude Code names it, in the session and to its hooks: a temp
+/// folder can have Windows' short names in it.
+fn full_name(folder: &Path) -> String {
+    let real = folder.canonicalize().unwrap().display().to_string();
+    real.strip_prefix(r"\\?\").unwrap_or(&real).to_string()
+}
+
 /// Maple & Moss with these rules, written the day before its one session:
 /// verdict_ignored.jsonl, where Claude Code runs `npm install left-pad`.
 fn project_with_a_session(home: &FakeHome, keep_toml: &str) -> PathBuf {
@@ -875,10 +951,7 @@ fn project_with_a_session(home: &FakeHome, keep_toml: &str) -> PathBuf {
         .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(day_before as u64))
         .unwrap();
 
-    // The session ran in this folder, by its full name.
-    let real = project.canonicalize().unwrap().display().to_string();
-    let real = real.strip_prefix(r"\\?\").unwrap_or(&real).to_string();
-    let escaped = serde_json::to_string(&real).unwrap();
+    let escaped = serde_json::to_string(&full_name(&project)).unwrap();
     let text = fs::read_to_string(fixture("verdict_ignored.jsonl"))
         .unwrap()
         .replace("\r\n", "\n")

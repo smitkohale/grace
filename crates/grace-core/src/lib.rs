@@ -5,6 +5,7 @@
 pub mod adapters;
 #[cfg(feature = "server")]
 pub mod api;
+pub mod briefs;
 pub mod changes;
 pub mod checks;
 pub mod claude_settings;

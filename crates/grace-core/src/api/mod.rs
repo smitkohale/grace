@@ -114,6 +114,14 @@ pub fn router(opts: ApiOptions) -> Router {
             post(left_off::restore_task),
         )
         .route("/api/projects/{id}/uncommitted", get(left_off::uncommitted))
+        .route(
+            "/api/projects/{id}/brief",
+            get(left_off::brief).post(left_off::brief_apply),
+        )
+        .route(
+            "/api/projects/{id}/brief/preview",
+            get(left_off::brief_preview),
+        )
         .route("/api/projects", get(rules::list_projects))
         .route(
             "/api/projects/{id}/rules",
@@ -383,8 +391,8 @@ async fn start_scan(State(state): State<Shared>) -> Response {
 }
 
 /// Reads new session data, checks whether the rules reached each project's
-/// latest session, then looks for rules it broke. A crash ends the job with an
-/// error, so the next scan can start.
+/// latest session, looks for rules it broke, then writes the briefs for new
+/// sessions. A crash ends the job with an error, so the next scan can start.
 fn run_scan(state: &AppState) {
     let result = crate::panics::caught(|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
         let config = Config::load(&state.opts.grace_home)?;
@@ -401,6 +409,7 @@ fn run_scan(state: &AppState) {
         let found = crate::panics::caught(|| {
             crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
         });
+        crate::briefs::refresh_or_log(&store, &state.opts.grace_home);
         Ok((report, found))
     });
     let mut job = state.job();

@@ -315,7 +315,7 @@ impl Undoing<'_> {
             .keep_after(project)?
             .and_then(|keep| keep.rules().ok())
             .unwrap_or_default();
-        Ok(claude_settings::plan_for(&rules, false).pre_tool_use)
+        Ok(claude_settings::plan_for(&rules, &HookPlan::default()).pre_tool_use)
     }
 
     /// keep.toml in `project` as the undo leaves it; `None` when there's none

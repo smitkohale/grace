@@ -392,8 +392,7 @@ fn read_text(path: &Path) -> Option<String> {
 }
 
 fn resend_installed(project: &Path) -> bool {
-    read_text(&claude_settings::settings_path(project))
-        .is_some_and(|text| claude_settings::installed(&text).session_start_compact)
+    claude_settings::installed_in(project).is_ok_and(|hooks| hooks.session_start_compact)
 }
 
 /// Whether Grace's block in AGENTS.md has the rule's line, as keep.toml words
