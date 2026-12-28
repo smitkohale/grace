@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-28. `0.2.1` is tagged on `main`, but its release isn't public yet (M2 progress says what's left): one Grace at a time, no white flash at start, and a note that says where she goes when her window closes. They come from the Windows install check of 2026-12-17 and 18. Next: finish publishing `0.2.1`, which the maintainer approved on 2026-12-28, then five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3 is being built in a separate session, on the branch `m3-where-you-left-off`. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2026-12-28. `0.2.1` is public as an early preview (M2 progress): one Grace at a time, no white flash at start, and a note that says where she goes when her window closes. They come from the Windows install check of 2026-12-17 and 18. Next: five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3 is being built in a separate session, on the branch `m3-where-you-left-off`. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -311,8 +311,8 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
     - The "unknown publisher" warning (SmartScreen), which shows only for a browser download.
     - The tray icon's right-click menu, including Quit.
     - Notifications, uninstalling, and a fresh Windows account. These stay under "Later".
-- **`0.2.1`, the fixes from the install check: built and checked** (2026-12-28). Tagged `v0.2.1` at `86a64e1`, on `main`, after CI passed (7 checks). The release workflow builds a private draft; it isn't public yet. Left to do: try the draft's Windows installer over `0.2.0`, publish it as a pre-release with the prepared notes (pass `tag_name`, or the draft loses its tag), then point the README and the problem form at `0.2.1`. The maintainer approved the fixes and the new dependency on 2026-12-18.
-  - **One Grace.** Opening her again brings her window back, and the second copy exits (`tauri-plugin-single-instance` 2.4.5, Apache-2.0 or MIT). It also brings in another version of `windows-sys`, which is declarations only. The release workflow checks the installers' sizes once it's tagged.
+- **`0.2.1`, the fixes from the install check: [published](https://github.com/smitkohale/grace/releases/tag/v0.2.1) as a pre-release on 2026-12-28**, with the maintainer's OK. Tagged `v0.2.1` at `86a64e1`, on `main` as a fast-forward, after CI passed (7 checks). The maintainer approved the fixes and the new dependency on 2026-12-18.
+  - **One Grace.** Opening her again brings her window back, and the second copy exits (`tauri-plugin-single-instance` 2.4.5, Apache-2.0 or MIT). It also brings in another version of `windows-sys`, which is declarations only. The installers stayed within budget: Windows 6.96 MB, macOS 17.10 MB, Linux `.deb` 9.65 MB (20 MB each) and `.AppImage` 84.04 MB.
   - **No white flash.** The window starts in the theme it last had, and the page follows the system until Grace's script runs. This doesn't make her start faster.
   - **Where she went.** A note in the desktop window's sidebar says that closing the window keeps her in the tray, and where to find her icon, until it's dismissed. The README says so too.
   - **Checked on this machine**, which is in dark mode, with throwaway data and a quick test build, so its start times aren't the released app's:
@@ -320,7 +320,13 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
     - Two starts within about 10 ms of each other can still leave two copies: the plugin's lock exists a moment before the running copy can be told to open. From 11 ms apart, all 12 pairs left one. Nobody clicks that fast, so it stays as it is.
     - `0.2.0`'s window was plain white for 0.84 s on its first start and 0.44 s on the next. `0.2.1`'s never was: dark from the start, or light when Light is picked in Grace. In a light window on a dark-mode PC, one frame (about 50 ms) is still near-black. The web view draws it itself, and taking `color-scheme` out of `index.html` didn't change it.
     - The tray note shows and fits, down to 480 by 320. Dismissed, it stays away after the window is closed and Grace is restarted.
-    - Both versions took 0.04 s to the window and 0.55 s to the page once Windows had the web view in memory. The slow start above is the first one after a while, and it still needs work.
+    - With the web view already in memory, `0.2.0` took 0.04 s to the window and 0.55 s to the page. `0.2.1` took 0.04 to 0.09 s and 0.54 to 0.75 s, with one run at 0.43 s and 1.07 s. The slow start above is the first one after a while, and it still needs work.
+  - **The released installer, over `0.2.0`, on this machine** (2026-12-28), with the maintainer's own Grace data, backed up first:
+    - The installer's pages with their defaults, which remove the old version first, left the settings unchanged and lost no projects, sessions, changes or problems. Installed again with Grace in the tray, it offered to close her, did, and opened her at the end.
+    - From the desktop shortcut: one Grace and one window each time, whether her window was open, minimised (0.3 s) or closed to the tray (0.6 s). A fresh start showed the window after 0.13 s and the page after 0.8 s, and was never white.
+    - Memory (private working set, WebView2 included): 108 MB with the window open, against 250 MB; 4 MB in the tray, against 60 MB.
+    - The public downloads work without signing in, and the Windows one is the file tested here.
+    - Not tried by hand: macOS and Linux.
   - **A flaky UI test explained.** "Find your tools" failed in full runs on a busy computer because its first query for a role can take longer than the test library's limit of 1 s. The limit is now 4 s.
   - **All checks pass:** Rust (270 tests), the desktop app's lint, the UI (87), end to end (28, with the tray note in both themes and at three window sizes), the licenses, and the security checklist's searches. Checking for vulnerabilities found one more that isn't urgent: zbus, on Linux only (the checklist's Dependency findings). Its fix needs Rust 1.87 and one more crate, so it waits for the maintainer's OK.
 
@@ -329,7 +335,7 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0, M1 and M2**
-1. Maintainer: install the Windows build from the [`v0.2.0` release](https://github.com/smitkohale/grace/releases/tag/v0.2.0) and try it, before you send the link to anyone (item 8). Use `v0.2.0`, not `v0.1.0`: `v0.1.0`'s first scan can crash on a real transcript and leave setup waiting (found and fixed in M2's real-session check).
+1. Maintainer: try Grace on Windows. [`v0.2.1`](https://github.com/smitkohale/grace/releases/tag/v0.2.1) is installed on this machine since 2026-12-28.
    - **Before you send the link to anyone:** done on 2026-12-18, except for the "unknown publisher" warning (M2 progress, "The Windows install check"). It found three things to fix first: a second copy of Grace, a slow window that starts white, and a hidden tray icon. `0.2.1` fixes them, except for the slow start.
    - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
@@ -338,7 +344,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. A crash anywhere in the scan job now ends it with an error instead of leaving it "running" (M2's review, `76d8ab0`), and that error is one this item should show.
 7. Maintainer: in GitHub's email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my email", so the merge commits GitHub makes for pull requests use the no-reply address. M2's two merge commits stay as they are.
-8. Maintainer: find five people who didn't build Grace. Once `0.2.1` is public, send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
+8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
 **Before the public beta (after M3)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.

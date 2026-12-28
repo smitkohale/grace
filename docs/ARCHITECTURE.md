@@ -1,6 +1,6 @@
 # Architecture
 
-How Grace is built today, as of 0.2.0 (M2). The spec ([`GRACE_SPEC.md`](GRACE_SPEC.md) §6–7) describes where Grace is going; this file describes the code as it is. When the parts, or the way they fit together, change, update this file in the same commit.
+How Grace is built today, as of 0.2.1 (M2). The spec ([`GRACE_SPEC.md`](GRACE_SPEC.md) §6–7) describes where Grace is going; this file describes the code as it is. When the parts, or the way they fit together, change, update this file in the same commit.
 
 ## 1. The big picture
 
