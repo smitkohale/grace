@@ -21,7 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # An Intel Mac stands in for macos-latest, which has an Apple chip. On
+        # 2026-12-28 GitHub had too few of those, and dropped this job after 15
+        # minutes without starting it. macos-26-intel sometimes freezes
+        # (actions/runner-images, issue 15596).
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

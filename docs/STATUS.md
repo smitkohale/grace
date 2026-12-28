@@ -356,7 +356,10 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
   - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Six more runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
 - **Next, in this order:**
-  1. CI on the pull request. On `59d8657`, 6 of the 7 checks passed. The macOS job got no machine from GitHub within 15 minutes, as happened twice on `main`, so none of M3 has run on a Mac yet. Run only that job again (`gh run rerun RUN --failed`). The app counts such a job as cancelled, so its Auto-fix says nothing. Commits after `59d8657` wait on this computer, so the checks that passed stay valid.
+  1. CI on the pull request, then `main`. The maintainer gave the OK on 2026-12-29: once every check passes, `main` moves forward to the pull request's last commit.
+     - On `59d8657`, 6 of the 7 checks passed. GitHub dropped the macOS job twice, after 15 minutes each time, because it had no free Mac with an Apple chip. So that job now runs on an Intel Mac (`macos-15-intel`, free too). Nothing from M3 has been tested on an Apple chip yet, though Grace's own code is the same for both. Go back to `macos-latest` once GitHub has enough of them.
+     - The app counts a dropped job as cancelled, so its Auto-fix says nothing.
+     - `release.yml` still builds the Mac installer on `macos-latest`, so a release could wait for a machine too.
      - It goes onto `main` as a fast-forward, like `0.2.0` and `0.2.1`, not with GitHub's merge button. While email privacy is off (item 7), GitHub's merge commit would carry a private address.
   2. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
   3. The security checklist on the commit to tag, then `v0.3.0` with the maintainer's OK.
