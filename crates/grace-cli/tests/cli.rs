@@ -530,6 +530,68 @@ fn manifest_shows_a_pinned_rule_lost_at_compaction_and_fails() {
     assert_eq!(report["checks"][1]["deliveries"][1]["status"], "lost");
 }
 
+/// A session that moved to another folder leaves its older copy behind. In
+/// its first folder that copy is still the latest session.
+#[test]
+fn manifest_finds_a_session_that_moved_to_another_folder() {
+    let home = fake_home();
+    let project = project_with_rules(&home, true);
+    // The delivery fixture's session ran in the project's own folder here.
+    let folder = home.home.join(".claude/projects");
+    let id = "33333333-3333-4333-8333-333333333333";
+    let text = fs::read_to_string(fixture("delivery.jsonl"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let in_folder = |folder: &Path| {
+        let escaped = serde_json::to_string(&full_name(folder)).unwrap();
+        text.replace(
+            r"C:\\Users\\Test User\\Projects\\Maple & Moss",
+            &escaped[1..escaped.len() - 1],
+        )
+    };
+    let moved = home.home.join("Projects").join("Moved");
+    fs::create_dir_all(&moved).unwrap();
+    fs::remove_dir_all(folder.join("C--Users-Test-User-Projects-Maple---Moss")).unwrap();
+    for (name, text) in [
+        ("maple", in_folder(&project)),
+        (
+            "moved",
+            in_folder(&moved).replace("2026-11-25", "2026-11-26"),
+        ),
+    ] {
+        fs::create_dir_all(folder.join(name)).unwrap();
+        fs::write(folder.join(name).join(format!("{id}.jsonl")), text).unwrap();
+    }
+
+    let manifest = |more: &[&str]| {
+        let mut command = home.grace();
+        command
+            .arg("manifest")
+            .args(more)
+            .arg("--project")
+            .arg(&project);
+        let output = command.output().unwrap();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned() + &err,
+        )
+    };
+    let (code, out) = manifest(&[]);
+    assert!(out.contains("R2  lost (pinned)"), "{out}");
+    assert_eq!(code, Some(1), "{out}");
+
+    // By Grace's number too, which `grace sessions --json` prints.
+    let store = Store::open(&home.grace_home.join("grace.db")).unwrap();
+    let query = grace_core::store::SessionQuery {
+        project: Some(full_name(&project)),
+        ..Default::default()
+    };
+    let number = store.list_sessions(&query).unwrap()[0].id.to_string();
+    let (_, out) = manifest(&["--session", &number]);
+    assert!(out.contains("R2  lost (pinned)"), "{out}");
+}
+
 #[test]
 fn manifest_passes_when_no_pinned_rule_is_lost() {
     let home = fake_home();
@@ -868,6 +930,72 @@ fn hook_remove_previews_then_removes() {
     let (ok, out, err) = remove(true);
     assert!(ok, "{out}{err}");
     assert!(out.contains("Grace's hooks aren't in"), "{out}");
+}
+
+/// The brief can be on in a project without rules, inside one that has them.
+#[test]
+fn hook_commands_use_the_nested_projects_own_settings() {
+    let home = fake_home();
+    let outer = project_with_blocks(&home);
+    let outer_hooks = install_hooks(&outer, "Bash|PowerShell");
+    let web = outer.join("web");
+    let below = web.join("src");
+    fs::create_dir_all(&below).unwrap();
+    let plan = HookPlan {
+        session_start_brief: true,
+        ..HookPlan::default()
+    };
+    install_plan(&web, &plan, Path::new(env!("CARGO_BIN_EXE_grace")));
+
+    let (_, out, err) = run(home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&below));
+    assert!(
+        out.contains("A new session gets the note on where you left off."),
+        "{out}{err}"
+    );
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["hook", "remove", "--yes", "--project"])
+        .arg(&below));
+    assert!(ok, "{out}{err}");
+    let settings =
+        |project: &Path| fs::read_to_string(claude_settings::settings_path(project)).unwrap();
+    assert_eq!(settings(&web), "{}\n");
+    assert_eq!(
+        settings(&outer),
+        outer_hooks,
+        "the outer project keeps its own"
+    );
+}
+
+/// The brief is on by then, so not being able to try it is something to say,
+/// not a failure.
+#[test]
+fn a_brief_that_cannot_be_tried_says_why() {
+    let home = fake_home();
+    let project = home.home.join("Projects").join("Fern");
+    fs::create_dir_all(&project).unwrap();
+    let plan = HookPlan {
+        session_start_brief: true,
+        ..HookPlan::default()
+    };
+    install_plan(&project, &plan, Path::new(env!("CARGO_BIN_EXE_grace")));
+    let file = home.home.join("a file");
+    fs::write(&file, "").unwrap();
+    let mut command = home.grace();
+    for name in ["TMP", "TEMP", "TMPDIR"] {
+        command.env(name, &file);
+    }
+    let (ok, out, err) = run(command
+        .args(["hook", "self-test", "--project"])
+        .arg(&project));
+    assert!(!ok, "{out}{err}");
+    assert!(
+        out.contains("A new session doesn't get the note") && out.contains("Grace couldn't try it"),
+        "{out}{err}"
+    );
 }
 
 #[test]

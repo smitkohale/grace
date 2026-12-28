@@ -308,14 +308,7 @@ pub(super) async fn session_manifest(
     let db = state.db_path();
     blocking_api(move || {
         let store = Store::open(&db)?;
-        let session = store
-            .list_sessions(&SessionQuery {
-                limit: 100_000,
-                ..SessionQuery::default()
-            })?
-            .into_iter()
-            .find(|row| row.id == id)
-            .ok_or(ApiError::NotFound)?;
+        let session = store.session(id)?.ok_or(ApiError::NotFound)?;
         check(&store, session).map(Json)
     })
     .await

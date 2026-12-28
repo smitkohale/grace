@@ -349,19 +349,35 @@ pub(crate) fn find_session(
 ) -> Result<grace_core::store::SessionRow> {
     use grace_core::store::SessionQuery;
 
-    let rows = store.list_sessions(&SessionQuery {
-        limit: 10_000,
-        ..SessionQuery::default()
-    })?;
     let row = match session {
-        Some(wanted) => rows
-            .into_iter()
-            .find(|row| row.session_id == wanted || row.id.to_string() == wanted),
+        Some(wanted) => {
+            let rows = store.list_sessions(&SessionQuery {
+                limit: 10_000,
+                ..SessionQuery::default()
+            })?;
+            match rows.into_iter().find(|row| row.session_id == wanted) {
+                Some(row) => Some(row),
+                None => match wanted.parse() {
+                    Ok(number) => store.session(number)?,
+                    Err(_) => None,
+                },
+            }
+        }
         None => {
             let wanted = comparable(&canonical(project));
-            rows.into_iter().find(|row| {
-                row.project_path.as_deref().map(comparable).as_deref() == Some(wanted.as_str())
-            })
+            let mut projects = store.list_projects()?.into_iter();
+            match projects.find(|row| comparable(&row.path) == wanted) {
+                // Asked by project: a session that moved elsewhere since is
+                // still this project's here.
+                Some(row) => store
+                    .list_sessions(&SessionQuery {
+                        project: Some(row.path),
+                        limit: 1,
+                        ..SessionQuery::default()
+                    })?
+                    .pop(),
+                None => None,
+            }
         }
     };
     row.ok_or_else(|| {

@@ -4,13 +4,14 @@
 use crate::rules;
 use anyhow::{Context, Result, bail};
 use grace_core::changes;
-use grace_core::claude_settings;
+use grace_core::claude_settings::{self, HookPlan};
 use grace_core::hook::{self, HookInput, SelfTestResult};
+use grace_core::keep::Keep;
 use grace_core::paths;
 use grace_core::store::Store;
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Answers one Claude Code hook call: `pre-tool-use` or `session-start`.
 /// Whatever goes wrong, it says nothing, so the call goes ahead; the reason
@@ -48,7 +49,7 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
     let grace_home = paths::grace_home();
     let with_rules = hook::find_project(&folder);
     let brief = match command.is_empty() {
-        true => claude_settings::test_brief(with_rules.as_deref().unwrap_or(&folder), &grace_home)?,
+        true => claude_settings::test_brief(&nearest_project(&folder), &grace_home),
         false => None,
     };
     let blocks = match &with_rules {
@@ -74,6 +75,21 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
         ),
     }
     Ok(refused && !matches!(brief, Some(Err(_))))
+}
+
+/// The nearest folder at or above `folder` with rules or with Grace's hooks,
+/// or else `folder`. The brief can be on in a project without rules, inside
+/// one that has them.
+fn nearest_project(folder: &Path) -> PathBuf {
+    folder
+        .ancestors()
+        .find(|dir| {
+            Keep::path_for(dir).is_file()
+                || claude_settings::installed_in(dir)
+                    .is_ok_and(|hooks| hooks != HookPlan::default())
+        })
+        .unwrap_or(folder)
+        .to_path_buf()
 }
 
 /// Prints what each block did with its sample call; whether all refused.
@@ -130,8 +146,7 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
         }
     } else {
         let folder = rules::project_dir(project)?;
-        let project = hook::find_project(&folder).unwrap_or(folder);
-        vec![claude_settings::settings_path(&project)]
+        vec![claude_settings::settings_path(&nearest_project(&folder))]
     };
     let mut planned = Vec::new();
     let mut failed = 0;

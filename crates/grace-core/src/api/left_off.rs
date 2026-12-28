@@ -252,7 +252,7 @@ pub(super) async fn brief_apply(
             timefmt::now_ms(),
         )
         .map_err(bad_input)?;
-        let tried = claude_settings::test_brief(FsPath::new(&project.path), &grace_home)?;
+        let tried = claude_settings::test_brief(FsPath::new(&project.path), &grace_home);
         Ok(Json(AppliedBrief {
             switch,
             problem: tried.and_then(Result::err),

@@ -365,8 +365,14 @@ pub fn self_test(project: &Path, grace_home: &Path) -> Result<Vec<SelfTestResult
 
 /// Whether a new session in `project` gets its brief, tried through the entry
 /// in Claude Code's settings with a made-up one. `None` when the brief is off;
-/// otherwise the reason when it wouldn't arrive.
-pub fn test_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), String>>> {
+/// otherwise the reason when it wouldn't arrive, or couldn't be tried: by then
+/// the switch is made, so that's never a failure of its own.
+pub fn test_brief(project: &Path, grace_home: &Path) -> Option<Result<(), String>> {
+    try_brief(project, grace_home)
+        .unwrap_or_else(|err| Some(Err(format!("Grace couldn't try it: {err:#}."))))
+}
+
+fn try_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), String>>> {
     let current = read_text(&settings_path(project))?.unwrap_or_default();
     if !installed(&current).session_start_brief {
         return Ok(None);
