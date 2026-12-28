@@ -520,6 +520,17 @@ impl Store {
         }))
     }
 
+    /// The last event before a transcript line: pass it as `after_seq` to
+    /// start a page at that line. `None` when the line is the first.
+    pub fn last_event_before_line(&self, id: i64, line_no: u64) -> Result<Option<u64>> {
+        let seq: Option<i64> = self.conn.query_row(
+            "SELECT MAX(seq) FROM events WHERE session_ref = ?1 AND line_no < ?2",
+            params![id, line_no as i64],
+            |row| row.get(0),
+        )?;
+        Ok(seq.map(|seq| seq as u64))
+    }
+
     /// Drops sessions of `tool` whose files are no longer in `present`.
     pub fn remove_missing(&mut self, tool: ToolId, present: &[String]) -> Result<u64> {
         let present: HashSet<&str> = present.iter().map(String::as_str).collect();

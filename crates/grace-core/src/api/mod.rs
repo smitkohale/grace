@@ -382,8 +382,9 @@ async fn start_scan(State(state): State<Shared>) -> Response {
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
-/// Reads new session data, then looks for rules it broke. A crash ends the
-/// job with an error, so the next scan can start.
+/// Reads new session data, checks whether the rules reached each project's
+/// latest session, then looks for rules it broke. A crash ends the job with an
+/// error, so the next scan can start.
 fn run_scan(state: &AppState) {
     let result = crate::panics::caught(|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
         let config = Config::load(&state.opts.grace_home)?;
@@ -396,6 +397,7 @@ fn run_scan(state: &AppState) {
             job.total = progress.total;
             job.current = progress.current.clone();
         })?;
+        crate::manifest::check_latest(&store)?;
         let found = crate::panics::caught(|| {
             crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
         });
@@ -450,6 +452,8 @@ async fn list_sessions(
 #[derive(Debug, Deserialize)]
 struct DetailParams {
     after: Option<u64>,
+    /// Start at this transcript line, for a link from a finding.
+    from_line: Option<u64>,
     limit: Option<u32>,
 }
 
@@ -460,7 +464,12 @@ async fn session_detail(
 ) -> ApiResult<crate::store::SessionDetail> {
     let db = state.db_path();
     let detail = blocking(move || {
-        Store::open(&db)?.session_detail(id, params.after, params.limit.unwrap_or(200))
+        let store = Store::open(&db)?;
+        let after = match (params.after, params.from_line) {
+            (None, Some(line)) => store.last_event_before_line(id, line)?,
+            (after, _) => after,
+        };
+        store.session_detail(id, after, params.limit.unwrap_or(200))
     })
     .await?;
     detail.map(Json).ok_or(ApiError::NotFound)

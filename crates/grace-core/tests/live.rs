@@ -91,6 +91,34 @@ fn alerts_once_for_a_lost_pinned_rule() {
     assert!(live::new_alerts(&s.store).unwrap().is_empty());
 }
 
+/// The same fixture for a second project, checked before Maple & Moss
+/// because it was worked on later.
+#[test]
+fn a_transcript_that_cannot_be_read_hides_no_other_alert() {
+    let mut s = setup(true);
+    let fern = s.project.with_file_name("Fern");
+    fs::create_dir_all(fern.join(".grace")).unwrap();
+    fs::copy(Keep::path_for(&s.project), Keep::path_for(&fern)).unwrap();
+    let maple_cwd = serde_json::to_string(&s.project.display().to_string()).unwrap();
+    let fern_cwd = serde_json::to_string(&fern.display().to_string()).unwrap();
+    let text = fs::read_to_string(s.root.join("maple").join("session.jsonl"))
+        .unwrap()
+        .replace(&maple_cwd, &fern_cwd)
+        .replace("33333333-3333", "44444444-3333")
+        .replace("\"2026-", "\"2027-");
+    fs::create_dir_all(s.root.join("fern")).unwrap();
+    let transcript = s.root.join("fern").join("session.jsonl");
+    fs::write(&transcript, text).unwrap();
+    s.scan();
+    let projects = s.store.list_projects().unwrap();
+    assert_eq!(projects[0].name, "Fern", "checked first");
+
+    fs::remove_file(&transcript).unwrap();
+    let alerts = live::new_alerts(&s.store).unwrap();
+    let projects: Vec<&str> = alerts.iter().map(|alert| alert.project.as_str()).collect();
+    assert_eq!(projects, ["Maple & Moss"]);
+}
+
 #[test]
 fn unpinned_rules_and_projects_without_rules_stay_quiet() {
     let mut s = setup(false);

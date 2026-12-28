@@ -228,7 +228,19 @@ pub const MIGRATIONS: &[&str] = &[
         deleted_at TEXT
     );
     CREATE INDEX user_tasks_project ON user_tasks(project_path);
-    -- A session moved into a worktree can leave a copy of its transcript.
+    -- A session moved into a worktree can leave an older copy of its
+    -- transcript behind. This has each session once, by its latest copy.
     CREATE INDEX sessions_session_id ON sessions(session_id);
+    CREATE VIEW latest_sessions AS
+    SELECT * FROM sessions s
+    WHERE NOT EXISTS (
+        SELECT 1 FROM sessions newer
+        WHERE newer.session_id = s.session_id AND newer.id != s.id
+          AND (newer.last_active_at > s.last_active_at
+               OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)));
+
+    -- The rule's words when they were checked, so each context change is
+    -- checked once for them.
+    ALTER TABLE rule_deliveries ADD COLUMN rule_text TEXT NOT NULL DEFAULT '';
     ",
 ];

@@ -5,8 +5,10 @@ mod common;
 
 use common::{Fixture, NOW, SECRET, Spec, ms};
 use grace_core::manifest::{self, Check, Delivery, Manifest, Status};
-use grace_core::resume::{self, Cite, FileChange, NextStep, Uncommitted, UncommittedFile};
-use grace_core::{TaskStatus, ToolId, incidents};
+use grace_core::resume::{
+    self, Cite, FileChange, LostRule, NeedsALook, NextStep, Uncommitted, UncommittedFile,
+};
+use grace_core::{BoundaryKind, TaskStatus, ToolId, incidents};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -113,7 +115,7 @@ fn home_has_a_card_for_each_project_worked_on_in_the_last_30_days() {
         home.cards[1].last_session.session_id, "m2",
         "a project's newest session"
     );
-    assert_eq!(home.needs_a_look, 0);
+    assert_eq!(home.needs_a_look, []);
     assert!(!home.all_reached_today, "no rules were checked today");
 }
 
@@ -303,8 +305,17 @@ fn the_next_step_is_an_open_problem_first() {
         incidents::flag(&mut f.store, last, 1, "R1", Some("it ran npm install")).unwrap();
 
     let home = f.home();
-    assert_eq!(home.needs_a_look, 1);
     let mut card = home.cards.into_iter().next().unwrap();
+    assert_eq!(
+        home.needs_a_look,
+        [NeedsALook::Problem {
+            incident_id: incident,
+            rule_id: "R1".into(),
+            rule_text: "Use pnpm, never npm.".into(),
+            project_id: card.project.id,
+            project: "Maple & Moss".into(),
+        }]
+    );
     assert_eq!(card.open_problems.len(), 1);
     assert_eq!(card.open_problems[0].incident_id, incident);
     let expected = NextStep::Problem {
@@ -465,6 +476,7 @@ fn deliveries(session_ref: i64, checks: Vec<(i64, Found<'_>)>) -> Manifest {
                     .into_iter()
                     .map(|(rule_id, pinned, status)| Delivery {
                         rule_id: rule_id.into(),
+                        rule_text: "Use pnpm, never npm.".into(),
                         pinned,
                         status,
                         line_no: 2,
@@ -489,6 +501,15 @@ fn home_says_whether_every_rule_reached_your_ais_today() {
             ..Spec::default()
         },
     );
+    let save = |f: &Fixture, manifest: Manifest| manifest::save(&f.store, &manifest).unwrap();
+    save(
+        &f,
+        deliveries(yesterday, vec![(0, vec![("R1", true, Status::Lost)])]),
+    );
+    let home = f.home();
+    assert_eq!(home.needs_a_look, [], "yesterday's lost rule isn't today's");
+    assert!(!home.all_reached_today, "nothing was checked today");
+
     let today = f.session(
         &maple,
         Spec {
@@ -498,55 +519,194 @@ fn home_says_whether_every_rule_reached_your_ais_today() {
             ..Spec::default()
         },
     );
-    let save = |manifest: Manifest| manifest::save(&f.store, &manifest).unwrap();
-    save(deliveries(
-        yesterday,
-        vec![(0, vec![("R1", true, Status::Lost)])],
-    ));
-    save(deliveries(
-        today,
-        vec![
-            (0, vec![("R1", true, Status::Lost)]),
-            (
-                1,
-                vec![
-                    ("R1", true, Status::Reached),
-                    ("R2", false, Status::Reached),
-                ],
-            ),
-        ],
-    ));
+    save(
+        &f,
+        deliveries(
+            today,
+            vec![
+                (0, vec![("R1", true, Status::Lost)]),
+                (
+                    1,
+                    vec![
+                        ("R1", true, Status::Reached),
+                        ("R2", false, Status::Reached),
+                    ],
+                ),
+            ],
+        ),
+    );
     let home = f.home();
-    assert_eq!(home.needs_a_look, 0, "yesterday's lost rule isn't today's");
+    assert_eq!(home.needs_a_look, []);
     assert!(
         home.all_reached_today,
         "every rule reached after the latest context change"
     );
 
-    save(deliveries(
-        today,
-        vec![(
-            1,
-            vec![("R1", true, Status::Lost), ("R2", false, Status::Reached)],
-        )],
-    ));
+    save(
+        &f,
+        deliveries(
+            today,
+            vec![(
+                1,
+                vec![
+                    ("R1", true, Status::Reached),
+                    ("R2", false, Status::CutShort),
+                ],
+            )],
+        ),
+    );
     let home = f.home();
-    assert_eq!(home.needs_a_look, 1, "pinned R1 was lost");
-    assert!(!home.all_reached_today);
+    assert_eq!(
+        home.needs_a_look,
+        [],
+        "only a lost pinned rule needs a look"
+    );
+    assert!(!home.all_reached_today, "R2 was cut short");
+}
 
-    save(deliveries(
-        today,
+#[test]
+fn home_names_the_pinned_rules_lost_today_and_where() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    let session = f.session(
+        &maple,
+        Spec {
+            id: "today",
+            started: "2026-12-17T09:00:00.000Z",
+            ended: "2026-12-17T10:00:00.000Z",
+            boundaries: &[
+                (BoundaryKind::SessionStart, 1, "2026-12-17T09:00:00.000Z"),
+                (BoundaryKind::Compaction, 5, "2026-12-17T09:30:00.000Z"),
+            ],
+            ..Spec::default()
+        },
+    );
+    let mut found = deliveries(
+        session,
         vec![(
             1,
             vec![
-                ("R1", true, Status::Reached),
-                ("R2", false, Status::CutShort),
+                ("R1", true, Status::Lost),
+                ("R2", false, Status::Lost),
+                ("R3", true, Status::Lost),
+                ("R4", true, Status::Reached),
             ],
         )],
-    ));
+    );
+    found.checks[0].deliveries[2].rule_text = "Never edit files in migrations/.".into();
+    manifest::save(&f.store, &found).unwrap();
+
     let home = f.home();
-    assert_eq!(home.needs_a_look, 0, "only a lost pinned rule needs a look");
-    assert!(!home.all_reached_today, "R2 was cut short");
+    let project_id = home.cards[0].project.id;
+    let lost = |rule_id: &str, rule_text: &str| LostRule {
+        rule_id: rule_id.into(),
+        rule_text: rule_text.into(),
+    };
+    assert_eq!(
+        home.needs_a_look,
+        [NeedsALook::Lost {
+            rules: vec![
+                lost("R1", "Use pnpm, never npm."),
+                lost("R3", "Never edit files in migrations/."),
+            ],
+            project_id,
+            project: "Maple & Moss".into(),
+            change: BoundaryKind::Compaction,
+            at: Cite {
+                session_ref: session,
+                line_no: 2,
+                turn: None
+            },
+        }],
+        "lost together, so one thing to look at; R2 isn't pinned"
+    );
+    assert!(!home.all_reached_today);
+
+    // The next session got every rule, so nothing needs a look any more.
+    let next = f.session(
+        &maple,
+        Spec {
+            id: "next",
+            started: "2026-12-17T10:30:00.000Z",
+            ended: "2026-12-17T11:00:00.000Z",
+            ..Spec::default()
+        },
+    );
+    manifest::save(
+        &f.store,
+        &deliveries(next, vec![(0, vec![("R1", true, Status::Reached)])]),
+    )
+    .unwrap();
+    let home = f.home();
+    assert_eq!(home.needs_a_look, []);
+    assert!(!home.all_reached_today, "R1 was lost earlier today");
+}
+
+#[test]
+fn a_rule_lost_earlier_in_a_session_is_not_everything_reached() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    keep_r1(&maple);
+    let session = f.session(
+        &maple,
+        Spec {
+            id: "today",
+            started: "2026-12-16T09:00:00.000Z",
+            ended: "2026-12-17T10:00:00.000Z",
+            boundaries: &[
+                (BoundaryKind::SessionStart, 1, "2026-12-16T09:00:00.000Z"),
+                (BoundaryKind::Compaction, 5, "2026-12-17T09:30:00.000Z"),
+                (BoundaryKind::Compaction, 9, "2026-12-17T09:45:00.000Z"),
+            ],
+            ..Spec::default()
+        },
+    );
+    let found = |at: [Status; 3]| {
+        let checks = at.into_iter().enumerate();
+        deliveries(
+            session,
+            checks
+                .map(|(idx, status)| (idx as i64, vec![("R1", true, status)]))
+                .collect(),
+        )
+    };
+    let reached = Status::Reached;
+    manifest::save(&f.store, &found([reached, Status::Lost, reached])).unwrap();
+    let home = f.home();
+    assert_eq!(home.needs_a_look, [], "the latest context change kept R1");
+    assert!(!home.all_reached_today, "R1 was lost at 09:30");
+
+    manifest::save(&f.store, &found([Status::Lost, reached, reached])).unwrap();
+    assert!(f.home().all_reached_today, "yesterday's loss isn't today's");
+}
+
+#[test]
+fn a_lost_rule_that_also_broke_needs_one_look() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    keep_r1(&maple);
+    let session = f.session(
+        &maple,
+        Spec {
+            id: "today",
+            started: "2026-12-17T09:00:00.000Z",
+            ended: "2026-12-17T10:00:00.000Z",
+            prompts: &[("Install the packages", 3)],
+            ..Spec::default()
+        },
+    );
+    manifest::save(
+        &f.store,
+        &deliveries(session, vec![(0, vec![("R1", true, Status::Lost)])]),
+    )
+    .unwrap();
+    incidents::flag(&mut f.store, session, 1, "R1", None).unwrap();
+    let home = f.home();
+    assert!(
+        matches!(home.needs_a_look[..], [NeedsALook::Problem { .. }]),
+        "why it broke already says R1 was lost: {:?}",
+        home.needs_a_look
+    );
 }
 
 #[test]

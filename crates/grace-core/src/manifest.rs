@@ -9,14 +9,15 @@
 //! - `lost`: it isn't there.
 
 use crate::evidence::{self, InstructionLoad, RequestRef};
-use crate::keep::Rule;
-use crate::store::Store;
+use crate::keep::{Keep, Rule};
+use crate::store::{ProjectRow, SessionQuery, Store};
 use crate::timefmt;
 use anyhow::{Result, bail};
 use regex::Regex;
 use rusqlite::params;
 use serde::Serialize;
-use std::path::Path;
+use std::cell::OnceCell;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// How close a line must be to a rule to count as `changed` (0 to 1).
@@ -43,12 +44,25 @@ impl Status {
             Status::Lost => "lost",
         }
     }
+
+    fn parse(text: &str) -> Option<Status> {
+        [
+            Status::Reached,
+            Status::CutShort,
+            Status::Changed,
+            Status::Lost,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == text)
+    }
 }
 
 /// One rule at one context change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Delivery {
     pub rule_id: String,
+    /// The rule's words when it was checked.
+    pub rule_text: String,
     pub pinned: bool,
     pub status: Status,
     /// The transcript line that shows it: the request checked.
@@ -115,24 +129,67 @@ fn normalize_line(line: &str) -> String {
 
 /// How a rule's text shows up in what the model received.
 pub fn classify(rule_text: &str, received: &str) -> Status {
-    let rule = normalize_line(rule_text);
-    if rule.is_empty() {
-        return Status::Lost;
+    Cleaned::new(received).classify(rule_text)
+}
+
+/// What the model received, cleaned up once to look for many rules.
+struct Cleaned<'a> {
+    received: &'a str,
+    whole: String,
+    /// Its lines, for the rules that aren't there word for word.
+    lines: OnceCell<Vec<String>>,
+}
+
+impl<'a> Cleaned<'a> {
+    fn new(received: &'a str) -> Self {
+        Cleaned {
+            received,
+            whole: normalize(received),
+            lines: OnceCell::new(),
+        }
     }
-    if normalize(received).contains(&rule) {
-        return Status::Reached;
+
+    fn classify(&self, rule_text: &str) -> Status {
+        let rule = normalize_line(rule_text);
+        if rule.is_empty() {
+            return Status::Lost;
+        }
+        if self.whole.contains(&rule) {
+            return Status::Reached;
+        }
+        let lines = self.lines.get_or_init(|| received_lines(self.received));
+        if cut_short_in(&rule, lines).is_some() {
+            return Status::CutShort;
+        }
+        if lines.iter().any(|line| is_close(line, &rule)) {
+            return Status::Changed;
+        }
+        Status::Lost
     }
-    let lines = received_lines(received);
-    if cut_short_in(&rule, &lines).is_some() {
-        return Status::CutShort;
+}
+
+/// Whether a line is close enough to a rule to be a changed copy of it.
+/// Comparing letter by letter is slow, and each letter one of them has more of
+/// takes an edit, so counting letters rules out nearly every line first.
+fn is_close(line: &str, rule: &str) -> bool {
+    let (a, b) = (letters(line), letters(rule));
+    let longer = a.iter().sum::<u32>().max(b.iter().sum());
+    let more = |a: &[u32; 32], b: &[u32; 32]| -> u32 {
+        a.iter().zip(b).map(|(a, b)| a.saturating_sub(*b)).sum()
+    };
+    let fewest_edits = more(&a, &b).max(more(&b, &a));
+    1.0 - f64::from(fewest_edits) / f64::from(longer) >= CHANGED_SIMILARITY
+        && strsim::normalized_levenshtein(line, rule) >= CHANGED_SIMILARITY
+}
+
+/// How many of each letter a line has. Letters that share a slot only make the
+/// count of edits smaller, never larger.
+fn letters(line: &str) -> [u32; 32] {
+    let mut counts = [0; 32];
+    for letter in line.chars() {
+        counts[letter as usize % 32] += 1;
     }
-    if lines
-        .iter()
-        .any(|line| strsim::normalized_levenshtein(line, &rule) >= CHANGED_SIMILARITY)
-    {
-        return Status::Changed;
-    }
-    Status::Lost
+    counts
 }
 
 /// Whether `text` holds the rule's words (whitespace, markdown and list
@@ -179,11 +236,13 @@ pub(crate) struct ContextChange {
     pub kind: String,
     pub event_seq: u64,
     pub line_no: u64,
+    /// When it happened, as the transcript has it.
+    pub at: Option<String>,
 }
 
 pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<ContextChange>> {
     let mut statement = store.conn().prepare(
-        "SELECT idx, kind, event_seq, line_no FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
+        "SELECT idx, kind, event_seq, line_no, ts FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
     )?;
     let rows = statement.query_map([session_ref], |row| {
         Ok(ContextChange {
@@ -191,6 +250,7 @@ pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<Con
             kind: row.get(1)?,
             event_seq: row.get::<_, i64>(2)? as u64,
             line_no: row.get::<_, i64>(3)? as u64,
+            at: row.get(4)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -253,6 +313,11 @@ fn received_with(
 
 /// Checks a session's context changes against the project's rules.
 /// `project` is the project folder, used to notice a shadowed AGENTS.md.
+///
+/// Transcripts only grow, so a result already saved is used again: a rule that
+/// arrived has arrived. One that didn't is looked up again until the check
+/// was made after the next context change, because Claude Code can write a
+/// message's copy after the request that used it.
 pub fn check_session(
     store: &Store,
     session_ref: i64,
@@ -262,6 +327,7 @@ pub fn check_session(
     let changes = context_changes(store, session_ref)?;
     let requests = evidence::requests(store, session_ref)?;
     let loads = evidence::instruction_loads(store, session_ref)?;
+    let saved = saved(store, session_ref)?;
 
     let mut checks = Vec::new();
     for (i, change) in changes.iter().enumerate() {
@@ -283,12 +349,34 @@ pub fn check_session(
         }
         let mut deliveries = Vec::new();
         if let Some(request) = request {
-            let received = received_with(store, session_ref, request, &window)?.text;
-            for rule in rules {
+            let next_at = changes.get(i + 1).and_then(|change| change.at.as_deref());
+            let known = |rule: &Rule| {
+                saved
+                    .iter()
+                    .find(|saved| {
+                        saved.boundary_idx == change.idx
+                            && saved.delivery.line_no == request.line_no
+                            && saved.delivery.rule_id == rule.id
+                            && saved.delivery.rule_text == rule.text
+                    })
+                    .filter(|saved| {
+                        saved.delivery.status == Status::Reached
+                            || next_at.is_some_and(|next| saved.checked_at.as_str() > next)
+                    })
+                    .map(|saved| saved.delivery.status)
+            };
+            let known: Vec<Option<Status>> = rules.iter().map(known).collect();
+            let received = match known.contains(&None) {
+                true => received_with(store, session_ref, request, &window)?.text,
+                false => String::new(),
+            };
+            let received = Cleaned::new(&received);
+            for (rule, known) in rules.iter().zip(known) {
                 deliveries.push(Delivery {
                     rule_id: rule.id.clone(),
+                    rule_text: rule.text.clone(),
                     pinned: rule.pinned,
-                    status: classify(&rule.text, &received),
+                    status: known.unwrap_or_else(|| received.classify(&rule.text)),
                     line_no: request.line_no,
                 });
             }
@@ -324,17 +412,62 @@ pub fn check_session(
     })
 }
 
+/// A project's latest session, checked against its rules.
+#[derive(Debug, Clone)]
+pub struct LatestCheck {
+    pub project: ProjectRow,
+    pub rules: Vec<Rule>,
+    pub manifest: Manifest,
+}
+
+/// Checks the latest session of each project with rules, and saves the
+/// results, so Home and the tray can say whether the rules arrived. A project
+/// whose rules or transcript can't be read is left out: its own page has the
+/// message.
+pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
+    let mut checks = Vec::new();
+    for project in store.list_projects()? {
+        let folder = PathBuf::from(&project.path);
+        let rules = Keep::load(&folder)
+            .ok()
+            .flatten()
+            .and_then(|keep| keep.rules().ok())
+            .unwrap_or_default();
+        if rules.is_empty() {
+            continue;
+        }
+        let latest = store.list_sessions(&SessionQuery {
+            project: Some(project.path.clone()),
+            limit: 1,
+            ..SessionQuery::default()
+        })?;
+        let Some(session) = latest.first() else {
+            continue;
+        };
+        let Ok(manifest) = check_session(store, session.id, &rules, Some(&folder)) else {
+            continue;
+        };
+        save(store, &manifest)?;
+        checks.push(LatestCheck {
+            project,
+            rules,
+            manifest,
+        });
+    }
+    Ok(checks)
+}
+
 /// Saves the results, replacing earlier ones for the session.
 pub fn save(store: &Store, manifest: &Manifest) -> Result<()> {
-    let conn = store.conn();
+    let tx = store.conn().unchecked_transaction()?;
     let now = timefmt::now_rfc3339();
-    conn.execute(
+    tx.execute(
         "DELETE FROM rule_deliveries WHERE session_ref = ?1",
         [manifest.session_ref],
     )?;
-    let mut insert = conn.prepare(
-        "INSERT INTO rule_deliveries (session_ref, boundary_idx, rule_id, status, line_no, pinned, checked_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    let mut insert = tx.prepare(
+        "INSERT INTO rule_deliveries (session_ref, boundary_idx, rule_id, rule_text, status, line_no, pinned, checked_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
     for check in &manifest.checks {
         for d in &check.deliveries {
@@ -342,6 +475,7 @@ pub fn save(store: &Store, manifest: &Manifest) -> Result<()> {
                 manifest.session_ref,
                 check.boundary_idx,
                 d.rule_id,
+                d.rule_text,
                 d.status.as_str(),
                 d.line_no as i64,
                 d.pinned,
@@ -349,40 +483,45 @@ pub fn save(store: &Store, manifest: &Manifest) -> Result<()> {
             ])?;
         }
     }
+    drop(insert);
+    tx.commit()?;
     Ok(())
 }
 
-/// The saved results for a session.
-pub fn saved(store: &Store, session_ref: i64) -> Result<Vec<Delivery>> {
-    let mut statement = store.conn().prepare(
-        "SELECT rule_id, pinned, status, line_no FROM rule_deliveries WHERE session_ref = ?1 ORDER BY boundary_idx, rule_id",
+/// A saved result, and when it was checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub boundary_idx: i64,
+    pub delivery: Delivery,
+    pub checked_at: String,
+}
+
+/// The saved results for a session, in the order of its context changes.
+pub fn saved(store: &Store, session_ref: i64) -> Result<Vec<Saved>> {
+    let mut statement = store.conn().prepare_cached(
+        "SELECT boundary_idx, rule_id, rule_text, pinned, status, line_no, checked_at
+         FROM rule_deliveries WHERE session_ref = ?1 ORDER BY boundary_idx, rule_id",
     )?;
-    let rows = statement.query_map([session_ref], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, bool>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-        ))
-    })?;
-    let mut deliveries = Vec::new();
-    for row in rows {
-        let (rule_id, pinned, status, line_no) = row?;
-        let status = match status.as_str() {
-            "reached" => Status::Reached,
-            "cut_short" => Status::CutShort,
-            "changed" => Status::Changed,
-            "lost" => Status::Lost,
-            other => bail!("unknown delivery status {other:?} in the database"),
+    let mut rows = statement.query([session_ref])?;
+    let mut saved = Vec::new();
+    while let Some(row) = rows.next()? {
+        let status: String = row.get(4)?;
+        let Some(status) = Status::parse(&status) else {
+            bail!("unknown delivery status {status:?} in the database");
         };
-        deliveries.push(Delivery {
-            rule_id,
-            pinned,
-            status,
-            line_no: line_no as u64,
+        saved.push(Saved {
+            boundary_idx: row.get(0)?,
+            delivery: Delivery {
+                rule_id: row.get(1)?,
+                rule_text: row.get(2)?,
+                pinned: row.get(3)?,
+                status,
+                line_no: row.get::<_, i64>(5)? as u64,
+            },
+            checked_at: row.get(6)?,
         });
     }
-    Ok(deliveries)
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -421,6 +560,21 @@ mod tests {
             classify(R1, "- [R1] Use yarn, never npm.\n- [R2] Other."),
             Status::Changed
         );
+    }
+
+    #[test]
+    fn close_means_a_quarter_of_the_longer_line_or_less_differs() {
+        let rule = "Use pnpm now";
+        for (line, status) in [
+            ("Use the pnpm now", Status::Changed), // 4 of 16 letters
+            ("Use thee pnpm now", Status::Lost),   // 5 of 17
+            ("Use nmpp now", Status::Changed),     // same letters, 2 edits
+            ("Usp pnem now", Status::Changed),     // 2 of 12
+            ("won mpnp esU", Status::Lost),        // same letters, other order
+            ("Use pnp", Status::Lost),             // 5 of 12 missing
+        ] {
+            assert_eq!(classify(rule, line), status, "{line}");
+        }
     }
 
     #[test]

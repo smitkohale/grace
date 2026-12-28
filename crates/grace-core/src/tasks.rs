@@ -178,14 +178,9 @@ fn session_lists(store: &Store, project_path: &str) -> Result<Vec<SessionTasks>>
         "SELECT s.id, s.session_id, s.tool, s.title, s.last_active_at,
                 t.text, t.status, t.line_no, t.turn
          FROM session_tasks t
-         JOIN sessions s ON s.id = t.session_ref
+         JOIN latest_sessions s ON s.id = t.session_ref
          JOIN projects p ON p.id = s.project_id
          WHERE p.path = ?1 AND s.last_active_at >= ?2
-           -- A copy of a session left behind when it moved isn't its latest.
-           AND NOT EXISTS (SELECT 1 FROM sessions newer
-                           WHERE newer.session_id = s.session_id AND newer.id != s.id
-                             AND (newer.last_active_at > s.last_active_at
-                                  OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)))
          ORDER BY s.last_active_at DESC, s.id DESC, t.idx",
     )?;
     let mut rows = statement.query(params![project_path, from])?;

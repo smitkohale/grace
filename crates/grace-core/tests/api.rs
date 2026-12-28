@@ -5,6 +5,7 @@
 
 use grace_core::api::{self, ApiOptions};
 use grace_core::discover::DiscoveryEnv;
+use grace_core::timefmt;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
@@ -18,6 +19,14 @@ struct Server {
     _dir: tempfile::TempDir,
     port: u16,
     project: PathBuf,
+}
+
+/// The delivery fixture's day, moved to yesterday: Home shows the last 30 days.
+fn from_yesterday(fixture: &str) -> String {
+    let yesterday = timefmt::format_rfc3339_ms(timefmt::now_ms() - 24 * 60 * 60 * 1000);
+    let moved = fixture.replace("2026-11-25", &yesterday[..10]);
+    assert_ne!(moved, fixture, "the fixture's day changed");
+    moved
 }
 
 /// A home folder with the delivery fixture, its `cwd` pointed at a temp project.
@@ -46,7 +55,7 @@ fn start() -> Server {
     fs::create_dir_all(&sessions).unwrap();
     fs::write(
         sessions.join("33333333-3333-4333-8333-333333333333.jsonl"),
-        fixture.replace(&original_cwd, &new_cwd),
+        from_yesterday(&fixture.replace(&original_cwd, &new_cwd)),
     )
     .unwrap();
 
@@ -809,6 +818,61 @@ fn home_tasks_and_overview_through_the_api() {
     let uncommitted = server.ok("GET", &format!("/api/projects/{id}/uncommitted"), None);
     assert_eq!(uncommitted, Value::Null);
     let _ = &server.project;
+}
+
+#[test]
+fn home_knows_after_a_scan_whether_the_rules_arrived() {
+    let server = start();
+    server.scanned();
+    let id = server.ok("GET", "/api/projects", None)[0]["id"]
+        .as_i64()
+        .unwrap();
+    server.ok(
+        "POST",
+        &format!("/api/projects/{id}/rules/setup"),
+        Some(json!({ "rules": [
+            { "id": "R1", "text": "Use pnpm, never npm.", "pinned": false },
+            { "id": "R2", "text": "Never edit files in migrations/.", "pinned": true },
+        ] })),
+    );
+    // Nobody opens the project's page, which also checks.
+    server.scanned();
+    let home = server.ok("GET", "/api/home?today_from=0", None);
+    let session = home["cards"][0]["last_session"]["session_ref"].clone();
+    assert_eq!(
+        home["needs_a_look"],
+        json!([{
+            "kind": "lost",
+            "rules": [{ "rule_id": "R2", "rule_text": "Never edit files in migrations/." }],
+            "project_id": id,
+            "project": "Maple & Moss",
+            "change": "compaction",
+            "at": { "session_ref": session, "line_no": 17, "turn": null },
+        }])
+    );
+    assert_eq!(home["all_reached_today"], false);
+}
+
+#[test]
+fn a_session_opens_at_the_line_a_finding_cites() {
+    let server = start();
+    server.scanned();
+    let id = server.ok("GET", "/api/sessions", None)[0]["id"]
+        .as_i64()
+        .unwrap();
+    let lines = |query: &str| -> Vec<u64> {
+        server.ok("GET", &format!("/api/sessions/{id}{query}"), None)["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["line_no"].as_u64().unwrap())
+            .collect()
+    };
+    let all = lines("");
+    let from_17: Vec<u64> = all.iter().copied().filter(|line| *line >= 17).collect();
+    assert!(from_17.len() > 1 && from_17.len() < all.len(), "{all:?}");
+    assert_eq!(lines("?from_line=17"), from_17);
+    assert_eq!(lines("?from_line=1"), all);
 }
 
 #[test]

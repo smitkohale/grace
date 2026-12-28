@@ -5,7 +5,7 @@
 
 use crate::incidents::{self, IncidentState};
 use crate::store::{ProjectRow, SessionQuery, Store};
-use crate::{Redactor, TaskStatus, ToolId, timefmt};
+use crate::{BoundaryKind, Redactor, TaskStatus, ToolId, timefmt};
 use crate::{paths, process, tasks};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -26,13 +26,43 @@ const DAY_MS: i64 = 86_400_000;
 /// Home: what needs a look today, and where you left off in each project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Home {
-    /// Open problems, plus pinned rules lost today.
-    pub needs_a_look: usize,
-    /// Rules were checked today, and each reached the AI after the latest
-    /// context change.
+    /// Open problems, then pinned rules lost today.
+    pub needs_a_look: Vec<NeedsALook>,
+    /// Rules were checked today, and every one reached the AI at each context
+    /// change since midnight, and at each session's latest one.
     pub all_reached_today: bool,
     /// Most recently worked on first.
     pub cards: Vec<Card>,
+}
+
+/// One thing that needs a look, and where to look.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NeedsALook {
+    /// A broken rule: Why it broke explains it.
+    Problem {
+        incident_id: i64,
+        rule_id: String,
+        rule_text: String,
+        project_id: i64,
+        project: String,
+    },
+    /// The pinned rules that didn't reach the AI after the latest context
+    /// change of the project's latest session.
+    Lost {
+        rules: Vec<LostRule>,
+        project_id: i64,
+        project: String,
+        change: BoundaryKind,
+        /// The request the check read.
+        at: Cite,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LostRule {
+    pub rule_id: String,
+    pub rule_text: String,
 }
 
 /// Where you left off in one project.
@@ -197,23 +227,44 @@ impl NextStep {
 pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
     let problems = open_problems(store)?;
     let active_from = now_ms - ACTIVE_DAYS * DAY_MS;
+    let projects = store.list_projects()?;
     let mut cards = Vec::new();
-    for project in store.list_projects()? {
+    for project in &projects {
         let last = project
             .last_active_at
             .as_deref()
             .and_then(timefmt::parse_rfc3339_ms);
         if last.is_some_and(|last| last >= active_from)
-            && let Some(card) = build(store, &project, &problems)?
+            && let Some(card) = build(store, project, &problems)?
         {
             cards.push(card);
         }
     }
-    let today = today(store, today_from_ms)?;
-    let needs_a_look = problems.len() + today.lost_pinned;
+    let today = timefmt::format_rfc3339_ms(today_from_ms);
+    let mut needs_a_look = Vec::new();
+    for (path, problem) in &problems {
+        if let Some(project) = projects.iter().find(|project| project.path == *path) {
+            needs_a_look.push(NeedsALook::Problem {
+                incident_id: problem.incident_id,
+                rule_id: problem.rule_id.clone(),
+                rule_text: problem.rule_text.clone(),
+                project_id: project.id,
+                project: project.name.clone(),
+            });
+        }
+    }
+    for project in &projects {
+        // A rule that was lost and then broken is one thing to look at.
+        let broke: Vec<&str> = problems
+            .iter()
+            .filter(|(path, _)| *path == project.path)
+            .map(|(_, problem)| problem.rule_id.as_str())
+            .collect();
+        needs_a_look.extend(lost_today(store, project, &today, &broke)?);
+    }
     Ok(Home {
+        all_reached_today: needs_a_look.is_empty() && all_reached(store, &today)?,
         needs_a_look,
-        all_reached_today: needs_a_look == 0 && today.checked > 0 && today.not_reached == 0,
         cards,
     })
 }
@@ -397,14 +448,9 @@ fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Ve
     let from = last_ms.map(|ms| timefmt::format_rfc3339_ms(ms - TASK_DAYS * DAY_MS));
     let mut statement = store.conn().prepare_cached(
         "SELECT t.session_ref, t.text, t.status, t.line_no, t.turn
-         FROM session_tasks t JOIN sessions s ON s.id = t.session_ref
+         FROM session_tasks t JOIN latest_sessions s ON s.id = t.session_ref
          WHERE s.project_id = ?1 AND (?2 IS NULL OR s.last_active_at >= ?2)
            AND t.status != 'completed'
-           -- A copy of a session left behind when it moved isn't its latest.
-           AND NOT EXISTS (SELECT 1 FROM sessions newer
-                           WHERE newer.session_id = s.session_id AND newer.id != s.id
-                             AND (newer.last_active_at > s.last_active_at
-                                  OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)))
          ORDER BY s.last_active_at DESC, s.id DESC, t.idx",
     )?;
     let mut tasks = statement
@@ -425,33 +471,73 @@ fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Ve
     Ok(tasks)
 }
 
-/// Today's delivery checks, at each session's latest checked context change.
-struct Today {
-    checked: usize,
-    not_reached: usize,
-    /// Distinct pinned rules lost, per project.
-    lost_pinned: usize,
+/// The pinned rules a project's latest session has lost, except the ones in
+/// `broke`. `None` when there are none, or it wasn't active since `today`.
+fn lost_today(
+    store: &Store,
+    project: &ProjectRow,
+    today: &str,
+    broke: &[&str],
+) -> Result<Option<NeedsALook>> {
+    let mut statement = store.conn().prepare_cached(
+        "SELECT d.rule_id, d.rule_text, d.session_ref, d.line_no, b.kind
+         FROM rule_deliveries d
+         LEFT JOIN boundaries b ON b.session_ref = d.session_ref AND b.idx = d.boundary_idx
+         WHERE d.session_ref = (SELECT s.id FROM sessions s
+                                WHERE s.project_id = ?1 AND s.last_active_at >= ?2
+                                  AND EXISTS (SELECT 1 FROM rule_deliveries x
+                                              WHERE x.session_ref = s.id)
+                                ORDER BY s.last_active_at DESC, s.id DESC LIMIT 1)
+           AND d.boundary_idx = (SELECT MAX(x.boundary_idx) FROM rule_deliveries x
+                                 WHERE x.session_ref = d.session_ref)
+           AND d.pinned AND d.status = 'lost'
+         ORDER BY d.rule_id",
+    )?;
+    let mut rows = statement.query(params![project.id, today])?;
+    let mut rules = Vec::new();
+    let mut found = None;
+    while let Some(row) = rows.next()? {
+        let rule_id: String = row.get(0)?;
+        if broke.contains(&rule_id.as_str()) {
+            continue;
+        }
+        rules.push(LostRule {
+            rule_id,
+            rule_text: row.get(1)?,
+        });
+        let at = Cite {
+            session_ref: row.get(2)?,
+            line_no: row.get::<_, i64>(3)? as u64,
+            turn: None,
+        };
+        let change: Option<String> = row.get(4)?;
+        let change = change.as_deref().and_then(BoundaryKind::parse);
+        found = Some((change.unwrap_or(BoundaryKind::SessionStart), at));
+    }
+    Ok(found.map(|(change, at)| NeedsALook::Lost {
+        rules,
+        project_id: project.id,
+        project: project.name.clone(),
+        change,
+        at,
+    }))
 }
 
-fn today(store: &Store, from_ms: i64) -> Result<Today> {
-    let from = timefmt::format_rfc3339_ms(from_ms);
+/// Whether rules were checked in the sessions active since `today`, and every
+/// one reached the AI at each context change since then, and at each session's
+/// latest one.
+fn all_reached(store: &Store, today: &str) -> Result<bool> {
     Ok(store.conn().query_row(
-        "SELECT COUNT(*),
-                COALESCE(SUM(d.status != 'reached'), 0),
-                COUNT(DISTINCT CASE WHEN d.pinned AND d.status = 'lost'
-                                    THEN s.project_id || ':' || d.rule_id END)
-         FROM rule_deliveries d JOIN sessions s ON s.id = d.session_ref
+        "SELECT COUNT(*) > 0 AND COALESCE(SUM(d.status != 'reached'), 0) = 0
+         FROM rule_deliveries d
+         JOIN sessions s ON s.id = d.session_ref
+         LEFT JOIN boundaries b ON b.session_ref = d.session_ref AND b.idx = d.boundary_idx
          WHERE s.last_active_at >= ?1
-           AND d.boundary_idx = (SELECT MAX(x.boundary_idx) FROM rule_deliveries x
-                                 WHERE x.session_ref = d.session_ref)",
-        [from],
-        |row| {
-            Ok(Today {
-                checked: row.get::<_, i64>(0)? as usize,
-                not_reached: row.get::<_, i64>(1)? as usize,
-                lost_pinned: row.get::<_, i64>(2)? as usize,
-            })
-        },
+           AND (b.ts >= ?1
+                OR d.boundary_idx = (SELECT MAX(x.boundary_idx) FROM rule_deliveries x
+                                     WHERE x.session_ref = d.session_ref))",
+        [today],
+        |row| row.get(0),
     )?)
 }
 

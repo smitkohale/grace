@@ -2,9 +2,8 @@
 //! what changed, re-checks rules, and alerts once when a pinned rule is lost
 //! after a context change. Nothing here needs an AI.
 
-use crate::keep::Keep;
 use crate::manifest::{self, Status};
-use crate::store::{SessionQuery, Store};
+use crate::store::Store;
 use crate::timefmt;
 use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher as _};
@@ -52,30 +51,8 @@ impl Alert {
 /// the lost pinned rules not alerted before, remembering them.
 pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
     let mut alerts = Vec::new();
-    for project in store.list_projects()? {
-        let folder = PathBuf::from(&project.path);
-        let Some(keep) = Keep::load(&folder).ok().flatten() else {
-            continue;
-        };
-        let Ok(rules) = keep.rules() else {
-            continue;
-        };
-        if !rules.iter().any(|rule| rule.pinned) {
-            continue;
-        }
-        let Some(session) = store
-            .list_sessions(&SessionQuery {
-                project: Some(project.path.clone()),
-                limit: 1,
-                ..SessionQuery::default()
-            })?
-            .into_iter()
-            .next()
-        else {
-            continue;
-        };
-        let found = manifest::check_session(store, session.id, &rules, Some(&folder))?;
-        manifest::save(store, &found)?;
+    for latest in manifest::check_latest(store)? {
+        let (project, found) = (&latest.project, &latest.manifest);
         let Some(check) = found
             .checks
             .iter()
@@ -90,12 +67,13 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
             }
             let inserted = store.conn().execute(
                 "INSERT OR IGNORE INTO alerts (session_ref, boundary_idx, rule_id, notified_at) VALUES (?1, ?2, ?3, ?4)",
-                params![session.id, check.boundary_idx, delivery.rule_id, timefmt::now_rfc3339()],
+                params![found.session_ref, check.boundary_idx, delivery.rule_id, timefmt::now_rfc3339()],
             )?;
             if inserted == 0 {
                 continue;
             }
-            let rule_text = rules
+            let rule_text = latest
+                .rules
                 .iter()
                 .find(|rule| rule.id == delivery.rule_id)
                 .map(|rule| rule.text.clone())
@@ -103,7 +81,7 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
             alerts.push(Alert {
                 project_id: project.id,
                 project: project.name.clone(),
-                session_ref: session.id,
+                session_ref: found.session_ref,
                 boundary_idx: check.boundary_idx,
                 kind: check.kind.clone(),
                 rule_id: delivery.rule_id.clone(),

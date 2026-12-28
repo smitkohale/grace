@@ -4,8 +4,21 @@
 mod common;
 
 use common::{Fixture, NOW, Spec, ms};
-use grace_core::{BoundaryKind, incidents, overview, tasks};
+use grace_core::overview::{self, Happened, TimelineItem};
+use grace_core::resume::Cite;
+use grace_core::{BoundaryKind, TaskStatus, ToolId, incidents, tasks};
 use std::fs;
+use std::path::Path;
+
+fn timeline(f: &Fixture, project: &Path) -> Vec<TimelineItem> {
+    let path = project.display().to_string();
+    let projects = f.store.list_projects().unwrap();
+    let id = projects.iter().find(|row| row.path == path).unwrap().id;
+    overview::overview(&f.store, id, ms(NOW))
+        .unwrap()
+        .unwrap()
+        .items
+}
 
 #[test]
 fn the_overview_is_the_last_7_days_newest_first() {
@@ -33,68 +46,142 @@ fn the_overview_is_the_last_7_days_newest_first() {
         &maple,
         Spec {
             id: "s1",
-            started: "2026-12-16T09:00:00.000Z",
+            // Started before the 7 days, and still worked on in them.
+            started: "2026-12-02T09:00:00.000Z",
             ended: "2026-12-16T10:00:00.000Z",
             prompts: &[("Price the teas", 3)],
-            boundaries: &[(BoundaryKind::Compaction, 5, "2026-12-16T09:30:00.000Z")],
+            boundaries: &[
+                (BoundaryKind::SessionStart, 1, "2026-12-02T09:00:00.000Z"),
+                (BoundaryKind::Compaction, 5, "2026-12-16T09:30:00.000Z"),
+            ],
             ..Spec::default()
         },
     );
     let project = maple.display().to_string();
     let incident = incidents::flag(&mut f.store, s1, 1, "R1", None).unwrap();
     let task = tasks::add(&f.store, &project, "Call the café").unwrap();
-    let project_id = f.card("Maple & Moss").project.id;
 
-    let view = overview::overview(&f.store, project_id, ms(NOW))
-        .unwrap()
-        .unwrap();
-    let items: Vec<(&str, &str)> = view
-        .items
-        .iter()
-        .map(|item| (item.kind.as_str(), item.text.as_str()))
-        .collect();
+    let items = timeline(&f, &maple);
     // The problem and the task were made just now, after NOW.
     assert_eq!(items.len(), 5, "{items:?}");
-    assert!(
-        items[..2].contains(&("problem", "R1 Use pnpm, never npm.")),
-        "{items:?}"
-    );
-    assert!(
-        items[..2].contains(&("task_added", "Call the café")),
-        "{items:?}"
-    );
+    let just_now: Vec<&Happened> = items[..2].iter().map(|item| &item.what).collect();
+    assert!(just_now.contains(&&Happened::Problem {
+        incident_id: incident,
+        rule_id: "R1".into(),
+        rule_text: "Use pnpm, never npm.".into(),
+    }));
+    assert!(just_now.contains(&&Happened::TaskAdded {
+        task_id: task.id,
+        text: "Call the café".into(),
+    }));
     assert_eq!(
         items[2..],
         [
-            ("context_change", "Context compacted"),
-            ("session", "Price the teas"),
-            ("decision", "D1 Sell loose-leaf only."),
+            TimelineItem {
+                at: "2026-12-16T10:00:00.000Z".into(),
+                what: Happened::Session {
+                    session_ref: s1,
+                    tool: ToolId::ClaudeCode,
+                    title: None,
+                    last_prompt: Some("Price the teas".into()),
+                },
+            },
+            TimelineItem {
+                at: "2026-12-16T09:30:00.000Z".into(),
+                what: Happened::ContextChange {
+                    change: BoundaryKind::Compaction,
+                    source: Cite {
+                        session_ref: s1,
+                        line_no: 5,
+                        turn: None,
+                    },
+                },
+            },
+            // A decision has a day, not a time.
+            TimelineItem {
+                at: "2026-12-15".into(),
+                what: Happened::Decision {
+                    id: "D1".into(),
+                    text: "Sell loose-leaf only.".into(),
+                },
+            },
         ]
     );
-    let compacted = &view.items[2];
-    assert_eq!(compacted.session_ref, Some(s1));
-    assert_eq!(compacted.line_no, Some(5));
-    let problem = view
-        .items
-        .iter()
-        .find(|item| item.kind == "problem")
-        .unwrap();
-    assert_eq!(problem.incident_id, Some(incident));
-    let added = view
-        .items
-        .iter()
-        .find(|item| item.kind == "task_added")
-        .unwrap();
-    assert_eq!(added.task_id, Some(task.id));
 
     tasks::set_done(&f.store, task.id, true).unwrap();
-    let view = overview::overview(&f.store, project_id, ms(NOW))
-        .unwrap()
-        .unwrap();
-    assert!(view.items.iter().any(|item| item.kind == "task_done"));
-    assert!(
-        overview::overview(&f.store, 999, ms(NOW))
-            .unwrap()
-            .is_none()
+    let done = Happened::TaskDone {
+        text: "Call the café".into(),
+        source: None,
+    };
+    assert!(timeline(&f, &maple).iter().any(|item| item.what == done));
+    let missing = overview::overview(&f.store, 999, ms(NOW)).unwrap();
+    assert!(missing.is_none());
+}
+
+#[test]
+fn the_overview_shows_what_an_agent_finished_and_where() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    let s1 = f.session(
+        &maple,
+        Spec {
+            id: "s1",
+            started: "2026-12-16T09:00:00.000Z",
+            ended: "2026-12-16T10:00:00.000Z",
+            tasks: &[
+                ("Fix the loader", TaskStatus::Completed, 7),
+                ("Add a test", TaskStatus::InProgress, 8),
+                ("Tidy up", TaskStatus::Pending, 8),
+            ],
+            ..Spec::default()
+        },
     );
+    let done: Vec<Happened> = timeline(&f, &maple)
+        .into_iter()
+        .map(|item| item.what)
+        .filter(|what| matches!(what, Happened::TaskDone { .. }))
+        .collect();
+    assert_eq!(
+        done,
+        [Happened::TaskDone {
+            text: "Fix the loader".into(),
+            source: Some(Cite {
+                session_ref: s1,
+                line_no: 7,
+                turn: Some(1),
+            }),
+        }]
+    );
+}
+
+#[test]
+fn an_older_copy_of_a_session_adds_nothing_to_the_overview() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    let copy = |file, ended, boundaries| Spec {
+        id: "moved",
+        file: Some(file),
+        started: "2026-12-16T09:00:00.000Z",
+        ended,
+        prompts: &[("Price the teas", 3)],
+        tasks: &[("Fix the loader", TaskStatus::Completed, 7)],
+        boundaries,
+        ..Spec::default()
+    };
+    let compacted = (BoundaryKind::Compaction, 5, "2026-12-16T09:10:00.000Z");
+    let resumed = (BoundaryKind::Resume, 9, "2026-12-16T09:40:00.000Z");
+    let (before, after) = ([compacted], [compacted, resumed]);
+    f.session(&maple, copy("left", "2026-12-16T09:30:00.000Z", &before));
+    let latest = f.session(&maple, copy("latest", "2026-12-16T10:00:00.000Z", &after));
+    let items = timeline(&f, &maple);
+    let refs: Vec<i64> = items
+        .iter()
+        .map(|item| match &item.what {
+            Happened::Session { session_ref, .. } => *session_ref,
+            Happened::ContextChange { source, .. } => source.session_ref,
+            Happened::TaskDone { source, .. } => source.unwrap().session_ref,
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(refs, [latest; 4], "{items:?}");
 }
