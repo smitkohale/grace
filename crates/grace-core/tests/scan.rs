@@ -4,6 +4,7 @@ use grace_core::adapters::{Adapter, ClaudeCode, ParseOutcome, ParseState, Parsed
 use grace_core::scan::{ScanReport, scan};
 use grace_core::store::{SessionQuery, Store};
 use grace_core::{Redactor, ToolId};
+use serde_json::json;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -214,6 +215,35 @@ fn removed_file_removes_session() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// A project without sessions, such as the folder a project was moved out of,
+/// isn't one to list, not even until the next scan.
+#[test]
+fn a_project_its_sessions_left_is_gone_after_that_scan() {
+    let mut s = setup();
+    let prompt = |cwd: &str, minute: u32| {
+        let line = json!({
+            "type": "user",
+            "message": { "role": "user", "content": "Water the tea" },
+            "origin": { "kind": "human" },
+            "cwd": cwd,
+            "timestamp": format!("2026-12-17T10:{minute:02}:00.000Z"),
+        });
+        format!("{line}\n")
+    };
+    let folders = |s: &Setup| -> Vec<String> {
+        let projects = s.store.list_projects().unwrap();
+        projects.into_iter().map(|project| project.path).collect()
+    };
+    let before = prompt(r"C:\Users\Test User\OneDrive\Tea", 0);
+    fs::write(&s.file, &before).unwrap();
+    s.run();
+    assert_eq!(folders(&s), [r"C:\Users\Test User\OneDrive\Tea"]);
+
+    fs::write(&s.file, before + &prompt(r"C:\dev\tea", 1)).unwrap();
+    s.run();
+    assert_eq!(folders(&s), [r"C:\dev\tea"]);
 }
 
 /// The Claude Code adapter with a chosen parser version.

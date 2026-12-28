@@ -108,6 +108,7 @@ pub fn scan(
             current: None,
         });
     }
+    store.remove_empty_projects()?;
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(report)
 }

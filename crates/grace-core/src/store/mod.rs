@@ -563,12 +563,18 @@ impl Store {
         for id in &gone {
             tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
         }
-        tx.execute(
+        tx.commit()?;
+        Ok(gone.len() as u64)
+    }
+
+    /// Drops projects without sessions: their transcripts are gone, or the
+    /// sessions moved to another folder.
+    pub fn remove_empty_projects(&self) -> Result<()> {
+        self.conn.execute(
             "DELETE FROM projects WHERE id NOT IN (SELECT project_id FROM sessions WHERE project_id IS NOT NULL)",
             [],
         )?;
-        tx.commit()?;
-        Ok(gone.len() as u64)
+        Ok(())
     }
 
     /// Counts entry types an adapter didn't recognize (format drift).
