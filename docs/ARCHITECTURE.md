@@ -78,7 +78,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 **Reading sessions**
 - `adapters/`: the `Adapter` trait (spec §7.3) and `claude_code.rs`, the only adapter so far. It reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising `PARSER_VERSION` makes Grace read every session again once. Entry types it doesn't know are counted in the `drift` table, never fatal.
 - `redact.rs`: removes secrets and personal data before anything is stored or shown. Replacements read `[redacted:<kind>]`.
-- `scan.rs`: finds every adapter's sessions, reads only what changed, and stores it. One bad session never stops a scan, even one that crashes a reader.
+- `scan.rs`: finds every adapter's sessions, reads only what changed, and stores it. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
 - `evidence.rs`: reads full text back from a transcript when it's needed, by line or byte offset: instruction files, a request's messages rebuilt from its blob hashes, and whole tool calls. The store keeps only short summaries and offsets, and nothing read here is stored.
 - `discover.rs`: which AI tools are installed, for `grace doctor` and "Find your tools". It reads only first lines and `--version`.
@@ -91,7 +91,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 **Proving delivery (M1)**
 - `manifest.rs`: the delivery check (4.2).
-- `live.rs`: the file watcher, and alerts that fire once per lost pinned rule.
+- `live.rs`: the file watcher, the desktop app's live check, and alerts that fire once per lost pinned rule.
 
 **Investigating breaks (M2)**
 - `incidents.rs`: finds breaks and records flags (4.3).
@@ -180,12 +180,12 @@ At start, the desktop app (`app/src-tauri/src/main.rs`):
 1. binds a random port on 127.0.0.1, makes a fresh token, and runs the local API in-process;
 2. opens the window, unless another Grace is running;
 3. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
-4. watches `~/.claude/projects`, and 2 s after changes settle it scans, re-checks rules and looks for breaks (`check_and_notify`);
+4. watches `~/.claude/projects`, and 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
 5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
 
-The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms.
+The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms (`useScan`). After a scan that failed, each page that starts one shows `ScanProblem`, and doesn't call an empty list empty.
 
-The tray's status line names the latest open problem, else the latest lost pinned rule, else where you last worked (`Status` in `main.rs`). It's written again every minute, so "2 hours ago" stays true.
+The tray's status line names the latest open problem, else the latest lost pinned rule, else where you last worked (`Status` in `main.rs`). It's written again every minute, so "2 hours ago" stays true. After a check that failed, it says that instead, and the app checks again every minute until one works.
 
 Closing the window destroys the web view, which is most of Grace's memory, and Grace keeps watching from the tray. Quit really quits.
 
@@ -247,7 +247,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **Engine and CLI:** unit tests sit in each module. Integration tests are in `crates/grace-core/tests/`, one file per area, and in `crates/grace-cli/tests/` (the commands, the hook's speed and the uninstaller step). Snapshots (`insta`) are in `crates/grace-core/tests/snapshots/`. The API's tests need the `server` feature: plain `cargo test` turns it on through the CLI, and on its own the engine needs `cargo test -p grace-core --all-features`.
 - **Fixtures:** `tests/fixtures/claude_code/` holds tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, and each verdict. Never commit real transcripts (R9).
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
-- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3) and onboarding, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
+- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
 ## 8. Building and releasing
