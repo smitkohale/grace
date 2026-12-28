@@ -26,6 +26,12 @@ const screens: {
     ready: (page) => page.getByRole("switch", { name: "Read Claude Code sessions" }),
   },
   {
+    // With a card, a task in progress and a lost rule to look at.
+    name: "Home",
+    go: (page) => open(page, "#/home"),
+    ready: (page) => page.getByText("1 thing needs a look."),
+  },
+  {
     name: "Sessions",
     go: (page) => open(page, "#/sessions"),
     ready: (page) => page.getByText("1 compaction"),
@@ -37,6 +43,18 @@ const screens: {
       await spriteSheet(page).click({ timeout: 20_000 });
     },
     ready: (page) => page.getByRole("heading", { name: "Context changes" }),
+  },
+  {
+    name: "Session at a line",
+    go: async (page) => {
+      await open(page, "#/sessions");
+      await spriteSheet(page).click({ timeout: 20_000 });
+      await page.waitForURL(/#\/sessions\/\d+$/);
+      await page.evaluate(() => {
+        location.hash += "/line/10";
+      });
+    },
+    ready: (page) => page.getByText("Starting at line 10."),
   },
   {
     name: "Your rules",
@@ -57,6 +75,16 @@ const screens: {
     name: "Project",
     go: (page) => open(page, `#/projects/${project}`),
     ready: (page) => page.getByText("Lost", { exact: true }),
+  },
+  {
+    name: "Overview",
+    go: (page) => open(page, `#/projects/${project}/overview`),
+    ready: (page) => page.getByRole("link", { name: "Context compacted" }),
+  },
+  {
+    name: "Tasks",
+    go: (page) => open(page, `#/projects/${project}/tasks`),
+    ready: (page) => page.getByRole("checkbox", { name: "Call the café" }),
   },
   {
     name: "Connections",
@@ -105,6 +133,17 @@ test.beforeAll(async ({ request }) => {
       },
     });
     expect(setup.ok()).toBe(true);
+    // Home names the lost rule once the rules have been checked.
+    await request.post("/api/scan", { headers: auth });
+  }
+  // A task of yours, so the Tasks tab has one to show.
+  const tasks = `/api/projects/${project}/tasks`;
+  const list = (await (await request.get(tasks, { headers: auth })).json()) as {
+    yours: unknown[];
+  };
+  if (list.yours.length === 0) {
+    const added = await request.post(tasks, { headers: auth, data: { text: "Call the café" } });
+    expect(added.ok()).toBe(true);
   }
 });
 
@@ -164,12 +203,16 @@ test("each screen has its own title", async ({ page }) => {
   expect(titles).toEqual({
     Hello: "Hello · Grace",
     "Find your tools": "Find your tools · Grace",
+    Home: "Home · Grace",
     Sessions: "Sessions · Grace",
     Session: "Fix the sprite sheet · Grace",
+    "Session at a line": "Fix the sprite sheet · Grace",
     "Your rules": "Your rules · Grace",
     Connect: "Connect · Grace",
     Projects: "Projects · Grace",
-    Project: "Maple & Moss · Grace",
+    Project: "Maple & Moss: Rules · Grace",
+    Overview: "Maple & Moss: Overview · Grace",
+    Tasks: "Maple & Moss: Tasks · Grace",
     Connections: "Connections · Grace",
     Problems: "Problems · Grace",
   });

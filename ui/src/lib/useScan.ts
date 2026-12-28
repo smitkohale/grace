@@ -31,6 +31,9 @@ export function useScan() {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       // Each scan also looks for broken rules (M2).
       await queryClient.invalidateQueries({ queryKey: ["incidents"] });
+      // Where you left off, and project timelines and tasks (M3).
+      await queryClient.invalidateQueries({ queryKey: ["home"] });
+      await queryClient.invalidateQueries({ queryKey: ["project"] });
     } catch {
       setFailed(true);
     } finally {

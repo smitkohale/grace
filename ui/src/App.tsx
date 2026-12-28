@@ -7,6 +7,7 @@ import { api } from "./lib/api";
 import { Connections } from "./routes/Connections";
 import { ConnectStep, ProjectConnect } from "./routes/ConnectStep";
 import { FindTools } from "./routes/FindTools";
+import { Home } from "./routes/Home";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
@@ -23,7 +24,7 @@ const queryClient = new QueryClient({
   },
 });
 
-/** First screen: onboarding until it's done, then Projects. */
+/** First screen: onboarding until it's done, then Home. */
 function Start() {
   const config = useQuery({
     queryKey: ["config"],
@@ -45,7 +46,7 @@ function Start() {
       </div>
     );
   }
-  return <Redirect to={config.data.onboarding_done ? "/projects" : "/welcome"} />;
+  return <Redirect to={config.data.onboarding_done ? "/home" : "/welcome"} />;
 }
 
 export function App() {
@@ -65,6 +66,11 @@ export function App() {
           <Route path="/welcome/connect/:id">
             {(params) => <ConnectStep projectId={Number(params.id)} />}
           </Route>
+          <Route path="/home">
+            <AppShell>
+              <Home />
+            </AppShell>
+          </Route>
           <Route path="/projects">
             <AppShell>
               <Projects />
@@ -74,6 +80,20 @@ export function App() {
             {(params) => (
               <AppShell>
                 <ProjectConnect projectId={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/overview">
+            {(params) => (
+              <AppShell>
+                <ProjectPage id={Number(params.id)} tab="overview" />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/tasks">
+            {(params) => (
+              <AppShell>
+                <ProjectPage id={Number(params.id)} tab="tasks" />
               </AppShell>
             )}
           </Route>
@@ -105,6 +125,13 @@ export function App() {
             <AppShell>
               <Sessions />
             </AppShell>
+          </Route>
+          <Route path="/sessions/:id/line/:line">
+            {(params) => (
+              <AppShell>
+                <SessionDetail id={Number(params.id)} line={Number(params.line)} />
+              </AppShell>
+            )}
           </Route>
           <Route path="/sessions/:id">
             {(params) => (

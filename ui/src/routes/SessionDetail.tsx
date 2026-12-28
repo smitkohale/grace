@@ -6,7 +6,6 @@ import {
   CircleHelp,
   CornerDownLeft,
   FileText,
-  Flag,
   Layers,
   ListChecks,
   type LucideIcon,
@@ -16,12 +15,15 @@ import {
   Webhook,
   Wrench,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Link } from "wouter";
+import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { FlagTurn } from "../components/FlagTurn";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
-import { ApiError, api, type BoundaryKind, type BoundaryRow, type EventKind } from "../lib/api";
+import { ApiError, api, type BoundaryRow, type EventKind } from "../lib/api";
+import { cn } from "../lib/cn";
 import { dateTime, relativeTime } from "../lib/time";
 import { usePageTitle } from "../lib/usePageTitle";
 import { t } from "../strings/en";
@@ -42,14 +44,6 @@ const EVENT_ICON: Record<EventKind, LucideIcon> = {
   unknown: CircleHelp,
 };
 
-const BOUNDARY_ICON: Record<BoundaryKind, LucideIcon> = {
-  session_start: Flag,
-  compaction: Layers,
-  resume: RotateCcw,
-  model_switch: Shuffle,
-  handoff: RotateCcw,
-};
-
 function boundaryDetail(boundary: BoundaryRow): string | null {
   const d = boundary.detail;
   switch (boundary.kind) {
@@ -66,10 +60,11 @@ function boundaryDetail(boundary: BoundaryRow): string | null {
   }
 }
 
-export function SessionDetail({ id }: { id: number }) {
+/** One session, from its start or from the transcript line a finding cites. */
+export function SessionDetail({ id, line }: { id: number; line?: number }) {
   const detail = useInfiniteQuery({
-    queryKey: ["session", id],
-    queryFn: ({ pageParam }) => api.session(id, pageParam),
+    queryKey: ["session", id, line ?? null],
+    queryFn: ({ pageParam }) => api.session(id, { after: pageParam, fromLine: line }),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (page) => page.next_after ?? undefined,
   });
@@ -78,6 +73,12 @@ export function SessionDetail({ id }: { id: number }) {
   const session = first?.session;
   const events = detail.data?.pages.flatMap((page) => page.events) ?? [];
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  // The list starts at the cited line, so that's its first event.
+  const cited = useRef<HTMLLIElement>(null);
+  const opensAtLine = line !== undefined && events.length > 0;
+  useEffect(() => {
+    if (opensAtLine) cited.current?.focus();
+  }, [opensAtLine]);
   usePageTitle(session ? (session.title ?? t.sessions.untitled) : undefined);
   // "This broke a rule" needs the project's rules.
   const projects = useQuery({
@@ -182,14 +183,30 @@ export function SessionDetail({ id }: { id: number }) {
             <h2 id="what-happened" className="font-display text-lg font-semibold">
               {t.detail.events}
             </h2>
+            {line !== undefined && (
+              <p className="flex flex-wrap gap-x-3">
+                <span className="text-muted">{t.detail.fromLine(line)}</span>
+                <Link href={`/sessions/${id}`} className="text-teal-strong underline">
+                  {t.detail.fromStart}
+                </Link>
+              </p>
+            )}
             <Card className="mt-3 overflow-hidden">
               <ol className="divide-y divide-line">
-                {events.map((event) => {
+                {events.map((event, index) => {
                   const Icon = EVENT_ICON[event.kind] ?? CircleHelp;
+                  const isCited = line !== undefined && index === 0;
                   return (
                     <li
                       key={event.seq}
-                      className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-2.5"
+                      ref={isCited ? cited : undefined}
+                      tabIndex={isCited ? -1 : undefined}
+                      className={cn(
+                        "flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-2.5",
+                        // Its focus ring goes inside: the card clips what's outside.
+                        isCited &&
+                          "border-l-4 border-l-teal-strong bg-paper pl-3 -outline-offset-2",
+                      )}
                     >
                       <Icon
                         className="mt-0.5 size-4 shrink-0 text-teal-strong"

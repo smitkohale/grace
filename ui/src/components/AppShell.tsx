@@ -1,4 +1,4 @@
-import { ClipboardList, FolderOpen, List, Monitor, Moon, Plug, Sun } from "lucide-react";
+import { ClipboardList, FolderOpen, House, List, Monitor, Moon, Plug, Sun } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useRoute } from "wouter";
 import { cn } from "../lib/cn";
@@ -77,6 +77,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <nav aria-label={t.nav.main} className="md:px-2">
           <ul className="flex flex-wrap gap-1 md:block md:space-y-1">
+            <li>
+              <NavLink href="/home" icon={House}>
+                {t.nav.home}
+              </NavLink>
+            </li>
             <li>
               <NavLink href="/projects" icon={FolderOpen}>
                 {t.nav.projects}

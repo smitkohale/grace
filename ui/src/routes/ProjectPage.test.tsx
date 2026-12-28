@@ -21,6 +21,17 @@ vi.mock("../lib/api", async (importOriginal) => {
         applies_to: [],
       })),
       addRule: vi.fn(),
+      overview: vi.fn(),
+      tasks: vi.fn(),
+      startScan: vi.fn(async () => ({ started: true })),
+      scanStatus: vi.fn(async () => ({
+        running: false,
+        done: 0,
+        total: 0,
+        current: null,
+        last: null,
+        error: null,
+      })),
     },
   };
 });
@@ -210,5 +221,41 @@ describe("Project page, Rules tab", () => {
     renderWithQuery(<ProjectPage id={1} />);
     const r1 = await screen.findByRole("listitem", { name: /R1/ });
     expect(within(r1).getByText("Not checked yet")).toBeInTheDocument();
+  });
+});
+
+describe("Project page, tabs", () => {
+  it("links the tabs and marks the open one", async () => {
+    renderWithQuery(<ProjectPage id={1} />);
+    const tabs = within(await screen.findByRole("navigation", { name: "Project" }));
+    const links = tabs.getAllByRole("link").map((link) => ({
+      name: link.textContent,
+      href: link.getAttribute("href"),
+      current: link.getAttribute("aria-current"),
+    }));
+    expect(links).toEqual([
+      { name: "Overview", href: "/projects/1/overview", current: null },
+      { name: "Rules", href: "/projects/1", current: "page" },
+      { name: "Tasks", href: "/projects/1/tasks", current: null },
+    ]);
+    await waitFor(() => expect(document.title).toBe("Maple & Moss: Rules · Grace"));
+  });
+
+  it("opens the Overview and Tasks tabs", async () => {
+    vi.mocked(api.overview).mockResolvedValue({
+      project: { id: 1, name: "Maple & Moss", path: "C:/p" },
+      from: "2026-12-10T12:00:00.000Z",
+      items: [],
+    });
+    vi.mocked(api.tasks).mockResolvedValue({ yours: [], sessions: [] });
+    const view = renderWithQuery(<ProjectPage id={1} tab="overview" />);
+    expect(await screen.findByRole("heading", { name: "The last 7 days" })).toBeInTheDocument();
+    expect(await screen.findByText("Nothing happened here in the last 7 days.")).toBeVisible();
+    expect(api.projectRules).not.toHaveBeenCalled();
+    view.unmount();
+
+    renderWithQuery(<ProjectPage id={1} tab="tasks" />);
+    expect(await screen.findByRole("heading", { name: "Your tasks" })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe("Maple & Moss: Tasks · Grace"));
   });
 });

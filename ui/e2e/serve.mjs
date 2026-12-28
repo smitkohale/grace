@@ -26,13 +26,29 @@ writeFileSync(join(project, "CLAUDE.md"), "# Notes\n- Prefer small commits.\n");
 
 // The fixtures name a Windows project folder; point them at the real one.
 const fixtureCwd = JSON.stringify(String.raw`C:\Users\Test User\Projects\Maple & Moss`);
+// How long ago each session was last active: Home shows only recent projects,
+// and says what needs a look today.
+const DAY_MS = 86_400_000;
 const sessionFiles = [
-  ["basic.jsonl", "11111111-1111-4111-8111-111111111111.jsonl"],
-  ["delivery.jsonl", "33333333-3333-4333-8333-333333333333.jsonl"],
+  ["basic.jsonl", "11111111-1111-4111-8111-111111111111.jsonl", DAY_MS],
+  ["delivery.jsonl", "33333333-3333-4333-8333-333333333333.jsonl", 0],
 ];
-for (const [fixture, name] of sessionFiles) {
+for (const [fixture, name, ago] of sessionFiles) {
   const text = readFileSync(join(repo, "tests", "fixtures", "claude_code", fixture), "utf8");
-  writeFileSync(join(sessions, name), text.replaceAll(fixtureCwd, JSON.stringify(project)));
+  writeFileSync(
+    join(sessions, name),
+    lastActive(text, Date.now() - ago).replaceAll(fixtureCwd, JSON.stringify(project)),
+  );
+}
+
+/** Moves a transcript's times, as one block, so that its last line is at `end`. */
+function lastActive(text, end) {
+  const stamp = /"timestamp":"([^"]+)"/g;
+  const last = Math.max(...[...text.matchAll(stamp)].map(([, at]) => Date.parse(at)));
+  return text.replace(
+    stamp,
+    (_, at) => `"timestamp":"${new Date(Date.parse(at) + end - last).toISOString()}"`,
+  );
 }
 
 const exe = join(repo, "target", "debug", process.platform === "win32" ? "grace.exe" : "grace");

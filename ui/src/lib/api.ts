@@ -186,8 +186,16 @@ export const api = {
     if (params.limit) query.set("limit", String(params.limit));
     return request<SessionRow[]>(`/api/sessions?${query}`);
   },
-  session: (id: number, after?: number) =>
-    request<SessionDetail>(`/api/sessions/${id}${after === undefined ? "" : `?after=${after}`}`),
+  /** A page of a session: after an event, or from a transcript line on. */
+  session: (id: number, page: { after?: number; fromLine?: number } = {}) => {
+    const query =
+      page.after !== undefined
+        ? `?after=${page.after}`
+        : page.fromLine !== undefined
+          ? `?from_line=${page.fromLine}`
+          : "";
+    return request<SessionDetail>(`/api/sessions/${id}${query}`);
+  },
   projects: () => request<ProjectSummary[]>("/api/projects"),
   projectRules: (id: number) => request<ProjectRules>(`/api/projects/${id}/rules`),
   setupRules: (id: number, rules: NewRule[]) =>
@@ -237,6 +245,25 @@ export const api = {
     }),
   blockPreview: (project: number, ruleId: string, on: boolean) =>
     request<BlockPlan>(`/api/projects/${project}/rules/${ruleId}/block?on=${on}`),
+  home: (todayFrom: number) => request<HomeData>(`/api/home?today_from=${todayFrom}`),
+  overview: (project: number) => request<Overview>(`/api/projects/${project}/overview`),
+  tasks: (project: number) => request<TaskList>(`/api/projects/${project}/tasks`),
+  addTask: (project: number, text: string) =>
+    request<UserTask>(`/api/projects/${project}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  setTaskDone: (project: number, task: number, done: boolean) =>
+    request<UserTask>(`/api/projects/${project}/tasks/${task}`, {
+      method: "PATCH",
+      body: JSON.stringify({ done }),
+    }),
+  deleteTask: (project: number, task: number) =>
+    request<UserTask>(`/api/projects/${project}/tasks/${task}`, { method: "DELETE" }),
+  restoreTask: (project: number, task: number) =>
+    request<UserTask>(`/api/projects/${project}/tasks/${task}/restore`, { method: "POST" }),
+  uncommitted: (project: number) =>
+    request<Uncommitted | null>(`/api/projects/${project}/uncommitted`),
   setBlock: (project: number, ruleId: string, on: boolean, files: string[]) =>
     request<AppliedBlock>(`/api/projects/${project}/rules/${ruleId}/block`, {
       method: "POST",
@@ -504,4 +531,123 @@ export function errorMessage(error: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+// ----- Where you left off (M3) -----
+
+/** The transcript line something came from. */
+export interface Cite {
+  session_ref: number;
+  line_no: number;
+  turn: number | null;
+}
+
+export type TaskStatus = "pending" | "in_progress" | "completed";
+
+/** A task someone added in Grace. */
+export interface UserTask {
+  id: number;
+  project_path: string;
+  text: string;
+  created_at: string;
+  done_at: string | null;
+}
+
+export type FileChange = "added" | "modified" | "deleted" | "renamed" | "untracked";
+
+export interface Uncommitted {
+  files: { path: string; change: FileChange }[];
+}
+
+export type NextStep =
+  | { kind: "problem"; incident_id: number; rule_id: string; rule_text: string }
+  | { kind: "task"; text: string; at: Cite }
+  | { kind: "uncommitted"; files: number }
+  | { kind: "last_asked"; text: string; at: Cite }
+  | { kind: "open_session"; session_ref: number };
+
+export interface ResumeCard {
+  project: { id: number; name: string; path: string };
+  last_session: {
+    session_ref: number;
+    session_id: string;
+    tool: ToolId;
+    title: string | null;
+    started_at: string | null;
+    last_active_at: string | null;
+    duration_ms: number | null;
+    turns: number;
+  };
+  last_asked: { text: string; at: Cite } | null;
+  files_changed: {
+    total: number;
+    recent: { path: string; edits: number; at: Cite }[];
+  };
+  open_tasks: { text: string; status: TaskStatus; at: Cite }[];
+  your_tasks: UserTask[];
+  open_problems: { incident_id: number; rule_id: string; rule_text: string; opened_at: string }[];
+  uncommitted: Uncommitted | null;
+  next_step: NextStep;
+}
+
+/** One thing Home says needs a look. */
+export type NeedsALook =
+  | {
+      kind: "problem";
+      incident_id: number;
+      rule_id: string;
+      rule_text: string;
+      project_id: number;
+      project: string;
+    }
+  | {
+      /** Pinned rules that didn't reach the AI after the latest context change. */
+      kind: "lost";
+      rules: { rule_id: string; rule_text: string }[];
+      project_id: number;
+      project: string;
+      change: BoundaryKind;
+      at: Cite;
+    };
+
+export interface HomeData {
+  needs_a_look: NeedsALook[];
+  all_reached_today: boolean;
+  cards: ResumeCard[];
+}
+
+export interface TaskList {
+  yours: UserTask[];
+  sessions: {
+    session_ref: number;
+    session_id: string;
+    tool: ToolId;
+    title: string | null;
+    last_active_at: string | null;
+    tasks: { text: string; status: TaskStatus; at: Cite }[];
+  }[];
+}
+
+export type Happened =
+  | {
+      kind: "session";
+      session_ref: number;
+      tool: ToolId;
+      title: string | null;
+      last_prompt: string | null;
+    }
+  | { kind: "context_change"; change: BoundaryKind; source: Cite }
+  | { kind: "problem"; incident_id: number; rule_id: string; rule_text: string }
+  | { kind: "decision"; id: string; text: string }
+  | { kind: "task_added"; task_id: number; text: string }
+  /** An agent finished it, at `source`; with none, you finished one of yours. */
+  | { kind: "task_done"; text: string; source: Cite | null };
+
+/** `at` is a time, or only a day (`2026-12-15`) for a decision. */
+export type OverviewItem = { at: string } & Happened;
+
+export interface Overview {
+  project: { id: number; name: string; path: string };
+  from: string;
+  items: OverviewItem[];
 }

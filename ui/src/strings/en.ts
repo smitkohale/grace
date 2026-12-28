@@ -1,10 +1,24 @@
 // Every string the UI shows, in one place (spec §11: i18n-ready).
 // Voice and wording follow docs/DESIGN.md §4 and §5.
 
+import type { BoundaryKind, ToolId } from "../lib/api";
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "R1", "R1 and R2", "R1, R2 and R3". */
+const and = (words: string[]) =>
+  words.length < 2
+    ? words.join("")
+    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 
 export const en = {
   appName: "Grace",
+  toolNames: {
+    claude_code: "Claude Code",
+    codex: "Codex",
+    antigravity: "Antigravity",
+    ollama: "Ollama",
+    cursor: "Cursor",
+  } satisfies Record<ToolId, string>,
   pageTitle: (screen: string) => `${screen} · Grace`,
   skipToContent: "Skip to content",
   start: {
@@ -15,6 +29,7 @@ export const en = {
   nav: {
     label: "Grace",
     main: "Main",
+    home: "Home",
     projects: "Projects",
     problems: "Problems",
     sessions: "Sessions",
@@ -61,6 +76,58 @@ export const en = {
     error: "I couldn't look for your tools. Your data is safe. Try again.",
     retry: "Try again",
     saveError: "I couldn't save your choices. Your data is safe. Try again.",
+  },
+  home: {
+    pageTitle: "Home",
+    title: "Where you left off",
+    allReached: "All rules reached your AIs today.",
+    needsALook: (n: number) => `${plural(n, "thing needs", "things need")} a look.`,
+    nothingToday: "Nothing needs a look today.",
+    look: {
+      label: "What needs a look",
+      broken: (rule: string, project: string) => `${rule} was broken in ${project}.`,
+      lost: (rules: string[], change: BoundaryKind, project: string) => {
+        const who = rules.length > 3 ? `${rules.length} rules` : and(rules);
+        const was = rules.length === 1 ? "was" : "were";
+        const how = {
+          session_start: "didn't load when the session started",
+          compaction: `${was} lost after a compaction`,
+          resume: `${was} lost when the session resumed`,
+          model_switch: `${was} lost after a model switch`,
+          handoff: `${was} lost in a hand-off`,
+        }[change];
+        return `${who} ${how} in ${project}.`;
+      },
+    },
+    loadError: "I couldn't load where you left off. Your data is safe. Try again in a moment.",
+    empty: "No sessions in the last 30 days. Start a chat in Claude Code and I'll pick it up.",
+    lastSession: (parts: string[]) => parts.join(" · "),
+    turns: (n: number) => plural(n, "turn", "turns"),
+    started: (when: string) => `started ${when}`,
+    youAsked: "You asked",
+    quote: (text: string) => `“${text}”`,
+    filesChanged: "Files changed",
+    more: (n: number) => `and ${n} more`,
+    openTasks: "Open tasks",
+    inProgress: "In progress",
+    yourTasks: "Your tasks",
+    problems: "Problems",
+    uncommitted: (n: number) => `${plural(n, "file isn't", "files aren't")} committed yet.`,
+    nextStep: "Next step",
+    step: {
+      problem: (rule: string, text: string) => `Look at why ${rule} broke: “${text}”`,
+      task: (text: string) => `Carry on with “${text}”.`,
+      uncommitted: (n: number) =>
+        n === 1
+          ? "Review the uncommitted file, then commit it."
+          : `Review the ${n} uncommitted files, then commit them.`,
+      lastAsked: (text: string) => `Pick up from what you last asked: “${text}”`,
+      openSession: "Open the last session to see where it stopped.",
+    },
+    seeWhy: (rule: string) => `See why ${rule} broke`,
+    openSession: "Open the session",
+    openProject: "Open project",
+    openProjectLabel: (name: string) => `Open project ${name}`,
   },
   sessions: {
     title: "Sessions",
@@ -118,6 +185,8 @@ export const en = {
     started: "Started",
     lastActive: "Last active",
     notFound: "I couldn't find this session. It may have been deleted.",
+    fromLine: (line: number) => `Starting at line ${line}.`,
+    fromStart: "Show from the start",
     boundary: {
       session_start: "Session started",
       compaction: "Context compacted",
@@ -187,6 +256,9 @@ export const en = {
     open: (name: string) => `Open ${name}`,
   },
   project: {
+    tabs: "Project",
+    tab: { overview: "Overview", rules: "Rules", tasks: "Tasks" },
+    pageTitle: (name: string, tab: string) => `${name}: ${tab}`,
     rulesHeading: "Rules",
     rulesHelp: "One cube per tool: did each rule reach it after the latest context change?",
     noRules: "No rules yet for this project.",
@@ -204,6 +276,35 @@ export const en = {
     agentsUpToDate: "AGENTS.md has your latest rules.",
     tool: "Claude Code",
     loadError: "I couldn't load this project's rules. Your files are safe. Try again.",
+  },
+  overview: {
+    heading: "The last 7 days",
+    help: "Sessions, context changes, problems, decisions and tasks, newest first.",
+    empty: "Nothing happened here in the last 7 days.",
+    loadError: "I couldn't load this project's last 7 days. Your data is safe. Try again.",
+    session: (title: string, tool: string) => `Worked on “${title}” in ${tool}`,
+    problem: (rule: string, text: string) => `${rule} was broken: “${text}”`,
+    decision: (id: string, text: string) => `Decided: ${text} (${id})`,
+    taskAdded: (text: string) => `You added the task “${text}”`,
+    taskDone: (text: string) => `Finished “${text}”`,
+    yourTaskDone: (text: string) => `You finished “${text}”`,
+  },
+  tasks: {
+    yours: "Your tasks",
+    yoursHelp: "Kept on this computer, not in the project.",
+    addLabel: "Add a task",
+    addPlaceholder: "What's left to do?",
+    add: "Add",
+    remove: (text: string) => `Delete “${text}”`,
+    deleted: (text: string) => `Deleted “${text}”.`,
+    undo: "Undo",
+    agents: "From your AI sessions",
+    agentsHelp: "Each session's task list, as the AI last left it.",
+    noLists: "No task lists yet. When an AI keeps one while it works, you'll see it here.",
+    status: { in_progress: "In progress", pending: "To do", completed: "Done" },
+    finished: (n: number) => `${n} done`,
+    loadError: "I couldn't load this project's tasks. Your data is safe. Try again.",
+    saveError: "I couldn't save that. Your tasks are as they were. Try again.",
   },
   connections: {
     pageTitle: "Connections",
@@ -362,8 +463,13 @@ export const en = {
     minutes: (n: number) => (n === 1 ? "1 minute ago" : `${n} minutes ago`),
     hours: (n: number) => (n === 1 ? "1 hour ago" : `${n} hours ago`),
     yesterday: "yesterday",
+    today: "Today",
+    yesterdayHeading: "Yesterday",
     days: (n: number) => `${n} days ago`,
     months: (n: number) => (n === 1 ? "1 month ago" : `${n} months ago`),
+    underAMinute: "under a minute",
+    lasted: (hours: number, minutes: number) =>
+      hours === 0 ? `${minutes} min` : minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`,
   },
 } as const;
 

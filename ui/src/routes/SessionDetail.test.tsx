@@ -112,4 +112,21 @@ describe("Session detail", () => {
     expect(screen.queryByRole("button", { name: /broke a rule/ })).toBeNull();
     expect(api.projectRules).not.toHaveBeenCalled();
   });
+
+  it("opens at the line a finding cites, and offers the start", async () => {
+    vi.mocked(api.session).mockResolvedValue({
+      session,
+      boundaries: [],
+      events: [event(3, "user_message", 2), event(4, "assistant_message", 2)],
+      next_after: null,
+    });
+    renderWithQuery(<SessionDetail id={4} line={3} />);
+    expect(await screen.findByText("Starting at line 3.")).toBeInTheDocument();
+    expect(api.session).toHaveBeenLastCalledWith(4, { after: undefined, fromLine: 3 });
+    expect(screen.getByText("user_message 3").closest("li")).toHaveFocus();
+    expect(screen.getByRole("link", { name: "Show from the start" })).toHaveAttribute(
+      "href",
+      "/sessions/4",
+    );
+  });
 });

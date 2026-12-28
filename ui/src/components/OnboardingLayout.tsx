@@ -21,7 +21,7 @@ export function OnboardingLayout({
     mutationFn: () => api.saveConfig({ onboarding_done: true }),
     onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ["config"] });
-      navigate("/sessions");
+      navigate("/home");
     },
   });
 
