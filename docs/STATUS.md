@@ -349,14 +349,17 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - Uncommitted files came from the whole repository, not only the project's folder. Reading them could also run a filter named in the repository's own git settings; now it runs none of them.
   - The Overview, `grace manifest`, `why` and `flag` missed a session that had moved to another folder. `grace hook remove` and `self-test` missed a brief in a project inside another one.
   - Turning the brief on said "I couldn't change that" when only the try had failed.
-- **Checked on 2026-12-28, after those fixes:** 337 Rust tests, 111 UI tests, 31 end-to-end tests, lint, licenses, the desktop app's lint, and the security checklist's searches and tests. Also:
-  - **A first scan of this machine's real sessions** with a release build: 8 sessions in 2.8 s, no unreadable lines, and each filed under its own project.
+- **Checked on 2026-12-28, after those fixes:** 338 Rust tests, 111 UI tests, 31 end-to-end tests, lint, licenses, the desktop app's lint, and the security checklist's searches and tests. Also:
+  - **A first scan of this machine's real sessions** with a release build: 8 transcripts from 7 sessions in 2.8 s, no unreadable lines, and each filed under its own project.
+  - **Updating from `0.2.1`**, which reads every session again. On real sessions, none of 37,732 events and 80 context changes got another number, so saved problems still point at the right lines. On made-up data, the rules, problems and changes `0.2.1` had recorded gave the same answers in 8 commands, and its change to AGENTS.md was undone byte for byte. Opened again by `0.2.1`, the updated data is refused with a message, not changed. One thing to fix: a project whose sessions had all moved to another folder stayed listed, empty, until the next scan. Now it goes in the same scan.
   - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
   - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Six more runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
 - **Next, in this order:**
-  1. With the maintainer's OK, the pull request, then CI.
+  1. With the maintainer's OK, the pull request, then CI. If only the macOS job fails because GitHub had no free runner, run that job again.
+     - It goes onto `main` as a fast-forward, like `0.2.0` and `0.2.1`, not with GitHub's merge button. While email privacy is off (item 7), GitHub's merge commit would carry a private address.
   2. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
   3. The security checklist on the commit to tag, then `v0.3.0` with the maintainer's OK.
+  4. Install it over `0.2.1` before it's published, with the maintainer's OK, since it replaces the Grace they use. `C:\dev\grace-install-check\scripts\update_check.py` (not in the repo) does it as a person would and backs up `~/.grace` first. Quit Grace before it, and delete its backup after.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
 
 ## Queue
