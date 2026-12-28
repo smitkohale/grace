@@ -34,7 +34,10 @@ export interface ScanReport {
   removed: number;
   events_added: number;
   unknown: Record<string, number>;
+  /** One line per session that couldn't be read. */
   errors: string[];
+  /** Tools none of whose sessions could be read. */
+  unread: { tool: ToolId; why: string }[];
   duration_ms: number;
 }
 
@@ -46,6 +49,7 @@ export interface ScanJob {
   last: ScanReport | null;
   /** What looking for broken rules after the last scan turned up. */
   found?: { breaks: number; errors: string[] } | null;
+  /** Why the last scan didn't finish, if it didn't. */
   error: string | null;
 }
 

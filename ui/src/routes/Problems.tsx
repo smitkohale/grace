@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { ScanProblem } from "../components/ScanProblem";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { VerdictChip } from "../components/VerdictChip";
@@ -13,15 +14,18 @@ import { t } from "../strings/en";
 /** Every time an AI broke one of the rules, newest first (DESIGN §3). */
 export function Problems() {
   usePageTitle(t.problems.pageTitle);
-  useScan();
+  const scan = useScan();
   const incidents = useQuery({ queryKey: ["incidents"], queryFn: () => api.incidents() });
+  // After a failed scan, no problems doesn't mean there are none.
+  const unsure = scan.failed && incidents.data?.length === 0;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.problems.title}</h1>
       <p className="text-muted" role="status">
-        {incidents.data ? t.problems.count(incidents.data.length) : ""}
+        {incidents.data && !unsure ? t.problems.count(incidents.data.length) : ""}
       </p>
+      <ScanProblem scan={scan} />
       <section className="mt-6" aria-label={t.problems.title}>
         {incidents.isPending && <Skeleton className="h-24" />}
         {incidents.isError && (
@@ -29,7 +33,7 @@ export function Problems() {
             {t.problems.loadError}
           </p>
         )}
-        {incidents.data && incidents.data.length === 0 && (
+        {incidents.data && incidents.data.length === 0 && !unsure && (
           <Card className="flex flex-col items-center gap-4 px-6 py-12 text-center">
             <GraceMascot state="idle" size="card" />
             <p className="max-w-md text-base">{t.problems.empty}</p>

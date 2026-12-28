@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Layers, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useDeferredValue, useId, useState } from "react";
 import { Link } from "wouter";
+import { ScanProblem } from "../components/ScanProblem";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -67,6 +68,8 @@ export function Sessions() {
   const rows = sessions.data ?? [];
   const errors = scan.status?.last?.errors.length ?? 0;
   const firstScan = scan.scanning && rows.length === 0 && !deferredQuery;
+  // After a failed scan, no sessions doesn't mean there are none.
+  const unsure = scan.failed && rows.length === 0 && !deferredQuery;
   usePageTitle(t.sessions.title);
 
   return (
@@ -77,7 +80,7 @@ export function Sessions() {
           <p className="text-muted" role="status">
             {scan.scanning && scan.status && scan.status.total > 0
               ? `${t.sessions.reading} ${t.sessions.progress(scan.status.done, scan.status.total)}`
-              : sessions.data
+              : sessions.data && !unsure
                 ? t.sessions.count(rows.length)
                 : ""}
           </p>
@@ -108,13 +111,14 @@ export function Sessions() {
         </div>
       </header>
 
-      {errors > 0 && (
+      <ScanProblem scan={scan} />
+      {errors > 0 && !scan.failed && (
         <p className="mt-4 flex items-center gap-2">
           <TriangleAlert className="size-4 shrink-0 text-amber-strong" aria-hidden="true" />
           {t.sessions.scanError(errors)}
         </p>
       )}
-      {(sessions.isError || scan.failed) && (
+      {sessions.isError && (
         <p role="alert" className="mt-4 text-coral">
           {t.sessions.loadError}
         </p>
@@ -129,7 +133,7 @@ export function Sessions() {
           </div>
         )}
 
-        {sessions.data && rows.length === 0 && (
+        {sessions.data && rows.length === 0 && !unsure && (
           <Card className="flex flex-col items-center gap-4 px-6 py-12 text-center">
             <GraceMascot state={firstScan ? "thinking" : "sleeping"} size="card" />
             <p className="max-w-md text-base">

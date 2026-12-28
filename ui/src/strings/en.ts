@@ -129,6 +129,15 @@ export const en = {
     openProject: "Open project",
     openProjectLabel: (name: string) => `Open project ${name}`,
   },
+  // After a scan that failed, on every page that starts one.
+  scan: {
+    unfinished:
+      "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe.",
+    unread: (tools: string) =>
+      `I couldn't read ${tools}'s session files, so what you see here may be out of date. Your data is safe.`,
+    details: "Show details",
+    retry: "Try again",
+  },
   sessions: {
     title: "Sessions",
     count: (n: number) => plural(n, "session", "sessions"),

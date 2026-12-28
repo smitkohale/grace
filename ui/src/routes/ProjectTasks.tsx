@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Circle, CircleCheck, CircleDot, type LucideIcon, Trash2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
+import { ScanProblem } from "../components/ScanProblem";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -196,11 +197,12 @@ function YourTasks({ id, tasks }: { id: number; tasks: UserTask[] }) {
 /** A project's Tasks tab (DESIGN §3): yours, then each session's task list. */
 export function ProjectTasks({ id }: { id: number }) {
   const [yoursId, agentsId] = [useId(), useId()];
-  useScan();
+  const scan = useScan();
   const tasks = useQuery({ queryKey: ["project", id, "tasks"], queryFn: () => api.tasks(id) });
 
   return (
     <>
+      <ScanProblem scan={scan} />
       <section className="mt-8" aria-labelledby={yoursId}>
         <h2 id={yoursId} className="font-display text-lg font-semibold">
           {t.tasks.yours}
@@ -220,7 +222,7 @@ export function ProjectTasks({ id }: { id: number }) {
             {t.tasks.agents}
           </h2>
           {tasks.data.sessions.length === 0 ? (
-            <p className="text-muted">{t.tasks.noLists}</p>
+            !scan.failed && <p className="text-muted">{t.tasks.noLists}</p>
           ) : (
             <>
               <p className="text-muted">{t.tasks.agentsHelp}</p>

@@ -235,6 +235,36 @@ describe("Home", () => {
     expect(screen.queryByText("Reading your Claude Code sessions…")).not.toBeInTheDocument();
   });
 
+  it("promises nothing after a failed check, but keeps what it knows", async () => {
+    const failed = {
+      running: false,
+      done: 0,
+      total: 0,
+      current: null,
+      last: null,
+      error: "disk I/O error",
+    };
+    vi.mocked(api.scanStatus).mockResolvedValueOnce(failed);
+    home({ all_reached_today: true });
+    const { unmount } = renderWithQuery(<Home />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^I couldn't finish checking/);
+    expect(await screen.findByText("“Now add a test”")).toBeInTheDocument();
+    expect(screen.queryByText("All rules reached your AIs today.")).toBeNull();
+    unmount();
+
+    const rules = [{ rule_id: "R2", rule_text: "Never edit files in migrations/." }];
+    const at = { session_ref: 3, line_no: 17, turn: null };
+    vi.mocked(api.scanStatus).mockResolvedValueOnce(failed);
+    home({
+      needs_a_look: [
+        { kind: "lost", rules, change: "compaction", project_id: 7, project: "Maple & Moss", at },
+      ],
+    });
+    renderWithQuery(<Home />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(await screen.findByText("1 thing needs a look.")).toBeInTheDocument();
+  });
+
   it("keeps Grace out of the way of an error", async () => {
     vi.mocked(api.home).mockRejectedValue(new Error("offline"));
     renderWithQuery(<Home />);

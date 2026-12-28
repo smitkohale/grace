@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { ScanProblem } from "../components/ScanProblem";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { api } from "../lib/api";
@@ -11,18 +12,21 @@ import { t } from "../strings/en";
 /** Every project Grace has seen sessions for, most recently active first. */
 export function Projects() {
   usePageTitle(t.projects.pageTitle);
-  useScan();
+  const scan = useScan();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  // After a failed scan, no projects doesn't mean there are none.
+  const unsure = scan.failed && projects.data?.length === 0;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.projects.title}</h1>
       <p className="text-muted" role="status">
-        {projects.data ? t.projects.count(projects.data.length) : ""}
+        {projects.data && !unsure ? t.projects.count(projects.data.length) : ""}
       </p>
+      <ScanProblem scan={scan} />
       <section className="mt-6" aria-label={t.projects.title}>
         {projects.isPending && <Skeleton className="h-24" />}
-        {projects.data && projects.data.length === 0 && (
+        {projects.data && projects.data.length === 0 && !unsure && (
           <p className="text-muted">{t.projects.empty}</p>
         )}
         {projects.data && projects.data.length > 0 && (
