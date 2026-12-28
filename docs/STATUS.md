@@ -332,7 +332,7 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
 
 ## M3 progress (started 2026-12-17, last worked on 2026-12-29)
 
-Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands. It's been in a pull request on GitHub since 2026-12-29.
+Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs/plans/m3.md`'s checkboxes show where it stands. It's on `main` since 2026-12-29.
 
 - **Done:** Tasks 0 to 7, and Task 8's end-to-end test and docs. It's on top of `0.2.1`.
   - Reader v4 keeps each task's words and status, and the files each edit changed.
@@ -355,13 +355,14 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **Updating from `0.2.1`**, which reads every session again. On real sessions, none of 37,732 events and 80 context changes got another number, so saved problems still point at the right lines. On made-up data, the rules, problems and changes `0.2.1` had recorded gave the same answers in 8 commands, and its change to AGENTS.md was undone byte for byte. Opened again by `0.2.1`, the updated data is refused with a message, not changed. One thing to fix: a project whose sessions had all moved to another folder stayed listed, empty, until the next scan. Now it goes in the same scan.
   - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
   - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Six more runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
+- **On `main` since 2026-12-29:** pull request 4, with the maintainer's OK. `main` moved straight forward to `82a3673`, as for `0.2.0` and `0.2.1`. Don't use GitHub's merge button while email privacy is off (item 7): its merge commit would carry a private address.
+  - All 7 checks passed. The macOS one ran M3 on a Mac for the first time: 339 tests, and the hook's own time was 7.0 ms at p95.
+  - That Mac has an Intel chip (`macos-15-intel`, free too). GitHub had too few with an Apple chip, and dropped the job on `macos-latest` twice, after 15 minutes each time. So nothing from M3 has been tested on an Apple chip, though Grace's own code is the same for both. Go back to `macos-latest` once GitHub has enough of them.
+  - The app counts a dropped job as cancelled, so its Auto-fix says nothing.
+  - `release.yml` still builds the Mac installer on `macos-latest`, so a release could wait for a machine too.
 - **Next, in this order:**
-  1. CI on the pull request, then `main`. The maintainer gave the OK on 2026-12-29: once every check passes, `main` moves forward to the pull request's last commit.
-     - On `59d8657`, 6 of the 7 checks passed. GitHub dropped the macOS job twice, after 15 minutes each time, because it had no free Mac with an Apple chip. So that job now runs on an Intel Mac (`macos-15-intel`, free too). Nothing from M3 has been tested on an Apple chip yet, though Grace's own code is the same for both. Go back to `macos-latest` once GitHub has enough of them.
-     - The app counts a dropped job as cancelled, so its Auto-fix says nothing.
-     - `release.yml` still builds the Mac installer on `macos-latest`, so a release could wait for a machine too.
-     - It goes onto `main` as a fast-forward, like `0.2.0` and `0.2.1`, not with GitHub's merge button. While email privacy is off (item 7), GitHub's merge commit would carry a private address.
-  2. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
+  1. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
+  2. Pull request 5 (Queue item 6, a failed check says so) onto `main`. Its two fixes are in the `0.3.0` changelog.
   3. The security checklist on the commit to tag, then `v0.3.0` with the maintainer's OK.
   4. Install it over `0.2.1` before it's published, with the maintainer's OK, since it replaces the Grace they use. `C:\dev\grace-install-check\scripts\update_check.py` (not in the repo) does it as a person would and backs up `~/.grace` first. Quit Grace before it, and delete its backup after.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
