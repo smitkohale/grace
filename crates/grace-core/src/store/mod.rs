@@ -407,7 +407,9 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Sessions, most recently active first.
+    /// Sessions, most recently active first. One that moved to another folder
+    /// can leave older copies of its transcript behind, so each is listed
+    /// once, by its latest copy: in `query.project` when there is one.
     pub fn list_sessions(&self, query: &SessionQuery) -> Result<Vec<SessionRow>> {
         let pattern = query
             .q
@@ -420,6 +422,12 @@ impl Store {
              WHERE (?1 IS NULL OR s.title LIKE ?1 ESCAPE '\\' OR s.first_prompt LIKE ?1 ESCAPE '\\'
                     OR s.last_prompt LIKE ?1 ESCAPE '\\' OR p.name LIKE ?1 ESCAPE '\\')
                AND (?2 IS NULL OR p.path = ?2)
+               AND NOT EXISTS (
+                   SELECT 1 FROM sessions newer
+                   WHERE newer.session_id = s.session_id AND newer.id != s.id
+                     AND (?2 IS NULL OR newer.project_id = s.project_id)
+                     AND (newer.last_active_at > s.last_active_at
+                          OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)))
              ORDER BY s.last_active_at DESC NULLS LAST, s.id DESC
              LIMIT ?3"
         );
@@ -711,7 +719,8 @@ impl SessionWriter<'_> {
     }
 }
 
-const PROJECT_SELECT: &str = "SELECT p.id, p.path, p.name, COUNT(s.id), MAX(s.last_active_at)
+const PROJECT_SELECT: &str =
+    "SELECT p.id, p.path, p.name, COUNT(DISTINCT s.session_id), MAX(s.last_active_at)
      FROM projects p LEFT JOIN sessions s ON s.project_id = p.id";
 
 fn project_row(row: &Row<'_>) -> rusqlite::Result<ProjectRow> {

@@ -8,6 +8,7 @@ use grace_core::manifest::{self, Check, Delivery, Manifest, Status};
 use grace_core::resume::{
     self, Cite, FileChange, LostRule, NeedsALook, NextStep, Uncommitted, UncommittedFile,
 };
+use grace_core::store::SessionQuery;
 use grace_core::{BoundaryKind, TaskStatus, ToolId, incidents};
 use std::fs;
 use std::path::Path;
@@ -283,6 +284,44 @@ fn an_older_copy_of_a_session_adds_no_tasks() {
         .map(|task| (task.text.as_str(), task.at.session_ref))
         .collect();
     assert_eq!(tasks, [("Resume", current)]);
+}
+
+#[test]
+fn an_older_copy_of_a_session_isnt_listed_again() {
+    let mut f = Fixture::new();
+    let (grace, moved) = (f.project("grace"), f.project("m3"));
+    let mut copy = |folder: &Path, file: &'static str, ended: &'static str| {
+        let spec = Spec {
+            id: "s1",
+            file: Some(file),
+            started: "2026-12-16T09:00:00.000Z",
+            ended,
+            ..Spec::default()
+        };
+        f.session(folder, spec)
+    };
+    let first = copy(&grace, "before the move", "2026-12-16T19:21:00.000Z");
+    copy(&moved, "after the move", "2026-12-17T10:00:00.000Z");
+    let current = copy(&moved, "after a restart", "2026-12-17T11:00:00.000Z");
+
+    let listed = |project: Option<&Path>| -> Vec<i64> {
+        let query = SessionQuery {
+            project: project.map(|folder| folder.to_string_lossy().into_owned()),
+            ..SessionQuery::default()
+        };
+        let rows = f.store.list_sessions(&query).unwrap();
+        rows.iter().map(|row| row.id).collect()
+    };
+    assert_eq!(listed(None), [current]);
+    assert_eq!(listed(Some(&moved)), [current]);
+    // What happened in the first folder still counts there.
+    assert_eq!(listed(Some(&grace)), [first]);
+    let counts = f.store.list_projects().unwrap();
+    let counts: Vec<_> = counts
+        .iter()
+        .map(|p| (p.name.as_str(), p.sessions))
+        .collect();
+    assert_eq!(counts, [("m3", 1), ("grace", 1)]);
 }
 
 #[test]

@@ -11,11 +11,13 @@ use std::path::PathBuf;
 
 const PROJECT: &str = r"C:\Users\Test User\Projects\Maple & Moss";
 
+/// Named by its file, as Claude Code's are.
 fn session(path: &str) -> SessionRef {
+    let path = PathBuf::from(path);
     SessionRef {
         tool: ToolId::ClaudeCode,
-        session_id: "s1".into(),
-        path: PathBuf::from(path),
+        session_id: path.file_stem().unwrap().to_string_lossy().into_owned(),
+        path,
         size: 100,
         mtime_ms: Some(1),
     }
@@ -37,8 +39,8 @@ fn event(seq: u64) -> Event {
     }
 }
 
-fn outcome(title: &str, next_seq: u64) -> ParseOutcome {
-    let mut state = ParseState::new("s1");
+fn outcome(session: &SessionRef, title: &str, next_seq: u64) -> ParseOutcome {
+    let mut state = ParseState::new(&session.session_id);
     state.seq = next_seq;
     state.info.project_path = Some(PROJECT.into());
     state.info.title = Some(title.into());
@@ -52,8 +54,9 @@ fn outcome(title: &str, next_seq: u64) -> ParseOutcome {
 }
 
 fn write(store: &mut Store, path: &str, events: u64) -> u64 {
+    let session = session(path);
     store
-        .write_session(&session(path), Some("4:abcd"), false, |writer| {
+        .write_session(&session, Some("4:abcd"), false, |writer| {
             writer.push(Parsed::Boundary(Boundary {
                 kind: BoundaryKind::SessionStart,
                 event_seq: 0,
@@ -64,7 +67,7 @@ fn write(store: &mut Store, path: &str, events: u64) -> u64 {
             for seq in 0..events {
                 writer.push(Parsed::Event(event(seq)))?;
             }
-            Ok(outcome("Fix the sprite sheet", events))
+            Ok(outcome(&session, "Fix the sprite sheet", events))
         })
         .unwrap()
         .events_added
@@ -128,12 +131,12 @@ fn two_scans_writing_at_once_both_finish() {
                 let mut store = Store::open(&path)?;
                 start.wait();
                 for n in 0..50 {
-                    let file = format!("{name}{n}.jsonl");
-                    store.write_session(&session(&file), Some("4:abcd"), false, |writer| {
+                    let session = session(&format!("{name}{n}.jsonl"));
+                    store.write_session(&session, Some("4:abcd"), false, |writer| {
                         for seq in 0..20 {
                             writer.push(Parsed::Event(event(seq)))?;
                         }
-                        Ok(outcome("Fix the sprite sheet", 20))
+                        Ok(outcome(&session, "Fix the sprite sheet", 20))
                     })?;
                 }
                 Ok(())
@@ -298,8 +301,9 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
         turn: Some(1),
         timestamp: None,
     };
+    let session = session("a.jsonl");
     store
-        .write_session(&session("a.jsonl"), None, false, |writer| {
+        .write_session(&session, None, false, |writer| {
             writer.push(Parsed::Tasks(vec![task("Plan", TaskStatus::InProgress, 2)]))?;
             writer.push(Parsed::Edit(edit("/p/a.rs", 3)))?;
             writer.push(Parsed::Tasks(vec![
@@ -308,7 +312,7 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
             ]))?;
             writer.push(Parsed::Edit(edit("/p/a.rs", 5)))?;
             writer.push(Parsed::Edit(edit("/p/b.rs", 6)))?;
-            Ok(outcome("Tasks", 0))
+            Ok(outcome(&session, "Tasks", 0))
         })
         .unwrap();
     let id = store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
@@ -339,7 +343,7 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
     );
 
     store
-        .write_session(&session("a.jsonl"), None, true, |_| Ok(outcome("Tasks", 0)))
+        .write_session(&session, None, true, |_| Ok(outcome(&session, "Tasks", 0)))
         .unwrap();
     assert!(store.session_tasks(id).unwrap().is_empty());
     assert!(store.session_edits(id).unwrap().is_empty());
