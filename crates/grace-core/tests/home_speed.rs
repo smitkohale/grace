@@ -307,13 +307,21 @@ fn a_long_sessions_rules_are_checked_as_fast_as_it_grows() {
             .filter(|d| d.status == Status::Reached);
         assert_eq!((one.deliveries.len(), reached.count()), (RULES, RULES / 2));
     }
-    // The session goes on while Grace watches it.
-    session.step(CHANGES - 1, STEPS);
-    session.file.flush().unwrap();
-    let (read_more, again, _) = read_and_check();
+    // The session goes on while Grace watches it. The middle one of five steps
+    // counts: a virus scanner can hold up a single one.
+    let mut steps: Vec<(f64, f64)> = (0..5)
+        .map(|step| {
+            session.step(CHANGES - 1, STEPS + step);
+            session.file.flush().unwrap();
+            let (read, checked, _) = read_and_check();
+            (read, checked)
+        })
+        .collect();
+    steps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (read_more, again) = steps[2];
     println!(
         "{} MB with {CHANGES} context changes and {RULES} rules: read in {read:.0} ms and checked in {first:.0} ms; \
-         one step later, {read_more:.0} ms and {again:.0} ms",
+         a step later, {read_more:.0} ms and {again:.0} ms",
         session.bytes / 1_000_000
     );
     assert!(first <= 1_500.0, "the first check took {first:.0} ms");
