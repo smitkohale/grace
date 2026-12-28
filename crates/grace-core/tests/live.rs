@@ -3,6 +3,8 @@
 
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
+use grace_core::config::Config;
+use grace_core::discover::DiscoveryEnv;
 use grace_core::keep::Keep;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
@@ -117,6 +119,113 @@ fn a_transcript_that_cannot_be_read_hides_no_other_alert() {
     let alerts = live::new_alerts(&s.store).unwrap();
     let projects: Vec<&str> = alerts.iter().map(|alert| alert.project.as_str()).collect();
     assert_eq!(projects, ["Maple & Moss"]);
+}
+
+/// Grace's and Claude Code's folders, as [`setup`] lays them out.
+fn environment(s: &Setup) -> DiscoveryEnv {
+    let home = s.root.parent().unwrap().to_path_buf();
+    DiscoveryEnv {
+        grace_home: home.join("grace"),
+        claude_home: home.clone(),
+        path_dirs: vec![],
+        local_app_data: None,
+        codex_home: home.join("codex"),
+        gemini_home: home.join("gemini"),
+        ollama_addr: ([127, 0, 0, 1], 9).into(),
+        home,
+    }
+}
+
+#[test]
+fn a_check_reads_sessions_and_finds_lost_rules_once() {
+    let mut s = setup(true);
+    let env = environment(&s);
+    let mut found = live::Found::default();
+    live::check(&mut s.store, &Config::default(), &env, &mut found).unwrap();
+    assert_eq!(found.alerts.len(), 1, "{found:?}");
+    assert!(found.incidents.is_empty(), "{found:?}");
+
+    let mut again = live::Found::default();
+    live::check(&mut s.store, &Config::default(), &env, &mut again).unwrap();
+    assert!(again.alerts.is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_check_that_fails_keeps_what_it_found_first() {
+    let mut s = setup(true);
+    let env = environment(&s);
+    // Looking for broken rules comes after looking for lost ones.
+    let db = env.home.join("grace.db");
+    rusqlite::Connection::open(db)
+        .and_then(|conn| conn.execute_batch("DROP TABLE check_periods"))
+        .unwrap();
+    let mut found = live::Found::default();
+    let failed = live::check(&mut s.store, &Config::default(), &env, &mut found);
+    assert!(failed.is_err());
+    // No later check reports it again, so this one has to.
+    assert_eq!(found.alerts.len(), 1, "{found:?}");
+    assert!(live::new_alerts(&s.store).unwrap().is_empty());
+}
+
+#[test]
+fn a_check_that_fails_after_reading_every_session_loses_no_alert() {
+    let mut s = setup(true);
+    let env = environment(&s);
+    // Removing projects without sessions is the last thing a scan does.
+    let db = rusqlite::Connection::open(env.home.join("grace.db")).unwrap();
+    db.execute_batch(
+        "INSERT INTO projects (path, name) VALUES ('gone', 'Gone');
+         CREATE TRIGGER stuck BEFORE DELETE ON projects
+         BEGIN SELECT RAISE(ABORT, 'stuck'); END",
+    )
+    .unwrap();
+    let mut found = live::Found::default();
+    let failed = live::check(&mut s.store, &Config::default(), &env, &mut found);
+    assert!(format!("{:#}", failed.unwrap_err()).contains("stuck"));
+    assert!(found.alerts.is_empty(), "{found:?}");
+    let sessions = s.store.list_sessions(&SessionQuery::default()).unwrap();
+    assert_eq!(sessions.len(), 1, "it was read before the check failed");
+
+    // The next check has nothing new to read, and still finds the lost rule.
+    db.execute_batch("DROP TRIGGER stuck").unwrap();
+    live::check(&mut s.store, &Config::default(), &env, &mut found).unwrap();
+    assert_eq!(found.alerts.len(), 1, "{found:?}");
+}
+
+#[test]
+fn an_alert_that_cannot_be_saved_loses_no_other() {
+    let mut s = setup(true);
+    let mut keep = Keep::load(&s.project).unwrap().unwrap();
+    keep.add_rule_with_id("R3", "Ask before adding a package.", true)
+        .unwrap();
+    keep.save().unwrap();
+    s.scan();
+    // R2's alert is saved first, then R3's fails, as on a full disk.
+    let db = rusqlite::Connection::open(s.root.with_file_name("grace.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER disk_full BEFORE INSERT ON alerts WHEN NEW.rule_id = 'R3'
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    .unwrap();
+    assert!(live::new_alerts(&s.store).is_err());
+
+    db.execute_batch("DROP TRIGGER disk_full").unwrap();
+    let alerts = live::new_alerts(&s.store).unwrap();
+    let rules: Vec<&str> = alerts.iter().map(|alert| alert.rule_id.as_str()).collect();
+    assert_eq!(rules, ["R2", "R3"]);
+}
+
+#[test]
+fn a_check_that_cannot_list_a_tool_fails() {
+    let mut s = setup(true);
+    fs::remove_dir_all(&s.root).unwrap();
+    fs::write(&s.root, "not a folder").unwrap();
+    let env = environment(&s);
+    let mut found = live::Found::default();
+    let err = live::check(&mut s.store, &Config::default(), &env, &mut found).unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("Claude Code's sessions"), "{text}");
+    assert!(text.contains("couldn't list"), "{text}");
 }
 
 #[test]

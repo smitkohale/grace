@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3, Where you left off, is being built on the branch `m3-where-you-left-off` in its own worktree, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`).
-**Last session:** 2026-12-28. `0.2.1` is public as an early preview (M2 progress): one Grace at a time, no white flash at start, and a note that says where she goes when her window closes. They come from the Windows install check of 2026-12-17 and 18. Next: five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3 is being built in a separate session, on the branch `m3-where-you-left-off`. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2026-12-29. A check that fails now says so, in the window and in the tray (Queue item 6), on the branch `show-failed-check`, which sits on top of M3's. M3 is in a pull request, from a separate session on the branch `m3-where-you-left-off`. `0.2.1` has been public as an early preview since 2026-12-28 (M2 progress). Next: M3 onto `main`, then five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -378,7 +378,11 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 3. Done 2026-12-17: `v0.2.0` published as a pre-release, at your request before item 1 (M2 progress), and the README's download steps and problem form merged into `main`.
 4. Maintainer: apply for free Windows signing (SignPath Foundation), now that `v0.2.0` is public.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
-6. Show a failed scan. The window shows only per-file read errors, never the scan's own `error`; `grace serve` doesn't log it, and the desktop check only writes it to stderr. That's why CI's log didn't show item 5's cause. A crash anywhere in the scan job now ends it with an error instead of leaving it "running" (M2's review, `76d8ab0`), and that error is one this item should show.
+6. Done 2026-12-29, on the branch `show-failed-check`: a check that fails says so. It's written up for `0.3.0`, so it goes onto `main` after M3 and before the commit to tag.
+   - **In the window,** the seven pages that check your sessions show what went wrong, the reason under Show details, and Try again. They no longer say there's nothing, such as "No problems found", when Grace couldn't look.
+   - **In the tray,** "Grace couldn't check your sessions", and she tries again every minute. `grace serve` logs the error, and the CLI's commands name a tool they couldn't read.
+   - **Found on the way, and fixed:** a lost rule's alert was marked as shown before it was. If a later step of the same check failed, nobody saw it.
+   - **Checked:** 349 Rust tests, 130 UI tests, 32 end-to-end tests, lint, licenses, and the desktop app's lint. One end-to-end test puts a file where Claude Code keeps its sessions, then puts them back and presses Try again. The desktop app was tried on made-up data by breaking its settings file: the tray said so within 3 s of the next change to a session, tried again within a minute, and went back to normal by itself once the file was mended.
 7. Maintainer: in GitHub's email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my email", so the merge commits GitHub makes for pull requests use the no-reply address. M2's two merge commits stay as they are.
 8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
@@ -407,6 +411,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Running the same version's installer and choosing "Uninstall" keeps Grace's hook entries.
 - Undoing a block that created `settings.local.json` leaves an empty `.claude` folder, or a `{}` file after undos in another order.
 - The CLI's own AGENTS.md write still can't be undone once AGENTS.md is edited, unlike Connect's.
+- Found on 2026-12-29: when Claude Code's sessions folder is missing, or one project's folder in it can't be listed, those sessions leave Grace's list until it's back, and nothing says so. Tried on made-up data: with one folder, its problems stayed and weren't counted twice afterwards. `Adapter::discover` should report such folders, and a scan should keep their sessions. Best done before M4 adds a second adapter.
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.

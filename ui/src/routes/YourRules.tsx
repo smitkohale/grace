@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { useLocation } from "wouter";
 import { OnboardingLayout } from "../components/OnboardingLayout";
 import { RulesPicker } from "../components/RulesPicker";
+import { ScanProblem } from "../components/ScanProblem";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -36,10 +37,11 @@ export function YourRules() {
     <OnboardingLayout step={3} total={t.onboarding.steps}>
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.rules.title}</h1>
       <p className="mt-2 text-muted">{t.rules.subtitle}</p>
+      <ScanProblem scan={scan} />
 
       <section className="mt-8" aria-busy={projects.isPending}>
         {projects.isPending && <Skeleton className="h-24" />}
-        {projects.data && projects.data.length === 0 && (
+        {projects.data && projects.data.length === 0 && !scan.failed && (
           <p role="status" className="text-muted">
             {scan.scanning ? t.sessions.reading : t.rules.noProjects}
           </p>

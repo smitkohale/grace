@@ -320,7 +320,8 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
     Ok(!lost.is_empty())
 }
 
-/// The store, with new session data read first.
+/// The store, with new session data read first. What couldn't be read is named
+/// on stderr.
 pub(crate) fn scanned_store() -> Result<(Store, PathBuf)> {
     use grace_core::Redactor;
     use grace_core::config::Config;
@@ -331,12 +332,14 @@ pub(crate) fn scanned_store() -> Result<(Store, PathBuf)> {
     let config = Config::load(&env.grace_home)?;
     let mut store = Store::open(&env.grace_home.join("grace.db"))?;
     let adapters = scan::adapters_for(&config, &env);
-    scan::scan(
-        &mut store,
-        &adapters,
-        &Redactor::new(config.redact_emails),
-        &mut |_| {},
-    )?;
+    let redactor = Redactor::new(config.redact_emails);
+    let report = scan::scan(&mut store, &adapters, &redactor, &mut |_| {})?;
+    for unread in &report.unread {
+        eprintln!("Couldn't read {unread}");
+    }
+    for error in &report.errors {
+        eprintln!("Couldn't read a session: {error}");
+    }
     Ok((store, env.grace_home))
 }
 

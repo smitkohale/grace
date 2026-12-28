@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CircleDot } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { Link } from "wouter";
+import { ScanProblem } from "../components/ScanProblem";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import {
@@ -273,17 +274,21 @@ export function Home() {
   const scan = useScan();
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.home(todayFrom()) });
   const data = home.data;
+  // After a failed scan she still names what needs a look, but can't say that
+  // nothing does.
+  const greets = scan.failed ? !!data?.needs_a_look.length : data || !home.isError;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.home.title}</h1>
+      <ScanProblem scan={scan} />
       <div className="mt-6 space-y-4">
         {home.isError && (
           <p role="alert" className="text-coral">
             {t.home.loadError}
           </p>
         )}
-        {(data || !home.isError) && <Greeting data={data} reading={scan.scanning} />}
+        {greets && <Greeting data={data} reading={scan.scanning} />}
         {home.isPending && <Skeleton className="h-48" />}
         {data && data.cards.length > 0 && (
           <ul className="space-y-4">

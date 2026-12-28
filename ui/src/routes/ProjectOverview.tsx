@@ -11,6 +11,7 @@ import { useId } from "react";
 import { Link } from "wouter";
 import { BriefSwitch } from "../components/BriefSwitch";
 import { BOUNDARY_ICON } from "../components/boundaryIcons";
+import { ScanProblem } from "../components/ScanProblem";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { api, type OverviewItem } from "../lib/api";
@@ -117,7 +118,7 @@ function Day({ day, items }: { day: string; items: OverviewItem[] }) {
  */
 export function ProjectOverview({ id }: { id: number }) {
   const headingId = useId();
-  useScan();
+  const scan = useScan();
   const overview = useQuery({
     queryKey: ["project", id, "overview"],
     queryFn: () => api.overview(id),
@@ -126,6 +127,7 @@ export function ProjectOverview({ id }: { id: number }) {
 
   return (
     <>
+      <ScanProblem scan={scan} />
       <BriefSwitch projectId={id} />
       <section className="mt-8" aria-labelledby={headingId}>
         <h2 id={headingId} className="font-display text-lg font-semibold">
@@ -137,7 +139,9 @@ export function ProjectOverview({ id }: { id: number }) {
             {t.overview.loadError}
           </p>
         )}
-        {items && items.length === 0 && <p className="mt-1 text-muted">{t.overview.empty}</p>}
+        {items && items.length === 0 && !scan.failed && (
+          <p className="mt-1 text-muted">{t.overview.empty}</p>
+        )}
         {items && items.length > 0 && (
           <>
             <p className="text-muted">{t.overview.help}</p>
