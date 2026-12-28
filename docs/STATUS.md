@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3 starts with a plan and the maintainer's OK (R2).
-**Last session:** 2026-12-28. `0.2.1` is built and checked on the branch `install-check` (M2 progress): one Grace at a time, no white flash at start, and a note that says where she goes when her window closes. They come from the Windows install check of 2026-12-17 and 18. Next: publish `0.2.1` with the maintainer's OK, then five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3 is being built in a separate session, on the branch `m3-where-you-left-off`. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2026-12-28. `0.2.1` is tagged on `main`, but its release isn't public yet (M2 progress says what's left): one Grace at a time, no white flash at start, and a note that says where she goes when her window closes. They come from the Windows install check of 2026-12-17 and 18. Next: finish publishing `0.2.1`, which the maintainer approved on 2026-12-28, then five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). M3 is being built in a separate session, on the branch `m3-where-you-left-off`. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -311,7 +311,7 @@ Built on the branch `m2-why-it-broke`. The checkboxes in `docs/plans/m2.md` show
     - The "unknown publisher" warning (SmartScreen), which shows only for a browser download.
     - The tray icon's right-click menu, including Quit.
     - Notifications, uninstalling, and a fresh Windows account. These stay under "Later".
-- **`0.2.1`, the fixes from the install check: built and checked** (2026-12-28), on the branch `install-check`. Not pushed, tagged or published yet. The maintainer approved the fixes and the new dependency on 2026-12-18.
+- **`0.2.1`, the fixes from the install check: built and checked** (2026-12-28). Tagged `v0.2.1` at `86a64e1`, on `main`, after CI passed (7 checks). The release workflow builds a private draft; it isn't public yet. Left to do: try the draft's Windows installer over `0.2.0`, publish it as a pre-release with the prepared notes (pass `tag_name`, or the draft loses its tag), then point the README and the problem form at `0.2.1`. The maintainer approved the fixes and the new dependency on 2026-12-18.
   - **One Grace.** Opening her again brings her window back, and the second copy exits (`tauri-plugin-single-instance` 2.4.5, Apache-2.0 or MIT). It also brings in another version of `windows-sys`, which is declarations only. The release workflow checks the installers' sizes once it's tagged.
   - **No white flash.** The window starts in the theme it last had, and the page follows the system until Grace's script runs. This doesn't make her start faster.
   - **Where she went.** A note in the desktop window's sidebar says that closing the window keeps her in the tray, and where to find her icon, until it's dismissed. The README says so too.
