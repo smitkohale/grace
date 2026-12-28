@@ -25,6 +25,13 @@ export const en = {
       dark: "Theme: dark",
     },
   },
+  trayNote: {
+    closing: "Closing this window doesn't stop me: I keep watching from the tray.",
+    windows: "To open me again, click ^ next to the clock, then my icon.",
+    mac: "To open me again, click my icon in the menu bar at the top of the screen.",
+    linux: "To open me again, click my icon in the system tray.",
+    dismiss: "Got it",
+  },
   onboarding: {
     step: (n: number, total: number) => `Step ${n} of ${total}`,
     steps: 4,

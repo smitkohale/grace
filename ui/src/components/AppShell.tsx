@@ -5,6 +5,7 @@ import { cn } from "../lib/cn";
 import { setThemeChoice, type ThemeChoice, themeChoice } from "../lib/theme";
 import { GraceGlyph } from "../mascot/GraceGlyph";
 import { t } from "../strings/en";
+import { TrayNote } from "./TrayNote";
 
 function NavLink({
   href,
@@ -99,6 +100,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </ul>
         </nav>
         <div className="ml-auto md:mt-auto md:ml-0 md:p-2">
+          <TrayNote />
           <ThemeToggle />
         </div>
       </aside>

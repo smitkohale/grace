@@ -2,6 +2,14 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
+## 0.2.1: Fixes from the first install (unreleased)
+
+### Fixed
+
+- **Only one Grace runs.** Opening Grace while she was in the tray started a second copy, with a second tray icon, which could notify you twice. Now it brings her window back.
+- **No white flash at start.** The window and the page now start in Grace's own colours, light or dark, while she loads.
+- **Where Grace went.** Closing the window keeps Grace in the tray, and Windows 11 hides new tray icons behind the ^ next to the clock. A note in the window's sidebar now says so, until you dismiss it.
+
 ## 0.2.0: Why it broke (2026-12-11, early preview)
 
 When an AI breaks one of your rules, Grace finds the moment, says why in one plain sentence, shows the transcript lines it rests on, and offers one Fix it that you can undo. It can also stop some tool calls that would break a rule before they run. None of this uses AI.

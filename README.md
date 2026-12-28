@@ -39,6 +39,7 @@ The release notes are on the [release page](https://github.com/smitkohale/grace/
 The installers aren't signed yet, so your computer warns you the first time:
 
 - **Windows:** if you see "Windows protected your PC", choose **More info**, then **Run anyway**. Grace installs for you only, without admin rights.
+- **Closing the window doesn't quit Grace.** She keeps watching from the tray. On Windows, click **^** next to the clock to find her icon. To quit, right-click her icon and choose **Quit Grace**.
 - **Mac:** open the file and drag Grace to Applications. The first time, macOS won't let Grace open: go to **System Settings**, then **Privacy & Security**, and choose **Open Anyway**.
 - **Linux:** open the .deb with your software installer. For the AppImage, allow it to run as a program in its file properties, then open it.
 

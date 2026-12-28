@@ -105,6 +105,9 @@ Grace's engine is sophisticated. Users should never feel that.
 - A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
 - The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss".
 - Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
+- Only one Grace runs. Opening her again, from a shortcut or the Start menu, brings her window back.
+- Windows 11 hides a new app's tray icon behind the ^ next to the clock. Until it's dismissed, a note in the desktop window's sidebar says that closing it doesn't stop Grace, and where her icon is: "Closing this window doesn't stop me: I keep watching from the tray. To open me again, click ^ next to the clock, then my icon." On a Mac it names the menu bar.
+- The window starts in the page's colour, light or dark as it was last time, so it isn't blank white while the web view starts. The very first window waits until the web view is ready, because nothing says yet which theme to use.
 
 ### Notifications
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
