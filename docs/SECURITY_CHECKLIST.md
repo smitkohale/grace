@@ -82,6 +82,8 @@ Known vulnerabilities in Grace's dependencies at the last check (section 8), and
 | RUSTSEC-2026-0459 | libsqlite3-sys 0.38.2 (SQLite 3.53.2) | Not in practice: it needs Grace to open a crafted database and `-wal` pair, but Grace opens only its own `~/.grace/grace.db`, so an attacker would already need to write in Grace's folder. | None yet: rusqlite 0.40.2 needs libsqlite3-sys 0.38 |
 | RUSTSEC-2026-0724 | zbus 5.13.2 | Only on Linux, and only as a nuisance: another program running as the same person could cut Grace off from the desktop's messages. Until she's restarted, her notifications would stop, and opening her again wouldn't bring her window back. It gives access to nothing. | zbus 5.19.1 needs Rust 1.87 and adds a crate, `zcheapstr`; the workspace's `rust-version` is 1.85 |
 
+Withdrawn by its authors, with no known vulnerability: field-offset 0.3.6, found on 2026-12-28. Only the Linux app uses it, through gtk. 0.3.8 needs Rust 1.87, like the zbus fix, and the only version that works with 1.85 is an older one (0.3.1) that adds four crates.
+
 Fixed on 2026-12-11 by updating serde_json to 1.0.157: RUSTSEC-2026-0650, which let one crafted transcript line crash Grace's scan (see Runs), and RUSTSEC-2026-0649 and RUSTSEC-2026-0659, which couldn't reach Grace. The same `cargo update` replaced versions their authors had withdrawn: serde, serde_core and serde_derive 1.0.229 (now 1.0.230) and pin-project-lite 0.2.18 (now 0.2.19).
 
 ## Runs
