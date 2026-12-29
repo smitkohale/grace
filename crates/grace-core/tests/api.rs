@@ -78,6 +78,7 @@ fn serve(dir: tempfile::TempDir, home: PathBuf, project: PathBuf) -> Server {
         codex_home: home.join(".codex"),
         gemini_home: home.join(".gemini"),
         ollama_addr: SocketAddr::from(([127, 0, 0, 1], 9)),
+        opens_links: |_| false,
         home,
     };
     let options = ApiOptions {

@@ -196,9 +196,10 @@ fn open_window(app: &AppHandle) {
 }
 
 /// Reads new session data, re-checks rules and looks for broken ones. Notifies
-/// once per lost pinned rule, and once for all the rules found broken, even
-/// when a later step fails. The tray says when a check failed; a crash counts
-/// as one, and the next change is checked again.
+/// once per lost pinned rule, once per hand-off that lost rules, and once for
+/// all the rules found broken, even when a later step fails. The tray says
+/// when a check failed; a crash counts as one, and the next change is checked
+/// again.
 fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) {
     let mut found = live::Found::default();
     let latest = panics::caught(|| {

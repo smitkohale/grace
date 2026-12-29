@@ -16,12 +16,14 @@ pub mod event;
 pub mod evidence;
 pub mod fingerprint;
 pub mod fixes;
+pub mod handoff;
 pub mod hook;
 pub mod hooklog;
 pub mod incidents;
 pub mod keep;
 pub mod live;
 pub mod manifest;
+pub mod open_in;
 pub mod overview;
 pub mod panics;
 pub mod paths;
@@ -40,3 +42,12 @@ pub mod window_theme;
 
 pub use event::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId};
 pub use redact::{Redactor, one_line, prefix_chars, truncate_chars};
+
+/// Names as a sentence has them: "R1", "R1 and R2", "R1, R2 and D1".
+pub fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}

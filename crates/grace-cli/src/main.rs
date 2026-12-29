@@ -431,6 +431,7 @@ fn sessions(
         q: search,
         project,
         limit,
+        ..SessionQuery::default()
     })?;
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);

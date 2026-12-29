@@ -4,7 +4,7 @@
 
 use crate::adapters::{Adapter, ClaudeCode, Codex};
 use crate::process;
-use crate::{ToolId, paths};
+use crate::{ToolId, open_in, paths};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -50,6 +50,9 @@ pub struct DiscoveryEnv {
     pub codex_home: PathBuf,
     pub gemini_home: PathBuf,
     pub ollama_addr: SocketAddr,
+    /// Whether an app opens links that start with this. In tests, only those
+    /// they name, so no test opens an app.
+    pub opens_links: fn(&str) -> bool,
 }
 
 impl DiscoveryEnv {
@@ -71,6 +74,7 @@ impl DiscoveryEnv {
                 .ok()
                 .and_then(|addr| addr.parse().ok())
                 .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 11434))),
+            opens_links: open_in::handles,
             home,
         }
     }
@@ -85,7 +89,7 @@ impl DiscoveryEnv {
         Codex::new(self.codex_home.clone())
     }
 
-    fn find_executable(&self, name: &str) -> Option<PathBuf> {
+    pub(crate) fn find_executable(&self, name: &str) -> Option<PathBuf> {
         let names: Vec<String> = if cfg!(windows) {
             vec![format!("{name}.exe"), format!("{name}.cmd")]
         } else {
@@ -98,7 +102,7 @@ impl DiscoveryEnv {
     }
 
     /// A path under `%LOCALAPPDATA%` (Windows), if it exists.
-    fn local(&self, parts: &[&str]) -> Option<PathBuf> {
+    pub(crate) fn local(&self, parts: &[&str]) -> Option<PathBuf> {
         let mut path = self.local_app_data.clone()?;
         for part in parts {
             path.push(part);
@@ -261,7 +265,7 @@ fn cursor(env: &DiscoveryEnv) -> ToolStatus {
     s
 }
 
-fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
+pub(crate) fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
     let dir = env.home.join(".vscode").join("extensions");
     std::fs::read_dir(dir)
         .ok()?

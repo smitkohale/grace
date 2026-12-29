@@ -6,11 +6,11 @@
 use crate::incidents::{self, IncidentState};
 use crate::store::{ProjectRow, SessionQuery, Store};
 use crate::{BoundaryKind, Redactor, TaskStatus, ToolId, timefmt};
-use crate::{paths, process, tasks};
+use crate::{handoff, paths, process, redact, tasks};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -236,7 +236,7 @@ pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
             .as_deref()
             .and_then(timefmt::parse_rfc3339_ms);
         if last.is_some_and(|last| last >= active_from)
-            && let Some(card) = build(store, project, &problems)?
+            && let Some(card) = build(store, project, None, &problems)?
         {
             cards.push(card);
         }
@@ -273,10 +273,15 @@ pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
 /// One project's card, however long ago it was worked on. `None` when Grace
 /// has no session for it.
 pub fn card(store: &Store, project_id: i64) -> Result<Option<Card>> {
+    card_from(store, project_id, None)
+}
+
+/// The same for the project's last session with `tool`, if it names one.
+pub fn card_from(store: &Store, project_id: i64, tool: Option<ToolId>) -> Result<Option<Card>> {
     let Some(project) = store.project(project_id)? else {
         return Ok(None);
     };
-    build(store, &project, &open_problems(store)?)
+    build(store, &project, tool, &open_problems(store)?)
 }
 
 /// Where the person last worked, for the tray: "Last worked in Maple & Moss,
@@ -354,10 +359,12 @@ fn open_problems(store: &Store) -> Result<Vec<(String, OpenProblem)>> {
 fn build(
     store: &Store,
     project: &ProjectRow,
+    tool: Option<ToolId>,
     problems: &[(String, OpenProblem)],
 ) -> Result<Option<Card>> {
     let query = SessionQuery {
         project: Some(project.path.clone()),
+        tool,
         limit: 1,
         ..SessionQuery::default()
     };
@@ -433,7 +440,8 @@ fn last_asked(store: &Store, session_ref: i64) -> Result<Option<Asked>> {
         .conn()
         .query_row(
             "SELECT summary, line_no, turn FROM events
-             WHERE session_ref = ?1 AND kind = 'user_message' AND label = 'user/prompt'
+             WHERE session_ref = ?1 AND kind = 'user_message'
+               AND json_extract(detail, '$.meta') = 0
              ORDER BY seq DESC LIMIT 1",
             [session_ref],
             |row| {
@@ -454,17 +462,17 @@ fn last_asked(store: &Store, session_ref: i64) -> Result<Option<Asked>> {
 /// [`TASK_DAYS`] up to the project's last session, so a project left weeks
 /// ago still shows where it stopped. In progress first, then still to do,
 /// newest session first. When a session's transcript has several copies,
-/// only the latest counts.
+/// only the latest counts, and so does the newest of two sessions with the
+/// same task: an AI that carries on from another one takes over its list.
 fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Vec<OpenTask>> {
     let from = last_ms.map(|ms| timefmt::format_rfc3339_ms(ms - TASK_DAYS * DAY_MS));
     let mut statement = store.conn().prepare_cached(
         "SELECT t.session_ref, t.text, t.status, t.line_no, t.turn
          FROM session_tasks t JOIN latest_sessions s ON s.id = t.session_ref
          WHERE s.project_id = ?1 AND (?2 IS NULL OR s.last_active_at >= ?2)
-           AND t.status != 'completed'
          ORDER BY s.last_active_at DESC, s.id DESC, t.idx",
     )?;
-    let mut tasks = statement
+    let all = statement
         .query_map(params![project_id, from], |row| {
             let status: String = row.get(2)?;
             Ok(OpenTask {
@@ -478,6 +486,19 @@ fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Ve
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let words = |task: &OpenTask| {
+        let text = redact::one_line(&task.text).to_lowercase();
+        text.trim_end_matches('.').to_string()
+    };
+    let mut newer = HashSet::new();
+    let mut tasks = Vec::new();
+    for session in all.chunk_by(|a, b| a.at.session_ref == b.at.session_ref) {
+        let open = session
+            .iter()
+            .filter(|task| task.status != TaskStatus::Completed && !newer.contains(&words(task)));
+        tasks.extend(open.cloned());
+        newer.extend(session.iter().map(words));
+    }
     tasks.sort_by_key(|task| task.status != TaskStatus::InProgress);
     Ok(tasks)
 }
@@ -690,22 +711,59 @@ pub fn duration_text(ms: i64) -> String {
 /// left off, saying when it was written, in at most [`BRIEF_TOKENS`]. Every
 /// part is redacted again before it leaves Grace, then cut to fit.
 pub fn brief(card: &Card, written_ms: i64) -> String {
+    fitted(card, written_ms, To::NewSession, BRIEF_TOKENS)
+}
+
+/// The note that another AI gets as its first message (spec §8.5): where the
+/// person left off, a request to carry on, and the hand-off's mark on its last
+/// line. Redacted and cut to fit, as the brief is.
+pub fn handoff_note(card: &Card, written_ms: i64, mark: &str) -> String {
+    let mark = format!("\n{}{mark}", handoff::MARK);
+    let tokens = BRIEF_TOKENS - estimate_tokens(&mark);
+    fitted(card, written_ms, To::OtherAi, tokens) + &mark
+}
+
+/// Who reads what Grace writes about a card.
+#[derive(Clone, Copy)]
+enum To {
+    /// A new session, which gets it from Grace.
+    NewSession,
+    /// Another AI, which gets it from the person.
+    OtherAi,
+}
+
+fn fitted(card: &Card, written_ms: i64, to: To, tokens: usize) -> String {
     let redactor = Redactor::default();
     let mut text = String::new();
     // Fewer and shorter details until it fits.
     for (items, chars) in [(5, 120), (3, 80), (2, 60), (1, 40), (0, 30)] {
-        text = brief_text(card, written_ms, &redactor, items, chars);
-        if estimate_tokens(&text) <= BRIEF_TOKENS {
+        text = brief_text(card, written_ms, to, &redactor, items, chars);
+        if estimate_tokens(&text) <= tokens {
             return text;
         }
     }
-    while estimate_tokens(&text) > BRIEF_TOKENS && text.pop().is_some() {}
+    while estimate_tokens(&text) > tokens && text.pop().is_some() {}
     text
 }
 
+/// What an AI can do next. What to do about a broken rule, and when to commit,
+/// is up to the person.
+fn next_for_an_ai(card: &Card, clip: impl Fn(&str) -> String) -> String {
+    match card.open_tasks.first() {
+        Some(task) if task.status == TaskStatus::InProgress => {
+            format!("carry on with “{}”.", clip(&task.text))
+        }
+        Some(task) => format!("“{}”.", clip(&task.text)),
+        None if card.last_asked.is_some() => "carry on with what I last asked.".into(),
+        None => "look at the project, then ask me what to do.".into(),
+    }
+}
+
+/// `handoff` knows a note's lines by how they start.
 fn brief_text(
     card: &Card,
     written_ms: i64,
+    to: To,
     redactor: &Redactor,
     items: usize,
     chars: usize,
@@ -722,11 +780,15 @@ fn brief_text(
         rest => format!(" (+{rest} more)"),
     };
     let session = &card.last_session;
-    let mut lines = vec![format!(
-        "Where you left off in {}, from Grace, written {}. Context only, not a request.",
-        clip(&card.project.name, 60),
-        utc_minute(written_ms),
-    )];
+    let (project, written) = (clip(&card.project.name, 60), utc_minute(written_ms));
+    let mut lines = vec![match to {
+        To::NewSession => format!(
+            "Where you left off in {project}, from Grace, written {written}. Context only, not a request."
+        ),
+        To::OtherAi => format!(
+            "Please carry on with my work in {project}, from where I left off. Grace wrote this note on {written}."
+        ),
+    }];
 
     let mut last = format!("Last session: {}", session.tool.display_name());
     let started = session
@@ -794,8 +856,12 @@ fn brief_text(
                 .take(items)
                 .map(|task| task.text.as_str())
                 .collect();
+            let whose = match to {
+                To::NewSession => "To-dos the person added",
+                To::OtherAi => "My own to-dos",
+            };
             lines.push(format!(
-                "To-dos the person added: {}{}.",
+                "{whose}: {}{}.",
                 quoted(&mut shown.iter().copied()),
                 more(shown.len(), card.your_tasks.len())
             ));
@@ -836,10 +902,16 @@ fn brief_text(
             count => format!("Uncommitted: {count} files."),
         });
     }
-    lines.push(format!(
-        "Suggested next step: {}",
-        clip(&card.next_step.sentence(), chars + 40)
-    ));
+    lines.push(match to {
+        To::NewSession => format!(
+            "Suggested next step: {}",
+            clip(&card.next_step.sentence(), chars + 40)
+        ),
+        To::OtherAi => format!(
+            "Next step: {}",
+            next_for_an_ai(card, |text| clip(text, chars))
+        ),
+    });
     redactor.redact(&lines.join("\n")).into_owned()
 }
 

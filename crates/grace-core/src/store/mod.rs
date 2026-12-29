@@ -85,6 +85,7 @@ pub struct SessionQuery {
     pub q: Option<String>,
     /// Exact project path.
     pub project: Option<String>,
+    pub tool: Option<ToolId>,
     pub limit: u32,
 }
 
@@ -423,6 +424,7 @@ impl Store {
              WHERE (?1 IS NULL OR s.title LIKE ?1 ESCAPE '\\' OR s.first_prompt LIKE ?1 ESCAPE '\\'
                     OR s.last_prompt LIKE ?1 ESCAPE '\\' OR p.name LIKE ?1 ESCAPE '\\')
                AND (?2 IS NULL OR p.path = ?2)
+               AND (?4 IS NULL OR s.tool = ?4)
                AND NOT EXISTS (
                    SELECT 1 FROM sessions newer
                    WHERE newer.session_id = s.session_id AND newer.id != s.id
@@ -432,9 +434,10 @@ impl Store {
              ORDER BY s.last_active_at DESC NULLS LAST, s.id DESC
              LIMIT ?3"
         );
+        let tool = query.tool.map(ToolId::as_str);
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![pattern, query.project, limit], session_row)?
+            .query_map(params![pattern, query.project, limit, tool], session_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }

@@ -601,7 +601,7 @@ fn never_loaded_when_agents_md_didnt_have_it_yet() {
     assert_eq!(v.reason.as_deref(), Some("agents_not_synced"));
     assert_eq!(
         clause(&v),
-        "R1 never reached it: AGENTS.md loaded, but Grace's block there didn't have R1 yet."
+        "R1 never reached it: AGENTS.md loaded, but Grace's block there didn't have R1."
     );
     assert_eq!(
         cited(&v),

@@ -557,12 +557,10 @@ impl Reader<'_> {
         if prompt.typed {
             self.p.state.turn += 1;
             self.p.state.info.turns = self.p.state.turn;
-            if !words.is_empty() {
-                self.p.asked(words);
-            }
         }
         let summary = match words {
             "" => "(an image)".to_string(),
+            words if prompt.typed => self.p.prompted(words, e, sink)?,
             words => self.p.clean(words, SUMMARY_CHARS),
         };
         let detail = json!({ "meta": !prompt.typed });

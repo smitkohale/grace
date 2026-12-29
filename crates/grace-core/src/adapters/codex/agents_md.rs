@@ -61,9 +61,19 @@ impl Why {
         }
     }
 
+    /// Whether these sentences name the rule. The others go for every rule.
+    pub fn names_the_rule(self) -> bool {
+        matches!(self, Why::Override | Why::OverLimit(1..))
+    }
+
     /// Why, and what the person can do about it. `None` when adding the rule
     /// to AGENTS.md is enough.
     pub fn advice(self, id: &str) -> Option<String> {
+        Some(format!("{} Then start a new chat.", self.remedy(id)?))
+    }
+
+    /// [`Why::advice`] before there's a chat.
+    pub fn remedy(self, id: &str) -> Option<String> {
         let what = match self {
             Why::NotTrusted => {
                 "If you trust what's in this folder, mark it as trusted in Codex's settings."
@@ -83,7 +93,7 @@ impl Why {
         };
         let mut because = self.because(id);
         because[..1].make_ascii_uppercase();
-        Some(format!("{because} {what} Then start a new chat."))
+        Some(format!("{because} {what}"))
     }
 }
 
@@ -182,31 +192,42 @@ impl AgentsMd {
         }
     }
 
+    /// Whether a rule would load.
+    pub fn loads(&self, rule: &str) -> bool {
+        self.trusted && self.reads(rule)
+    }
+
+    fn files(&self) -> impl Iterator<Item = &(String, Vec<u8>, usize)> {
+        self.folders
+            .iter()
+            .filter_map(|folder| folder.file.as_ref())
+    }
+
+    /// Whether a rule is in the part of the files that Codex reads.
+    fn reads(&self, rule: &str) -> bool {
+        self.files()
+            .any(|(_, text, used)| holds(rule, &text[..*used]))
+    }
+
     /// Why a rule that's in the project's files wouldn't load. `None` when it
     /// would, and when it isn't in them. `loaded` says that Codex did load
     /// some, so the folder was trusted.
     pub fn why_not(&self, rule: &str, loaded: bool) -> Option<Why> {
-        let has = |text: &[u8]| manifest::holds_rule(rule, &String::from_utf8_lossy(text));
-        let on_disk = |path: PathBuf| fs::read(path).is_ok_and(|text| has(&text));
+        let on_disk = |path: PathBuf| fs::read(path).is_ok_and(|text| holds(rule, &text));
         if !self.trusted && !loaded {
             return Some(Why::NotTrusted);
         }
-        let files = || {
-            self.folders
-                .iter()
-                .filter_map(|folder| folder.file.as_ref())
-        };
-        if files().any(|(_, text, used)| has(&text[..*used])) {
+        if self.reads(rule) {
             return None;
         }
         let mut hidden = self
             .folders
             .iter()
             .filter_map(|folder| folder.hidden.as_ref());
-        if hidden.any(|text| has(text)) {
+        if hidden.any(|text| holds(rule, text)) {
             return Some(Why::Override);
         }
-        if files().any(|(_, text, _)| has(text)) {
+        if self.files().any(|(_, text, _)| holds(rule, text)) {
             return Some(Why::OverLimit(self.limit));
         }
         let in_claude = |folder: &Folder| on_disk(folder.path.join("CLAUDE.md"));
@@ -215,6 +236,10 @@ impl AgentsMd {
             .any(in_claude)
             .then_some(Why::OnlyInClaude)
     }
+}
+
+fn holds(rule: &str, text: &[u8]) -> bool {
+    manifest::holds_rule(rule, &String::from_utf8_lossy(text))
 }
 
 /// Whether `marker` makes `folder` a project's root. A `.git` folder needs

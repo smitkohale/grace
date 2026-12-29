@@ -459,6 +459,7 @@ async fn list_sessions(
             q: params.q,
             project: params.project,
             limit: params.limit.unwrap_or(200).min(1_000),
+            ..SessionQuery::default()
         })
     })
     .await?;

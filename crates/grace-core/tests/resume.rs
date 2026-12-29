@@ -286,6 +286,55 @@ fn an_older_copy_of_a_session_adds_no_tasks() {
     assert_eq!(tasks, [("Resume", current)]);
 }
 
+/// An AI that carries on from another one often takes over its task list. What
+/// became of a task there is what counts.
+#[test]
+fn a_task_in_two_lists_counts_once_as_the_newest_left_it() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    let first = f.session(
+        &maple,
+        Spec {
+            id: "first",
+            started: "2026-12-17T08:00:00.000Z",
+            ended: "2026-12-17T09:00:00.000Z",
+            tasks: &[
+                ("Price the teas", TaskStatus::InProgress, 4),
+                ("Price the cakes", TaskStatus::Pending, 5),
+                ("Write docs", TaskStatus::Pending, 6),
+            ],
+            ..Spec::default()
+        },
+    );
+    let next = f.session(
+        &maple,
+        Spec {
+            id: "next",
+            started: "2026-12-17T09:30:00.000Z",
+            ended: "2026-12-17T10:00:00.000Z",
+            tasks: &[
+                ("Price the teas", TaskStatus::Completed, 8),
+                ("price the  cakes.", TaskStatus::InProgress, 9),
+            ],
+            ..Spec::default()
+        },
+    );
+
+    let card = f.card("Maple & Moss");
+    let tasks: Vec<(&str, TaskStatus, i64)> = card
+        .open_tasks
+        .iter()
+        .map(|task| (task.text.as_str(), task.status, task.at.session_ref))
+        .collect();
+    assert_eq!(
+        tasks,
+        [
+            ("price the  cakes.", TaskStatus::InProgress, next),
+            ("Write docs", TaskStatus::Pending, first),
+        ]
+    );
+}
+
 #[test]
 fn an_older_copy_of_a_session_isnt_listed_again() {
     let mut f = Fixture::new();

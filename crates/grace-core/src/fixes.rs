@@ -478,7 +478,10 @@ fn build(
         first,
     };
     let mut plan = match first.verdict.kind {
-        VerdictKind::NeverLoaded | VerdictKind::NotOnRecord | VerdictKind::LostAtContextChange
+        VerdictKind::NeverLoaded
+        | VerdictKind::NotOnRecord
+        | VerdictKind::LostAtContextChange
+        | VerdictKind::LostInHandoff
             if codex =>
         {
             fix.connect_codex()?
@@ -487,11 +490,10 @@ fn build(
         VerdictKind::Ignored if codex => advice(format!(
             "Tell Codex that it broke {id}, and ask it to put that right. Grace can't stop Codex before it breaks a rule yet."
         )),
-        VerdictKind::NeverLoaded | VerdictKind::NotOnRecord => fix.connect()?,
+        VerdictKind::NeverLoaded | VerdictKind::NotOnRecord | VerdictKind::LostInHandoff => {
+            fix.connect()?
+        }
         VerdictKind::LostAtContextChange => fix.pin_and_resend()?,
-        VerdictKind::LostInHandoff => advice(format!(
-            "{id} didn't make it into the session the work continued in. Until Grace carries rules across hand-offs, check that {id} is in the new session's first message."
-        )),
         VerdictKind::CutShort => fix.cut_short(),
         VerdictKind::Overridden => fix.decision(decision_text)?,
         VerdictKind::SafetyCheckDidntFire

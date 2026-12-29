@@ -42,6 +42,7 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
     context::given_before(judge.store, judge.session_ref, &lines, look)?;
     let given = last.ok_or_else(|| anyhow!("line {asked} isn't there any more"))?;
     let evidence = Evidence { judge, given };
+    let mut chats = evidence.chats();
 
     let id = &judge.rule.id;
     let holds = holding(judge, &evidence.given);
@@ -95,19 +96,43 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
                 ));
                 judge.lost_at(change)
             }
-            None => evidence.never_loaded(&mut citations, &mut confidence_reasons)?,
+            None => {
+                let why = evidence.why_not_there(&mut citations, &mut confidence_reasons)?;
+                judge.never_had(asked, why, &mut citations, &mut chats)?
+            }
         })
     };
-    let chats = evidence.given.chats.iter();
     Ok(Found {
         status,
         citations,
-        chats: chats.map(|chat| chat.session_id.clone()).collect(),
+        chats,
         gone,
         conflict,
         confidence,
         confidence_reasons,
     })
+}
+
+/// Where the rule was in what the model had for its answer on this line, and
+/// the chats that line can be from. `None` when it wasn't there.
+pub(super) fn had(
+    judge: &Judge,
+    answer: u64,
+    what: String,
+) -> Result<Option<(Citation, Vec<String>)>> {
+    let mut last = None;
+    let look = &mut |_, given: &Given| last = Some(given.clone());
+    let lines = BTreeSet::from([answer]);
+    context::given_before(judge.store, judge.session_ref, &lines, look)?;
+    let Some(given) = last else {
+        return Ok(None);
+    };
+    let Some((Status::Reached | Status::Changed, place)) = holding(judge, &given) else {
+        return Ok(None);
+    };
+    let evidence = Evidence { judge, given };
+    let cited = evidence.cite(what, spot(&evidence.given, place))?;
+    Ok(Some((cited, evidence.chats())))
 }
 
 /// The line where the model asked for the call that broke the rule: its
@@ -190,6 +215,12 @@ struct Evidence<'j> {
 }
 
 impl Evidence<'_> {
+    /// The chat, and the ones it continues.
+    fn chats(&self) -> Vec<String> {
+        let chats = self.given.chats.iter();
+        chats.map(|chat| chat.session_id.clone()).collect()
+    }
+
     fn cite(&self, what: impl Into<String>, spot: Spot) -> Result<Citation> {
         let chat = &self.given.chats[spot.chat];
         Ok(Citation {
@@ -250,13 +281,14 @@ impl Evidence<'_> {
         }
     }
 
-    /// The rule never was in what the model had. Its own AGENTS.md says so;
+    /// Why the rule never was in what the model had: the reason, and how a
+    /// sentence ends with it. The model's own AGENTS.md says that it wasn't;
     /// for why, there are only the project's files.
-    fn never_loaded(
+    fn why_not_there(
         &self,
         citations: &mut Vec<Citation>,
         confidence_reasons: &mut Vec<String>,
-    ) -> Result<Decided> {
+    ) -> Result<(&'static str, String)> {
         let (judge, id) = (self.judge, &self.judge.rule.id);
         let loaded = self.given.rules.is_some();
         if loaded {
@@ -265,7 +297,7 @@ impl Evidence<'_> {
         }
         let file = evidence::source_file(judge.store, judge.session_ref)?;
         let files = AgentsMd::find(agents_md::home_of(&file), judge.project, None);
-        let (reason, because) = match files.why_not(&judge.rule.text, loaded) {
+        Ok(match files.why_not(&judge.rule.text, loaded) {
             Some(why) => {
                 confidence_reasons.push(
                     "Why it wasn't there comes from the project's files as they are now."
@@ -275,18 +307,13 @@ impl Evidence<'_> {
             }
             None if loaded => (
                 "agents_not_synced",
-                format!("AGENTS.md loaded, but Grace's block there didn't have {id} yet."),
+                format!("AGENTS.md loaded, but Grace's block there didn't have {id}."),
             ),
             None => (
                 "file_not_loaded",
                 format!("AGENTS.md, where {id} is kept, wasn't loaded."),
             ),
-        };
-        Ok((
-            VerdictKind::NeverLoaded,
-            Some(reason.to_string()),
-            format!("{id} never reached it: {because}"),
-        ))
+        })
     }
 
     /// The latest prompt, answer of a tool, or AGENTS.md that asks for what

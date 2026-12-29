@@ -226,7 +226,7 @@ fn never_loaded_when_agents_md_lacked_the_rule() {
     assert_eq!(v.reason.as_deref(), Some("agents_not_synced"));
     assert!(
         v.sentence.ends_with(
-            "R5 never reached it: AGENTS.md loaded, but Grace's block there didn't have R5 yet."
+            "R5 never reached it: AGENTS.md loaded, but Grace's block there didn't have R5."
         ),
         "{}",
         v.sentence

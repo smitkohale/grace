@@ -1,53 +1,60 @@
 //! Live mode (spec §8.2): the desktop app watches session folders, re-reads
 //! what changed, re-checks rules, and alerts once when a pinned rule is lost
-//! after a context change. Nothing here needs an AI.
+//! after a context change, or any rule in a hand-off. Nothing here needs an AI.
 
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::incidents::{self, NewIncident};
-use crate::manifest::{self, Status};
-use crate::store::Store;
-use crate::{Redactor, briefs, scan, timefmt};
+use crate::keep::{Keep, Rule};
+use crate::manifest::{self, Check, Status};
+use crate::store::{Store, project_name};
+use crate::{BoundaryKind, Redactor, ToolId, briefs, handoff, listed, scan, timefmt};
 use anyhow::{Context, Result, bail};
 use notify::{RecursiveMode, Watcher as _};
 use rusqlite::params;
-use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
-/// A pinned rule lost after a context change, worth one notification.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A pinned rule lost after a context change, or all that a hand-off lost:
+/// worth one notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
-    pub project_id: i64,
     pub project: String,
-    pub session_ref: i64,
-    pub boundary_idx: i64,
-    /// The change it was lost at: a `BoundaryKind`, such as `compaction`.
+    /// The AI that doesn't have them.
+    pub tool: ToolId,
+    /// The change they were lost at: a `BoundaryKind`, such as `compaction`.
     pub kind: String,
-    pub rule_id: String,
-    pub rule_text: String,
+    pub rules: Vec<Rule>,
 }
 
 impl Alert {
     /// One short line, saying what happened (DESIGN §4: no blame).
     pub fn title(&self) -> String {
-        let id = &self.rule_id;
+        let (what, was) = match self.rules.as_slice() {
+            [rule] => (rule.id.clone(), "was"),
+            rules => (format!("{} rules", rules.len()), "were"),
+        };
         match self.kind.as_str() {
-            "compaction" => format!("{id} was lost after a compaction"),
-            "resume" => format!("{id} was lost when the session resumed"),
-            "model_switch" => format!("{id} was lost after a model switch"),
-            "instructions_changed" => format!("{id} was lost when AGENTS.md changed"),
-            "handoff" => format!("{id} was lost in a hand-off"),
-            _ => format!("{id} didn't load when the session started"),
+            "compaction" => format!("{what} {was} lost after a compaction"),
+            "resume" => format!("{what} {was} lost when the session resumed"),
+            "model_switch" => format!("{what} {was} lost after a model switch"),
+            "instructions_changed" => format!("{what} {was} lost when AGENTS.md changed"),
+            "handoff" => format!("{what} {was} lost in a hand-off"),
+            _ => format!("{what} didn't load when the session started"),
         }
     }
 
     pub fn body(&self) -> String {
-        format!(
-            "{}: “{}” Open Grace to see why.",
-            self.project, self.rule_text
-        )
+        let what = match self.rules.as_slice() {
+            [rule] => format!("“{}”", rule.text),
+            rules => {
+                let ids: Vec<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
+                let tool = self.tool.display_name();
+                format!("{} didn't reach {tool}.", listed(&ids))
+            }
+        };
+        format!("{}: {what} Open Grace to see why.", self.project)
     }
 }
 
@@ -85,22 +92,30 @@ pub fn check(
     Ok(())
 }
 
-/// Re-checks every project with rules against its latest session and returns
-/// the lost pinned rules not alerted before, remembering them.
+/// Re-checks every project with rules against its latest session, and every
+/// hand-off with something new in its chats. Returns what was lost and not
+/// alerted before, remembering it.
 pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
     let mut alerts = Vec::new();
     let checks = manifest::check_latest(store)?;
     // All or none: an alert saved before one that fails would never be shown.
     let tx = store.conn().unchecked_transaction()?;
     for latest in checks {
-        let (project, found) = (&latest.project, &latest.manifest);
-        let Some(check) = found
-            .checks
-            .iter()
-            .rev()
-            .find(|check| check.request_line.is_some())
-        else {
+        let session_ref = latest.manifest.session_ref;
+        let mut checks = latest.manifest.checks.iter().rev();
+        let Some(check) = checks.find(|check| check.request_line.is_some()) else {
             continue;
+        };
+        // A hand-off of Grace's own comes below. A note from elsewhere took
+        // nothing away, so what isn't there was lost before it.
+        let took_nothing = |check: &Check| check.kind == BoundaryKind::Handoff.as_str();
+        let handed_over = took_nothing(check);
+        if handed_over && handoff::is_known(store, session_ref, check.boundary_idx)? {
+            continue;
+        }
+        let at = match handed_over {
+            true => checks.find(|check| !took_nothing(check)).unwrap_or(check),
+            false => check,
         };
         for delivery in &check.deliveries {
             if !delivery.pinned || delivery.status != Status::Lost {
@@ -108,29 +123,55 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
             }
             let inserted = tx.execute(
                 "INSERT OR IGNORE INTO alerts (session_ref, boundary_idx, rule_id, notified_at) VALUES (?1, ?2, ?3, ?4)",
-                params![found.session_ref, check.boundary_idx, delivery.rule_id, timefmt::now_rfc3339()],
+                params![session_ref, at.boundary_idx, delivery.rule_id, timefmt::now_rfc3339()],
             )?;
             if inserted == 0 {
                 continue;
             }
-            let rule_text = latest
-                .rules
-                .iter()
-                .find(|rule| rule.id == delivery.rule_id)
-                .map(|rule| rule.text.clone())
-                .unwrap_or_default();
+            let mut rules = latest.rules.iter();
             alerts.push(Alert {
-                project_id: project.id,
-                project: project.name.clone(),
-                session_ref: found.session_ref,
-                boundary_idx: check.boundary_idx,
-                kind: check.kind.clone(),
-                rule_id: delivery.rule_id.clone(),
-                rule_text,
+                project: latest.project.name.clone(),
+                tool: latest.tool,
+                kind: at.kind.clone(),
+                rules: Vec::from_iter(rules.find(|rule| rule.id == delivery.rule_id).cloned()),
             });
         }
     }
+    alerts.extend(lost_in_handoffs(store)?);
     tx.commit()?;
+    Ok(alerts)
+}
+
+/// One for each hand-off with rules that didn't arrive, in whichever chat the
+/// note was sent. Not for a rule the person has reworded or removed since, nor
+/// for one they knew wouldn't load.
+fn lost_in_handoffs(store: &Store) -> Result<Vec<Alert>> {
+    let mut alerts = Vec::new();
+    for (mark, size) in handoff::to_check(store)? {
+        let Some(handoff) = handoff::get(store, &mark)? else {
+            continue;
+        };
+        let keep = Keep::load(Path::new(&handoff.project_path));
+        let rules = keep.and_then(|keep| keep.map_or(Ok(Vec::new()), |keep| keep.rules()));
+        let (Ok(rules), Ok(arrivals)) = (rules, handoff::arrivals(store, &handoff)) else {
+            continue;
+        };
+        let alert = arrivals.iter().find_map(|arrival| {
+            let lost: Vec<Rule> = rules
+                .iter()
+                .filter(|rule| arrival.lost(rule))
+                .cloned()
+                .collect();
+            (!lost.is_empty()).then(|| Alert {
+                project: project_name(&handoff.project_path),
+                tool: arrival.tool,
+                kind: BoundaryKind::Handoff.to_string(),
+                rules: lost,
+            })
+        });
+        handoff::checked(store, &mark, size, alert.is_some())?;
+        alerts.extend(alert);
+    }
     Ok(alerts)
 }
 

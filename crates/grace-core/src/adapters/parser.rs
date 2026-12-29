@@ -3,7 +3,7 @@
 
 use super::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem};
 use crate::{
-    Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, paths, prefix_chars,
+    Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, handoff, paths, prefix_chars,
     truncate_chars,
 };
 use anyhow::{Context, Result, bail};
@@ -253,14 +253,28 @@ impl<'r> Parser<'r> {
         self.write(event, e, sink)
     }
 
-    /// Remembers what the person asked, for the session's title and card.
-    pub fn asked(&mut self, words: &str) {
-        let prompt = self.clean(words, PROMPT_CHARS);
-        let info = &mut self.state.info;
-        if info.first_prompt.is_none() {
-            info.first_prompt = Some(prompt.clone());
+    /// The person's message. Remembers what it asks for, for the session's
+    /// title and card, and says so in one line. With Grace's note in it, it's
+    /// a hand-off.
+    pub fn prompted(&mut self, words: &str, e: &Value, sink: Sink) -> Result<String> {
+        let mut asked = Some(Cow::Borrowed(words));
+        if let Some(mark) = handoff::mark_in(words) {
+            let detail = json!({ "mark": mark });
+            self.boundary(BoundaryKind::Handoff, e, detail.clone(), sink)?;
+            let summary = format!("Grace's note, hand-off {mark}");
+            let handed = ev(EventKind::Handoff, "user/handoff", summary, detail);
+            self.push(handed, e, sink)?;
+            asked = handoff::asked_in(words).map(Cow::Owned);
         }
-        info.last_prompt = Some(prompt);
+        if let Some(asked) = &asked {
+            let prompt = self.clean(asked, PROMPT_CHARS);
+            let info = &mut self.state.info;
+            if info.first_prompt.is_none() {
+                info.first_prompt = Some(prompt.clone());
+            }
+            info.last_prompt = Some(prompt);
+        }
+        Ok(self.clean(&asked.unwrap_or(Cow::Borrowed(words)), SUMMARY_CHARS))
     }
 
     pub fn saw_model(&mut self, model: &str) {

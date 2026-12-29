@@ -257,5 +257,24 @@ pub const MIGRATIONS: &[&str] = &[
     // when its session is gone.
     r"
     ALTER TABLE incidents ADD COLUMN tool TEXT NOT NULL DEFAULT 'claude_code';
+
+    -- The notes Grace wrote for carrying on in another AI. The mark ties the
+    -- chat that starts with one to the session it goes on from.
+    CREATE TABLE handoffs (
+        mark TEXT PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        from_tool TEXT NOT NULL,
+        from_session_id TEXT NOT NULL,
+        to_tool TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        note TEXT NOT NULL,
+        -- keep.toml's, at that time: JSON lists of {id, text, loads}.
+        rules TEXT NOT NULL,
+        decisions TEXT NOT NULL,
+        -- How much its chats held when Grace last looked for lost rules.
+        checked_size INTEGER,
+        -- When the person was told that a rule didn't arrive.
+        alerted_at TEXT
+    );
     ",
 ];

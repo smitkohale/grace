@@ -16,7 +16,7 @@ use crate::adapters::codex::context::{self, Missing};
 use crate::evidence::{self, InstructionLoad, RequestRef};
 use crate::keep::{Keep, Rule};
 use crate::store::{ProjectRow, SessionQuery, Store};
-use crate::timefmt;
+use crate::{BoundaryKind, ToolId, timefmt};
 use anyhow::{Result, bail};
 use regex::Regex;
 use rusqlite::params;
@@ -149,7 +149,7 @@ pub fn classify(rule_text: &str, received: &str) -> Status {
 }
 
 /// What the model received, cleaned up once to look for many rules.
-struct Cleaned<'a> {
+pub(crate) struct Cleaned<'a> {
     received: &'a str,
     whole: String,
     /// Its lines, for the rules that aren't there word for word.
@@ -157,7 +157,7 @@ struct Cleaned<'a> {
 }
 
 impl<'a> Cleaned<'a> {
-    fn new(received: &'a str) -> Self {
+    pub fn new(received: &'a str) -> Self {
         Cleaned {
             received,
             whole: normalize(received),
@@ -165,7 +165,7 @@ impl<'a> Cleaned<'a> {
         }
     }
 
-    fn classify(&self, rule_text: &str) -> Status {
+    pub fn classify(&self, rule_text: &str) -> Status {
         let rule = normalize_line(rule_text);
         if rule.is_empty() {
             return Status::Lost;
@@ -254,11 +254,22 @@ pub(crate) struct ContextChange {
     pub line_no: u64,
     /// When it happened, as the transcript has it.
     pub at: Option<String>,
+    /// A hand-off's own.
+    pub mark: Option<String>,
+}
+
+impl ContextChange {
+    /// Whether what the AI had before is gone, or sent again. A hand-off only
+    /// adds a note to it.
+    pub fn starts_over(&self) -> bool {
+        self.kind != BoundaryKind::Handoff.as_str()
+    }
 }
 
 pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<ContextChange>> {
     let mut statement = store.conn().prepare(
-        "SELECT idx, kind, event_seq, line_no, ts FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
+        "SELECT idx, kind, event_seq, line_no, ts, json_extract(detail, '$.mark')
+         FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
     )?;
     let rows = statement.query_map([session_ref], |row| {
         Ok(ContextChange {
@@ -267,6 +278,7 @@ pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<Con
             event_seq: row.get::<_, i64>(2)? as u64,
             line_no: row.get::<_, i64>(3)? as u64,
             at: row.get(4)?,
+            mark: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -290,7 +302,7 @@ pub fn received(store: &Store, session_ref: i64, request: &RequestRef) -> Result
     let start = context_changes(store, session_ref)?
         .iter()
         .rev()
-        .find(|change| change.event_seq <= request.seq)
+        .find(|change| change.event_seq <= request.seq && change.starts_over())
         .map_or(0, |change| change.event_seq);
     let loads = evidence::instruction_loads(store, session_ref)?;
     let window: Vec<&InstructionLoad> = loads
@@ -369,14 +381,67 @@ pub fn check_session(
     project: Option<&Path>,
 ) -> Result<Manifest> {
     let codex = evidence::is_codex(store, session_ref)?;
+    let loads = evidence::instruction_loads(store, session_ref)?;
+    let checks = check_changes(store, session_ref, rules, codex, &loads, None)?;
+
+    let loaded: Vec<&str> = loads.iter().map(|load| file_name(&load.path)).collect();
+    let shadowing = match project {
+        Some(project) if codex => {
+            let file = evidence::source_file(store, session_ref)?;
+            let loaded = loads.last().is_some_and(|load| !load.removed);
+            kept_out(&checks, agents_md::home_of(&file), project, loaded)
+        }
+        Some(project)
+            if loaded.contains(&"CLAUDE.md")
+                && !loaded.contains(&"AGENTS.md")
+                && project.join("AGENTS.md").exists() =>
+        {
+            Some(
+                "Claude Code loaded CLAUDE.md, so it skipped AGENTS.md, where Grace keeps your rules. Add a line with `@AGENTS.md` to CLAUDE.md so both load."
+                    .to_string(),
+            )
+        }
+        _ => None,
+    };
+    Ok(Manifest {
+        session_ref,
+        checks,
+        shadowing,
+    })
+}
+
+/// One of a session's context changes, checked as [`check_session`] does.
+pub(crate) fn check_change(
+    store: &Store,
+    session_ref: i64,
+    rules: &[Rule],
+    boundary_idx: i64,
+) -> Result<Option<Check>> {
+    let codex = evidence::is_codex(store, session_ref)?;
+    let loads = evidence::instruction_loads(store, session_ref)?;
+    let only = Some(boundary_idx);
+    Ok(check_changes(store, session_ref, rules, codex, &loads, only)?.pop())
+}
+
+/// The session's context changes, or only this one.
+fn check_changes(
+    store: &Store,
+    session_ref: i64,
+    rules: &[Rule],
+    codex: bool,
+    loads: &[InstructionLoad],
+    only: Option<i64>,
+) -> Result<Vec<Check>> {
     let changes = context_changes(store, session_ref)?;
     let requests = evidence::requests(store, session_ref)?;
-    let loads = evidence::instruction_loads(store, session_ref)?;
     let saved = saved(store, session_ref)?;
 
     // The first request after each change, and the rules settled for it.
     let mut firsts = Vec::new();
     for (i, change) in changes.iter().enumerate() {
+        if only.is_some_and(|only| only != change.idx) {
+            continue;
+        }
         let next = changes.get(i + 1);
         let until = next.map_or(u64::MAX, |next| next.line_no);
         let request = requests
@@ -401,11 +466,15 @@ pub fn check_session(
                 .map(|saved| saved.delivery.status)
         };
         let known: Vec<Option<Status>> = rules.iter().map(known).collect();
-        firsts.push((request, until, known));
+        // What was loaded since the AI last started over is still there.
+        let mut before = changes[..=i].iter();
+        let since = before.rfind(|change| change.starts_over());
+        let since = since.map_or(0, |change| change.line_no);
+        firsts.push((change, since, request, until, known));
     }
-    let unsettled = firsts.iter().filter(|(_, _, known)| known.contains(&None));
+    let unsettled = firsts.iter().filter(|(.., known)| known.contains(&None));
     let unsettled: BTreeSet<u64> = unsettled
-        .filter_map(|(request, ..)| request.map(|r| r.line_no))
+        .filter_map(|(_, _, request, ..)| request.map(|r| r.line_no))
         .collect();
     let mut given = match codex {
         true => given_statuses(store, session_ref, rules, &unsettled)?,
@@ -413,11 +482,11 @@ pub fn check_session(
     };
 
     let mut checks = Vec::new();
-    for (change, (request, until, known)) in changes.iter().zip(firsts) {
+    for (change, since, request, until, known) in firsts {
         let until = request.map_or(until, |r| r.line_no);
         let window: Vec<&InstructionLoad> = loads
             .iter()
-            .filter(|load| load.line_no >= change.line_no && load.line_no < until)
+            .filter(|load| load.line_no >= since && load.line_no < until)
             .collect();
         let mut files_loaded: Vec<String> = Vec::new();
         for load in window.iter().filter(|load| !load.removed) {
@@ -463,31 +532,7 @@ pub fn check_session(
             missing: missing.filter(|_| unknown).map(|m| m.why().to_string()),
         });
     }
-
-    let loaded: Vec<&str> = loads.iter().map(|load| file_name(&load.path)).collect();
-    let shadowing = match project {
-        Some(project) if codex => {
-            let file = evidence::source_file(store, session_ref)?;
-            let loaded = loads.last().is_some_and(|load| !load.removed);
-            kept_out(&checks, agents_md::home_of(&file), project, loaded)
-        }
-        Some(project)
-            if loaded.contains(&"CLAUDE.md")
-                && !loaded.contains(&"AGENTS.md")
-                && project.join("AGENTS.md").exists() =>
-        {
-            Some(
-                "Claude Code loaded CLAUDE.md, so it skipped AGENTS.md, where Grace keeps your rules. Add a line with `@AGENTS.md` to CLAUDE.md so both load."
-                    .to_string(),
-            )
-        }
-        _ => None,
-    };
-    Ok(Manifest {
-        session_ref,
-        checks,
-        shadowing,
-    })
+    Ok(checks)
 }
 
 /// What keeps a rule in the project's files from reaching Codex, when one
@@ -516,6 +561,7 @@ fn kept_out(
 #[derive(Debug, Clone)]
 pub struct LatestCheck {
     pub project: ProjectRow,
+    pub tool: ToolId,
     pub rules: Vec<Rule>,
     pub manifest: Manifest,
 }
@@ -551,6 +597,7 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
         save(store, &manifest)?;
         checks.push(LatestCheck {
             project,
+            tool: session.tool,
             rules,
             manifest,
         });

@@ -6,7 +6,7 @@ use grace_core::adapters::{Adapter, ClaudeCode, ParseState, Parsed, SessionRef, 
 use grace_core::paths::is_credential_file;
 use grace_core::{BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
 use reading::{Run, render, write_temp};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -598,6 +598,85 @@ fn a_prompt_is_the_persons_words_without_the_apps_notices() {
     assert_eq!(prompts[2].2, Some(2), "nor a turn");
     let info = &run.outcome.state.info;
     assert_eq!(info.last_prompt.as_deref(), Some("Leave it to the other"));
+    assert_eq!(info.turns, 2);
+}
+
+/// Grace's note on where the person left off in another AI (spec §8.5). It's
+/// longer than what Grace keeps of a prompt.
+fn note() -> String {
+    format!(
+        "Please carry on with my work in Maple & Moss, from where I left off. Grace wrote this note on 2026-12-17 12:00 UTC.\n\
+         Last asked: “Add a price to every item”\n\
+         In progress: “{}”.\n\
+         Next step: carry on with what I last asked.\n\
+         Grace hand-off 7K2F",
+        "Price the teas. ".repeat(80)
+    )
+}
+
+#[test]
+fn a_prompt_with_graces_note_is_a_hand_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = |kind: &str, content: Value| {
+        json!({
+            "type": kind,
+            "message": { "role": kind, "content": content },
+            "timestamp": "2026-12-17T12:00:00.000Z",
+        })
+    };
+    let quoted = json!([{ "type": "text", "text": note() }]);
+    let mut added = said("user", json!(note()));
+    added["isMeta"] = true.into();
+    let short: String = note().replace('\n', " ").chars().take(200).collect();
+    let last = json!({ "type": "last-prompt", "lastPrompt": format!("{short}…") });
+    let pasted = format!(
+        "<pasted_content id=\"a1\">\n{}\n</pasted_content>\nUse whole rupees.",
+        note().replace("7K2F", "3B4C")
+    );
+    let lines = [
+        said("user", json!(note())),
+        last,
+        // Only the person can hand work over.
+        said("assistant", quoted.clone()),
+        added,
+        said(
+            "user",
+            json!([{ "type": "tool_result", "tool_use_id": "t", "content": quoted }]),
+        ),
+        said("user", json!(pasted)),
+    ]
+    .map(|line| line.to_string());
+    let lines = lines.each_ref().map(String::as_str);
+    let run = parse(&write_temp(dir.path(), "note.jsonl", &lines));
+
+    let changes = run.boundaries.iter();
+    let changes: Vec<_> = changes
+        .map(|change| (change.kind, change.line_no, change.detail["mark"].as_str()))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (BoundaryKind::SessionStart, 1, None),
+            (BoundaryKind::Handoff, 1, Some("7K2F")),
+            (BoundaryKind::Handoff, 6, Some("3B4C")),
+        ]
+    );
+    let first: Vec<_> = run.events[..2]
+        .iter()
+        .map(|event| (event.kind, event.turn, event.summary.as_str()))
+        .collect();
+    assert_eq!(
+        first,
+        [
+            (EventKind::Handoff, Some(1), "Grace's note, hand-off 7K2F"),
+            (EventKind::UserMessage, Some(1), "Add a price to every item"),
+        ]
+    );
+    assert_eq!(run.boundaries[1].event_seq, run.events[0].seq);
+    // The chat is about what the note says the person asked, or adds to it.
+    let info = &run.outcome.state.info;
+    assert_eq!(info.title.as_deref(), Some("Add a price to every item"));
+    assert_eq!(info.last_prompt.as_deref(), Some("Use whole rupees."));
     assert_eq!(info.turns, 2);
 }
 

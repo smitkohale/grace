@@ -649,10 +649,10 @@ pub fn apply_block(
             Ok(out)
         }
         (Some(_), _) => bail!(
-            "The file has Grace's start marker but no end marker ({BLOCK_END}) after it. Fix or remove the marker, then try again."
+            "AGENTS.md has Grace's start marker but no end marker ({BLOCK_END}) after it. Fix or remove the marker, then try again."
         ),
         (None, Some(_)) => bail!(
-            "The file has Grace's end marker ({BLOCK_END}) but no start marker. Fix or remove it, then try again."
+            "AGENTS.md has Grace's end marker ({BLOCK_END}) but no start marker. Fix or remove it, then try again."
         ),
     }
 }

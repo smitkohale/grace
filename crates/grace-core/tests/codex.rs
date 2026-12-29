@@ -6,7 +6,7 @@ mod reading;
 
 use chat::{
     Line, call, called, compacted, edited, item, model, program, program_said, prompt, ran,
-    replaced, said, wrapped,
+    replaced, said, wrapped, you,
 };
 use grace_core::adapters::{Adapter, Codex, ParseState, SessionRef};
 use grace_core::fingerprint::fnv1a64;
@@ -192,6 +192,47 @@ fn a_prompt_is_the_persons_words_without_the_editors_context() {
     let info = &run.outcome.state.info;
     assert_eq!(info.title.as_deref(), Some("Add the prices."));
     assert_eq!(info.last_prompt.as_deref(), Some("And the cakes?"));
+    assert_eq!(info.turns, 2);
+}
+
+#[test]
+fn a_prompt_with_graces_note_is_a_hand_off() {
+    let note = "Please carry on with my work in Maple & Moss, from where I left off. Grace wrote this note on 2026-12-29 09:59 UTC.\n\
+        Last asked: “Add a price to every item”\n\
+        Next step: carry on with what I last asked.\n\
+        Grace hand-off 7K2F";
+    let asked = format!(
+        "# Context from my IDE setup:\n\n## Active file: menu.md\n\n## My request for Codex:\n{note}\n"
+    );
+    let run = session(
+        json!({}),
+        &[
+            you(&asked),
+            prompt(&asked),
+            said("assistant", note),
+            prompt("And the cakes?"),
+        ],
+    );
+    let changes = run.boundaries.iter();
+    let changes: Vec<_> = changes
+        .map(|change| (change.kind, change.line_no, change.detail.to_string()))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (BoundaryKind::SessionStart, 3, "{}".to_string()),
+            (BoundaryKind::Handoff, 3, r#"{"mark":"7K2F"}"#.to_string()),
+        ]
+    );
+    let handed = of_kind(&run, EventKind::Handoff);
+    assert_eq!((handed[0].turn, handed[0].line_no), (Some(1), 3));
+    assert_eq!(handed[0].seq, run.boundaries[1].event_seq);
+    assert_eq!(
+        summaries(&run, EventKind::UserMessage),
+        ["Add a price to every item", "And the cakes?"]
+    );
+    let info = &run.outcome.state.info;
+    assert_eq!(info.title.as_deref(), Some("Add a price to every item"));
     assert_eq!(info.turns, 2);
 }
 

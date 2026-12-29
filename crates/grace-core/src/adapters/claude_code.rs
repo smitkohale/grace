@@ -12,7 +12,7 @@ use super::{
     Adapter, BlobRef, Discovered, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, TaskItem,
 };
 use crate::fingerprint::fnv1a64;
-use crate::{BoundaryKind, EventKind, Redactor, TaskStatus, ToolId, paths, prefix_chars};
+use crate::{BoundaryKind, EventKind, Redactor, TaskStatus, ToolId, handoff, paths, prefix_chars};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -214,9 +214,11 @@ impl Parser<'_> {
                 Ok(())
             }
             "last-prompt" => {
-                let prompt = str_at(e, "lastPrompt").map(|t| self.clean(t, PROMPT_CHARS));
-                if prompt.is_some() {
-                    self.state.info.last_prompt = prompt;
+                // It's cut, so Grace's note is only its start here. What that
+                // asks for came with the message itself.
+                let prompt = str_at(e, "lastPrompt").filter(|t| !handoff::starts_in(t));
+                if let Some(prompt) = prompt {
+                    self.state.info.last_prompt = Some(self.clean(prompt, PROMPT_CHARS));
                 }
                 self.stats.ignored += 1;
                 Ok(())
@@ -292,15 +294,21 @@ impl Parser<'_> {
         // message in `<system-reminder>` tags, and sometimes sends one alone.
         let words = person_words(&message["content"], PROMPT_CHARS * 4 + 64);
         let human = e["isMeta"].as_bool() != Some(true) && is_human(e) && !words.trim().is_empty();
-        if human {
+        let summary = if human {
             if prompt_index.is_none() {
                 self.state.turn += 1;
             }
-            self.asked(&words);
             self.state.info.turns = self.state.info.turns.max(self.state.turn);
-        }
+            // A note's mark is at its end.
+            let words = match has_mark(&message["content"]) {
+                true => person_words(&message["content"], usize::MAX),
+                false => words,
+            };
+            self.prompted(&words, e, sink)?
+        } else {
+            self.clean(&text, SUMMARY_CHARS)
+        };
         let label = if human { "user/prompt" } else { "user/meta" };
-        let summary = self.clean(if human { &words } else { &text }, SUMMARY_CHARS);
         self.push(
             ev(
                 EventKind::UserMessage,
@@ -1009,6 +1017,16 @@ fn person_words(content: &Value, limit: usize) -> String {
         _ => {}
     }
     out
+}
+
+/// Whether a hand-off's mark may be in a message, however long it is.
+fn has_mark(content: &Value) -> bool {
+    let holds = |text: &str| text.contains(handoff::MARK);
+    match content {
+        Value::String(text) => holds(text),
+        Value::Array(blocks) => blocks.iter().any(|b| str_at(b, "text").is_some_and(holds)),
+        _ => false,
+    }
 }
 
 /// `text` with each `<system-reminder>…</system-reminder>` taken out. An
