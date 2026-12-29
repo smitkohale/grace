@@ -338,7 +338,7 @@ Checks, without any model, that every active rule reached the AI after each cont
   - `not_on_record` (Codex): not present in what's on record, and some of what the model had isn't, such as a forked chat's parent that's gone. The label is "Couldn't check". It never raises an alert, and it's looked at again later.
 - **Codex** keeps no requests, so the model's first answer after a boundary stands for the request, and what it had is rebuilt from the session file (§7.6).
 - Also list which instruction files loaded versus which Grace expected, and say what keeps the rules out: CLAUDE.md, so Claude Code skips AGENTS.md; or for Codex an AGENTS.override.md, the size limit, or a folder marked as not trusted.
-- **Live mode:** the desktop app watches the session folders, re-reads what changed after a quiet moment, and checks right after each compaction. No hooks are needed, so nothing in the tool's settings changes. If a pinned rule is lost, Grace sends one notification, and never twice for the same loss. (Decided with the M1 plan; hooks arrive in M2, when "Fix it" re-sends pinned rules.)
+- **Live mode:** the desktop app watches the session folders, re-reads what changed after a quiet moment, and checks right after each compaction. No hooks are needed, so nothing in the tool's settings changes. If a pinned rule is lost, Grace sends one notification, and never twice for the same loss. A hand-off that loses rules gets one too, for all of them together, pinned or not (§8.5). (Decided with the M1 plan; hooks arrive in M2, when "Fix it" re-sends pinned rules.)
 - **User sees:** on the Rules tab, one status cube per connected tool for every rule (reached, cut short, lost, not checked yet).
 - CLI: `grace manifest [--last | --session ID] [--project PATH] [--json]`. The exit code is non-zero when a pinned rule is lost, so it works in CI.
 - **Acceptance:**
@@ -357,11 +357,12 @@ For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Co
 
 **Decision procedure (no model needed)**
 1. The rule is absent from the request at the violation turn:
+   - It was never present in this session, but the chat starts from a hand-off, and the AI before it had the rule at the end → **Lost in hand-off**. Say why it isn't here, and cite a line in each session.
    - It was never present in this session → **Never loaded**. Explain why: wrong file, CLAUDE.md shadowing AGENTS.md, path scope, or a tool that doesn't read that file. For Codex: only in CLAUDE.md, hidden by AGENTS.override.md, after the size limit, or a folder marked as not trusted.
-   - It was present earlier → **Lost at a context change**. Name it: compaction, resume, model switch or a changed AGENTS.md. A hand-off gives **Lost in hand-off**.
+   - It was present earlier → **Lost at a context change**. Name it: compaction, resume, model switch or a changed AGENTS.md. A hand-off isn't one of them: its note adds to what the AI has, and takes nothing away.
    - Some of what the model had isn't on record (Codex) → **Not on record**. Say what's missing, and claim nothing about the rule.
 2. Only part of the rule is present → **Cut short** (file too long, nested file loaded only partly, Ollama window).
-3. The rule is present, but a later instruction conflicts (user message, another instruction file, tool output, agent memory) → **Overridden**. Show both texts side by side.
+3. The rule is present, but a later instruction conflicts (user message, another instruction file, tool output, agent memory) → **Overridden**. Show both texts side by side. A hand-off's note counts as a user message, except its lines that only say how things stand, such as the files changed.
 4. A safety check (hook) for this rule was configured but the tool call went through → **Safety check didn't fire** (hook didn't run, failed open, or had the wrong matcher). Show the hook logs.
 5. Otherwise → **Ignored** (present, no conflict, no safety check).
 
@@ -378,7 +379,7 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 | Never loaded | Move or import the rule to where this tool reads it (M2: Connect's AGENTS.md block, and `@AGENTS.md` in CLAUDE.md) |
 | Lost at a context change | Pin it, and re-send it after compaction via Grace's SessionStart(compact) hook. In Codex: put it in AGENTS.md, which Codex sends again after every compaction |
 | Not on record | Put it in AGENTS.md, so every new chat has it on record |
-| Lost in hand-off | Raise the pack budget or mark the rule as always included (M4; M2 gives advice and saves the report) |
+| Lost in hand-off | Put it where the second AI loads it, as for Never loaded: Grace's block in AGENTS.md, and for Claude Code also `@AGENTS.md` in CLAUDE.md |
 | Cut short | Shorten or split the file (M2: advice and the report); for Ollama, raise the context window (M6) |
 | Overridden | Show the conflict and record which wins as a Decision, in the person's words (prefilled "R1 wins: …") |
 | Safety check didn't fire | Repair the hook entry and run the hook self-test; a check that didn't match gets advice to widen it |
@@ -426,17 +427,18 @@ Shows what you worked on and where you left off, across tools.
 
 - Codex adapter as described in 7.6. Compressed sessions wait (maintainer, 2026-12-29).
 - **Hand-off,** in both directions:
-  - **The note is the first message in the new chat:** the brief on where you left off (§8.4), a line asking the AI to carry on, and a short mark such as "Grace hand-off 7K2F". Nothing is written into the project.
+  - **The note is the first message in the new chat:** the brief on where you left off (§8.4), a line asking the AI to carry on, and a short mark such as "Grace hand-off 7K2F". With the mark it has at most 300 tokens. Nothing is written into the project.
   - Continue copies the note and opens the tool by its link, with the note filled in where the tool allows it. The person reads it and presses Enter; if the box is empty, they paste. What each link does is in §9.
-  - Rules and decisions travel in AGENTS.md, which both tools load. If a project's rules aren't there yet, Continue offers to add them first and shows the change.
-  - The mark ties the two sessions together, and the hand-off is recorded as a context change.
-- When the target session starts, the delivery check confirms that every rule, every decision and the note arrived. A rule that reached the first tool but not the second gets the verdict **Lost in hand-off**.
+  - Rules and decisions travel in AGENTS.md, which both tools load. If a project's rules aren't there yet, Continue offers to add them first and shows the change, or goes on without them. Grace says so too when something else keeps them out that only the person can change, such as an AGENTS.override.md.
+  - The mark ties the two sessions together, and the hand-off is recorded as a context change. Each mark is used once. A note from another computer has a mark that Grace doesn't know, so she draws no conclusions from it.
+- When the target session starts, the delivery check confirms that every rule, every decision and the note arrived. The note can arrive whole, edited or in part, in another folder than the project's, more than once, or never. Grace says which, and none of it is an alarm.
+- A rule that reached the first tool but not the second gets the verdict **Lost in hand-off** when it breaks (§8.3). Before that, Grace sends one notification for each hand-off that lost rules. It leaves out rules that the person knew wouldn't load, and those they changed or removed since.
 - One project timeline across Claude Code and Codex sessions.
 - **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop` (a stub until M7). Connected through each tool's settings, off at first.
 - **User sees:** "Continue in Codex" on the project card, and the hand-off on the timeline.
-- CLI: `grace handoff --to codex [--from claude-code] [--last]`.
+- CLI: `grace handoff [project] --to codex [--from claude-code] [--last]`. It prints the note, copies it and opens the other tool. When some rules wouldn't arrive, it says which, shows the change and stops (exit code 1): `--yes` makes the change and carries on, `--without-rules` goes on as it is. `--print` only prints the note.
 - **Demo to record:** Claude Code follows R1 → "Continue in Codex" → Codex breaks R1 → Grace shows the exact step and turn where R1 got lost, and fixes it.
-- **Acceptance:** the demo runs end to end on a clean machine; a fixture covers a pack that loses a rule.
+- **Acceptance:** the demo runs end to end on a clean machine; a test covers a hand-off that loses a rule, in each direction.
 
 ### 8.6 Ask Grace and Suggest an AI (M5)
 

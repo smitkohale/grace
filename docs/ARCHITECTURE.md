@@ -52,8 +52,9 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | Fix it | | `fixes.rs` |
 | Block | | a check's `block`, `hook.rs` |
 | Your tasks, From your AI sessions | | `tasks.rs`, tables `user_tasks` and `session_tasks` |
+| Continue in… | Hand-off | `handoff.rs`, `open_in.rs`, table `handoffs` |
 
-DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index, Hand-off) belong to later milestones.
+DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index) belong to later milestones.
 
 ## 2. The repo
 
@@ -92,7 +93,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 **Proving delivery (M1)**
 - `manifest.rs`: the delivery check (4.2).
-- `live.rs`: the file watcher, the desktop app's live check, and alerts that fire once per lost pinned rule.
+- `live.rs`: the file watcher, the desktop app's live check, and alerts that fire once per lost pinned rule, and once per hand-off that lost rules.
 
 **Investigating breaks (M2)**
 - `incidents.rs`: finds breaks and records flags (4.3).
@@ -105,6 +106,10 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `tasks.rs`: each session's task list, and the tasks people add themselves.
 - `overview.rs`: a project's last 7 days, as one timeline.
 - `briefs.rs`: the switch for the brief on start, and the files it keeps in `~/.grace/briefs`.
+
+**The hand-off (M4)**
+- `handoff.rs`: what it takes to carry on in another AI, the note's mark, and what arrived there (4.9). The note's words are in `resume.rs`.
+- `open_in.rs`: which app on this computer can start a chat with the other AI, and the link that opens it with the note typed in.
 
 **Blocking (M2)**
 - `hook.rs`: what Claude Code runs (4.5): the check before a tool call, and what a new session is told. `hook/sample.rs` makes the self-test's sample calls.
@@ -129,7 +134,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 A scan brings the database up to date with the transcripts.
 
-1. Something starts it: the desktop app (at start, then 2 s after session files change), the UI (`POST /api/scan`, then it polls `GET /api/scan`), or a CLI command that reads sessions (`sessions`, `resume`, `tasks`, `manifest`, `flag`, `why`, `incidents`).
+1. Something starts it: the desktop app (at start, then 2 s after session files change), the UI (`POST /api/scan`, then it polls `GET /api/scan`), or a CLI command that reads sessions (`sessions`, `resume`, `tasks`, `handoff`, `manifest`, `flag`, `why`, `incidents`).
 2. `scan::adapters_for` picks the adapters for the tools in Grace's settings, and each one finds its sessions.
 3. For each new or grown session, the adapter reads on from where it stopped, redacting as it goes. Each session's new events, context changes, tasks, edited files and blob index are written in one transaction.
 4. After a scan, the desktop app and the API re-run the delivery check (4.2), look for broken rules with `incidents::find_breaks` (4.3), and write the briefs (4.8). `grace why` and `grace incidents` do the last two.
@@ -140,9 +145,9 @@ A session that moved into a git worktree can leave an older copy of its transcri
 
 For each context change (a session's start, each compaction, a resume, a model switch), `manifest.rs` takes the first request sent afterwards, plus the instruction files loaded since. `evidence.rs` rebuilds that request's messages from the transcript. Each active rule is then **reached**, **cut short**, **changed** or **lost**, ignoring whitespace and markdown. The check also lists which instruction files loaded, and notices when CLAUDE.md shadows AGENTS.md.
 
-Codex doesn't write its requests down, but it writes everything it gives the model. So there the check takes the model's first answer after each change, and `adapters/codex/context.rs` rebuilds what it had by then. New AGENTS.md text in a chat is a context change too. When a part isn't on record and a rule isn't in the rest, the rule is **not on record** ("Couldn't check"): Grace says why and raises no alert.
+Codex doesn't write its requests down, but it writes everything it gives the model. So there the check takes the model's first answer after each change, and `adapters/codex/context.rs` rebuilds what it had by then. New AGENTS.md text in a chat is a context change too. In both tools a hand-off's note is a context change that takes nothing away (`ContextChange::starts_over`): what the AI loaded before it still counts. When a part isn't on record and a rule isn't in the rest, the rule is **not on record** ("Couldn't check"): Grace says why and raises no alert.
 
-Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
+Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which), and once per hand-off that lost rules (4.9). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
 
 ### 4.3 Finding breaks and deciding why
 
@@ -202,6 +207,16 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 4. After each scan, `briefs::refresh` writes the brief of each project that has it on, and removes the rest. A brief has at most 300 tokens, is redacted, and says when it was written.
 5. When a session starts, resumes or is cleared, the hook reads that file and hands it to Claude Code, which sends it to its AI with the chat. The hook never opens the database, so it stays as fast as the block check.
 
+### 4.9 The hand-off
+
+1. `handoff::plan` takes the project's last session, or the last one with a tool you name. It works out which rules and decisions the other AI would load by itself, what Grace would change so that the rest load too, and what keeps some out that only the person can change. Nothing is written yet.
+2. `handoff::start` makes that change if the person said yes, as one change group with Undo. It writes the note (`resume::handoff_note`) and saves it in `handoffs`, with each rule and decision and whether it loads. The note's last line is a mark that no other hand-off has, such as "Grace hand-off 7K2F".
+3. The note is copied, and then `handoff::opening` starts the other AI's app by a link that Grace builds herself. The two are separate steps because a page can only copy while its window has the focus. No link sends anything: the person presses Enter.
+4. When a scan reads a prompt that ends with a mark, the reader records a hand-off as a context change (`adapters/parser.rs`). The chat's title and "last asked" stay what the person really asked, not the note.
+5. `handoff::arrivals` finds the chats with the mark, wherever they are, and says what arrived in each: the note (whole, edited or in part), and every rule and decision.
+6. If a rule breaks in such a chat and was never there, `verdict.rs` looks at the first AI's session, as it was when the note was written. If the rule was there, it got lost in the hand-off, and the verdict cites a line in each session. `fixes.rs` then puts the rule where the second AI loads it.
+7. After each scan, `live.rs` looks at the hand-offs whose chats have grown, and notifies once for each one that lost rules. Rules that weren't going to load when the person carried on don't count, nor do those they changed since.
+
 ## 5. What Grace keeps, and where
 
 **Grace's folder**, `~/.grace` (or `$GRACE_HOME`):
@@ -233,6 +248,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 6 | M2 | `change_groups` | Changes undone together, and how to take out just Grace's part |
 | 7 | M2 | `check_periods`, `check_progress`, `incidents`, `breaks` | When each check was on, how far each session was judged, and the breaks |
 | 8 | M3 | `session_tasks`, `session_edits`, `user_tasks`; the views `latest_sessions` and `project_sessions`; `rule_deliveries.rule_text` | Each session's task list and the files it edited, your own tasks, each session once, and the words each rule was checked with |
+| 9 | M4 | `handoffs`; `incidents.tool` | Each note Grace wrote for another AI, with the rules and decisions it was to come with, and which AI broke a rule |
 
 Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 

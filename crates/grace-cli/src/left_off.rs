@@ -61,7 +61,7 @@ pub fn finish_task(id: i64, undo: bool, no_scan: bool) -> Result<()> {
     Ok(())
 }
 
-fn store(no_scan: bool) -> Result<grace_core::store::Store> {
+pub fn store(no_scan: bool) -> Result<grace_core::store::Store> {
     Ok(match no_scan {
         true => open_store()?.0,
         false => checked_store()?,
@@ -69,7 +69,10 @@ fn store(no_scan: bool) -> Result<grace_core::store::Store> {
 }
 
 /// The project named, the one this folder is in, or the latest.
-fn project_for(store: &grace_core::store::Store, project: Option<String>) -> Result<ProjectRow> {
+pub fn project_for(
+    store: &grace_core::store::Store,
+    project: Option<String>,
+) -> Result<ProjectRow> {
     let projects = store.list_projects()?;
     let here = std::env::current_dir()?;
     match pick(&projects, project.as_deref(), &here) {

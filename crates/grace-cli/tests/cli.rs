@@ -1568,3 +1568,165 @@ fn tasks_lists_the_agents_tasks_and_yours() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no task 99"));
 }
+
+const R1_AND_D1: &str = r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+[[decisions]]
+id = "D1"
+text = "Menu prices are in rupees."
+"#;
+
+/// Continues in Codex. Without `--print` this would open Codex here, and
+/// replace what's on the clipboard.
+fn hand_off(home: &FakeHome, project: &Path, more: &[&str]) -> (bool, String, String) {
+    let mut command = home.grace();
+    command.arg("handoff").arg(project);
+    run(command.args(["--to", "codex", "--print"]).args(more))
+}
+
+fn read_codex_too(home: &FakeHome) {
+    fs::create_dir_all(&home.grace_home).unwrap();
+    let config = "[tools.codex]\nenabled = true\n";
+    fs::write(home.grace_home.join("config.toml"), config).unwrap();
+}
+
+#[test]
+fn handoff_brings_the_rules_along_when_you_say_so() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, R1_AND_D1);
+    let agents = project.join("AGENTS.md");
+    fs::write(&agents, "# Notes\n").unwrap();
+
+    let (ok, out, err) = hand_off(&home, &project, &[]);
+    assert!(!ok, "{out}{err}");
+    assert_eq!(out, "", "only a note goes there");
+    for part in [
+        "Codex wouldn't get R1 and D1.",
+        "AGENTS.md\n",
+        "    + - [R1] Use pnpm, never npm.\n",
+        "Nothing was changed or opened.",
+        "--yes",
+        "--without-rules",
+    ] {
+        assert!(err.replace('\r', "").contains(part), "{part}: {err}");
+    }
+    assert!(!err.contains("+ # Notes"), "it's there already: {err}");
+    assert_eq!(fs::read_to_string(&agents).unwrap(), "# Notes\n");
+
+    let (ok, out, err) = hand_off(&home, &project, &["--yes"]);
+    assert!(ok, "{out}{err}");
+    let start = "Please carry on with my work in Maple & Moss";
+    assert!(out.starts_with(start), "{out}");
+    let last = out.lines().last().unwrap();
+    assert!(last.starts_with("Grace hand-off "), "{out}");
+    assert!(err.contains("Undo with `grace undo 1`."), "{err}");
+    let text = fs::read_to_string(&agents).unwrap();
+    assert!(text.contains("[R1] Use pnpm, never npm."), "{text}");
+
+    // From now on they load.
+    let (ok, again, err) = hand_off(&home, &project, &["--no-scan"]);
+    assert!(ok, "{again}{err}");
+    assert!(!err.contains("grace undo"), "{err}");
+    assert_ne!(again, out, "each has a mark of its own");
+}
+
+#[test]
+fn handoff_goes_on_without_the_rules_when_you_say_so() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, R1_AND_D1);
+    let (ok, out, err) = hand_off(&home, &project, &["--without-rules"]);
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Last asked: “Add left-pad to the app”"),
+        "{out}"
+    );
+    assert!(!project.join("AGENTS.md").exists());
+    let off = "Grace isn't reading Codex's sessions";
+    assert!(err.contains(off), "{err}");
+    read_codex_too(&home);
+    let (ok, _, err) = hand_off(&home, &project, &["--without-rules"]);
+    assert!(ok, "{err}");
+    assert!(!err.contains(off), "{err}");
+
+    // What Grace can't put right: another file hides AGENTS.md.
+    fs::write(project.join("AGENTS.override.md"), "# Other notes\n").unwrap();
+    let (ok, out, err) = hand_off(&home, &project, &[]);
+    assert!(!ok && out.is_empty(), "{out}{err}");
+    for part in [
+        "AGENTS.override.md",
+        "Nothing was opened.",
+        "--without-rules",
+    ] {
+        assert!(err.contains(part), "{part}: {err}");
+    }
+    assert!(!err.contains("--yes"), "{err}");
+}
+
+#[test]
+fn handoff_says_when_there_is_nothing_to_carry_on_from() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, R1_AND_D1);
+    let (ok, _, err) = hand_off(&home, &project, &["--from", "codex", "--last"]);
+    assert!(!ok);
+    assert!(
+        err.contains("There's no Codex session in Maple & Moss yet"),
+        "{err}"
+    );
+    let mut command = home.grace();
+    let (ok, _, err) = run(command.args(["handoff", "--to", "chatgpt"]));
+    assert!(!ok);
+    assert!(err.contains("claude-code, codex"), "{err}");
+}
+
+/// The first AI had the rule and the second didn't, and `why` shows it in
+/// both chats.
+#[test]
+fn why_follows_a_rule_through_a_hand_off() {
+    let home = fake_home();
+    read_codex_too(&home);
+    let rules = r#"version = 1
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+check = { type = "path_forbid", glob = "migrations/**" }
+"#;
+    let project = project_with_a_session(&home, rules);
+    let (ok, note, err) = hand_off(&home, &project, &["--without-rules"]);
+    assert!(ok, "{err}");
+
+    let lines = [
+        chat::you(note.trim_end()),
+        chat::prompt(note.trim_end()),
+        chat::edited(
+            "call-1",
+            json!({ "migrations/001.sql": { "type": "add", "content": "x" } }),
+        ),
+    ];
+    let id = "01a2c000-0000-7000-8000-000000000002";
+    let day = home.home.join(".codex/sessions/2026/12/29");
+    fs::create_dir_all(&day).unwrap();
+    let file = day.join(format!("rollout-2026-12-29T10-00-00-{id}.jsonl"));
+    let chat = chat::text(&full_name(&project), &json!({ "id": id }), &lines);
+    fs::write(file, chat).unwrap();
+
+    let (ok, out, err) = run(home.grace().args(["why", "R2", "--project"]).arg(&project));
+    assert!(ok, "{out}{err}");
+    let sentence = "R2 reached Claude Code, but was lost in the hand-off: AGENTS.md, where R2 is kept, wasn't loaded.";
+    assert!(out.contains(sentence), "{out}");
+    assert!(out.contains("Verdict: Lost in hand-off."), "{out}");
+    for (what, session) in [
+        ("Where R2 last reached Claude Code: ", IGNORED_SESSION),
+        ("The hand-off: ", id),
+        ("The edit that broke R2: ", id),
+    ] {
+        let line = out.lines().find(|line| line.contains(what));
+        let line = line.unwrap_or_else(|| panic!("{what}: {out}"));
+        assert!(
+            line.contains(&format!("session {session}, line ")),
+            "{line}"
+        );
+    }
+}

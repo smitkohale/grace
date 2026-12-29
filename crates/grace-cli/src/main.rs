@@ -2,6 +2,7 @@
 //! Everyday use happens in the desktop app; nothing here is needed to use Grace.
 
 mod assets;
+mod handoff;
 mod hook;
 mod left_off;
 mod output;
@@ -163,6 +164,11 @@ enum Command {
         #[arg(long)]
         no_scan: bool,
     },
+    /// Carry on in another AI from where you left off. Grace writes a note,
+    /// copies it, and opens the other AI with the note typed in; you press
+    /// Enter. Exits with 1 when some rules wouldn't arrive and you haven't
+    /// said what to do about them.
+    Handoff(handoff::Options),
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -317,8 +323,20 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Handoff(options) = cli.command {
+        return match handoff::hand_off(options) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let result = match cli.command {
-        Command::Manifest { .. } | Command::Test { .. } => unreachable!("handled above"),
+        Command::Manifest { .. } | Command::Test { .. } | Command::Handoff(_) => {
+            unreachable!("handled above")
+        }
         Command::Hook { action } => match action {
             HookAction::ClaudeCode { event } => {
                 hook::claude_code(event.as_ref());

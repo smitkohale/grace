@@ -92,7 +92,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - Empty state, with Grace: "No problems found. When an AI breaks one of your rules, I'll show you why here."
 
 ### Why it broke
-- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." With hand-offs (M4): "Codex used npm even though R1 says pnpm. R1 never reached Codex: the hand-off pack was cut short."
+- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." After a hand-off (M4): "Codex ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Claude Code, but was lost in the hand-off: it's in CLAUDE.md, which Codex doesn't read."
 - A verdict chip (e.g. "Ignored") with a one-line explanation, and how sure Grace is, with its reasons.
 - A timeline of the session's context changes, with the rule's status cube at each one and the break marked.
 - **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Overridden, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
@@ -124,6 +124,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
 - In M1 a click doesn't open anything yet: the notification plugin has no click event on desktop. The tray's status line names the problem instead.
 - From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
+- From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 
 ### Browser extension popup (M6)
 - "Insert context" and "Save this chat", with Grace's small avatar.

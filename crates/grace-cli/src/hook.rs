@@ -120,11 +120,8 @@ fn print_blocks(results: &[SelfTestResult]) -> bool {
         .filter(|result| !result.refused && !result.sample.is_empty())
         .map(|result| result.rule_id.as_str())
         .collect();
-    if let Some((last, rest)) = through.split_last() {
-        let ids = match rest {
-            [] => last.to_string(),
-            _ => format!("{} and {last}", rest.join(", ")),
-        };
+    if !through.is_empty() {
+        let ids = grace_core::listed(&through);
         println!("To repair Grace's hook, turn Block off and on again for {ids} in Grace.");
     }
     refused == results.len()
