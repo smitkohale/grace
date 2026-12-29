@@ -6,18 +6,23 @@ mod chat;
 mod claude;
 mod common;
 
-use chat::{Line, compacted, edited, given, prompt, ran, runs, said, wrapped, you};
+use chat::{Line, compacted, edited, given, prompt, ran, replaced, runs, said, wrapped, you};
 use claude::Session;
 use common::{Fixture, NOW, SECRET, Spec, ms};
 use grace_core::checks::{Check, CheckKind};
 use grace_core::discover::DiscoveryEnv;
 use grace_core::fixes::{self, FixKind};
-use grace_core::handoff::{self, Arrival, Carried, Handoff, NoteArrived, Plan, Started};
+use grace_core::handoff::{
+    self, Arrival, Carried, Count, Got, Handoff, NoteArrived, Plan, Started,
+};
 use grace_core::incidents::{self, IncidentDetail};
 use grace_core::keep::Keep;
 use grace_core::manifest::{self, Status};
 use grace_core::open_in::App;
-use grace_core::resume::{self, BRIEF_TOKENS, Uncommitted, UncommittedFile, estimate_tokens};
+use grace_core::overview::{self, Happened};
+use grace_core::resume::{
+    self, BRIEF_TOKENS, Cite, LostRule, NeedsALook, Uncommitted, UncommittedFile, estimate_tokens,
+};
 use grace_core::scan::{adapters_for, scan};
 use grace_core::store::{ProjectRow, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
@@ -354,6 +359,38 @@ impl Setup {
         told(&found[0])
     }
 
+    /// Why each rule and decision that isn't there didn't arrive, in the only
+    /// chat with the note.
+    fn reasons(&mut self, handoff: &Handoff) -> Vec<String> {
+        let found = self.arrivals(handoff);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let all = found[0].rules.iter().chain(&found[0].decisions);
+        all.filter_map(|one| Some(format!("{}: {}", one.carried.id, one.why.as_ref()?)))
+            .collect()
+    }
+
+    /// What Home says needs a look on the day that starts then, after the scan
+    /// that `grace serve` does.
+    fn needs_a_look(&mut self, today: &str) -> Vec<NeedsALook> {
+        self.scan();
+        manifest::check_latest(&self.store).unwrap();
+        handoff::look_for_lost(&self.store).unwrap();
+        let today = parse_rfc3339_ms(today).unwrap();
+        let home = resume::home(&self.store, today + 12 * 60 * 60 * 1000, today);
+        home.unwrap().needs_a_look
+    }
+
+    /// The project's timeline at noon, newest first, without its decision.
+    fn timeline(&mut self) -> Vec<Happened> {
+        let id = self.project().id;
+        let noon = parse_rfc3339_ms("2026-12-29T12:00:00Z").unwrap();
+        let overview = overview::overview(&self.store, id, noon).unwrap();
+        let items = overview.unwrap().items.into_iter().map(|item| item.what);
+        items
+            .filter(|item| !matches!(item, Happened::Decision { .. }))
+            .collect()
+    }
+
     fn pin(&self, id: &str) {
         let mut keep = Keep::load(&self.folder()).unwrap().unwrap();
         keep.update_rule(id, None, Some(true)).unwrap();
@@ -676,7 +713,7 @@ fn a_mark_is_never_used_again() {
     db.execute_batch("BEGIN").unwrap();
     for mark in &marks {
         db.execute(
-            "INSERT INTO handoffs VALUES (?1, 'x', 'codex', 'x', 'codex', 'x', 'x', '[]', '[]', NULL, NULL)",
+            "INSERT INTO handoffs VALUES (?1, 'x', 'codex', 'x', 'codex', 'x', 'x', '[]', '[]', NULL, NULL, '[]', NULL)",
             [mark],
         )
         .unwrap();
@@ -990,6 +1027,84 @@ fn hands_the_work_back_and_forth() {
     assert_eq!(sessions(&mut s, &first), [chat_id(1)]);
     assert_eq!(sessions(&mut s, &second), [session_id(2)]);
     assert!(sessions(&mut s, &third).is_empty());
+}
+
+// Why a rule isn't there.
+
+#[test]
+fn says_why_codex_did_not_get_a_rule() {
+    let mut s = Setup::new();
+    s.write("CLAUDE.md", &format!("- {R1}\n"));
+    s.write("AGENTS.md", &format!("- {R2}\n"));
+    let handoff = s.handed_over(false);
+    let lines = s.answered(&handoff.note);
+    // Before the first answer, nobody knows that they aren't there.
+    s.save_chat(1, &lines[..3]);
+    assert!(s.reasons(&handoff).is_empty());
+    s.save_chat(1, &lines);
+    assert_eq!(
+        s.reasons(&handoff),
+        [
+            "R1: It's in CLAUDE.md, which Codex doesn't read.",
+            "D1: AGENTS.md loaded, but Grace's block there didn't have D1.",
+        ]
+    );
+
+    // It loaded nothing at all.
+    let mut s = Setup::new();
+    let handoff = s.handed_over(false);
+    s.save_chat(1, &s.answered(&handoff.note));
+    let reasons = s.reasons(&handoff);
+    assert_eq!(
+        reasons[0],
+        "R1: AGENTS.md, where R1 is kept, wasn't loaded."
+    );
+    assert_eq!(reasons.len(), 3, "{reasons:?}");
+}
+
+/// The folder explains it for all of them.
+#[test]
+fn a_chat_in_another_folder_needs_no_other_reason() {
+    let mut s = Setup::new();
+    let handoff = s.handed_over(true);
+    let mut lines = asks(&handoff.note).to_vec();
+    lines.push(said("assistant", "Which menu?"));
+    let other = s.at("Projects/Fern").display().to_string();
+    s.save_chat_in(&other, 1, &lines);
+    assert!(s.reasons(&handoff).is_empty());
+    assert_eq!(s.arrivals(&handoff)[0].elsewhere, Some(other));
+}
+
+#[test]
+fn says_why_claude_code_did_not_get_a_rule() {
+    let mut s = Setup::new();
+    s.connect();
+    s.save_chat(1, &s.answered(ASKED));
+    let notes = "# Notes\n";
+    s.write("CLAUDE.md", notes);
+    let handoff = s.start(ToolId::ClaudeCode, false).handoff;
+    let note = handoff.note.as_str();
+    let mut reason = |files: &[(&str, &str)]| {
+        let mut session = s.session(1, 11);
+        if !files.is_empty() {
+            session = session.loads(files);
+        }
+        let session = session.you(note).sends(&[note]).says("On it.");
+        s.save_session(1, &session);
+        s.reasons(&handoff).remove(0)
+    };
+    assert_eq!(
+        reason(&[("CLAUDE.md", notes)]),
+        "R1: CLAUDE.md loaded without AGENTS.md, where R1 is kept."
+    );
+    assert_eq!(
+        reason(&[("AGENTS.md", &format!("- {R2}\n"))]),
+        "R1: AGENTS.md loaded, but Grace's block there didn't have R1."
+    );
+    assert_eq!(
+        reason(&[]),
+        "R1: AGENTS.md, where R1 is kept, wasn't loaded."
+    );
 }
 
 // Lost in hand-off: the first AI had the rule, and the next one never got it.
@@ -1397,4 +1512,212 @@ fn a_note_from_another_computer_is_no_hand_off_of_graces() {
     lines.push(said("assistant", "Still on it."));
     s.save_chat(1, &lines);
     assert!(s.told().is_empty());
+}
+
+// Home and the project's timeline.
+
+fn lost(id: &str, text: &str) -> LostRule {
+    LostRule {
+        rule_id: id.into(),
+        rule_text: text.into(),
+    }
+}
+
+const TODAY: &str = "2026-12-29T00:00:00Z";
+
+/// Home names them until the person carries on with a chat that has them.
+#[test]
+fn home_names_the_rules_a_hand_off_lost() {
+    let mut s = Setup::new();
+    s.pin("R1");
+    let handoff = s.all_handed_over();
+    s.write("AGENTS.md", &format!("- {D1}\n"));
+    let lines = s.answered(&handoff.note);
+    s.save_chat(1, &lines[..3]);
+    assert_eq!(s.needs_a_look(TODAY), [], "nobody knows yet");
+    s.save_chat(1, &lines);
+    let one = |rules: Vec<LostRule>| NeedsALook::Handoff {
+        mark: handoff.mark.clone(),
+        tool: ToolId::Codex,
+        rules,
+        project_id: 1,
+        project: "Maple & Moss".into(),
+    };
+    let both = one(vec![lost("R1", R1), lost("R2", R2)]);
+    assert_eq!(
+        s.needs_a_look(TODAY),
+        [both],
+        "one thing, also for a pinned rule"
+    );
+    assert_eq!(
+        s.needs_a_look("2026-12-30T00:00:00Z"),
+        [],
+        "not the next day"
+    );
+    // The app hasn't told the person yet, only the page has.
+    assert_eq!(s.told().len(), 1);
+    assert_eq!(s.needs_a_look(TODAY).len(), 1);
+
+    // They carry on again, with the rules this time.
+    let again = s.start_from(ToolId::Codex, Some(ToolId::ClaudeCode), true);
+    assert_eq!(s.needs_a_look(TODAY), []);
+    s.save_chat(2, &s.answered(&again.handoff.note));
+    assert_eq!(s.needs_a_look(TODAY), []);
+}
+
+#[test]
+fn home_forgets_a_loss_when_the_work_went_on_elsewhere() {
+    let mut s = Setup::new();
+    let handoff = s.all_handed_over();
+    s.write("AGENTS.md", &format!("- {D1}\n"));
+    s.save_chat(1, &s.answered(&handoff.note));
+    assert_eq!(s.needs_a_look(TODAY).len(), 1);
+    let session = s.session(2, 11).you("Now the cakes");
+    s.save_session(2, &session.sends(&["Now the cakes"]).says("Sure."));
+    assert_eq!(s.needs_a_look(TODAY), []);
+}
+
+/// Codex reads AGENTS.md again when its chat is opened again.
+#[test]
+fn home_is_content_once_the_rules_arrive_after_all() {
+    let mut s = Setup::new();
+    let handoff = s.all_handed_over();
+    s.write("AGENTS.md", &format!("- {D1}\n"));
+    let mut lines = s.answered(&handoff.note);
+    s.save_chat(1, &lines);
+    assert_eq!(s.needs_a_look(TODAY).len(), 1);
+    let folder = s.folder().display().to_string();
+    let now = wrapped(&folder, &replaced(&format!("- {R1}\n- {D1}\n")));
+    lines.push(given("user", &[("agents_md.instructions", &now)]));
+    lines.extend(asks("And the cakes?"));
+    lines.push(said("assistant", "Those too."));
+    s.save_chat(1, &lines);
+    let found = s.needs_a_look(TODAY);
+    let [NeedsALook::Handoff { rules, .. }] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(*rules, [lost("R2", R2)]);
+    // The person takes that one back.
+    let mut keep = Keep::create(&s.folder(), "Maple & Moss");
+    keep.add_rule_with_id("R1", R1, false).unwrap();
+    keep.save().unwrap();
+    assert_eq!(s.needs_a_look(TODAY), []);
+}
+
+/// Why it broke already says that the hand-off lost it.
+#[test]
+fn a_rule_that_was_lost_and_then_broken_needs_one_look() {
+    let mut s = Setup::new();
+    let handoff = s.all_handed_over();
+    s.write("AGENTS.md", &format!("- {D1}\n"));
+    s.broken_in_codex(&handoff);
+    assert_eq!(s.problems().len(), 1);
+    let found = s.needs_a_look(TODAY);
+    let [
+        NeedsALook::Problem { rule_id, .. },
+        NeedsALook::Handoff { rules, .. },
+    ] = &found[..]
+    else {
+        panic!("{found:?}");
+    };
+    assert_eq!(rule_id, "R1");
+    assert_eq!(*rules, [lost("R2", R2)]);
+}
+
+/// They went on without the rules, even a pinned one. That still counts when
+/// Codex makes room.
+#[test]
+fn rules_left_behind_on_purpose_stay_out_of_it() {
+    let mut s = Setup::new();
+    s.pin("R1");
+    let handoff = s.handed_over(false);
+    let mut lines = s.answered(&handoff.note);
+    s.save_chat(1, &lines);
+    assert_eq!(s.arrivals(&handoff).len(), 1);
+    assert_eq!(s.needs_a_look(TODAY), []);
+    lines.push(compacted(&[you(&handoff.note)]));
+    lines.extend(asks("And the cakes?"));
+    lines.push(said("assistant", "Those too."));
+    s.save_chat(1, &lines);
+    assert_eq!(s.needs_a_look(TODAY), []);
+    assert!(s.told().is_empty());
+}
+
+/// One timeline: the session in each AI, and what the note brought between
+/// them.
+#[test]
+fn the_timeline_has_the_hand_off_between_the_two_sessions() {
+    let mut s = Setup::new();
+    let handoff = s.all_handed_over();
+    s.write("AGENTS.md", &format!("- {R2}\n- {D1}\n"));
+    assert_eq!(s.timeline().len(), 1, "it wasn't sent yet");
+    let lines = s.answered(&handoff.note);
+    s.save_chat(1, &lines[..3]);
+    let session_ref = s.arrivals(&handoff)[0].session_ref;
+    let between = |got| Happened::Handoff {
+        mark: handoff.mark.clone(),
+        from: ToolId::ClaudeCode,
+        to: ToolId::Codex,
+        source: Cite {
+            session_ref,
+            line_no: 4,
+            turn: None,
+        },
+        note: NoteArrived::Whole,
+        got,
+    };
+    assert_eq!(s.timeline()[1], between(None), "nobody knows yet");
+    s.save_chat(1, &lines);
+    let items = s.timeline();
+    let tool = |item: &Happened| match item {
+        Happened::Session { tool, .. } => Some(*tool),
+        _ => None,
+    };
+    let tools: Vec<_> = items.iter().map(tool).collect();
+    assert_eq!(tools, [Some(ToolId::Codex), None, Some(ToolId::ClaudeCode)]);
+    let count = |arrived, of| Count { arrived, of };
+    let got = Got {
+        rules: count(1, 2),
+        decisions: count(1, 1),
+    };
+    assert_eq!(items[1], between(Some(got)));
+
+    // One from another computer is a context change like any other.
+    s.database().execute("DELETE FROM handoffs", []).unwrap();
+    let items = s.timeline();
+    assert_eq!(items.len(), 3, "{items:?}");
+    let change = grace_core::BoundaryKind::Handoff;
+    assert!(
+        matches!(&items[1], Happened::ContextChange { change: found, .. } if *found == change),
+        "{items:?}"
+    );
+}
+
+/// The project shows it, and so does the folder where the chat really was.
+#[test]
+fn both_folders_show_a_hand_off_that_went_astray() {
+    let mut s = Setup::new();
+    let handoff = s.all_handed_over();
+    let mut lines = asks(&handoff.note).to_vec();
+    lines.push(said("assistant", "Which menu?"));
+    let other = s.at("Projects/Fern").display().to_string();
+    s.save_chat_in(&other, 1, &lines);
+    s.scan();
+    let noon = parse_rfc3339_ms("2026-12-29T12:00:00Z").unwrap();
+    for project in s.store.list_projects().unwrap() {
+        let overview = overview::overview(&s.store, project.id, noon).unwrap();
+        let items = overview.unwrap().items;
+        let is_it = |item: &&overview::TimelineItem| matches!(item.what, Happened::Handoff { .. });
+        assert_eq!(items.iter().filter(is_it).count(), 1, "{}", project.name);
+    }
+}
+
+/// Which AI the button offers depends on where the person left off.
+#[test]
+fn a_project_knows_its_last_ai() {
+    let mut s = Setup::new();
+    s.save_session(1, &s.session(1, 9).you(ASKED));
+    assert_eq!(s.project().last_tool, Some(ToolId::ClaudeCode));
+    s.save_chat(1, &s.answered("What about the teas?"));
+    assert_eq!(s.project().last_tool, Some(ToolId::Codex));
 }

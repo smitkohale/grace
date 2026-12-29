@@ -65,6 +65,12 @@ pub fn parse_rfc3339_ms(text: &str) -> Option<i64> {
     Some(seconds * 1_000 + millis)
 }
 
+/// How long it is from one time to a later one, if both can be read.
+pub fn elapsed_ms(from: Option<&str>, to: Option<&str>) -> Option<i64> {
+    let elapsed = parse_rfc3339_ms(to?)? - parse_rfc3339_ms(from?)?;
+    (elapsed >= 0).then_some(elapsed)
+}
+
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };

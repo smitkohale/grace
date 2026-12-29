@@ -4,12 +4,13 @@
 //! off. Its last line is a mark, and that's how Grace knows the chat when she
 //! reads it.
 
-use crate::adapters::codex::agents_md::AgentsMd;
+use crate::adapters::codex::agents_md::{self, AgentsMd};
+use crate::adapters::codex::context;
 use crate::connect::{self, PlannedChange};
 use crate::discover::DiscoveryEnv;
 use crate::fixes::{self, AppliedSwitch, SwitchPlan};
 use crate::keep::{self, Keep, Rule};
-use crate::manifest::{self, Cleaned, Status};
+use crate::manifest::{self, Absent, Check, Cleaned, Delivery, Status};
 use crate::open_in::{self, App, Opening};
 use crate::resume::{self, Card};
 use crate::store::{ProjectRow, Store};
@@ -91,6 +92,8 @@ pub struct Handoff {
     pub note: String,
     pub rules: Vec<Carried>,
     pub decisions: Vec<Carried>,
+    /// The changes that brought the rules along, if there were any.
+    pub group_id: Option<i64>,
 }
 
 /// A hand-off that waits for the person to send the note.
@@ -108,20 +111,37 @@ pub struct Arrival {
     pub tool: ToolId,
     /// The line with the note.
     pub line_no: u64,
+    /// When it was sent.
+    pub at: Option<String>,
     /// The chat's folder, when that isn't the project's.
     pub elsewhere: Option<String>,
     pub note: NoteArrived,
+    /// What shows which rules arrived: the first request with the note, or
+    /// Codex's first answer to it. `None` before that.
+    pub request_line: Option<u64>,
     pub rules: Vec<Arrived>,
     pub decisions: Vec<Arrived>,
 }
 
 impl Arrival {
-    /// Whether this rule would have loaded, and then wasn't there.
-    pub fn lost(&self, rule: &Rule) -> bool {
-        self.rules.iter().any(|one| {
-            let same = one.carried.id == rule.id && one.carried.text == rule.text;
-            same && one.carried.loads && one.status == Some(Status::Lost)
+    /// How many of the rules and decisions arrived, once that's known.
+    pub fn got(&self) -> Option<Got> {
+        let arrived = |one: &&Arrived| one.status == Some(Status::Reached);
+        let count = |all: &[Arrived]| Count {
+            arrived: all.iter().filter(arrived).count(),
+            of: all.len(),
+        };
+        self.request_line?;
+        Some(Got {
+            rules: count(&self.rules),
+            decisions: count(&self.decisions),
         })
+    }
+
+    /// The rules that would have loaded, and then weren't there.
+    fn lost(&self) -> impl Iterator<Item = &Carried> {
+        let lost = |one: &&Arrived| one.carried.loads && one.status == Some(Status::Lost);
+        self.rules.iter().filter(lost).map(|one| &one.carried)
     }
 }
 
@@ -131,6 +151,22 @@ pub struct Arrived {
     pub carried: Carried,
     /// `None` until the AI has answered.
     pub status: Option<Status>,
+    /// Why it didn't arrive, in a sentence. Not when the chat is in another
+    /// folder, which explains it for all of them.
+    pub why: Option<String>,
+}
+
+/// How many of the rules and decisions an AI got with the note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Got {
+    pub rules: Count,
+    pub decisions: Count,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Count {
+    pub arrived: usize,
+    pub of: usize,
 }
 
 /// What it takes to carry on in `to`, from the project's last session, or its
@@ -339,6 +375,7 @@ pub fn start(
         note: String::new(),
         rules,
         decisions,
+        group_id: made.group_id,
     };
     let handoff = save(store, handoff, |mark| {
         resume::handoff_note(&card, now_ms, mark)
@@ -362,8 +399,8 @@ fn save(store: &Store, mut handoff: Handoff, note: impl Fn(&str) -> String) -> R
         handoff.note = note(&handoff.mark);
         let saved = store.conn().execute(
             "INSERT INTO handoffs
-                 (mark, project_path, from_tool, from_session_id, to_tool, created_at, note, rules, decisions)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 (mark, project_path, from_tool, from_session_id, to_tool, created_at, note, rules, decisions, group_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (mark) DO NOTHING",
             params![
                 handoff.mark,
@@ -375,6 +412,7 @@ fn save(store: &Store, mut handoff: Handoff, note: impl Fn(&str) -> String) -> R
                 handoff.note,
                 serde_json::to_string(&handoff.rules)?,
                 serde_json::to_string(&handoff.decisions)?,
+                handoff.group_id,
             ],
         )?;
         if saved == 1 {
@@ -396,7 +434,7 @@ pub fn get(store: &Store, mark: &str) -> Result<Option<Handoff>> {
     let row = store
         .conn()
         .query_row(
-            "SELECT project_path, from_tool, from_session_id, to_tool, created_at, note, rules, decisions
+            "SELECT project_path, from_tool, from_session_id, to_tool, created_at, note, rules, decisions, group_id
              FROM handoffs WHERE mark = ?1",
             [mark],
             |row| {
@@ -404,11 +442,11 @@ pub fn get(store: &Store, mark: &str) -> Result<Option<Handoff>> {
                 for (index, text) in text.iter_mut().enumerate() {
                     *text = row.get(index)?;
                 }
-                Ok(text)
+                Ok((text, row.get(8)?))
             },
         )
         .optional()?;
-    let Some(
+    let Some((
         [
             project_path,
             from,
@@ -419,7 +457,8 @@ pub fn get(store: &Store, mark: &str) -> Result<Option<Handoff>> {
             rules,
             decisions,
         ],
-    ) = row
+        group_id,
+    )) = row
     else {
         return Ok(None);
     };
@@ -434,6 +473,7 @@ pub fn get(store: &Store, mark: &str) -> Result<Option<Handoff>> {
         note,
         rules: serde_json::from_str(&rules)?,
         decisions: serde_json::from_str(&decisions)?,
+        group_id,
     }))
 }
 
@@ -442,7 +482,7 @@ pub fn get(store: &Store, mark: &str) -> Result<Option<Handoff>> {
 pub fn arrivals(store: &Store, handoff: &Handoff) -> Result<Vec<Arrival>> {
     // The first time in each chat.
     let mut statement = store.conn().prepare_cached(
-        "SELECT b.session_ref, MIN(b.idx), b.line_no, s.tool, p.path
+        "SELECT b.session_ref, MIN(b.idx), b.line_no, s.tool, p.path, b.ts
          FROM boundaries b JOIN latest_sessions s ON s.id = b.session_ref
          LEFT JOIN projects p ON p.id = s.project_id
          WHERE b.kind = 'handoff' AND json_extract(b.detail, '$.mark') = ?1
@@ -455,6 +495,7 @@ pub fn arrivals(store: &Store, handoff: &Handoff) -> Result<Vec<Arrival>> {
             line_no: row.get::<_, i64>(2)? as u64,
             tool: row.get(3)?,
             project: row.get(4)?,
+            at: row.get(5)?,
         })
     })?;
     let mut arrivals = Vec::new();
@@ -469,22 +510,89 @@ pub fn arrivals(store: &Store, handoff: &Handoff) -> Result<Vec<Arrival>> {
         let all = || handoff.rules.iter().chain(&handoff.decisions);
         let rules: Vec<Rule> = all().map(Carried::as_rule).collect();
         let check = manifest::check_change(store, sent.session_ref, &rules, sent.idx)?;
-        let mut statuses = check.into_iter().flat_map(|check| check.deliveries);
-        let mut arrived = all().map(|one| Arrived {
-            carried: one.clone(),
-            status: statuses.next().map(|delivery| delivery.status),
+        let elsewhere = sent.project.filter(|path| *path != handoff.project_path);
+        let folder = Path::new(&handoff.project_path);
+        let absence = match &check {
+            Some(check) if elsewhere.is_none() => {
+                Some(Absence::find(store, sent.session_ref, tool, folder, check)?)
+            }
+            _ => None,
+        };
+        let deliveries = check.iter().flat_map(|check| &check.deliveries);
+        let mut statuses = deliveries.map(|delivery| delivery.status);
+        let mut arrived = all().map(|one| {
+            let status = statuses.next();
+            let why = absence.as_ref().zip(status);
+            Arrived {
+                carried: one.clone(),
+                status,
+                why: why.and_then(|(absence, status)| absence.why(one, status)),
+            }
         });
         arrivals.push(Arrival {
             session_ref: sent.session_ref,
             tool,
             line_no: sent.line_no,
-            elsewhere: sent.project.filter(|path| *path != handoff.project_path),
+            at: sent.at,
+            elsewhere,
             note: how_much_of(&handoff.note, &message),
+            request_line: check.as_ref().and_then(|check| check.request_line),
             rules: arrived.by_ref().take(handoff.rules.len()).collect(),
             decisions: arrived.collect(),
         });
     }
     Ok(arrivals)
+}
+
+/// What shows why a rule wasn't there when the note arrived.
+struct Absence {
+    /// What Codex loads in the folder, by its files as they are now, and
+    /// whether it did load some.
+    codex: Option<(AgentsMd, bool)>,
+    absent: Absent,
+    /// Why part of what the model received isn't on record.
+    missing: Option<String>,
+}
+
+impl Absence {
+    fn find(
+        store: &Store,
+        session_ref: i64,
+        tool: ToolId,
+        folder: &Path,
+        check: &Check,
+    ) -> Result<Absence> {
+        let mut codex = None;
+        if tool == ToolId::Codex {
+            let answer = check.request_line.unwrap_or(check.line_no);
+            let loaded = context::had_rules_before(store, session_ref, answer)?;
+            let file = evidence::source_file(store, session_ref)?;
+            let files = AgentsMd::find(agents_md::home_of(&file), folder, None);
+            codex = Some((files, loaded));
+        }
+        let loaded = |name: &str| match &codex {
+            Some((_, loaded)) => *loaded && name == "AGENTS.md",
+            None => check.files_loaded.iter().any(|file| file == name),
+        };
+        Ok(Absence {
+            absent: Absent::of(loaded, folder),
+            codex,
+            missing: check.missing.clone(),
+        })
+    }
+
+    fn why(&self, one: &Carried, status: Status) -> Option<String> {
+        let codex = self.codex.as_ref();
+        let codex = codex.and_then(|(files, loaded)| files.why_not(&one.text, *loaded));
+        let mut because = match (status, codex) {
+            (Status::Reached | Status::Changed, _) | (Status::CutShort, None) => return None,
+            (Status::NotOnRecord, _) => return self.missing.clone(),
+            (_, Some(why)) => why.because(&one.id),
+            (Status::Lost, None) => self.absent.because(&one.id),
+        };
+        because[..1].make_ascii_uppercase();
+        Some(because)
+    }
 }
 
 /// Whether this context change came with a note that Grace wrote on this
@@ -497,27 +605,123 @@ pub(crate) fn is_known(store: &Store, session_ref: i64, boundary_idx: i64) -> Re
     Ok(statement.exists([session_ref, boundary_idx])?)
 }
 
-/// The hand-offs whose chats hold more than at the last look for lost rules,
-/// and how much that is. Those the person was told about are left out.
-pub(crate) fn to_check(store: &Store) -> Result<Vec<(String, i64)>> {
+/// Whether the person sent a note in this chat knowing that it didn't have
+/// this rule, and the rule hasn't reached it since.
+pub(crate) fn left_behind(store: &Store, session_ref: i64, rule: &Delivery) -> Result<bool> {
+    let mut statement = store.conn().prepare_cached(
+        "SELECT 1 FROM boundaries b
+         JOIN handoffs h ON h.mark = json_extract(b.detail, '$.mark')
+         JOIN json_each(h.rules) r
+         WHERE b.session_ref = ?1
+           AND json_extract(r.value, '$.id') = ?2 AND json_extract(r.value, '$.text') = ?3
+           AND NOT json_extract(r.value, '$.loads')
+           AND NOT EXISTS (SELECT 1 FROM rule_deliveries d
+                           WHERE d.session_ref = b.session_ref AND d.status = 'reached'
+                             AND d.rule_id = ?2 AND d.rule_text = ?3)",
+    )?;
+    Ok(statement.exists(params![session_ref, rule.rule_id, rule.rule_text])?)
+}
+
+/// Looks for rules that didn't arrive, in the hand-offs whose chats hold more
+/// than at the last look, and remembers them for Home and the notifications.
+/// The last chat with an answer counts: the person can have sent the note
+/// again, with the rules this time.
+pub fn look_for_lost(store: &Store) -> Result<()> {
     let mut statement = store.conn().prepare_cached(
         "SELECT h.mark, SUM(s.file_size) AS size
          FROM handoffs h
          JOIN boundaries b ON b.kind = 'handoff' AND json_extract(b.detail, '$.mark') = h.mark
          JOIN latest_sessions s ON s.id = b.session_ref
-         WHERE h.alerted_at IS NULL
-         GROUP BY h.mark HAVING size IS NOT h.checked_size
-         ORDER BY h.created_at, h.mark",
+         GROUP BY h.mark HAVING size IS NOT h.checked_size",
     )?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+    let grew = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
+    for (mark, size) in grew {
+        let Some(handoff) = get(store, &mark)? else {
+            continue;
+        };
+        let Ok(arrivals) = arrivals(store, &handoff) else {
+            continue;
+        };
+        let mut arrivals = arrivals.iter();
+        let answered = arrivals.rfind(|arrival| arrival.request_line.is_some());
+        let lost: Vec<&Carried> = answered.into_iter().flat_map(Arrival::lost).collect();
+        store.conn().execute(
+            "UPDATE handoffs SET checked_size = ?2, lost = ?3 WHERE mark = ?1",
+            params![mark, size, serde_json::to_string(&lost)?],
+        )?;
+    }
+    Ok(())
 }
 
-pub(crate) fn checked(store: &Store, mark: &str, size: i64, alerted: bool) -> Result<()> {
-    let at = alerted.then(timefmt::now_rfc3339);
+/// The rules that a hand-off lost, and the last chat its note was sent in.
+pub(crate) struct Lost {
+    pub mark: String,
+    pub project_path: String,
+    pub tool: ToolId,
+    pub session_ref: i64,
+    pub last_active_at: Option<String>,
+    rules: Vec<Carried>,
+}
+
+impl Lost {
+    /// As they are now, without the ones that the person has reworded or
+    /// removed since.
+    pub fn rules(&self) -> Result<Vec<Rule>> {
+        let keep = Keep::load(Path::new(&self.project_path))?;
+        let mut rules = keep.map_or(Ok(Vec::new()), |keep| keep.rules())?;
+        let same = |rule: &Rule, one: &Carried| one.id == rule.id && one.text == rule.text;
+        rules.retain(|rule| self.rules.iter().any(|one| same(rule, one)));
+        Ok(rules)
+    }
+}
+
+/// The hand-offs that lost rules, until the person has been told.
+pub(crate) fn untold(store: &Store) -> Result<Vec<Lost>> {
+    lost_in(store, "h.alerted_at IS NULL", [])
+}
+
+/// The same for a project's last hand-off, told or not.
+pub(crate) fn lost_last(store: &Store, project_path: &str) -> Result<Option<Lost>> {
+    let last = "h.rowid = (SELECT rowid FROM handoffs WHERE project_path = ?1
+                           ORDER BY created_at DESC, rowid DESC LIMIT 1)";
+    Ok(lost_in(store, last, [project_path])?.pop())
+}
+
+fn lost_in(store: &Store, which: &str, params: impl rusqlite::Params) -> Result<Vec<Lost>> {
+    // With a single MAX, SQLite takes the other columns from that row.
+    let mut statement = store.conn().prepare_cached(&format!(
+        "SELECT h.mark, h.project_path, h.lost, s.tool, s.id, s.last_active_at, MAX(b.ts)
+         FROM handoffs h
+         JOIN boundaries b ON b.kind = 'handoff' AND json_extract(b.detail, '$.mark') = h.mark
+         JOIN latest_sessions s ON s.id = b.session_ref
+         WHERE h.lost != '[]' AND {which}
+         GROUP BY h.mark ORDER BY h.created_at, h.rowid"
+    ))?;
+    let mut rows = statement.query(params)?;
+    let mut lost = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (rules, tool): (String, String) = (row.get(2)?, row.get(3)?);
+        let Some(tool) = ToolId::parse(&tool) else {
+            continue;
+        };
+        lost.push(Lost {
+            mark: row.get(0)?,
+            project_path: row.get(1)?,
+            tool,
+            session_ref: row.get(4)?,
+            last_active_at: row.get(5)?,
+            rules: serde_json::from_str(&rules)?,
+        });
+    }
+    Ok(lost)
+}
+
+pub(crate) fn told(store: &Store, mark: &str) -> Result<()> {
     store.conn().execute(
-        "UPDATE handoffs SET checked_size = ?2, alerted_at = ?3 WHERE mark = ?1",
-        params![mark, size, at],
+        "UPDATE handoffs SET alerted_at = ?2 WHERE mark = ?1",
+        params![mark, timefmt::now_rfc3339()],
     )?;
     Ok(())
 }
@@ -529,6 +733,7 @@ struct Sent {
     line_no: u64,
     tool: String,
     project: Option<String>,
+    at: Option<String>,
 }
 
 /// The whole message that a note came in.

@@ -126,6 +126,15 @@ pub(crate) fn given_before(
     Ok(())
 }
 
+/// Whether the model had an AGENTS.md before this line, from this chat or one
+/// that it continues.
+pub(crate) fn had_rules_before(store: &Store, session_ref: i64, line_no: u64) -> Result<bool> {
+    let mut had = false;
+    let look = &mut |_, given: &Given| had = given.rules.is_some();
+    given_before(store, session_ref, &BTreeSet::from([line_no]), look)?;
+    Ok(had)
+}
+
 fn chats(store: &Store, which: &str, key: impl rusqlite::ToSql) -> Result<Vec<Chat>> {
     let query = format!("SELECT id, session_id, source_file FROM sessions WHERE {which}");
     let mut statement = store.conn().prepare(&query)?;

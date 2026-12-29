@@ -5,14 +5,14 @@
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::incidents::{self, NewIncident};
-use crate::keep::{Keep, Rule};
+use crate::keep::Rule;
 use crate::manifest::{self, Check, Status};
 use crate::store::{Store, project_name};
 use crate::{BoundaryKind, Redactor, ToolId, briefs, handoff, listed, scan, timefmt};
 use anyhow::{Context, Result, bail};
 use notify::{RecursiveMode, Watcher as _};
 use rusqlite::params;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -98,6 +98,7 @@ pub fn check(
 pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
     let mut alerts = Vec::new();
     let checks = manifest::check_latest(store)?;
+    handoff::look_for_lost(store)?;
     // All or none: an alert saved before one that fails would never be shown.
     let tx = store.conn().unchecked_transaction()?;
     for latest in checks {
@@ -119,6 +120,9 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
         };
         for delivery in &check.deliveries {
             if !delivery.pinned || delivery.status != Status::Lost {
+                continue;
+            }
+            if handoff::left_behind(store, session_ref, delivery)? {
                 continue;
             }
             let inserted = tx.execute(
@@ -147,30 +151,20 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
 /// for one they knew wouldn't load.
 fn lost_in_handoffs(store: &Store) -> Result<Vec<Alert>> {
     let mut alerts = Vec::new();
-    for (mark, size) in handoff::to_check(store)? {
-        let Some(handoff) = handoff::get(store, &mark)? else {
+    for lost in handoff::untold(store)? {
+        // Rules that can't be read now can be next time.
+        let Ok(rules) = lost.rules() else {
             continue;
         };
-        let keep = Keep::load(Path::new(&handoff.project_path));
-        let rules = keep.and_then(|keep| keep.map_or(Ok(Vec::new()), |keep| keep.rules()));
-        let (Ok(rules), Ok(arrivals)) = (rules, handoff::arrivals(store, &handoff)) else {
-            continue;
-        };
-        let alert = arrivals.iter().find_map(|arrival| {
-            let lost: Vec<Rule> = rules
-                .iter()
-                .filter(|rule| arrival.lost(rule))
-                .cloned()
-                .collect();
-            (!lost.is_empty()).then(|| Alert {
-                project: project_name(&handoff.project_path),
-                tool: arrival.tool,
+        handoff::told(store, &lost.mark)?;
+        if !rules.is_empty() {
+            alerts.push(Alert {
+                project: project_name(&lost.project_path),
+                tool: lost.tool,
                 kind: BoundaryKind::Handoff.to_string(),
-                rules: lost,
-            })
-        });
-        handoff::checked(store, &mark, size, alert.is_some())?;
-        alerts.extend(alert);
+                rules,
+            });
+        }
     }
     Ok(alerts)
 }

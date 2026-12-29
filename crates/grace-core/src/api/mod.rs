@@ -21,6 +21,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod handoffs;
 mod incidents;
 mod left_off;
 mod rules;
@@ -104,6 +105,7 @@ pub fn router(opts: ApiOptions) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/doctor", get(doctor))
+        .route("/api/tools", get(handoffs::tools))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
@@ -133,6 +135,12 @@ pub fn router(opts: ApiOptions) -> Router {
             "/api/projects/{id}/brief/preview",
             get(left_off::brief_preview),
         )
+        .route(
+            "/api/projects/{id}/handoff",
+            get(handoffs::preview).post(handoffs::start),
+        )
+        .route("/api/handoffs/{mark}", get(handoffs::detail))
+        .route("/api/handoffs/{mark}/open", post(handoffs::open))
         .route("/api/projects", get(rules::list_projects))
         .route(
             "/api/projects/{id}/rules",
@@ -397,8 +405,8 @@ async fn start_scan(State(state): State<Shared>) -> Response {
 }
 
 /// Reads new session data, checks whether the rules reached each project's
-/// latest session, looks for rules it broke, then writes the briefs for new
-/// sessions. A crash ends the job with an error, so the next scan can start.
+/// latest session and came along in its hand-offs, looks for rules it broke,
+/// then writes the briefs for new sessions. A crash ends the job with an error, so the next scan can start.
 /// What went wrong is logged as well as shown.
 fn run_scan(state: &AppState) {
     let result = crate::panics::caught(|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
@@ -413,6 +421,7 @@ fn run_scan(state: &AppState) {
             job.current = progress.current.clone();
         })?;
         crate::manifest::check_latest(&store)?;
+        crate::handoff::look_for_lost(&store)?;
         let found = crate::panics::caught(|| {
             crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
         });

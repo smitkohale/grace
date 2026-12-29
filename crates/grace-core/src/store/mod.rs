@@ -106,6 +106,8 @@ pub struct ProjectRow {
     pub name: String,
     pub sessions: i64,
     pub last_active_at: Option<String>,
+    /// Which AI the latest session was with.
+    pub last_tool: Option<ToolId>,
 }
 
 /// One task in a session's latest task list.
@@ -797,17 +799,21 @@ impl SessionWriter<'_> {
     }
 }
 
+/// With a single MAX, SQLite takes the other columns from that row, so the tool
+/// is the latest session's.
 const PROJECT_SELECT: &str =
-    "SELECT p.id, p.path, p.name, COUNT(DISTINCT s.session_id), MAX(s.last_active_at)
+    "SELECT p.id, p.path, p.name, COUNT(DISTINCT s.session_id), MAX(s.last_active_at), s.tool
      FROM projects p LEFT JOIN sessions s ON s.project_id = p.id";
 
 fn project_row(row: &Row<'_>) -> rusqlite::Result<ProjectRow> {
+    let tool: Option<String> = row.get(5)?;
     Ok(ProjectRow {
         id: row.get(0)?,
         path: row.get(1)?,
         name: row.get(2)?,
         sessions: row.get(3)?,
         last_active_at: row.get(4)?,
+        last_tool: tool.as_deref().and_then(ToolId::parse),
     })
 }
 

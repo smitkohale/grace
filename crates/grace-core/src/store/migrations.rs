@@ -271,8 +271,12 @@ pub const MIGRATIONS: &[&str] = &[
         -- keep.toml's, at that time: JSON lists of {id, text, loads}.
         rules TEXT NOT NULL,
         decisions TEXT NOT NULL,
-        -- How much its chats held when Grace last looked for lost rules.
+        -- The changes that brought the rules along, if there were any.
+        group_id INTEGER,
+        -- How much its chats held when Grace last looked for lost rules, and
+        -- the ones she found: a list like `rules`.
         checked_size INTEGER,
+        lost TEXT NOT NULL DEFAULT '[]',
         -- When the person was told that a rule didn't arrive.
         alerted_at TEXT
     );

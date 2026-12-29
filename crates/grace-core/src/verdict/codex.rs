@@ -7,7 +7,7 @@ use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::adapters::codex::context::{self, Given, Kind, Part};
 use crate::adapters::codex::messages;
 use crate::evidence;
-use crate::manifest::{ContextChange, Status, classify, file_name};
+use crate::manifest::{Absent, ContextChange, Status, classify, file_name};
 use anyhow::{Result, anyhow};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
@@ -297,23 +297,14 @@ impl Evidence<'_> {
         }
         let file = evidence::source_file(judge.store, judge.session_ref)?;
         let files = AgentsMd::find(agents_md::home_of(&file), judge.project, None);
-        Ok(match files.why_not(&judge.rule.text, loaded) {
-            Some(why) => {
-                confidence_reasons.push(
-                    "Why it wasn't there comes from the project's files as they are now."
-                        .to_string(),
-                );
-                (why.reason(), why.because(id))
-            }
-            None if loaded => (
-                "agents_not_synced",
-                format!("AGENTS.md loaded, but Grace's block there didn't have {id}."),
-            ),
-            None => (
-                "file_not_loaded",
-                format!("AGENTS.md, where {id} is kept, wasn't loaded."),
-            ),
-        })
+        if let Some(why) = files.why_not(&judge.rule.text, loaded) {
+            confidence_reasons.push(
+                "Why it wasn't there comes from the project's files as they are now.".to_string(),
+            );
+            return Ok((why.reason(), why.because(id)));
+        }
+        let absent = Absent::of(|name| loaded && name == "AGENTS.md", judge.project);
+        Ok((absent.reason(), absent.because(id)))
     }
 
     /// The latest prompt, answer of a tool, or AGENTS.md that asks for what

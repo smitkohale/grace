@@ -4,6 +4,7 @@
 //! every item cites the session and line it came from (R11).
 
 use crate::incidents::{self, IncidentState};
+use crate::manifest::{self, Status};
 use crate::store::{ProjectRow, SessionQuery, Store};
 use crate::{BoundaryKind, Redactor, TaskStatus, ToolId, timefmt};
 use crate::{handoff, paths, process, redact, tasks};
@@ -27,7 +28,8 @@ const DAY_MS: i64 = 86_400_000;
 /// Home: what needs a look today, and where you left off in each project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Home {
-    /// Open problems, then pinned rules lost today.
+    /// Open problems, then the rules lost today: in a hand-off, or pinned
+    /// ones at another context change.
     pub needs_a_look: Vec<NeedsALook>,
     /// Rules were checked today, and every one reached the AI at each context
     /// change since midnight, and at each session's latest one.
@@ -57,6 +59,15 @@ pub enum NeedsALook {
         change: BoundaryKind,
         /// The request the check read.
         at: Cite,
+    },
+    /// The rules that didn't come along to another AI in the project's last
+    /// hand-off, if that's where the person works now.
+    Handoff {
+        mark: String,
+        tool: ToolId,
+        rules: Vec<LostRule>,
+        project_id: i64,
+        project: String,
     },
 }
 
@@ -224,7 +235,8 @@ impl NextStep {
 
 /// Home's data: a card for each project worked on in the [`ACTIVE_DAYS`]
 /// before `now_ms`, and what needs a look since `today_from_ms` (the app
-/// sends local midnight). Reads only Grace's database, so it stays fast.
+/// sends local midnight). Reads only Grace's database, and the rules of a
+/// project whose hand-off lost some, so it stays fast.
 pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
     let problems = open_problems(store)?;
     let active_from = now_ms - ACTIVE_DAYS * DAY_MS;
@@ -256,12 +268,17 @@ pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
     }
     for project in &projects {
         // A rule that was lost and then broken is one thing to look at.
-        let broke: Vec<&str> = problems
+        let mut named: Vec<String> = problems
             .iter()
             .filter(|(path, _)| *path == project.path)
-            .map(|(_, problem)| problem.rule_id.as_str())
+            .map(|(_, problem)| problem.rule_id.clone())
             .collect();
-        needs_a_look.extend(lost_today(store, project, &today, &broke)?);
+        let in_handoff = lost_in_handoff(store, project, &today, &named)?;
+        if let Some(NeedsALook::Handoff { rules, .. }) = &in_handoff {
+            named.extend(rules.iter().map(|rule| rule.rule_id.clone()));
+        }
+        needs_a_look.extend(in_handoff);
+        needs_a_look.extend(lost_today(store, project, &today, &named)?);
     }
     Ok(Home {
         all_reached_today: needs_a_look.is_empty() && all_reached(store, &today)?,
@@ -388,18 +405,9 @@ fn build(
             })
             .collect(),
     };
-    let started = last
-        .started_at
-        .as_deref()
-        .and_then(timefmt::parse_rfc3339_ms);
-    let ended = last
-        .last_active_at
-        .as_deref()
-        .and_then(timefmt::parse_rfc3339_ms);
-    let duration_ms = started
-        .zip(ended)
-        .map(|(started, ended)| ended - started)
-        .filter(|ms| *ms >= 0);
+    let (started, ended) = (last.started_at.as_deref(), last.last_active_at.as_deref());
+    let duration_ms = timefmt::elapsed_ms(started, ended);
+    let ended = ended.and_then(timefmt::parse_rfc3339_ms);
     let mut card = Card {
         project: ProjectRef {
             id: project.id,
@@ -503,55 +511,121 @@ fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Ve
     Ok(tasks)
 }
 
+/// The rules that the project's last hand-off lost, except the ones in
+/// `named`. `None` when there are none, when the person has worked in another
+/// of its chats since, and when the one with the note wasn't active since
+/// `today`.
+fn lost_in_handoff(
+    store: &Store,
+    project: &ProjectRow,
+    today: &str,
+    named: &[String],
+) -> Result<Option<NeedsALook>> {
+    let Some(lost) = handoff::lost_last(store, &project.path)? else {
+        return Ok(None);
+    };
+    let active = lost.last_active_at.as_deref().unwrap_or_default();
+    let latest = project.last_active_at.as_deref().unwrap_or_default();
+    if active < today || active < latest {
+        return Ok(None);
+    }
+    // An AI can read its files again, and then it has them after all.
+    let checks = manifest::saved(store, lost.session_ref)?;
+    let last = checks.iter().map(|check| check.boundary_idx).max();
+    let has = |id: &str, text: &str| {
+        checks.iter().any(|check| {
+            let one = &check.delivery;
+            Some(check.boundary_idx) == last
+                && (one.rule_id.as_str(), one.rule_text.as_str()) == (id, text)
+                && one.status == Status::Reached
+        })
+    };
+    // The project's own page says when its rules can't be read.
+    let rules = lost.rules().unwrap_or_default().into_iter();
+    let rules: Vec<LostRule> = rules
+        .filter(|rule| !named.contains(&rule.id) && !has(&rule.id, &rule.text))
+        .map(|rule| LostRule {
+            rule_id: rule.id,
+            rule_text: rule.text,
+        })
+        .collect();
+    Ok((!rules.is_empty()).then(|| NeedsALook::Handoff {
+        mark: lost.mark,
+        tool: lost.tool,
+        rules,
+        project_id: project.id,
+        project: project.name.clone(),
+    }))
+}
+
 /// The pinned rules a project's latest session has lost, except the ones in
-/// `broke`. `None` when there are none, or it wasn't active since `today`.
+/// `named`. `None` when there are none, or it wasn't active since `today`.
 fn lost_today(
     store: &Store,
     project: &ProjectRow,
     today: &str,
-    broke: &[&str],
+    named: &[String],
 ) -> Result<Option<NeedsALook>> {
-    let mut statement = store.conn().prepare_cached(
-        "SELECT d.rule_id, d.rule_text, d.session_ref, d.line_no, b.kind
-         FROM rule_deliveries d
-         LEFT JOIN boundaries b ON b.session_ref = d.session_ref AND b.idx = d.boundary_idx
-         WHERE d.session_ref = (SELECT s.id FROM sessions s
-                                WHERE s.project_id = ?1 AND s.last_active_at >= ?2
-                                  AND EXISTS (SELECT 1 FROM rule_deliveries x
-                                              WHERE x.session_ref = s.id)
-                                ORDER BY s.last_active_at DESC, s.id DESC LIMIT 1)
-           AND d.boundary_idx = (SELECT MAX(x.boundary_idx) FROM rule_deliveries x
-                                 WHERE x.session_ref = d.session_ref)
-           AND d.pinned AND d.status = 'lost'
-         ORDER BY d.rule_id",
-    )?;
-    let mut rows = statement.query(params![project.id, today])?;
+    let latest: Option<(i64, i64)> = store
+        .conn()
+        .prepare_cached(
+            "SELECT s.id, (SELECT MAX(boundary_idx) FROM rule_deliveries WHERE session_ref = s.id)
+             FROM sessions s
+             WHERE s.project_id = ?1 AND s.last_active_at >= ?2
+               AND EXISTS (SELECT 1 FROM rule_deliveries x WHERE x.session_ref = s.id)
+             ORDER BY s.last_active_at DESC, s.id DESC LIMIT 1",
+        )?
+        .query_row(params![project.id, today], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    let Some((session_ref, latest)) = latest else {
+        return Ok(None);
+    };
+    // One of Grace's own notes: what it lost is `lost_in_handoff`'s.
+    if handoff::is_known(store, session_ref, latest)? {
+        return Ok(None);
+    }
     let mut rules = Vec::new();
-    let mut found = None;
-    while let Some(row) = rows.next()? {
-        let rule_id: String = row.get(0)?;
-        if broke.contains(&rule_id.as_str()) {
+    let mut line_no = 0;
+    for check in manifest::saved(store, session_ref)? {
+        let one = check.delivery;
+        let lost = check.boundary_idx == latest && one.pinned && one.status == Status::Lost;
+        if !lost || named.contains(&one.rule_id) || handoff::left_behind(store, session_ref, &one)?
+        {
             continue;
         }
+        line_no = one.line_no;
         rules.push(LostRule {
-            rule_id,
-            rule_text: row.get(1)?,
+            rule_id: one.rule_id,
+            rule_text: one.rule_text,
         });
-        let at = Cite {
-            session_ref: row.get(2)?,
-            line_no: row.get::<_, i64>(3)? as u64,
-            turn: None,
-        };
-        let change: Option<String> = row.get(4)?;
-        let change = change.as_deref().and_then(BoundaryKind::parse);
-        found = Some((change.unwrap_or(BoundaryKind::SessionStart), at));
     }
-    Ok(found.map(|(change, at)| NeedsALook::Lost {
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    // A note from elsewhere took nothing away, so they were lost before it.
+    let change: Option<String> = store
+        .conn()
+        .query_row(
+            "SELECT kind FROM boundaries
+             WHERE session_ref = ?1 AND idx <= ?2 AND kind != 'handoff'
+             ORDER BY idx DESC LIMIT 1",
+            [session_ref, latest],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let change = change.as_deref().and_then(BoundaryKind::parse);
+    Ok(Some(NeedsALook::Lost {
         rules,
         project_id: project.id,
         project: project.name.clone(),
-        change,
-        at,
+        change: change.unwrap_or(BoundaryKind::SessionStart),
+        at: Cite {
+            session_ref,
+            line_no,
+            turn: None,
+        },
     }))
 }
 

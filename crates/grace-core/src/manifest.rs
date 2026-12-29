@@ -68,6 +68,49 @@ impl Status {
     }
 }
 
+/// Why a rule never was in what an AI had, by the files it loaded. Codex can
+/// have reasons of its own (`agents_md::Why`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Absent {
+    /// AGENTS.md loaded, and Grace's block there doesn't have it.
+    NotSynced,
+    /// Claude Code loads AGENTS.md only without a CLAUDE.md, or when that one
+    /// imports it.
+    Shadowed,
+    NotLoaded,
+}
+
+impl Absent {
+    /// `loaded` says whether the AI loaded a file with this name.
+    pub fn of(loaded: impl Fn(&str) -> bool, project: &Path) -> Absent {
+        if loaded("AGENTS.md") {
+            Absent::NotSynced
+        } else if loaded("CLAUDE.md") && project.join("AGENTS.md").exists() {
+            Absent::Shadowed
+        } else {
+            Absent::NotLoaded
+        }
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Absent::NotSynced => "agents_not_synced",
+            Absent::Shadowed => "shadowing",
+            Absent::NotLoaded => "file_not_loaded",
+        }
+    }
+
+    pub fn because(self, id: &str) -> String {
+        match self {
+            Absent::NotSynced => {
+                format!("AGENTS.md loaded, but Grace's block there didn't have {id}.")
+            }
+            Absent::Shadowed => format!("CLAUDE.md loaded without AGENTS.md, where {id} is kept."),
+            Absent::NotLoaded => format!("AGENTS.md, where {id} is kept, wasn't loaded."),
+        }
+    }
+}
+
 /// One rule at one context change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Delivery {

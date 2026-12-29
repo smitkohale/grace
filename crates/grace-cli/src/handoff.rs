@@ -88,7 +88,8 @@ pub fn hand_off(options: Options) -> Result<bool> {
         let opened = opening.and_then(|opening| match opening.start() {
             Ok(()) => Some((opening.app, opening.filled)),
             Err(err) => {
-                println!("\nGrace couldn't open {}: {err:#}", app_name(opening.app));
+                let app = opening.app.display_name();
+                println!("\nGrace couldn't open {app}: {err:#}");
                 None
             }
         });
@@ -192,14 +193,6 @@ fn copy(text: &str) -> bool {
     })
 }
 
-fn app_name(app: App) -> &'static str {
-    match app {
-        App::Codex => "the Codex app",
-        App::VsCode => "VS Code",
-        App::Claude => "the Claude app",
-    }
-}
-
 /// What's left for the person, now that the note is there. `opened` says
 /// which app, and whether its link had the note.
 fn what_to_do(to: ToolId, folder: &str, copied: bool, opened: Option<(App, bool)>) -> String {
@@ -211,11 +204,11 @@ fn what_to_do(to: ToolId, folder: &str, copied: bool, opened: Option<(App, bool)
     let rest = match opened {
         Some((app, true)) => format!(
             "Grace is opening {} with it. If the message box is empty, paste it. Then press Enter.",
-            app_name(app)
+            app.display_name()
         ),
         Some((app, false)) => format!(
             "Grace is opening {}. Start a new {tool} chat there, paste the note and press Enter.",
-            app_name(app)
+            app.display_name()
         ),
         None => {
             format!("Start a new {tool} chat in {folder}, paste the note and press Enter.")

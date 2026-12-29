@@ -1,7 +1,7 @@
 //! Tool discovery with a hand-built environment.
 
 use grace_core::config::{Config, ToolConfig};
-use grace_core::discover::{DiscoveryEnv, doctor};
+use grace_core::discover::{DiscoveryEnv, doctor, readers};
 use grace_core::{ToolId, scan};
 use std::fs;
 use std::net::SocketAddr;
@@ -105,8 +105,43 @@ fn doctor_counts_the_codex_chats_grace_can_read() {
     assert_eq!(codex.sessions, Some(2));
     assert_eq!(codex.version.as_deref(), Some("0.180.0"));
     assert!(codex.readable_now);
+    assert_eq!(codex.compressed, 1);
     let notes = codex.notes.join("\n");
     assert!(notes.contains("1 chat is compressed"), "{notes}");
+
+    let codex = readers(&env, &Config::default()).remove(1);
+    assert_eq!((codex.tool, codex.compressed), (ToolId::Codex, 1));
+    let folder = env.codex_home.join("sessions");
+    assert_eq!(codex.folder, folder.display().to_string());
+}
+
+/// Home offers to read a tool that's here, until the person decides.
+#[test]
+fn offers_a_tool_until_the_person_decides() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_for(dir.path());
+    let mut config = Config::default();
+    let about = |config: &Config| -> Vec<(ToolId, [bool; 3])> {
+        let all = readers(&env, config).into_iter();
+        all.map(|one| (one.tool, [one.found, one.on, one.offer]))
+            .collect()
+    };
+    let (claude, codex) = (ToolId::ClaudeCode, ToolId::Codex);
+    let none = [false, false, false];
+    assert_eq!(
+        about(&config),
+        [(claude, [false, true, false]), (codex, none)]
+    );
+
+    // Only its extension for VS Code is here so far.
+    let extensions = env.home.join(".vscode").join("extensions");
+    fs::create_dir_all(extensions.join("openai.chatgpt-26.1218.51550-win32-x64")).unwrap();
+    assert_eq!(about(&config)[1], (codex, [true, false, true]));
+    for enabled in [false, true] {
+        let choice = ToolConfig { enabled };
+        config.tools.insert(codex.as_str().to_string(), choice);
+        assert_eq!(about(&config)[1], (codex, [true, enabled, false]));
+    }
 }
 
 /// Codex is a new folder for Grace to read, so she waits to be asked.

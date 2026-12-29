@@ -30,7 +30,7 @@ use crate::checks::{CheckKind, Compiled};
 use crate::evidence::{self, InstructionLoad, RequestRef};
 use crate::handoff;
 use crate::keep::Rule;
-use crate::manifest::{self, ContextChange, Status, classify};
+use crate::manifest::{self, Absent, ContextChange, Status, classify};
 use crate::redact::{Redactor, one_line, truncate_chars};
 use crate::store::Store;
 use anyhow::{Result, anyhow};
@@ -633,34 +633,20 @@ impl<'a> Judge<'a> {
                 .rev()
                 .find(|load| load.seq <= at.seq && manifest::file_name(&load.path) == name)
         };
-        let why = if let Some(agents) = loaded("AGENTS.md") {
-            citations.push(self.cite(
-                format!("AGENTS.md loaded without {id}"),
-                agents.line_no,
-                self.turn_at(agents.seq)?,
-            ));
-            (
-                "agents_not_synced",
-                format!("AGENTS.md loaded, but Grace's block there didn't have {id}."),
-            )
-        } else if let Some(claude) = loaded("CLAUDE.md")
-            && self.project.join("AGENTS.md").exists()
-        {
-            citations.push(self.cite(
-                "CLAUDE.md loaded without AGENTS.md",
-                claude.line_no,
-                self.turn_at(claude.seq)?,
-            ));
-            (
-                "shadowing",
-                format!("CLAUDE.md loaded without AGENTS.md, where {id} is kept."),
-            )
-        } else {
-            (
-                "file_not_loaded",
-                format!("AGENTS.md, where {id} is kept, wasn't loaded."),
-            )
+        let absent = Absent::of(|name| loaded(name).is_some(), self.project);
+        let (file, without) = match absent {
+            Absent::Shadowed => ("CLAUDE.md", "AGENTS.md"),
+            _ => ("AGENTS.md", id.as_str()),
         };
+        if let Some(load) = loaded(file) {
+            let turn = self.turn_at(load.seq)?;
+            citations.push(self.cite(
+                format!("{file} loaded without {without}"),
+                load.line_no,
+                turn,
+            ));
+        }
+        let why = (absent.reason(), absent.because(id));
         self.never_had(at.line_no, why, citations, chats)
     }
 

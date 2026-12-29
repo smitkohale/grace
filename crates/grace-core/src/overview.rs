@@ -1,7 +1,8 @@
 //! A project's Overview (spec §8.4): the last [`OVERVIEW_DAYS`] as a
-//! timeline of sessions, context changes, problems, decisions and tasks,
-//! newest first. Each item points at where it came from (R11).
+//! timeline of sessions, hand-offs, context changes, problems, decisions and
+//! tasks, newest first. Each item points at where it came from (R11).
 
+use crate::handoff::{self, Got, NoteArrived};
 use crate::incidents;
 use crate::keep::Keep;
 use crate::resume::{Cite, ProjectRef};
@@ -41,6 +42,20 @@ pub enum Happened {
         tool: ToolId,
         title: Option<String>,
         last_prompt: Option<String>,
+        /// From its first line to its last.
+        duration_ms: Option<i64>,
+        /// How many files it changed.
+        files_changed: u64,
+    },
+    /// A note that Grace wrote arrived in another chat, at `source`.
+    Handoff {
+        mark: String,
+        from: ToolId,
+        to: ToolId,
+        source: Cite,
+        note: NoteArrived,
+        /// `None` until the AI has answered.
+        got: Option<Got>,
     },
     /// The session's start is the session itself.
     ContextChange {
@@ -77,6 +92,7 @@ pub fn overview(store: &Store, project_id: i64, now_ms: i64) -> Result<Option<Ov
     };
     let from = timefmt::format_rfc3339_ms(now_ms - OVERVIEW_DAYS * DAY_MS);
     let mut items = sessions(store, &project, &from)?;
+    items.extend(handoffs(store, &project, &from)?);
     items.extend(context_changes(store, &project, &from)?);
     items.extend(finished_by_agents(store, &project, &from)?);
     items.extend(your_tasks(store, &project, &from)?);
@@ -108,11 +124,14 @@ pub fn overview(store: &Store, project_id: i64, now_ms: i64) -> Result<Option<Ov
 
 fn sessions(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<TimelineItem>> {
     let mut statement = store.conn().prepare_cached(
-        "SELECT id, tool, title, last_prompt, last_active_at FROM project_sessions
+        "SELECT id, tool, title, last_prompt, last_active_at, started_at,
+                (SELECT COUNT(*) FROM session_edits WHERE session_ref = s.id)
+         FROM project_sessions s
          WHERE project_id = ?1 AND last_active_at >= ?2",
     )?;
     let items = statement
         .query_map(params![project.id, from], |row| {
+            let (started, ended): (Option<String>, Option<String>) = (row.get(5)?, row.get(4)?);
             Ok(TimelineItem {
                 at: row.get(4)?,
                 what: Happened::Session {
@@ -120,6 +139,8 @@ fn sessions(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<Timel
                     tool: ToolId::parse(&row.get::<_, String>(1)?).unwrap_or(ToolId::ClaudeCode),
                     title: row.get(2)?,
                     last_prompt: row.get(3)?,
+                    duration_ms: timefmt::elapsed_ms(started.as_deref(), ended.as_deref()),
+                    files_changed: row.get::<_, i64>(6)? as u64,
                 },
             })
         })?
@@ -127,11 +148,61 @@ fn sessions(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<Timel
     Ok(items)
 }
 
+/// Grace's notes that arrived in this project's chats, and this project's own
+/// that arrived elsewhere. A note sent in two chats is there twice.
+fn handoffs(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<TimelineItem>> {
+    let mut statement = store.conn().prepare_cached(
+        "SELECT DISTINCT h.mark
+         FROM handoffs h
+         JOIN boundaries b ON b.kind = 'handoff' AND json_extract(b.detail, '$.mark') = h.mark
+         JOIN latest_sessions s ON s.id = b.session_ref
+         WHERE b.ts >= ?3 AND (s.project_id = ?1 OR h.project_path = ?2)",
+    )?;
+    let marks = statement
+        .query_map(params![project.id, project.path, from], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let mut items = Vec::new();
+    for mark in marks {
+        let Some(handoff) = handoff::get(store, &mark)? else {
+            continue;
+        };
+        let ours = handoff.project_path == project.path;
+        for arrival in handoff::arrivals(store, &handoff)? {
+            let here = arrival.elsewhere.as_ref() == Some(&project.path);
+            let got = arrival.got();
+            let Some(at) = arrival.at.filter(|at| at.as_str() >= from) else {
+                continue;
+            };
+            if !ours && !here {
+                continue;
+            }
+            items.push(TimelineItem {
+                at,
+                what: Happened::Handoff {
+                    mark: mark.clone(),
+                    from: handoff.from_tool,
+                    to: arrival.tool,
+                    source: Cite {
+                        session_ref: arrival.session_ref,
+                        line_no: arrival.line_no,
+                        turn: None,
+                    },
+                    note: arrival.note,
+                    got,
+                },
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// The sessions' context changes, without Grace's own notes.
 fn context_changes(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<TimelineItem>> {
     let mut statement = store.conn().prepare_cached(
         "SELECT b.session_ref, b.line_no, b.kind, b.ts
          FROM boundaries b JOIN project_sessions s ON s.id = b.session_ref
          WHERE s.project_id = ?1 AND b.ts >= ?2 AND b.kind != 'session_start'
+           AND NOT EXISTS (SELECT 1 FROM handoffs WHERE mark = json_extract(b.detail, '$.mark'))
          ORDER BY b.ts DESC, b.idx DESC",
     )?;
     let rows = statement

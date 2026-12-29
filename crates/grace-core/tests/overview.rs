@@ -50,6 +50,7 @@ fn the_overview_is_the_last_7_days_newest_first() {
             started: "2026-12-02T09:00:00.000Z",
             ended: "2026-12-16T10:00:00.000Z",
             prompts: &[("Price the teas", 3)],
+            edits: &[("menu.md", 4), ("teas.md", 4), ("menu.md", 5)],
             boundaries: &[
                 (BoundaryKind::SessionStart, 1, "2026-12-02T09:00:00.000Z"),
                 (BoundaryKind::Compaction, 5, "2026-12-16T09:30:00.000Z"),
@@ -84,6 +85,9 @@ fn the_overview_is_the_last_7_days_newest_first() {
                     tool: ToolId::ClaudeCode,
                     title: None,
                     last_prompt: Some("Price the teas".into()),
+                    // Two weeks and an hour.
+                    duration_ms: Some(337 * 60 * 60 * 1000),
+                    files_changed: 2,
                 },
             },
             TimelineItem {

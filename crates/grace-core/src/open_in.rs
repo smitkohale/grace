@@ -33,6 +33,17 @@ pub enum App {
     Claude,
 }
 
+impl App {
+    /// As it's called in a sentence.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            App::Codex => "the Codex app",
+            App::VsCode => "VS Code",
+            App::Claude => "the Claude app",
+        }
+    }
+}
+
 /// An app on this computer that can start a chat with the note typed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {

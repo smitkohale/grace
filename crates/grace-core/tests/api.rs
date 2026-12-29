@@ -231,7 +231,11 @@ fn rules_delivery_check_and_undo_through_the_api() {
     assert_eq!(status, 400);
 
     // The delivery check: R2 lost after the compaction, at line 17.
-    let check = server.ok("GET", &format!("{base}/manifest"), None);
+    let checks = server.ok("GET", &format!("{base}/manifest"), None);
+    let [check] = &checks.as_array().unwrap()[..] else {
+        panic!("one for each AI that worked here: {checks}");
+    };
+    assert_eq!(check["session"]["tool"], "claude_code");
     assert_eq!(check["session"]["title"], "Wire up the build");
     let compaction = &check["manifest"]["checks"][1];
     assert_eq!(compaction["kind"], "compaction");
@@ -1052,5 +1056,232 @@ fn the_api_allows_patch_and_delete_from_the_window() {
     assert!(
         allowed.contains("PATCH") && allowed.contains("DELETE"),
         "{response}"
+    );
+}
+
+/// Saves a Codex chat of today in the project.
+fn save_chat(server: &Server, id: &str, lines: &[chat::Line]) {
+    let sessions = server
+        ._dir
+        .path()
+        .join("Test User/.codex/sessions/2026/12/29");
+    fs::create_dir_all(&sessions).unwrap();
+    let folder = server.project.display().to_string();
+    let today = timefmt::format_rfc3339_ms(timefmt::now_ms());
+    let text = chat::text(&folder, &json!({ "id": id }), lines);
+    let name = format!("rollout-2026-12-29T10-00-00-{id}.jsonl");
+    fs::write(
+        sessions.join(name),
+        text.replace("2026-12-29", &today[..10]),
+    )
+    .unwrap();
+}
+
+/// Reads the sessions and gives the project, which needs no more than two
+/// rules to start with.
+fn with_two_rules(server: &Server) -> i64 {
+    server.scanned();
+    let projects = server.ok("GET", "/api/projects", None);
+    assert_eq!(projects[0]["last_tool"], "claude_code");
+    let id = projects[0]["id"].as_i64().unwrap();
+    let rules = json!({ "rules": [
+        { "id": "R1", "text": "Use pnpm, never npm." },
+        { "id": "R2", "text": "Write tests first." },
+    ]});
+    server.ok(
+        "POST",
+        &format!("/api/projects/{id}/rules/setup"),
+        Some(rules),
+    );
+    id
+}
+
+/// Home offers a tool that's here, and stops when the person has decided.
+#[test]
+fn the_tools_grace_reads_through_the_api() {
+    let server = start();
+    let codex = || {
+        let tools = server.ok("GET", "/api/tools", None);
+        assert_eq!(tools[0]["tool"], "claude_code", "{tools}");
+        assert_eq!(tools[0]["on"], true);
+        let one = &tools[1];
+        assert_eq!(one["name"], "Codex");
+        assert!(one["folder"].as_str().unwrap().ends_with("sessions"));
+        json!([one["found"], one["on"], one["offer"]])
+    };
+    assert_eq!(codex(), json!([false, false, false]));
+    save_chat(&server, "01a2c000-0000-7000-8000-000000000001", &[]);
+    assert_eq!(codex(), json!([true, false, true]));
+    let choose = |enabled: bool| {
+        let choice = json!({ "tools": { "codex": { "enabled": enabled } } });
+        server.ok("PUT", "/api/config", Some(choice));
+    };
+    choose(false);
+    assert_eq!(codex(), json!([true, false, false]));
+    choose(true);
+    assert_eq!(codex(), json!([true, true, false]));
+}
+
+/// Carrying on in Codex: from the button to what arrived.
+#[test]
+fn a_hand_off_through_the_api() {
+    let server = start();
+    let id = with_two_rules(&server);
+    let reads = json!({ "tools": { "codex": { "enabled": true } } });
+    server.ok("PUT", "/api/config", Some(reads));
+
+    // AGENTS.md has R1 already, and R2 would stay behind.
+    let path = format!("/api/projects/{id}/handoff");
+    let plan = server.ok("GET", &format!("{path}?to=codex"), None);
+    assert_eq!(
+        (&plan["from"], &plan["to"]),
+        (&json!("claude_code"), &json!("codex"))
+    );
+    assert_eq!(plan["app"], Value::Null);
+    let loads = |rules: &Value| [rules[0]["loads"].clone(), rules[1]["loads"].clone()];
+    assert_eq!(loads(&plan["rules"]), [json!(true), json!(false)]);
+    assert_eq!(files(&plan["changes"]), ["AGENTS.md"]);
+    // The person reads why it can't be done.
+    let (status, body) = server.call("GET", &format!("{path}?to=claude_code"), None);
+    assert_eq!(status, 400);
+    let why = body["error"].as_str().unwrap();
+    assert!(
+        why.starts_with("You left off in Claude Code already."),
+        "{why}"
+    );
+    let (status, _) = server.call("GET", "/api/projects/99/handoff?to=codex", None);
+    assert_eq!(status, 404);
+
+    let continues = json!({ "to": "codex", "add_rules": true });
+    let started = server.ok("POST", &path, Some(continues));
+    let made = started["made"]["changes"].as_array().unwrap();
+    assert_eq!(made.len(), 1, "{started}");
+    let handoff = &started["handoff"];
+    assert_eq!(loads(&handoff["rules"]), [json!(true), json!(true)]);
+    let agents = fs::read_to_string(server.project.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("Write tests first."), "{agents}");
+
+    let page = format!("/api/handoffs/{}", handoff["mark"].as_str().unwrap());
+    let view = server.ok("GET", &page, None);
+    assert_eq!(view["note"], handoff["note"]);
+    assert_eq!(view["project"]["id"], id);
+    assert_eq!(view["project"]["name"], "Maple & Moss");
+    assert_eq!(view["group_id"], started["made"]["group_id"]);
+    assert_eq!(
+        (&view["reads"], &view["arrivals"]),
+        (&json!(true), &json!([]))
+    );
+    // Nothing here opens Codex, so the person does.
+    let opened = server.ok("POST", &format!("{page}/open"), None);
+    assert_eq!(opened, json!({ "app": null, "filled": false }));
+
+    // They send it.
+    let note = handoff["note"].as_str().unwrap();
+    let rules = chat::wrapped(&server.project.display().to_string(), &agents);
+    save_chat(
+        &server,
+        "01a2c000-0000-7000-8000-000000000001",
+        &[
+            chat::given("user", &[("agents_md.instructions", &rules)]),
+            chat::you(note),
+            chat::prompt(note),
+            chat::said("assistant", "On it."),
+        ],
+    );
+    server.scanned();
+    let view = server.ok("GET", &page, None);
+    let arrival = &view["arrivals"][0];
+    assert_eq!(
+        (&arrival["tool"], &arrival["note"]),
+        (&json!("codex"), &json!("whole"))
+    );
+    for rule in arrival["rules"].as_array().unwrap() {
+        assert_eq!(
+            (&rule["status"], &rule["why"]),
+            (&json!("reached"), &Value::Null)
+        );
+    }
+
+    // Each AI has a column on the Rules tab, the latest first.
+    let checks = server.ok("GET", &format!("/api/projects/{id}/manifest"), None);
+    let tools: Vec<&Value> = checks.as_array().unwrap().iter().collect();
+    let tools: Vec<&Value> = tools.iter().map(|one| &one["session"]["tool"]).collect();
+    assert_eq!(tools, ["codex", "claude_code"]);
+
+    // The other way round, from Codex, without a word about who comes next.
+    let back = server.ok("GET", &format!("{path}?to=claude_code"), None);
+    assert_eq!(back["from"], "codex");
+    // Or again from the session before it.
+    let again = server.ok("GET", &format!("{path}?to=codex&from=claude_code"), None);
+    assert_eq!(again["from"], "claude_code");
+
+    let (status, _) = server.call("GET", "/api/handoffs/9Z9Z", None);
+    assert_eq!(status, 404, "a note from another computer");
+    let (status, _) = server.call("POST", "/api/handoffs/9Z9Z/open", None);
+    assert_eq!(status, 404);
+}
+
+/// `grace serve` says it too, without the desktop app's notifications.
+#[test]
+fn home_names_a_lost_rule_after_a_scan() {
+    let server = start();
+    let id = with_two_rules(&server);
+    let reads = json!({ "tools": { "codex": { "enabled": true } } });
+    server.ok("PUT", "/api/config", Some(reads));
+    let continues = json!({ "to": "codex", "add_rules": true });
+    let started = server.ok(
+        "POST",
+        &format!("/api/projects/{id}/handoff"),
+        Some(continues),
+    );
+    let handoff = &started["handoff"];
+    let note = handoff["note"].as_str().unwrap();
+    save_chat(
+        &server,
+        "01a2c000-0000-7000-8000-000000000001",
+        &[
+            chat::you(note),
+            chat::prompt(note),
+            chat::said("assistant", "Hi."),
+        ],
+    );
+    server.scanned();
+    let home = server.ok("GET", "/api/home", None);
+    let look = &home["needs_a_look"][0];
+    assert_eq!(
+        (&look["kind"], &look["mark"]),
+        (&json!("handoff"), &handoff["mark"])
+    );
+    assert_eq!(look["rules"].as_array().unwrap().len(), 2, "{look}");
+}
+
+/// The person has the note anyway, and can open it themselves.
+#[cfg(windows)]
+#[test]
+fn says_when_the_other_app_does_not_start() {
+    let server = start();
+    let id = with_two_rules(&server);
+    let root = server._dir.path();
+    let extensions = root.join("Test User/.vscode/extensions");
+    fs::create_dir_all(extensions.join("openai.chatgpt-1.0.0")).unwrap();
+    let program = root.join("local/Programs/Microsoft VS Code");
+    fs::create_dir_all(&program).unwrap();
+    // A program with nothing in it.
+    fs::write(program.join("Code.exe"), "").unwrap();
+    let path = format!("/api/projects/{id}/handoff");
+    let plan = server.ok("GET", &format!("{path}?to=codex"), None);
+    assert_eq!(plan["app"], "vs_code");
+    let started = server.ok(
+        "POST",
+        &path,
+        Some(json!({ "to": "codex", "add_rules": false })),
+    );
+    assert_eq!(started["made"]["group_id"], Value::Null);
+    let mark = started["handoff"]["mark"].as_str().unwrap();
+    let (status, body) = server.call("POST", &format!("/api/handoffs/{mark}/open"), None);
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(
+        body["error"],
+        "Grace couldn't open VS Code. Open it yourself, and paste the note."
     );
 }

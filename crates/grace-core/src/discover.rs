@@ -3,6 +3,7 @@
 //! `--version` on known executables. It never opens credential files (R8).
 
 use crate::adapters::{Adapter, ClaudeCode, Codex};
+use crate::config::Config;
 use crate::process;
 use crate::{ToolId, open_in, paths};
 use regex::Regex;
@@ -28,8 +29,27 @@ pub struct ToolStatus {
     pub executable: Option<String>,
     /// Whether this version of Grace can read the tool's sessions.
     pub readable_now: bool,
+    /// Sessions that the tool has compressed, which Grace can't read yet.
+    pub compressed: usize,
     /// Short plain-language facts for the CLI.
     pub notes: Vec<String>,
+}
+
+/// A tool whose sessions Grace can read, if the person lets her.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reader {
+    pub tool: ToolId,
+    pub name: String,
+    /// It's on this computer.
+    pub found: bool,
+    /// Where its sessions are.
+    pub folder: String,
+    /// Grace reads them.
+    pub on: bool,
+    /// It's here, and the person hasn't said yet whether Grace may.
+    pub offer: bool,
+    /// Sessions that the tool has compressed, which Grace can't read yet.
+    pub compressed: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -126,6 +146,45 @@ pub fn doctor(env: &DiscoveryEnv) -> DoctorReport {
     }
 }
 
+/// The tools whose sessions Grace can read. Quicker than [`doctor`]: it runs
+/// nothing and opens no session.
+pub fn readers(env: &DiscoveryEnv, config: &Config) -> Vec<Reader> {
+    let reader = |tool: ToolId, folder: &Path, compressed: usize| {
+        let (found, on) = (is_here(tool, env), config.tool_enabled(tool));
+        let decided = config.tools.contains_key(tool.as_str());
+        Reader {
+            tool,
+            name: tool.display_name().to_string(),
+            found,
+            folder: folder.display().to_string(),
+            on,
+            offer: found && !on && !decided,
+            compressed,
+        }
+    };
+    let compressed = env.codex().discover().compressed.len();
+    vec![
+        reader(ToolId::ClaudeCode, env.claude_code().root(), 0),
+        reader(ToolId::Codex, &env.codex_home.join("sessions"), compressed),
+    ]
+}
+
+/// Whether a tool that Grace can read is on this computer: its sessions, its
+/// command, or its extension for VS Code.
+fn is_here(tool: ToolId, env: &DiscoveryEnv) -> bool {
+    match tool {
+        ToolId::ClaudeCode => {
+            env.claude_code().root().is_dir() || env.find_executable("claude").is_some()
+        }
+        ToolId::Codex => {
+            env.codex_home.join("sessions").is_dir()
+                || env.find_executable("codex").is_some()
+                || vscode_extension(env, "openai.chatgpt-").is_some()
+        }
+        _ => false,
+    }
+}
+
 fn status(tool: ToolId) -> ToolStatus {
     ToolStatus {
         tool,
@@ -136,6 +195,7 @@ fn status(tool: ToolId) -> ToolStatus {
         sessions: None,
         executable: None,
         readable_now: matches!(tool, ToolId::ClaudeCode | ToolId::Codex),
+        compressed: 0,
         notes: Vec::new(),
     }
 }
@@ -148,7 +208,7 @@ fn claude_code(env: &DiscoveryEnv) -> ToolStatus {
     let exe = env.find_executable("claude");
     s.executable = exe.as_ref().map(|p| p.display().to_string());
     let sessions = adapter.discover().sessions;
-    s.found = dir.is_dir() || exe.is_some();
+    s.found = is_here(ToolId::ClaudeCode, env);
     if s.found {
         s.sessions = Some(sessions.len() as u64);
     }
@@ -184,7 +244,7 @@ fn codex(env: &DiscoveryEnv) -> ToolStatus {
     chats
         .sessions
         .retain(|session| adapter.wanted(session).unwrap_or(false));
-    s.found = dir.is_dir() || exe.is_some() || extension.is_some();
+    s.found = is_here(ToolId::Codex, env);
     if s.found {
         s.sessions = Some(chats.sessions.len() as u64);
     }
@@ -196,7 +256,8 @@ fn codex(env: &DiscoveryEnv) -> ToolStatus {
         s.notes
             .push("Found the Codex extension for VS Code.".into());
     }
-    match chats.compressed.len() {
+    s.compressed = chats.compressed.len();
+    match s.compressed {
         0 => {}
         1 => s
             .notes
