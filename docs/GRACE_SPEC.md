@@ -244,11 +244,18 @@ Verify each on a real machine before coding its adapter: formats change between 
 - On Windows, hook commands run through Git Bash, in the desktop app too (2.1.334). Write the program's path in double quotes with forward slashes (§9).
 
 **Codex (CLI, IDE extension, desktop app)**
-- Rollouts: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Newer builds may write Zstandard-compressed `.jsonl.zst`: support both.
-- The first line (`session_meta`) includes `instructions` (the AGENTS.md text). `compacted` items mark compaction. `~/.codex/state_5.sqlite` is a metadata index (the number changes between releases; `state_5` in Nov 2026).
-- The VS Code extension (`openai.chatgpt`) writes rollouts to the same folder with `originator: "codex_vscode"`. No `.zst` files seen yet (Nov 2026). Check whether the desktop app writes there too.
-- Hooks have been GA since May 2026 (SessionStart, PreToolUse, PermissionRequest, PostToolUse, PreCompact, PostCompact, UserPromptSubmit, Stop and more), configured in `hooks.json` or `config.toml`.
-- Never open `~/.codex/auth.json`.
+- Checked on 2026-12-29 with the VS Code extension's Codex (0.180.0-alpha.5.1, Windows), against OpenAI's source at `rust-v0.180.0`, and by field names only in 13 real sessions (0.129 to 0.176).
+- Sessions: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`; archived ones lie flat in `~/.codex/archived_sessions/`. `CODEX_HOME` moves both. A resumed chat keeps its file and id. Codex can compress sessions older than a week to `.jsonl.zst`, but that's experimental and off, so Grace counts those files and doesn't read them.
+- Each line has `timestamp`, `type` and `payload`. The first is `session_meta` (`id`, `cwd`, `cli_version`, `originator`, `git`). It doesn't hold the AGENTS.md text.
+- **The rules** arrive as a `user` message that starts `# AGENTS.md instructions for <folder>`, and again in `world_state` (`state.agents_md`, since about 0.145). When AGENTS.md changes, the next turn gets it again, with a sentence saying it replaces the earlier one. A removed file gets "The previously provided AGENTS.md instructions no longer apply."
+- **Which files:** `~/.codex/AGENTS.override.md` or `~/.codex/AGENTS.md`, then one file per folder from the Git root down to the working folder, the override first. Together at most 32 KiB; the rest is cut. A folder marked untrusted loads none. CLAUDE.md is never read.
+- **A compaction** is a `compacted` line. Its `replacement_history` is everything the model has afterwards, with the AGENTS.md text in it again.
+- **What the person asked:** `item_completed` with an item of type `UserMessage` holds only their words. A `user` message can also be text Codex added (rules, `<environment_context>`, the IDE's open files). Since 0.174, `content_item_kinds` names each part; before that, only its first words tell.
+- **Commands and edits** have changed shape several times: `shell_command` and `exec_command` calls, `apply_patch`, and since about 0.174 one tool, `exec`, whose input is a small JavaScript program that calls `tools.exec_command(…)` and `tools.apply_patch(…)`. From 0.180 each one also leaves a finished `CommandExecution` or `FileChange` item; 0.174 and 0.176 don't, so there the program has to be read. A call that a hook refused leaves no such item.
+- **Task lists:** `update_plan` calls. `codex exec` doesn't offer that tool.
+- Windows sessions from VS Code can spell the drive in lower case (`c:\`), where Claude Code writes `C:\`.
+- Never store the account fields (`account_scoped`, `creator_user_id`, `creator_account_id`, or the plan and limits in `token_count`), and never open `~/.codex/auth.json`.
+- `~/.codex/state_5.sqlite` is only an index (the number changes between releases). Hooks are in §9.
 
 **Ollama**
 - Local API at `http://localhost:11434`, plus an OpenAI-compatible `/v1` API.
@@ -404,14 +411,15 @@ Shows what you worked on and where you left off, across tools.
 
 ### 8.5 Hand-off: Codex, MCP, "Continue in…" (M4), the flagship
 
-- Codex adapter as described in 7.6, including `.jsonl.zst`.
-- **Hand-off:**
-  - builds a context pack (rules with IDs, decisions, task state, last request, recent files) within a token budget;
-  - puts it where the target loads it (the managed block, or a file it references);
-  - records a hand-off boundary.
-- When the target session starts, the delivery check confirms that every rule and decision arrived. Anything missing gets the verdict **Lost in hand-off**.
+- Codex adapter as described in 7.6. Compressed sessions wait (maintainer, 2026-12-29).
+- **Hand-off,** in both directions:
+  - **The note is the first message in the new chat:** the brief on where you left off (§8.4), a line asking the AI to carry on, and a short mark such as "Grace hand-off 7K2F". Nothing is written into the project.
+  - Continue copies the note and opens the tool by its link, with the note filled in where the tool allows it. The person reads it and presses Enter; if the box is empty, they paste. What each link does is in §9.
+  - Rules and decisions travel in AGENTS.md, which both tools load. If a project's rules aren't there yet, Continue offers to add them first and shows the change.
+  - The mark ties the two sessions together, and the hand-off is recorded as a context change.
+- When the target session starts, the delivery check confirms that every rule, every decision and the note arrived. A rule that reached the first tool but not the second gets the verdict **Lost in hand-off**.
 - One project timeline across Claude Code and Codex sessions.
-- **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop` (a stub until M7). Shipped inside the Claude Code and Codex plugins.
+- **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop` (a stub until M7). Connected through each tool's settings, off at first.
 - **User sees:** "Continue in Codex" on the project card, and the hand-off on the timeline.
 - CLI: `grace handoff --to codex [--from claude-code] [--last]`.
 - **Demo to record:** Claude Code follows R1 → "Continue in Codex" → Codex breaks R1 → Grace shows the exact step and turn where R1 got lost, and fixes it.
@@ -483,7 +491,7 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
 - **Detect** (read-only): known session folders, executables on PATH, versions, the Ollama API, installed browsers.
 - **Connect Claude Code (M1):** write the rules into Grace's managed block in AGENTS.md. If a CLAUDE.md exists, also offer to add an `@AGENTS.md` line to it, because Claude Code skips AGENTS.md when a CLAUDE.md applies. Each change is shown first, written only after a yes, backed up, and undoable from Connections.
 - **Claude Code hooks (M2):** Connect adds none. Grace adds its entries to the project's `.claude/settings.local.json`, which is per user and not committed, only when a rule's block or the re-send fix is turned on, from Fix it or the Rules tab, with the same preview and yes. If the project is a git repository that doesn't ignore that file, the preview offers a `.gitignore` line. Everything else in the file stays as it was, and undo takes out only Grace's entries, even after Claude Code saved new permissions there. An invalid file is left alone, and Grace says why.
-- **Grace's Claude Code plugin (M4):** it bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Desktop-only users may not have the `claude` CLI, so the settings-file way must keep working on its own.
+- **Grace's Claude Code plugin (with the launch, not M4: maintainer, 2026-12-29):** it bundles the hooks, the MCP server and the `/grace` commands. The app runs `claude plugin install …` after showing what it adds. Desktop-only users may not have the `claude` CLI, so the settings-file way must keep working on its own.
 - **Claude Code hooks, as observed** (2.1.334 in the Windows desktop app; M2's hook spike, `docs/plans/m2.md` Task 2):
   - On Windows, hook commands run through Git Bash (`bash -c`), in the desktop app too. A program path in double quotes may contain spaces. Write it with forward slashes, so bash reads no backslash as an escape. PowerShell's `& "…"` form is a bash syntax error, and Claude Code then carries on without that hook.
   - The desktop app reads hooks from `.claude/settings.local.json`.
@@ -491,7 +499,18 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
   - A PreToolUse deny holds in default, accept-edits and auto modes, ahead of any permission prompt. The transcript records it only in the call's `tool_result`: `is_error: true` and `PreToolUse:<tool> hook error: <reason>`. A hook that prints nothing leaves no entry.
   - PreToolUse input includes `tool_use_id`, `cwd`, `permission_mode` and `transcript_path`. The Windows shell tool is named `PowerShell`. After a compaction, SessionStart runs with `source: "compact"`, and its `additionalContext` reaches the model.
   - A refusal takes about 0.1 s end to end on a Windows 11 laptop with 8 GB of RAM (p50 107 ms, p95 175 ms), though Grace's own share is under 2 ms (§11's budget is 30 ms). The rest is Claude Code starting the hook through Git Bash (about 40 ms) and handling its reply.
-- **Connect Codex:** install Grace's Codex plugin for the MCP server and skill (`codex plugin marketplace add …`, then install). Codex plugin hooks have been limited to manually installed desktop plugins, so add Grace's hooks to Codex's `hooks.json`/`config.toml` with a backup. Verify current support first.
+- **Connect Codex (M4):** through its settings files, not a plugin; the plugin comes with the launch. Blocks need one entry in `~/.codex/hooks.json`, which covers every project. It's shown first, backed up and undoable, and Grace leaves the rest of the file alone.
+- **Codex hooks, as observed** (0.180.0-alpha.5.1 on Windows, 2026-12-29, in a test copy with its own settings folder and a pretend model):
+  - A hook does nothing until the person presses Trust on Codex's Hooks page. Until then the command goes ahead, and `codex exec` says nothing about it. Grace never presses Trust.
+  - Trust belongs to the entry's exact words and its place in the file. So Grace's entry goes last, and changing it means trusting it again. `hooks.state` in `config.toml` shows whether it's trusted or switched off.
+  - A PreToolUse refusal works for commands and for edits (`tool_name` is `Bash` or `apply_patch`, the text is in `tool_input.command`). The model reads "Command blocked by PreToolUse hook: <reason>".
+  - Codex runs the hook in the session's shell. `C:\Users\"Some Name"\…\grace.exe` works in both cmd and PowerShell. Its default time limit is 600 s, so Grace sets 5.
+  - A refusal takes 0.34 to 0.39 s. Each allowed command takes about 0.25 s longer (0.66 to 0.78 s instead of 0.43 to 0.47 s). An `mcp_tool` hook, which asks a program that's already running, adds about 0.07 s and refuses in 0.10 to 0.14 s, but needs a second entry, in `config.toml`.
+  - SessionStart runs with `source` `startup`, `resume`, and `compact` after a compaction. What it returns reaches the model as a `developer` message marked `hooks.additional_context`.
+- **Links that open a tool,** as observed with VS Code 1.151.1 and the Codex extension 26.1218:
+  - `vscode://openai.chatgpt/?prompt=…` opens Codex in VS Code's side bar. The first time, VS Code asks "Allow 'Codex – OpenAI's coding agent' extension to open this URI?", with a box to not ask again. In a test copy without an account the text didn't show in the message box, so Grace also copies it. Still to check in a signed-in VS Code (`docs/plans/m4.md`, Task 9).
+  - VS Code hands the link to the extension already decoded, so `&`, `%` and `#` in the text must be encoded twice. Started directly (`Code.exe --open-url`), a link of 11,600 characters got through.
+  - `vscode://openai.chatgpt/settings/hooks-settings` opens the Hooks page. The entry is under "User config", with Trust beside it.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).
 - **Every change** is recorded in the `changes` table with a backup, shown in plain words ("Grace will add 2 hooks and 1 tool to Claude Code"), with the exact diff on request, and can be undone from Connections.
@@ -547,7 +566,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 **Code**
 - Rust stable (Cargo workspace) and TypeScript in strict mode. pnpm for JS packages.
 - Rust dependencies to start: clap, serde, serde_json, rusqlite (bundled), toml_edit, regex, globset, tracing, anyhow, thiserror, dirs.
-- Added per milestone: notify, axum, tokio, rust-embed, strsim (M1–M3); zstd, rmcp (M4); reqwest, keyring (M5).
+- Added per milestone: notify, axum, tokio, rust-embed, strsim (M1–M3); none in M4; reqwest, keyring (M5).
 - UI dependencies: react, vite, tailwindcss, shadcn/ui (Radix), @xyflow/react, @tanstack/react-query, lucide-react.
 - Ask before adding anything else and note its size impact.
 - Cross-platform: Windows, macOS and Linux. CRLF-safe. Windows paths and home folders tested.
