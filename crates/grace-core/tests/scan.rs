@@ -410,6 +410,70 @@ impl Adapter for Versioned {
     }
 }
 
+/// Claude Code's reader, in a scan that another one overtakes: that one reads
+/// the session after this one has looked at what's stored.
+struct Overtaken {
+    inner: ClaudeCode,
+    root: PathBuf,
+    database: PathBuf,
+}
+
+impl Adapter for Overtaken {
+    fn tool(&self) -> ToolId {
+        self.inner.tool()
+    }
+    fn parser_version(&self) -> u32 {
+        let other: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(self.root.clone()))];
+        let mut store = Store::open(&self.database).unwrap();
+        let report = scan(&mut store, &other, &Redactor::default(), &mut |_| {}).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        self.inner.parser_version()
+    }
+    fn discover(&self) -> Discovered {
+        self.inner.discover()
+    }
+    fn parse(
+        &self,
+        session: &SessionRef,
+        state: Option<ParseState>,
+        redactor: &Redactor,
+        sink: &mut dyn FnMut(Parsed) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ParseOutcome> {
+        self.inner.parse(session, state, redactor, sink)
+    }
+}
+
+/// The desktop app's own check and its window can read the same new lines.
+#[test]
+fn a_session_that_two_scans_read_at_once_is_saved_once() {
+    let mut s = setup();
+    let text = fixture_text("compaction.jsonl");
+    let mut both = |text: &str| {
+        fs::write(&s.file, text).unwrap();
+        let overtaken = Overtaken {
+            inner: ClaudeCode::new(s.root.clone()),
+            root: s.root.clone(),
+            database: s._dir.path().join("grace home/grace.db"),
+        };
+        let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(overtaken)];
+        let report = scan(&mut s.store, &adapters, &Redactor::default(), &mut |_| {}).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let session = s.store.list_sessions(&SessionQuery::default()).unwrap()[0].clone();
+        let detail = s
+            .store
+            .session_detail(session.id, None, 100)
+            .unwrap()
+            .unwrap();
+        let events = detail.events.len() as u64;
+        assert_eq!(session.event_count, events);
+        (detail.boundaries.len(), events)
+    };
+    // New, and then longer.
+    let lines = text.lines().count();
+    assert_eq!(both(&first_lines(&text, 2)).0, 1);
+    assert_eq!(both(&first_lines(&text, lines)), (2, 7));
+}
+
 #[test]
 fn parser_upgrade_rereads_sessions() {
     let mut s = setup();

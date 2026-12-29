@@ -270,25 +270,28 @@ impl Store {
 
     /// Writes one session's new events in a single transaction. With `reset`,
     /// existing events are dropped first. `parse` receives a writer to push
-    /// items into and returns the parse outcome.
+    /// items into and where the last read stopped, and returns the outcome.
+    /// Another scan can have read on since this one looked, so only what's
+    /// stored now says where that is.
     pub fn write_session(
         &mut self,
         session: &SessionRef,
         head_hash: Option<&str>,
         reset: bool,
-        parse: impl FnOnce(&mut SessionWriter<'_>) -> Result<ParseOutcome>,
+        parse: impl FnOnce(&mut SessionWriter<'_>, Option<ParseState>) -> Result<ParseOutcome>,
     ) -> Result<WriteResult> {
         let source_file = session.path.to_string_lossy().into_owned();
         let tx = self.conn.transaction()?;
-        let existing: Option<i64> = tx
+        let existing: Option<(i64, Option<String>)> = tx
             .query_row(
-                "SELECT id FROM sessions WHERE source_file = ?1",
+                "SELECT id, parse_state FROM sessions WHERE source_file = ?1",
                 [&source_file],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
+        let mut state = None;
         let session_ref = match existing {
-            Some(id) => {
+            Some((id, stopped)) => {
                 if reset {
                     tx.execute("DELETE FROM events WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM boundaries WHERE session_ref = ?1", [id])?;
@@ -300,6 +303,8 @@ impl Store {
                         "UPDATE sessions SET event_count = 0, bad_lines = 0, parse_state = NULL WHERE id = ?1",
                         [id],
                     )?;
+                } else {
+                    state = stopped.and_then(|json| serde_json::from_str(&json).ok());
                 }
                 id
             }
@@ -323,7 +328,7 @@ impl Store {
             next_boundary,
             events_added: 0,
         };
-        let outcome = parse(&mut writer)?;
+        let outcome = parse(&mut writer, state)?;
         let events_added = writer.events_added;
 
         let info = &outcome.state.info;

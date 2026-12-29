@@ -177,7 +177,7 @@ fn scan_session(
         }
         s
     });
-    let (state, reset) = match stored {
+    let reset = match stored {
         Some(s)
             if same_start
                 && s.state.is_some()
@@ -194,15 +194,15 @@ fn scan_session(
                     .as_ref()
                     .is_some_and(|state| state.offset <= session.size) =>
         {
-            (s.state, false)
+            false
         }
         // Shrank, was replaced, or has no usable state: start over.
-        Some(_) => (None, true),
-        None => (None, false),
+        Some(_) => true,
+        None => false,
     };
 
     let head = head_of(&session.path)?;
-    let result = store.write_session(session, Some(&head), reset, |writer| {
+    let result = store.write_session(session, Some(&head), reset, |writer, state| {
         adapter.parse(session, state, redactor, &mut |item| writer.push(item))
     })?;
     store.record_drift(

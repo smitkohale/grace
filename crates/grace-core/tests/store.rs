@@ -56,7 +56,7 @@ fn outcome(session: &SessionRef, title: &str, next_seq: u64) -> ParseOutcome {
 fn write(store: &mut Store, path: &str, events: u64) -> u64 {
     let session = session(path);
     store
-        .write_session(&session, Some("4:abcd"), false, |writer| {
+        .write_session(&session, Some("4:abcd"), false, |writer, _| {
             writer.push(Parsed::Boundary(Boundary {
                 kind: BoundaryKind::SessionStart,
                 event_seq: 0,
@@ -132,7 +132,7 @@ fn two_scans_writing_at_once_both_finish() {
                 start.wait();
                 for n in 0..50 {
                     let session = session(&format!("{name}{n}.jsonl"));
-                    store.write_session(&session, Some("4:abcd"), false, |writer| {
+                    store.write_session(&session, Some("4:abcd"), false, |writer, _| {
                         for seq in 0..20 {
                             writer.push(Parsed::Event(event(seq)))?;
                         }
@@ -302,7 +302,7 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
     };
     let session = session("a.jsonl");
     store
-        .write_session(&session, None, false, |writer| {
+        .write_session(&session, None, false, |writer, _| {
             writer.push(Parsed::Tasks(vec![task("Plan", TaskStatus::InProgress, 2)]))?;
             writer.push(Parsed::Edit(edit("/p/a.rs", 3)))?;
             writer.push(Parsed::Tasks(vec![
@@ -342,7 +342,9 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
     );
 
     store
-        .write_session(&session, None, true, |_| Ok(outcome(&session, "Tasks", 0)))
+        .write_session(&session, None, true, |_, _| {
+            Ok(outcome(&session, "Tasks", 0))
+        })
         .unwrap();
     assert!(store.session_tasks(id).unwrap().is_empty());
     assert!(store.session_edits(id).unwrap().is_empty());

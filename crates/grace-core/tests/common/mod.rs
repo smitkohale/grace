@@ -88,7 +88,7 @@ impl Fixture {
         };
         let source_file = source.path.to_string_lossy().into_owned();
         self.store
-            .write_session(&source, None, false, |writer| {
+            .write_session(&source, None, false, |writer, _| {
                 for (index, (text, line)) in spec.prompts.iter().enumerate() {
                     writer.push(Parsed::Event(Event {
                         seq: index as u64,
