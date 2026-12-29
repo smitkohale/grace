@@ -1,6 +1,6 @@
 # Status
 
-**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since that day. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0`, with M3 in it, is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
 **Last session:** 2026-12-29. M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. `0.3.0` is public as an early preview, installed on this machine first, and Mac installers now carry a valid signature (M3 progress). GitHub now keeps the account's email private (item 7). Next: M4, Hand-off. The maintainer wants Grace built to the end before more work on releases. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
@@ -370,6 +370,7 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **Installed over `0.2.1` on this machine** before it was published, the way a person does. The settings, the one recorded change and every session stayed. She started without a white flash and showed her page after 0.5 s. Memory with the window open: 150 MB (limit 250).
   - **The Mac installer** was built from the tag by a one-time job on an Intel Mac, since GitHub had too few with an Apple chip and dropped `release.yml`'s job twice. The app holds the code for both kinds of Mac, its signature is valid for both, and she kept running for 20 s on the Intel one.
   - **Found on the way, and fixed:** `0.2.1`'s Mac app has a signature that isn't valid on a Mac with an Apple chip, and earlier versions were built the same way. macOS can call such an app damaged and give no way to open it. `0.3.0` is signed "ad hoc", which is free. `release.yml` now does this too, checks it, and runs on an Intel Mac.
+  - **The public downloads** work without signing in, and all four match the files GitHub built. The Windows one is the file tested here.
   - **Not tried:** the Mac app on a real Mac with an Apple chip, and the Linux installers.
   - **Left over:** `C:\dev\grace-install-check\backup` holds the maintainer's Grace data from before the update, because `0.2.1` can't open the updated data. Delete it once they're happy with `0.3.0`.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
@@ -386,7 +387,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 3. Done 2026-12-17: `v0.2.0` published as a pre-release, at your request before item 1 (M2 progress), and the README's download steps and problem form merged into `main`.
 4. Maintainer: free Windows signing. The application to the SignPath Foundation is ready, and nothing has been sent (`docs/plans/windows-signing.md`, 2026-12-29).
    - **Not yet:** Grace meets its rules except reputation. Of 96 projects it accepted, 4 have fewer than 100 stars, and Grace has none. Apply once people use her.
-   - **Decide:** a Microsoft Store version. It's free, needs no reputation and never shows the warning, but it takes some building, and Microsoft checks your ID.
+   - **A Microsoft Store version:** not now (maintainer, 2026-12-29). It's free, needs no reputation and never shows the warning, but it takes some building, and Microsoft checks your ID.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Done 2026-12-29: a check that fails says so. It's on `main` (pull request 5, after all 7 checks passed) and written up for `0.3.0`.
    - **In the window,** the seven pages that check your sessions show what went wrong, the reason under Show details, and Try again. They no longer say there's nothing, such as "No problems found", when Grace couldn't look.
@@ -394,7 +395,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - **Found on the way, and fixed:** a lost rule's alert was marked as shown before it was. If a later step of the same check failed, nobody saw it.
    - **Checked:** 349 Rust tests, 130 UI tests, 32 end-to-end tests, lint, licenses, and the desktop app's lint. One end-to-end test puts a file where Claude Code keeps its sessions, then puts them back and presses Try again. The desktop app was tried on made-up data by breaking its settings file: the tray said so within 3 s of the next change to a session, tried again within a minute, and went back to normal by itself once the file was mended.
 7. Done 2026-12-29, with the maintainer: "Keep my email addresses private" and "Block command line pushes that expose my email" are on in GitHub's email settings. So the merge commits GitHub makes use the no-reply address from now on, and its Merge button is safe to use. The three made before (M2's two and pull request 5's) stay as they are.
-8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). On Windows, check first whether Smart App Control is on: it can block Grace there, and there's no Run anyway. The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
+8. Maintainer: find five people who didn't build Grace. `0.3.0` is public, so send them the README's download link and watch them set it up (spec §14). On Windows, check first whether Smart App Control is on: it can block Grace there, and there's no Run anyway. The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
 **Before the public beta (after M3)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.

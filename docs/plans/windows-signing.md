@@ -23,7 +23,7 @@ From https://signpath.org/terms, which calls itself a draft.
 |---|---|
 | **People know and trust the project** | **Not yet.** On 2026-12-29: 0 stars, 0 forks, and 21 downloads of the two public versions, some of them ours |
 | Open-source license, nothing proprietary inside | Met. Apache-2.0. Of the 315 Rust crates in the Windows app and CLI, only `notify` has no OSI-approved license: it's CC0-1.0, a public-domain dedication. CI checks the UI's packages. WebView2 is part of Windows |
-| Maintained, released and described where people download it | Met: `v0.2.0` and `v0.2.1`, both early previews |
+| Maintained, released and described where people download it | Met: `v0.2.0`, `v0.2.1` and `v0.3.0`, all early previews |
 | Signs only its own files, built from the repository | Met: `release.yml` builds each tag on GitHub's own machines |
 | Isn't a hacking tool | Met |
 | Respects privacy, and says what is sent | Met: the README's Privacy section |
