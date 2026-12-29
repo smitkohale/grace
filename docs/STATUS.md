@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M2, Why it broke, tagged `v0.2.0` on 2026-12-11 and public as an early preview since 2026-12-17. The maintainer approved its design (`docs/plans/m2-design.md`) and task plan (`docs/plans/m2.md`) on 2026-12-03. It was built on the branch `m2-why-it-broke`, one commit per task, and merged into `main` on 2026-12-11; the plan's checkboxes show where it stands. M1, Rules and delivery check, was built and tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue. M3, Where you left off, is being built on the branch `m3-where-you-left-off` in its own worktree, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`).
-**Last session:** 2026-12-29. M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. A separate session, on the branch `m3-where-you-left-off`, is getting `0.3.0` ready (M3 progress). `0.2.1` has been public as an early preview since 2026-12-28 (M2 progress). Next: `0.3.0`, then five testers (item 8), Windows signing (item 4) and GitHub's email privacy (item 7). Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is ready on the branch `release-0.3.0` and waits for the maintainer's OK. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2026-12-29. M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. `0.3.0` is ready to release (M3 progress): a real Claude Code session used the note on where you left off, and every check passes. GitHub now keeps the account's email private (item 7). `0.2.1` has been public as an early preview since 2026-12-28 (M2 progress). Next: `0.3.0`, then five testers (item 8) and Windows signing (item 4). Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -337,7 +337,7 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
 - **Done:** Tasks 0 to 7, and Task 8's end-to-end test and docs. It's on top of `0.2.1`.
   - Reader v4 keeps each task's words and status, and the files each edit changed.
   - Home, the Overview and Tasks tabs, `grace resume` and `grace tasks`.
-  - The brief on start, with its switch and Undo (Task 6). Grace's own test gets the note through, but no real Claude Code session has tried it yet.
+  - The brief on start, with its switch and Undo (Task 6). A real Claude Code session has used the note (below).
   - The tray says where you last worked, and CI times Home's data and the rule check behind it (Task 7; the numbers are in the plan).
 - **Found on the way, and fixed:**
   - On this machine's real sessions (reader v4): the desktop app's notices were shown as what you asked, a session stayed with the folder it started in after the project moved, and a session moved into a worktree can leave an older copy of its transcript, which Sessions listed twice.
@@ -355,16 +355,22 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **Updating from `0.2.1`**, which reads every session again. On real sessions, none of 37,732 events and 80 context changes got another number, so saved problems still point at the right lines. On made-up data, the rules, problems and changes `0.2.1` had recorded gave the same answers in 8 commands, and its change to AGENTS.md was undone byte for byte. Opened again by `0.2.1`, the updated data is refused with a message, not changed. One thing to fix: a project whose sessions had all moved to another folder stayed listed, empty, until the next scan. Now it goes in the same scan.
   - **The desktop app** on made-up data: it opens on Home, and its tray line went from "1 hour ago" to "2 hours ago" by itself.
   - **The three speed tests.** The repeated rule check failed once (389 ms, limit 250 ms) while Windows' virus scanner was reading the new files. Six more runs gave 29 to 65 ms. It now judges the middle of five steps, with the same limit.
-- **On `main` since 2026-12-29:** pull request 4, with the maintainer's OK. `main` moved straight forward to `82a3673`, as for `0.2.0` and `0.2.1`. Don't use GitHub's merge button while email privacy is off (item 7): its merge commit would carry a private address.
+- **On `main` since 2026-12-29:** pull request 4, with the maintainer's OK. `main` moved straight forward to `82a3673`, as for `0.2.0` and `0.2.1`, to keep a private address out of GitHub's merge commit. Pull request 5 was merged on GitHub the same day, before email privacy was on (item 7), so its merge commit has that address, like M2's two.
   - All 7 checks passed. The macOS one ran M3 on a Mac for the first time: 339 tests, and the hook's own time was 7.0 ms at p95.
   - That Mac has an Intel chip (`macos-15-intel`, free too). GitHub had too few with an Apple chip, and dropped the job on `macos-latest` twice, after 15 minutes each time. So nothing from M3 has been tested on an Apple chip, though Grace's own code is the same for both. Go back to `macos-latest` once GitHub has enough of them.
   - The app counts a dropped job as cancelled, so its Auto-fix says nothing.
   - `release.yml` still builds the Mac installer on `macos-latest`, so a release could wait for a machine too.
-- **Next, in this order:**
-  1. With the maintainer's OK, a real Claude Code session in a throwaway project with the brief on: its first answer should know where we left off, and Undo takes the hook out.
-  2. Pull request 5 (Queue item 6, a failed check says so) onto `main`. Its two fixes are in the `0.3.0` changelog.
-  3. The security checklist on the commit to tag, then `v0.3.0` with the maintainer's OK.
-  4. Install it over `0.2.1` before it's published, with the maintainer's OK, since it replaces the Grace they use. `C:\dev\grace-install-check\scripts\update_check.py` (not in the repo) does it as a person would and backs up `~/.grace` first. Quit Grace before it, and delete its backup after.
+- **A real try of the brief on 2026-12-29,** with the maintainer's OK: two short sessions in the Claude app, in a throwaway project, on `main`'s code (`0879764`).
+  - The first added drinks to a made-up menu and left "Add a price to every item" in progress. Home showed the changed file, that task and the right next step.
+  - With the switch on, the second was asked where we left off, using no tools. It said to carry on with the prices, and named Grace's note as its source. Claude Code's transcript has the note word for word, as Grace's hook sent it. Grace's part took 0.7 ms.
+  - Undo put the project's Claude Code settings back byte for byte.
+  - **Found and fixed:** the note said "0 turns", since another session had started the first one and nobody typed in it. The second took that as work that had hardly begun. The note, Home and `grace resume` now leave out a count of 0.
+  - Not tried for real: a resumed or cleared session, and what you last asked, because nobody typed in the first session. Tests cover both.
+- **`0.3.0` is ready** on the branch `release-0.3.0`: 351 Rust tests, 131 UI tests, 32 end-to-end tests, lint, licenses, the desktop app's lint, the security checklist (its Runs table) and the speed tests. Home's data for 20 projects took 21 ms (limit 250), and the hook's own time at p95 was 11.5 ms with 5 blocks and 1.2 ms for the brief (limit 30).
+- **Next, in this order,** each with the maintainer's OK:
+  1. Open a pull request for `release-0.3.0`. Once its 7 checks pass, move `main` straight forward to it and tag `v0.3.0`, as for `0.2.1`. The release workflow then builds the installers into a private draft.
+  2. Before it's published, install it over `0.2.1`, the Grace the maintainer uses. `C:\dev\grace-install-check\scripts\update_check.py` (not in the repo) does it as a person would and backs up `~/.grace` first. Quit Grace before it, and delete its backup after. Its "nothing lost" check compares counts, and `0.3.0` lists a session that moved into a git worktree once instead of twice. So first try the update on a copy of `~/.grace`, to know which counts to expect. The script hasn't run since its way of pressing the installer's buttons changed on 2026-12-28, so watch it.
+  3. Publish the draft with its own release notes, then point the README and the problem form to `0.3.0`, as `0d298c8` did for `0.2.1`. The README's list of what Grace does also needs a line on this version.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
 
 ## Queue
@@ -384,7 +390,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - **In the tray,** "Grace couldn't check your sessions", and she tries again every minute. `grace serve` logs the error, and the CLI's commands name a tool they couldn't read.
    - **Found on the way, and fixed:** a lost rule's alert was marked as shown before it was. If a later step of the same check failed, nobody saw it.
    - **Checked:** 349 Rust tests, 130 UI tests, 32 end-to-end tests, lint, licenses, and the desktop app's lint. One end-to-end test puts a file where Claude Code keeps its sessions, then puts them back and presses Try again. The desktop app was tried on made-up data by breaking its settings file: the tray said so within 3 s of the next change to a session, tried again within a minute, and went back to normal by itself once the file was mended.
-7. Maintainer: in GitHub's email settings, turn on "Keep my email addresses private" and "Block command line pushes that expose my email", so the merge commits GitHub makes for pull requests use the no-reply address. Until then, don't use the Merge button, on GitHub or in the Claude app: `main` moves forward by a push instead. The merge commits made so far (M2's two and pull request 5's) stay as they are.
+7. Done 2026-12-29, with the maintainer: "Keep my email addresses private" and "Block command line pushes that expose my email" are on in GitHub's email settings. So the merge commits GitHub makes use the no-reply address from now on, and its Merge button is safe to use. The three made before (M2's two and pull request 5's) stay as they are.
 8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
 **Before the public beta (after M3)**
