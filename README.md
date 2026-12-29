@@ -61,6 +61,7 @@ Grace works on your computer, and her own code never contacts another one. There
 
 - **What she reads:** the session files Claude Code keeps, your projects' rules files, and which files git says you've changed. Setup shows you the folders first.
 - **Where she keeps it:** in the `.grace` folder in your home folder. She blanks out the passwords and keys she recognises in a session. For Undo, she also keeps a copy there of each file she changes. Your rules, problem reports and tests are in the project's own `.grace` folder, so they go along when you share the project.
+- **What Claude Code gets from her:** your rules and, in projects where you turn it on, a short note about where you left off. Claude Code sends these to its AI along with your chat.
 - **One exception, on Windows:** WebView2, the part of Windows that draws Grace's window, can send Microsoft diagnostic data about itself. If you let Windows send optional diagnostic data, a crash report can include some of what was open. That setting is under **Privacy & security**, then **Diagnostics & feedback**. Microsoft explains it [here](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy). If your computer doesn't have WebView2, Grace's installer downloads it from Microsoft.
 
 ## Report a problem
