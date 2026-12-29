@@ -1,6 +1,6 @@
 //! Scanning: discover sessions, read only what changed, store the results.
 
-use crate::adapters::{Adapter, ParseStats, SessionRef};
+use crate::adapters::{Adapter, Discovered, ParseStats, SessionRef};
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::fingerprint::fnv1a64;
@@ -37,22 +37,25 @@ pub struct ScanReport {
     pub unknown: BTreeMap<String, u64>,
     /// One plain line per session that couldn't be read.
     pub errors: Vec<String>,
-    /// Tools none of whose sessions could be read. What was read before stays.
-    pub unread: Vec<UnreadTool>,
+    /// Folders of sessions that couldn't be listed. What was read from them
+    /// before stays.
+    pub unread: Vec<Unread>,
     pub duration_ms: u64,
 }
 
-/// A tool whose sessions couldn't even be listed.
+/// A folder of a tool's sessions that couldn't be listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct UnreadTool {
+pub struct Unread {
     pub tool: ToolId,
+    /// The reason, naming the folder.
     pub why: String,
 }
 
-impl fmt::Display for UnreadTool {
+impl fmt::Display for Unread {
     /// Follows "couldn't read ".
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}'s sessions: {}", self.tool.display_name(), self.why)
+        let tool = self.tool.display_name();
+        write!(f, "all of {tool}'s sessions: {}", self.why)
     }
 }
 
@@ -67,7 +70,7 @@ pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>
 
 /// Brings the store up to date with every adapter's sessions. One bad session
 /// never stops the scan, even one that crashes a reader; it is reported in
-/// `errors`. Nor does a tool whose sessions can't be listed, in `unread`.
+/// `errors`. Nor does a folder that can't be listed, in `unread`.
 pub fn scan(
     store: &mut Store,
     adapters: &[Box<dyn Adapter>],
@@ -78,20 +81,15 @@ pub fn scan(
     let mut report = ScanReport::default();
     for adapter in adapters {
         let tool = adapter.tool();
-        let sessions = match adapter.discover() {
-            Ok(sessions) => sessions,
-            Err(err) => {
-                let why = format!("{err:#}");
-                report.unread.push(UnreadTool { tool, why });
-                continue;
-            }
-        };
+        let Discovered { sessions, unlisted } = adapter.discover();
         report.sessions_found += sessions.len();
-        let present: Vec<String> = sessions
-            .iter()
-            .map(|session| session.path.to_string_lossy().into_owned())
-            .collect();
-        report.removed += store.remove_missing(tool, &present)?;
+        report.removed += store.remove_missing(tool, &sessions, &unlisted)?;
+        for folder in unlisted {
+            if !folder.missing || store.has_sessions_in(tool, &folder.folder)? {
+                let why = folder.why;
+                report.unread.push(Unread { tool, why });
+            }
+        }
 
         let total = sessions.len();
         for (done, session) in sessions.iter().enumerate() {

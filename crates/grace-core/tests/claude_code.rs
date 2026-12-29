@@ -796,7 +796,9 @@ fn discovers_top_level_sessions_newest_first() {
         .set_modified(SystemTime::now() - Duration::from_secs(3600))
         .unwrap();
 
-    let found = ClaudeCode::new(root.to_path_buf()).discover().unwrap();
+    let found = ClaudeCode::new(root.to_path_buf()).discover();
+    assert!(found.unlisted.is_empty(), "{:?}", found.unlisted);
+    let found = found.sessions;
     let ids: Vec<_> = found.iter().map(|s| s.session_id.as_str()).collect();
     assert_eq!(ids, ["bbb", "aaa"]);
     assert!(
@@ -808,10 +810,9 @@ fn discovers_top_level_sessions_newest_first() {
 
 #[test]
 fn missing_folder_means_no_sessions() {
-    let found = ClaudeCode::new(PathBuf::from("definitely/not/here"))
-        .discover()
-        .unwrap();
-    assert!(found.is_empty());
+    let found = ClaudeCode::new(PathBuf::from("definitely/not/here")).discover();
+    assert!(found.sessions.is_empty());
+    assert!(found.unlisted[0].missing, "{:?}", found.unlisted);
 }
 
 #[test]

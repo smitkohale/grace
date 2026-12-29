@@ -138,7 +138,7 @@ fn claude_code(env: &DiscoveryEnv) -> ToolStatus {
     s.data_dir = Some(dir.display().to_string());
     let exe = env.find_executable("claude");
     s.executable = exe.as_ref().map(|p| p.display().to_string());
-    let sessions = adapter.discover().unwrap_or_default();
+    let sessions = adapter.discover().sessions;
     s.found = dir.is_dir() || exe.is_some();
     if s.found {
         s.sessions = Some(sessions.len() as u64);

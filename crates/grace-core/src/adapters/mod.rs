@@ -2,11 +2,13 @@
 
 pub mod claude_code;
 
-use crate::{Boundary, Event, Redactor, TaskStatus, ToolId};
+use crate::{Boundary, Event, Redactor, TaskStatus, ToolId, timefmt};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs::{self, DirEntry};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 
 pub use claude_code::ClaudeCode;
 
@@ -18,6 +20,94 @@ pub struct SessionRef {
     pub path: PathBuf,
     pub size: u64,
     pub mtime_ms: Option<i64>,
+}
+
+/// What looking through a tool's folders found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Discovered {
+    /// Session files, newest first.
+    pub sessions: Vec<SessionRef>,
+    /// Folders that couldn't be listed, so their sessions may still be there.
+    pub unlisted: Vec<Unlisted>,
+}
+
+/// A folder of sessions that couldn't be listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlisted {
+    pub folder: PathBuf,
+    /// The reason, naming the folder.
+    pub why: String,
+    /// It isn't there. That's only a problem if sessions came from it before:
+    /// most likely the tool was never used.
+    pub missing: bool,
+}
+
+impl Discovered {
+    /// What's in the folder that holds all of a tool's sessions.
+    fn list_root(&mut self, folder: &Path) -> Vec<DirEntry> {
+        self.entries(folder, true)
+    }
+
+    /// What's in a folder inside it. One that's gone took its sessions along.
+    fn list(&mut self, folder: &Path) -> Vec<DirEntry> {
+        self.entries(folder, false)
+    }
+
+    fn entries(&mut self, folder: &Path, root: bool) -> Vec<DirEntry> {
+        let mut found = Vec::new();
+        let listed = fs::read_dir(folder).and_then(|entries| {
+            for entry in entries {
+                found.push(entry?);
+            }
+            Ok(())
+        });
+        match listed {
+            Err(err) if err.kind() != ErrorKind::NotFound => self.couldnt_list(folder, &err),
+            Err(_) if root => self.unlisted.push(Unlisted {
+                folder: folder.to_path_buf(),
+                why: format!("{} isn't there", folder.display()),
+                missing: true,
+            }),
+            _ => {}
+        }
+        found
+    }
+
+    /// Adds a session's file, found in `folder`.
+    fn add(&mut self, tool: ToolId, session_id: String, folder: &Path, file: &DirEntry) {
+        match file.metadata() {
+            Ok(meta) if meta.is_file() => self.sessions.push(SessionRef {
+                tool,
+                session_id,
+                path: file.path(),
+                size: meta.len(),
+                mtime_ms: meta.modified().ok().and_then(timefmt::system_time_ms),
+            }),
+            // Not there means deleted since the folder was listed.
+            Err(err) if err.kind() != ErrorKind::NotFound => self.couldnt_list(folder, &err),
+            _ => {}
+        }
+    }
+
+    fn couldnt_list(&mut self, folder: &Path, err: &io::Error) {
+        if self.unlisted.iter().any(|known| known.folder == folder) {
+            return;
+        }
+        self.unlisted.push(Unlisted {
+            folder: folder.to_path_buf(),
+            why: format!("couldn't list {}: {err}", folder.display()),
+            missing: false,
+        });
+    }
+
+    fn newest_first(mut self) -> Self {
+        self.sessions.sort_by(|a, b| {
+            b.mtime_ms
+                .cmp(&a.mtime_ms)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        self
+    }
 }
 
 /// What Grace knows about a session as a whole. Text fields are redacted.
@@ -158,8 +248,8 @@ pub trait Adapter: Send + Sync {
     /// Bump whenever parsing changes what gets stored, so saved sessions are re-read.
     fn parser_version(&self) -> u32;
 
-    /// Finds session files, newest first.
-    fn discover(&self) -> Result<Vec<SessionRef>>;
+    /// Finds session files, and says which folders it couldn't look in.
+    fn discover(&self) -> Discovered;
 
     /// Streams a session from `state` (None = from the start) and calls `sink`
     /// for every event and context change, in order.

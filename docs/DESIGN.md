@@ -132,7 +132,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code and I'll pick it up."
 
 ### When a check fails
-- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When none of a tool's sessions can be read, it names the tool: "I couldn't read Claude Code's session files, so what you see here may be out of date. Your data is safe."
+- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When a folder with a tool's sessions can't be read, it names the tool: "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe." What was read from that folder before stays.
 - **Try again** checks again. **Show details** has the reason, as the computer gave it.
 - What Grace already knew stays on the page. She never says there's nothing, or that all is well, when she couldn't look.
 

@@ -16,7 +16,7 @@ function failure(status: ScanJob | null): ScanFailure | null {
   const unread = status?.last?.unread ?? [];
   if (unread.length === 0) return null;
   return {
-    text: t.scan.unread(unread.map(({ tool }) => t.toolNames[tool]).join(" and ")),
+    text: t.scan.unread([...new Set(unread.map(({ tool }) => t.toolNames[tool]))]),
     why: unread.map(({ why }) => why).join("; "),
   };
 }

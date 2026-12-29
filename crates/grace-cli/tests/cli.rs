@@ -227,7 +227,7 @@ fn commands_name_a_tool_they_cannot_read() {
         let out = home.grace().arg(command).output().unwrap();
         let log = String::from_utf8_lossy(&out.stderr);
         assert!(
-            log.contains("Couldn't read Claude Code's sessions: couldn't list"),
+            log.contains("Couldn't read all of Claude Code's sessions: couldn't list"),
             "{command}: {log}"
         );
         assert!(!log.contains("Couldn't read a session"), "{command}: {log}");

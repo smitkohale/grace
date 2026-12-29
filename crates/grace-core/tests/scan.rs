@@ -1,6 +1,8 @@
 //! Scanning real files: skipping, incremental reads, resets and removals.
 
-use grace_core::adapters::{Adapter, ClaudeCode, ParseOutcome, ParseState, Parsed, SessionRef};
+use grace_core::adapters::{
+    Adapter, ClaudeCode, Discovered, ParseOutcome, ParseState, Parsed, SessionRef,
+};
 use grace_core::scan::{ScanReport, scan};
 use grace_core::store::{SessionQuery, Store};
 use grace_core::{Redactor, ToolId};
@@ -39,15 +41,20 @@ fn setup() -> Setup {
 }
 
 impl Setup {
-    fn run(&mut self) -> ScanReport {
+    fn scan(&mut self) -> ScanReport {
         let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(self.root.clone()))];
-        let report = scan(
+        scan(
             &mut self.store,
             &adapters,
             &Redactor::default(),
             &mut |_| {},
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// A scan with nothing to report.
+    fn run(&mut self) -> ScanReport {
+        let report = self.scan();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert!(report.unread.is_empty(), "{:?}", report.unread);
         report
@@ -81,7 +88,7 @@ impl Adapter for CrashesOn {
         self.inner.parser_version()
     }
 
-    fn discover(&self) -> anyhow::Result<Vec<SessionRef>> {
+    fn discover(&self) -> Discovered {
         self.inner.discover()
     }
 
@@ -149,6 +156,111 @@ fn a_tool_whose_sessions_cannot_be_listed_is_named_and_loses_none() {
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     let sessions = s.store.list_sessions(&SessionQuery::default()).unwrap();
     assert_eq!(sessions.len(), 1, "what was read before is kept");
+}
+
+#[test]
+fn a_missing_sessions_folder_is_named_and_loses_none() {
+    let mut s = setup();
+    fs::write(&s.file, fixture_text("basic.jsonl")).unwrap();
+    s.run();
+    // As when the drive it's on isn't there.
+    let away = s.root.with_file_name("away");
+    fs::rename(&s.root, &away).unwrap();
+
+    let report = s.scan();
+    assert_eq!(report.unread.len(), 1, "{:?}", report.unread);
+    assert_eq!(report.unread[0].tool, ToolId::ClaudeCode);
+    let folder = s.root.display().to_string();
+    assert!(
+        report.unread[0].why.contains(&folder),
+        "{:?}",
+        report.unread
+    );
+    assert_eq!(report.removed, 0);
+    assert_eq!(s.event_count(), 17, "what was read before is kept");
+
+    // Back again: the same session, not a second one.
+    fs::rename(&away, &s.root).unwrap();
+    let back = s.run();
+    assert_eq!((back.sessions_found, back.skipped, back.removed), (1, 1, 0));
+}
+
+#[test]
+fn someone_without_the_tool_hears_nothing_about_its_folder() {
+    let mut s = setup();
+    fs::remove_dir_all(&s.root).unwrap();
+    let report = s.run();
+    assert_eq!(report.sessions_found, 0);
+}
+
+#[test]
+fn a_project_folder_that_cannot_be_listed_keeps_its_sessions() {
+    let mut s = setup();
+    fs::write(&s.file, fixture_text("basic.jsonl")).unwrap();
+    let other = s.root.join("C--Users-Test-User-Projects-Other");
+    fs::create_dir_all(&other).unwrap();
+    let gone = other.join("22222222-2222-4222-8222-222222222222.jsonl");
+    fs::write(&gone, fixture_text("basic.jsonl")).unwrap();
+    s.run();
+
+    fs::remove_file(&gone).unwrap();
+    let project = s.file.parent().unwrap().to_path_buf();
+    let locked = Locked::new(&project);
+    let report = s.scan();
+    assert_eq!(report.unread.len(), 1, "{:?}", report.unread);
+    assert!(
+        report.unread[0]
+            .why
+            .contains(&project.display().to_string()),
+        "{:?}",
+        report.unread
+    );
+    // The folder that could be listed says its session is gone.
+    assert_eq!((report.sessions_found, report.removed), (0, 1));
+    assert_eq!(s.event_count(), 17, "what was read before is kept");
+
+    drop(locked);
+    let back = s.run();
+    assert_eq!((back.sessions_found, back.skipped, back.removed), (1, 1, 0));
+}
+
+/// A folder nobody may list, until this is dropped.
+struct Locked(PathBuf);
+
+impl Locked {
+    fn new(folder: &Path) -> Self {
+        Self::set(folder, true);
+        assert!(fs::read_dir(folder).is_err(), "still listable");
+        Self(folder.to_path_buf())
+    }
+
+    #[cfg(windows)]
+    fn set(folder: &Path, locked: bool) {
+        // S-1-1-0 is Everyone, whatever Windows' language.
+        let change: &[&str] = match locked {
+            true => &["/deny", "*S-1-1-0:(RD)"],
+            false => &["/remove:d", "*S-1-1-0"],
+        };
+        let done = std::process::Command::new("icacls")
+            .arg(folder)
+            .args(change)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+
+    #[cfg(unix)]
+    fn set(folder: &Path, locked: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if locked { 0o300 } else { 0o700 };
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        Self::set(&self.0, false);
+    }
 }
 
 #[test]
@@ -281,7 +393,7 @@ impl Adapter for Versioned {
     fn parser_version(&self) -> u32 {
         self.1
     }
-    fn discover(&self) -> anyhow::Result<Vec<SessionRef>> {
+    fn discover(&self) -> Discovered {
         self.0.discover()
     }
     fn parse(

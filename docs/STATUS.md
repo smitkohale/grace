@@ -420,7 +420,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Running the same version's installer and choosing "Uninstall" keeps Grace's hook entries.
 - Undoing a block that created `settings.local.json` leaves an empty `.claude` folder, or a `{}` file after undos in another order.
 - The CLI's own AGENTS.md write still can't be undone once AGENTS.md is edited, unlike Connect's.
-- Found on 2026-12-29: when Claude Code's sessions folder is missing, or one project's folder in it can't be listed, those sessions leave Grace's list until it's back, and nothing says so. Tried on made-up data: with one folder, its problems stayed and weren't counted twice afterwards. `Adapter::discover` should report such folders, and a scan should keep their sessions. Best done before M4 adds a second adapter.
+- Found on 2026-12-29: when Claude Code's sessions folder is missing, or one project's folder in it can't be listed, those sessions leave Grace's list until it's back, and nothing says so. Tried on made-up data: with one folder, its problems stayed and weren't counted twice afterwards. Fixed the same day (M4 Task 2): `Adapter::discover` reports folders it couldn't list, and a scan keeps their sessions and names the folder.
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.

@@ -3,8 +3,8 @@
 
 mod migrations;
 
-use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
-use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, timefmt};
+use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, Unlisted};
+use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, paths, timefmt};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
@@ -544,27 +544,46 @@ impl Store {
         Ok(seq.map(|seq| seq as u64))
     }
 
-    /// Drops sessions of `tool` whose files are no longer in `present`.
-    pub fn remove_missing(&mut self, tool: ToolId, present: &[String]) -> Result<u64> {
-        let present: HashSet<&str> = present.iter().map(String::as_str).collect();
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, source_file FROM sessions WHERE tool = ?1")?;
-        let gone: Vec<i64> = stmt
-            .query_map([tool.as_str()], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .filter_map(Result::ok)
-            .filter(|(_, file)| !present.contains(file.as_str()))
-            .map(|(id, _)| id)
+    /// Drops sessions of `tool` whose files are gone: not in `present`, nor in
+    /// a folder that couldn't be listed, where they may still be.
+    pub fn remove_missing(
+        &mut self,
+        tool: ToolId,
+        present: &[SessionRef],
+        unlisted: &[Unlisted],
+    ) -> Result<u64> {
+        let present: HashSet<_> = present
+            .iter()
+            .map(|session| session.path.to_string_lossy())
             .collect();
-        drop(stmt);
+        let mut gone = self.source_files(tool)?;
+        gone.retain(|(_, file)| {
+            !present.contains(file.as_str())
+                && !unlisted
+                    .iter()
+                    .any(|unlisted| inside(file, &unlisted.folder))
+        });
         let tx = self.conn.transaction()?;
-        for id in &gone {
+        for (id, _) in &gone {
             tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
         }
         tx.commit()?;
         Ok(gone.len() as u64)
+    }
+
+    /// Whether any session of `tool` was read from a file in `folder`.
+    pub fn has_sessions_in(&self, tool: ToolId, folder: &Path) -> Result<bool> {
+        let files = self.source_files(tool)?;
+        Ok(files.iter().any(|(_, file)| inside(file, folder)))
+    }
+
+    /// Each session of `tool`: its id here and the file it was read from.
+    fn source_files(&self, tool: ToolId) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, source_file FROM sessions WHERE tool = ?1")?;
+        let files = stmt.query_map([tool.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(files.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Drops projects without sessions: their transcripts are gone, or the
@@ -772,6 +791,11 @@ fn session_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         first_prompt: row.get(15)?,
         last_prompt: row.get(16)?,
     })
+}
+
+/// Whether a stored file's path is `folder` or in it.
+fn inside(file: &str, folder: &Path) -> bool {
+    paths::relative_to(file, &folder.to_string_lossy()).is_some()
 }
 
 fn json_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Value> {

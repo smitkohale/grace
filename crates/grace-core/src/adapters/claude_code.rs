@@ -5,17 +5,18 @@
 //! against Claude Code 2.1.330. Unknown entry types are logged, never fatal.
 
 use super::{
-    Adapter, BlobRef, EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
+    Adapter, BlobRef, Discovered, EditRef, ParseOutcome, ParseState, ParseStats, Parsed,
+    SessionRef, TaskItem,
 };
 use crate::fingerprint::fnv1a64;
 use crate::{
     Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId, paths, prefix_chars,
-    timefmt, truncate_chars,
+    truncate_chars,
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::fs::File;
-use std::io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// 1: first release of the M0 parser (turns counted from `promptIndex`, 1-based).
@@ -115,51 +116,24 @@ impl Adapter for ClaudeCode {
         PARSER_VERSION
     }
 
-    fn discover(&self) -> Result<Vec<SessionRef>> {
-        let mut sessions = Vec::new();
-        let projects = match std::fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(sessions),
-            Err(err) => {
-                return Err(err).with_context(|| format!("couldn't list {}", self.root.display()));
-            }
-        };
-        for project in projects.flatten() {
+    fn discover(&self) -> Discovered {
+        let mut found = Discovered::default();
+        for project in found.list_root(&self.root) {
             if !project.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;
             }
-            let Ok(files) = std::fs::read_dir(project.path()) else {
-                continue;
-            };
-            for file in files.flatten() {
+            let folder = project.path();
+            for file in found.list(&folder) {
                 let path = file.path();
                 if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                     continue;
                 }
-                let Ok(meta) = file.metadata() else { continue };
-                if !meta.is_file() {
-                    continue;
-                }
-                let session_id = path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or_default()
-                    .to_string();
-                sessions.push(SessionRef {
-                    tool: ToolId::ClaudeCode,
-                    session_id,
-                    size: meta.len(),
-                    mtime_ms: meta.modified().ok().and_then(timefmt::system_time_ms),
-                    path,
-                });
+                let session_id = path.file_stem().and_then(|stem| stem.to_str());
+                let session_id = session_id.unwrap_or_default().to_string();
+                found.add(ToolId::ClaudeCode, session_id, &folder, &file);
             }
         }
-        sessions.sort_by(|a, b| {
-            b.mtime_ms
-                .cmp(&a.mtime_ms)
-                .then_with(|| a.path.cmp(&b.path))
-        });
-        Ok(sessions)
+        found.newest_first()
     }
 
     fn parse(

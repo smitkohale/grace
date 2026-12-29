@@ -230,7 +230,7 @@ fn removing_missing_sessions_cascades() {
     write(&mut store, "/tmp/a.jsonl", 3);
     assert_eq!(
         store
-            .remove_missing(ToolId::ClaudeCode, &["/tmp/b.jsonl".into()])
+            .remove_missing(ToolId::ClaudeCode, &[session("/tmp/b.jsonl")], &[])
             .unwrap(),
         1
     );
