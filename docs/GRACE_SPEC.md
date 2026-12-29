@@ -124,7 +124,7 @@ Integration policy: interoperate through files, CLIs, plugins and MCP, with no h
 - M8 Find the moment
 - M9 Scoreboard, plus Antigravity and Cursor support
 
-**Releases:** an early preview after M2, published on GitHub as a pre-release for the first user test, with the website, auto-update and in-app feedback button following before the public beta (maintainer, 2026-12-17); public beta after M3; launch after M4 with the hand-off demo.
+**Releases:** an early preview after M2, published on GitHub as a pre-release for the first user test, with the website, auto-update and in-app feedback button following before the public beta (maintainer, 2026-12-17). Then building comes first: the public beta and the launch, with the hand-off demo, follow after M9 (maintainer, 2026-12-29).
 
 **Not now:** cloud sync, accounts, teams, mobile apps, payments, background scraping of web chats, our own vector memory database, model training.
 
@@ -607,14 +607,14 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 | M1 | Rules + delivery check | The Rules tab shows a rule lost at compaction, and Grace notifies once |
 | M2 | Why it broke | All verdicts correct on fixtures; "Fix it" works with undo; test saved |
 | M3 | Where you left off | Home answers "where was I?" across projects in under 1 s |
-| M4 | Hand-off | Flagship demo recorded on a clean machine |
+| M4 | Hand-off | The flagship demo runs for real, start to finish (recorded on a clean machine for the launch) |
 | M5 | Ask Grace + Suggest an AI | Offline chat with Ollama; suggestions show catalog facts and your evidence |
 | M6 | Everywhere | Packs work on 3 web chats; Ollama proxy warns on cut-off rules; extension paired |
 | M7 | Safety | Tests green, including uncommitted-work safety |
 | M8 | Find the moment | Finds the planted turn with a mock model |
 | M9 | Scoreboard + more tools | Local scoreboard feeds suggestions; Antigravity or Cursor adapter |
 
-**User testing checkpoints** (after M2, M3 and M4): five people who didn't build Grace install it and try the main flow unaided while someone watches. Targets: setup in under 2 minutes, and each of them can answer "where was I?" and "why did the AI break this rule?" from Grace alone. Fix the friction before moving on.
+**User testing checkpoints** (first planned after M2, M3 and M4; now after M9, before the public beta: maintainer, 2026-12-29): five people who didn't build Grace install it and try the main flow unaided while someone watches. Targets: setup in under 2 minutes, and each of them can answer "where was I?" and "why did the AI break this rule?" from Grace alone. Fix the friction before moving on.
 
 ---
 

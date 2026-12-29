@@ -1,6 +1,6 @@
 # Status
 
-**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is ready on the branch `release-0.3.0` and waits for the maintainer's OK. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Current milestone:** M4, Hand-off, on the branch `m4-hand-off` since 2026-12-29, from the plan the maintainer approved that day (`docs/plans/m4.md`; its checkboxes show where it stands). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is ready on the branch `release-0.3.0` and waits for the maintainer's OK. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
 **Last session:** 2026-12-29. M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. `0.3.0` is ready to release (M3 progress): a real Claude Code session used the note on where you left off, and every check passes. GitHub now keeps the account's email private (item 7). `0.2.1` has been public as an early preview since 2026-12-28 (M2 progress). Next: `0.3.0`, then five testers (item 8) and Windows signing (item 4). Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
@@ -30,6 +30,8 @@
 - **Explain and block; cite, don't quote** (maintainer, 2026-12-03, with the M2 design). Fix it for an Ignored rule turns on a block for it. Reports and tests in a project's `.grace/` folder cite the transcript (file, session, line, turn) and quote only the rule, the part that broke it and the person's own note. The full evidence stays in the app.
 - **M2's merge commits keep their email address** (maintainer, 2026-12-11). GitHub made the merge commits for pull requests #1 and #2 with the account's personal address. Changing them would mean rewriting `main`, and GitHub would still show them on the pull requests. Queue item 7 keeps later merges on the no-reply address.
 - **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` went public as a GitHub pre-release, and the first five-person test runs on it. The maintainer asked for it to be published before their own install check, so the release CLI's first scan was checked on real sessions instead, and the maintainer installs the Windows build before sending the link to anyone. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
+
+- **Build first, then production** (maintainer, 2026-12-29). Grace gets built to the end, M4 to M9, before any more work on releases, Windows signing, the website, auto-update, testers, the public beta or the launch. It replaces "publish as soon as possible" from 2026-12-17. `0.3.0`, which was nearly out, still gets finished. Spec §5 and §14 updated.
 
 ## Discovery findings (2026-11-27)
 
@@ -393,7 +395,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 7. Done 2026-12-29, with the maintainer: "Keep my email addresses private" and "Block command line pushes that expose my email" are on in GitHub's email settings. So the merge commits GitHub makes use the no-reply address from now on, and its Merge button is safe to use. The three made before (M2's two and pull request 5's) stay as they are.
 8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
-**Before the public beta (after M3)**
+**Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
 - An in-app "Send feedback" button that opens a prefilled GitHub issue. Until then, the README's "Report a problem" link opens the issue form in `.github/ISSUE_TEMPLATE/problem.yml`.
@@ -423,9 +425,9 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
 - M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
-- M3 Where you left off. Then the public beta.
-- M4 Hand-off (Codex, "Continue in…"). Then the launch.
-- M5–M9 as in the spec.
+- M3 Where you left off: built (`docs/plans/m3.md`).
+- M4 Hand-off (Codex, "Continue in…"): being built (`docs/plans/m4.md`).
+- M5–M9 as in the spec. Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
 
