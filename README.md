@@ -12,7 +12,7 @@
 
 > **Status:** early preview, version 0.2.1. Grace works with Claude Code today; Codex and others come later. Expect rough edges, and please [report a problem](https://github.com/smitkohale/grace/issues/new?template=problem.yml) when you find one.
 
-Grace is a local-first companion for people who work with many AIs: Claude Code, Codex, local models and web chats. It's free, needs no account and sends no telemetry. Your sessions never leave your computer.
+Grace is a local-first companion for people who work with many AIs: Claude Code, Codex, local models and web chats. It's free, needs no account and sends no telemetry. Your sessions stay on your computer: see [Privacy](#privacy).
 
 ## What it does today
 
@@ -38,7 +38,7 @@ The release notes are on the [release page](https://github.com/smitkohale/grace/
 
 The installers aren't signed yet, so your computer warns you the first time:
 
-- **Windows:** if you see "Windows protected your PC", choose **More info**, then **Run anyway**. Grace installs for you only, without admin rights.
+- **Windows:** if you see "Windows protected your PC", choose **More info**, then **Run anyway**. Grace installs for you only, without admin rights. If Windows says Smart App Control blocked Grace, she can't run on that computer yet: Windows has no way to allow a single app that isn't signed.
 - **Mac:** open the file and drag Grace to Applications. The first time, macOS won't let Grace open: go to **System Settings**, then **Privacy & Security**, and choose **Open Anyway**.
 - **Linux:** open the .deb with your software installer. For the AppImage, allow it to run as a program in its file properties, then open it.
 
@@ -47,6 +47,21 @@ When Grace opens, setup takes about two minutes. Grace shows which folders she w
 Closing the window doesn't quit Grace: she keeps watching from the tray. On Windows, click **^** next to the clock to find her icon. To quit, right-click her icon and choose **Quit Grace**.
 
 Grace doesn't update itself yet. To get a new version, download it again here.
+
+## Remove Grace
+
+- **Windows:** in **Settings**, open **Apps**, then **Installed apps**. Find Grace and choose **Uninstall**. This also takes Grace's entries out of your projects' Claude Code settings.
+- **Mac and Linux:** first open **Connections** in Grace and choose **Undo** next to each change, because deleting the app doesn't do that. Then quit Grace and delete the app.
+
+Grace's data stays in the `.grace` folder in your home folder. What you wrote with her stays in your projects: their `.grace` folder, and the rules block in AGENTS.md. Once Grace is gone, delete any of these you don't want.
+
+## Privacy
+
+Grace works on your computer, and her own code never contacts another one. There's no account, no telemetry and no update check.
+
+- **What she reads:** the session files Claude Code keeps, your projects' rules files, and which files git says you've changed. Setup shows you the folders first.
+- **Where she keeps it:** in the `.grace` folder in your home folder. She blanks out the passwords and keys she recognises in a session. For Undo, she also keeps a copy there of each file she changes. Your rules, problem reports and tests are in the project's own `.grace` folder, so they go along when you share the project.
+- **One exception, on Windows:** WebView2, the part of Windows that draws Grace's window, can send Microsoft diagnostic data about itself. If you let Windows send optional diagnostic data, a crash report can include some of what was open. That setting is under **Privacy & security**, then **Diagnostics & feedback**. Microsoft explains it [here](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy). If your computer doesn't have WebView2, Grace's installer downloads it from Microsoft.
 
 ## Report a problem
 
