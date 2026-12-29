@@ -155,7 +155,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | Context change | Boundary | `boundary` |
 | Continue in… | Hand-off | `handoff` |
 
-**Verdict labels:** Never loaded · Lost at a context change (say which: compaction, resume, model switch) · Lost in hand-off · Cut short · Overridden · Safety check didn't fire · Ignored.
+**Verdict labels:** Never loaded · Not on record · Lost at a context change (say which: compaction, resume, model switch, AGENTS.md change) · Lost in hand-off · Cut short · Overridden · Safety check didn't fire · Ignored.
 
 ### Writing rules
 - Short sentences, everyday words, active voice.
@@ -274,6 +274,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | Changed | Half-filled cube | `--amber` fill, `--amber-strong` outline | "Changed" (something close, but different, arrived) |
 | Lost | Hollow cube | `--coral` outline | "Lost" |
 | Not checked | Dashed cube | `--muted` outline | "Not checked yet" |
+| Not on record | Dashed cube | `--muted` outline | "Couldn't check" (the rule isn't in what's on record, and some of what arrived isn't) |
 
 Always pair shape and colour with the label or a tooltip.
 

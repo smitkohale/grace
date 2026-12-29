@@ -124,33 +124,69 @@ pub(super) async fn evidence(
     .await
 }
 
-/// Every line the breaks' verdicts cite, once each, in transcript order.
+/// Every line the breaks' verdicts cite, once each, in transcript order. The
+/// sessions that this one goes on from come first.
 fn evidence_lines(
     store: &Store,
     detail: &IncidentDetail,
     redactor: &Redactor,
 ) -> Vec<EvidenceLine> {
-    let mut cited: BTreeMap<u64, &Citation> = BTreeMap::new();
+    let mut cited: Vec<(&str, BTreeMap<u64, &Citation>)> = Vec::new();
     for found in &detail.breaks {
         let verdict = &found.verdict;
         for citation in verdict.citations.iter().chain(&verdict.conflict) {
-            cited.entry(citation.line).or_insert(citation);
+            let known = cited.iter().position(|(id, _)| *id == citation.session_id);
+            let known = known.unwrap_or_else(|| {
+                cited.push((&citation.session_id, BTreeMap::new()));
+                cited.len() - 1
+            });
+            cited[known].1.entry(citation.line).or_insert(citation);
         }
     }
+    cited.sort_by_key(|(id, _)| *id == detail.session_id);
+    let lines = cited
+        .into_iter()
+        .flat_map(|(id, cited)| lines_of(store, detail, redactor, id, cited));
+    lines.collect()
+}
+
+/// The lines cited from one session.
+fn lines_of(
+    store: &Store,
+    detail: &IncidentDetail,
+    redactor: &Redactor,
+    session_id: &str,
+    cited: BTreeMap<u64, &Citation>,
+) -> Vec<EvidenceLine> {
+    let own = Ok((detail.session_ref, detail.source_file.clone()));
+    let session = match session_id == detail.session_id {
+        true => own,
+        false => store.conn().query_row(
+            "SELECT id, source_file FROM latest_sessions WHERE session_id = ?1",
+            [session_id],
+            |row| Ok((Some(row.get::<_, i64>(0)?), row.get(1)?)),
+        ),
+    };
     let wanted: BTreeSet<u64> = cited.keys().copied().collect();
-    let read = evidence::lines_at(FsPath::new(&detail.source_file), &wanted);
+    let (session_ref, read) = match session {
+        Ok((session_ref, file)) => (
+            session_ref,
+            evidence::lines_at(FsPath::new(&file), &wanted).ok(),
+        ),
+        Err(_) => (None, None),
+    };
     cited
         .into_values()
         .map(|citation| {
             let text = match &read {
-                Err(_) => {
+                None => {
                     "The transcript isn't on this computer any more, so Grace can't show this line."
                         .to_string()
                 }
-                Ok(lines) => match lines.get(&citation.line) {
+                Some(lines) => match lines.get(&citation.line) {
                     None => "This line isn't in the transcript any more.".to_string(),
                     Some(raw) => match serde_json::from_str::<Value>(raw) {
-                        Ok(entry) => readable(store, detail, &entry),
+                        Ok(entry) => readable(store, session_ref, &detail.row.rule_text, &entry),
                         Err(_) => "Grace can't read this line.".to_string(),
                     },
                 },
@@ -169,11 +205,11 @@ fn evidence_lines(
 
 /// A transcript line as plain text. A request is rebuilt from its messages,
 /// to show what the model received.
-fn readable(store: &Store, detail: &IncidentDetail, entry: &Value) -> String {
+fn readable(store: &Store, session_ref: Option<i64>, rule_text: &str, entry: &Value) -> String {
     if entry["type"] == "api-request"
-        && let (Some(session_ref), Some(request_id)) = (detail.session_ref, entry["id"].as_str())
+        && let (Some(session_ref), Some(request_id)) = (session_ref, entry["id"].as_str())
     {
-        return request_text(store, session_ref, request_id, &detail.row.rule_text)
+        return request_text(store, session_ref, request_id, rule_text)
             .unwrap_or_else(|err| format!("Grace couldn't rebuild this request: {err:#}"));
     }
     evidence::line_text(entry)

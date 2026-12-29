@@ -99,6 +99,8 @@ str_enum! {
         Compaction => "compaction",
         Resume => "resume",
         ModelSwitch => "model_switch",
+        /// The project's AGENTS.md changed in the middle of a session.
+        InstructionsChanged => "instructions_changed",
         Handoff => "handoff",
     }
 }

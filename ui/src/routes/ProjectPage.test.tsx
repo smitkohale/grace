@@ -75,6 +75,7 @@ beforeEach(() => {
             { rule_id: "R1", pinned: false, status: "reached", line_no: 5 },
             { rule_id: "R2", pinned: true, status: "reached", line_no: 5 },
           ],
+          missing: null,
         },
         {
           boundary_idx: 1,
@@ -86,6 +87,7 @@ beforeEach(() => {
             { rule_id: "R1", pinned: false, status: "reached", line_no: 17 },
             { rule_id: "R2", pinned: true, status: "lost", line_no: 17 },
           ],
+          missing: null,
         },
       ],
     },

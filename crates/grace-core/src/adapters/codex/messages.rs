@@ -47,11 +47,34 @@ pub(crate) fn prompt_in(payload: &Value) -> Option<Prompt> {
         }
         _ => return None,
     };
-    let words = match text.split_once(REQUEST) {
-        Some((_, words)) => words.trim().to_string(),
-        None => text,
+    let words = match text.contains(REQUEST) {
+        true => words(&text).to_string(),
+        false => text,
     };
     Some(Prompt { words, typed })
+}
+
+/// The person's own words in a message.
+pub(crate) fn words(text: &str) -> &str {
+    text.split_once(REQUEST)
+        .map_or(text, |(_, words)| words.trim())
+}
+
+/// Whether the person wrote this part of a message in their name. Versions
+/// before 0.174 don't say, but put what they add between tags of their own,
+/// such as `<environment_context>`.
+pub(crate) fn is_typed(kind: Option<&str>, text: &str) -> bool {
+    if let Some(kind) = kind {
+        return kind == "user.text";
+    }
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix('<') else {
+        return true;
+    };
+    let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
+    let tag = &rest[..end.unwrap_or(rest.len())];
+    let own = tag.contains('_') || tag == "skill";
+    !(own && text.ends_with(&format!("</{tag}>")))
 }
 
 /// A message's parts, each with what Codex says it is (from 0.174 on).
@@ -77,12 +100,15 @@ pub(crate) fn rules_in(payload: &Value) -> Vec<Rules<'_>> {
         .filter(|message| matches!(str_at(message, "role"), Some("user" | "developer")));
     from_codex
         .flat_map(parts)
-        .filter(|(kind, _)| matches!(kind, None | Some("agents_md.instructions")))
-        .filter_map(|(_, text)| rules(text))
+        .filter_map(|(kind, text)| rules(kind, text))
         .collect()
 }
 
-fn rules(text: &str) -> Option<Rules<'_>> {
+/// The rules in one part of a message, if that's what it is.
+pub(crate) fn rules<'t>(kind: Option<&str>, text: &'t str) -> Option<Rules<'t>> {
+    if !matches!(kind, None | Some("agents_md.instructions")) {
+        return None;
+    }
     let text = text.trim();
     // How the oldest versions wrap them.
     if let Some(inside) = between(text, "<user_instructions>", "</user_instructions>") {

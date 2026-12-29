@@ -521,6 +521,7 @@ fn deliveries(session_ref: i64, checks: Vec<(i64, Found<'_>)>) -> Manifest {
                         line_no: 2,
                     })
                     .collect(),
+                missing: None,
             })
             .collect(),
         shadowing: None,

@@ -1,15 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  CircleDot,
-  Flag,
-  Layers,
-  type LucideIcon,
-  RotateCcw,
-  Shuffle,
-} from "lucide-react";
+import { ArrowLeft, CircleDot } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { ChangesPreview, chosenOptional } from "../components/ChangesPreview";
 import { StatusCube } from "../components/StatusCube";
 import { Button } from "../components/ui/button";
@@ -20,7 +13,6 @@ import {
   ApiError,
   type AppliedFix,
   api,
-  type BoundaryKind,
   type Change,
   errorMessage,
   type FixPlan,
@@ -30,14 +22,6 @@ import {
 import { relativeTime } from "../lib/time";
 import { usePageTitle } from "../lib/usePageTitle";
 import { t } from "../strings/en";
-
-const BOUNDARY_ICON: Record<BoundaryKind, LucideIcon> = {
-  session_start: Flag,
-  compaction: Layers,
-  resume: RotateCcw,
-  model_switch: Shuffle,
-  handoff: RotateCcw,
-};
 
 /** Verdict sentences put commands in backticks; show those as code. */
 function withCode(text: string): ReactNode {

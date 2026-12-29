@@ -28,6 +28,7 @@ vi.mock("../mascot/GraceMascot", () => ({ GraceMascot: () => <div data-testid="g
 const rows: IncidentRow[] = [
   {
     id: 2,
+    tool: "claude_code",
     project_name: "Maple & Moss",
     project_path: "C:/p",
     rule_id: "R1",
@@ -39,6 +40,7 @@ const rows: IncidentRow[] = [
   },
   {
     id: 1,
+    tool: "claude_code",
     project_name: "Maple & Moss",
     project_path: "C:/p",
     rule_id: "R2",

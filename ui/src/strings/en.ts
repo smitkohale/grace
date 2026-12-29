@@ -94,6 +94,7 @@ export const en = {
           compaction: `${was} lost after a compaction`,
           resume: `${was} lost when the session resumed`,
           model_switch: `${was} lost after a model switch`,
+          instructions_changed: `${was} lost when AGENTS.md changed`,
           handoff: `${was} lost in a hand-off`,
         }[change];
         return `${who} ${how} in ${project}.`;
@@ -201,6 +202,7 @@ export const en = {
       compaction: "Context compacted",
       resume: "Continued from an earlier session",
       model_switch: "Model changed",
+      instructions_changed: "AGENTS.md changed",
       handoff: "Handed off",
     },
     compaction: (trigger: string, before?: number, after?: number) =>
@@ -216,6 +218,7 @@ export const en = {
     changed: "Changed",
     lost: "Lost",
     not_checked: "Not checked yet",
+    not_on_record: "Couldn't check",
   },
   rules: {
     pageTitle: "Your rules",
@@ -339,6 +342,7 @@ export const en = {
   // DESIGN §4: the verdict labels, exactly.
   verdict: {
     never_loaded: "Never loaded",
+    not_on_record: "Not on record",
     lost_at_context_change: "Lost at a context change",
     lost_in_handoff: "Lost in hand-off",
     cut_short: "Cut short",

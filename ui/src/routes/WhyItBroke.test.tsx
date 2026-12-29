@@ -39,6 +39,7 @@ function incident(changes: Partial<Incident> = {}): Incident {
   return {
     row: {
       id: 2,
+      tool: "claude_code",
       project_name: "Maple & Moss",
       project_path: "C:/p",
       rule_id: "R1",

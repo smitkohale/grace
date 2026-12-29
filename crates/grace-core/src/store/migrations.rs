@@ -253,4 +253,9 @@ pub const MIGRATIONS: &[&str] = &[
     -- checked once for them.
     ALTER TABLE rule_deliveries ADD COLUMN rule_text TEXT NOT NULL DEFAULT '';
     ",
+    // v9 (M4): a second tool. A problem says which one broke the rule, also
+    // when its session is gone.
+    r"
+    ALTER TABLE incidents ADD COLUMN tool TEXT NOT NULL DEFAULT 'claude_code';
+    ",
 ];

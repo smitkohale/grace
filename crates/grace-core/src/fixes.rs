@@ -3,6 +3,8 @@
 //! with the incident's report and test, `keep.toml` included, so one undo
 //! takes all of it back and reopens the problem (R4).
 
+use crate::ToolId;
+use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::changes::{self, Change, Structural};
 use crate::checks::{self, Call, Check, CheckKind, Compiled, OrderState};
 use crate::claude_settings::{self, HookPlan};
@@ -27,7 +29,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FixKind {
-    /// Grace's block in AGENTS.md, and `@AGENTS.md` in CLAUDE.md.
+    /// Grace's block in AGENTS.md, and for Claude Code `@AGENTS.md` in
+    /// CLAUDE.md.
     Connect,
     /// Pin the rule, and re-send it after each compaction.
     PinAndResend,
@@ -462,9 +465,12 @@ fn build(
             "{id} isn't in keep.toml any more, so there's nothing for Grace to change."
         )));
     };
+    let codex = detail.row.tool == ToolId::Codex;
     let fix = Fixer {
         store,
         grace_home,
+        tool: detail.row.tool,
+        codex_home: agents_md::home_of(Path::new(&detail.source_file)),
         project: &project,
         keep_path: keep.path().to_path_buf(),
         rules,
@@ -472,7 +478,16 @@ fn build(
         first,
     };
     let mut plan = match first.verdict.kind {
-        VerdictKind::NeverLoaded => fix.connect()?,
+        VerdictKind::NeverLoaded | VerdictKind::NotOnRecord | VerdictKind::LostAtContextChange
+            if codex =>
+        {
+            fix.connect_codex()?
+        }
+        // Grace's blocks work in Claude Code only, so far.
+        VerdictKind::Ignored if codex => advice(format!(
+            "Tell Codex that it broke {id}, and ask it to put that right. Grace can't stop Codex before it breaks a rule yet."
+        )),
+        VerdictKind::NeverLoaded | VerdictKind::NotOnRecord => fix.connect()?,
         VerdictKind::LostAtContextChange => fix.pin_and_resend()?,
         VerdictKind::LostInHandoff => advice(format!(
             "{id} didn't make it into the session the work continued in. Until Grace carries rules across hand-offs, check that {id} is in the new session's first message."
@@ -554,6 +569,10 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
 struct Fixer<'a> {
     store: &'a Store,
     grace_home: &'a Path,
+    /// The one that broke the rule.
+    tool: ToolId,
+    /// Codex's own folder, if it was Codex.
+    codex_home: Option<&'a Path>,
     project: &'a Path,
     keep_path: PathBuf,
     /// The project's rules as they are now.
@@ -625,6 +644,42 @@ impl Fixer<'_> {
         })
     }
 
+    /// The rule wasn't in what Codex had. AGENTS.md is the one place that puts
+    /// it in every new chat and keeps it there, so it goes in Grace's block,
+    /// unless Codex still wouldn't load it from there.
+    fn connect_codex(&self) -> Result<FixPlan> {
+        let id = self.id();
+        let mut changes = connect::planned(self.project)?;
+        changes.retain(|change| change.file == "AGENTS.md");
+        for change in &mut changes {
+            change.optional = false;
+        }
+        let planned = changes.first().map(|change| change.after.as_str());
+        let files = AgentsMd::find(self.codex_home, self.project, planned);
+        let kept_out = files.why_not(&self.rule.text, false);
+        if let Some(text) = kept_out.and_then(|why| why.advice(id)) {
+            return Ok(advice(text));
+        }
+        if changes.is_empty() {
+            return Ok(advice(format!(
+                "AGENTS.md has {id} now, and Codex reads it when a chat starts. Start a new chat to carry on."
+            )));
+        }
+        Ok(FixPlan {
+            kind: FixKind::Connect,
+            summary: format!(
+                "Add {id} to Grace's block in AGENTS.md. Codex reads it when a chat starts, so start a new one afterwards."
+            ),
+            changes,
+            advice: None,
+            decision_text: None,
+            expect: Expect {
+                agents_has_rule: true,
+                ..Expect::default()
+            },
+        })
+    }
+
     /// Lost at a context change: pin the rule, and add the SessionStart hook
     /// that re-sends pinned rules after a compaction.
     fn pin_and_resend(&self) -> Result<FixPlan> {
@@ -677,7 +732,8 @@ impl Fixer<'_> {
                 ))
             }
             None => advice(format!(
-                "What Claude Code received stopped partway through {id}. Move {id} nearer the top of its file, or shorten what comes before it."
+                "What {} received stopped partway through {id}. Move {id} nearer the top of its file, or shorten what comes before it.",
+                self.tool.display_name()
             )),
         }
     }
@@ -719,10 +775,16 @@ impl Fixer<'_> {
                 structural: Some(structural),
             });
         }
+        let tool = self.tool.display_name();
+        // Codex reads AGENTS.md once, when a chat starts.
+        let from = match self.tool {
+            ToolId::Codex => "in every new chat",
+            _ => "from now on",
+        };
         Ok(FixPlan {
             kind: FixKind::Decision,
             summary: format!(
-                "Record which one wins as decision {decision}, in keep.toml and Grace's block in AGENTS.md, so Claude Code has it from now on."
+                "Record which one wins as decision {decision}, in keep.toml and Grace's block in AGENTS.md, so {tool} has it {from}."
             ),
             changes,
             advice: None,

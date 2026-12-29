@@ -1,8 +1,13 @@
 //! Codex adapter tests on made-up samples, one per way Codex has written its
 //! sessions, that mimic versions 0.98 to 0.180.
 
+mod chat;
 mod reading;
 
+use chat::{
+    Line, call, called, compacted, edited, item, model, program, program_said, prompt, ran,
+    replaced, said, wrapped,
+};
 use grace_core::adapters::{Adapter, Codex, ParseState, SessionRef};
 use grace_core::fingerprint::fnv1a64;
 use grace_core::{BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
@@ -39,85 +44,15 @@ fn sample(name: &str) -> Run {
 }
 
 /// A session of these payloads, after a header like the samples'.
-fn session(header: Value, lines: &[(&str, Value)]) -> Run {
+fn session(header: Value, lines: &[Line]) -> Run {
     let dir = tempfile::tempdir().unwrap();
     parse(&write_session(dir.path(), header, lines))
 }
 
-fn write_session(dir: &Path, header: Value, lines: &[(&str, Value)]) -> PathBuf {
-    let mut meta = json!({
-        "id": "01a2c000-0000-7000-8000-000000000009", "timestamp": "2026-12-29T10:00:00.000Z",
-        "cwd": PROJECT, "originator": "codex_vscode", "cli_version": "0.180.0",
-        "source": "vscode", "history_mode": "paginated",
-    });
-    for (key, value) in header.as_object().unwrap() {
-        meta[key.as_str()] = value.clone();
-    }
-    let mut text = Vec::new();
-    for (index, (kind, payload)) in [("session_meta", meta)].iter().chain(lines).enumerate() {
-        let at = format!("2026-12-29T10:00:{index:02}.000Z");
-        text.push(json!({ "timestamp": at, "type": kind, "payload": payload }).to_string());
-    }
-    let lines: Vec<&str> = text.iter().map(String::as_str).collect();
-    write_temp(dir, "rollout.jsonl", &lines)
-}
-
-fn item(item: Value) -> (&'static str, Value) {
-    (
-        "event_msg",
-        json!({ "type": "item_completed", "item": item }),
-    )
-}
-
-fn prompt(text: &str) -> (&'static str, Value) {
-    let content = json!([{ "type": "text", "text": text, "text_elements": [] }]);
-    item(json!({ "type": "UserMessage", "id": "u", "content": content }))
-}
-
-fn said(role: &str, text: &str) -> (&'static str, Value) {
-    let content = json!([{ "type": "input_text", "text": text }]);
-    (
-        "response_item",
-        json!({ "type": "message", "role": role, "content": content }),
-    )
-}
-
-fn call(id: &str, name: &str, arguments: Value) -> (&'static str, Value) {
-    let arguments = arguments.to_string();
-    (
-        "response_item",
-        json!({ "type": "function_call", "name": name, "arguments": arguments, "call_id": id }),
-    )
-}
-
-fn called(id: &str, output: Value) -> (&'static str, Value) {
-    (
-        "response_item",
-        json!({ "type": "function_call_output", "call_id": id, "output": output }),
-    )
-}
-
-/// A small program, which Codex's newer versions write instead of plain calls.
-fn program(id: &str, code: &str) -> (&'static str, Value) {
-    (
-        "response_item",
-        json!({ "type": "custom_tool_call", "call_id": id, "name": "exec", "input": code }),
-    )
-}
-
-fn program_said(id: &str, output: &str) -> (&'static str, Value) {
-    (
-        "response_item",
-        json!({ "type": "custom_tool_call_output", "call_id": id, "output": output }),
-    )
-}
-
-fn ran(id: &str, command: &[&str], code: i64) -> (&'static str, Value) {
-    item(json!({
-        "type": "CommandExecution", "id": id, "command": command, "cwd": "file:///C:/x",
-        "source": "unified_exec_startup", "aggregated_output": "", "exit_code": code,
-        "status": if code == 0 { "completed" } else { "failed" },
-    }))
+fn write_session(dir: &Path, header: Value, lines: &[Line]) -> PathBuf {
+    let path = dir.join("rollout.jsonl");
+    fs::write(&path, chat::text(PROJECT, &header, lines)).unwrap();
+    path
 }
 
 fn calls(run: &Run) -> Vec<&str> {
@@ -158,10 +93,15 @@ fn reads_the_older_format() {
 /// or between a call and its result, the next one carries on as if it had
 /// been read in one go.
 fn reads_the_same_in_two_parts(name: &str) {
+    let bytes = fs::read(fixture("codex", name)).unwrap();
+    reads_the_same_in_parts(name, &bytes);
+}
+
+fn reads_the_same_in_parts(name: &str, bytes: &[u8]) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(name);
-    let whole = sample(name);
-    let bytes = fs::read(fixture("codex", name)).unwrap();
+    fs::write(&path, bytes).unwrap();
+    let whole = parse(&path);
     let ends: Vec<usize> = (0..bytes.len()).filter(|i| bytes[*i] == b'\n').collect();
     for (index, end) in ends.iter().enumerate() {
         for extra in [1, 21] {
@@ -171,7 +111,7 @@ fn reads_the_same_in_two_parts(name: &str) {
             assert_eq!(first.outcome.state.line_no, index as u64 + 1);
             // Grace keeps the state as JSON between reads.
             let kept = serde_json::to_string(&first.outcome.state).unwrap();
-            fs::write(&path, &bytes).unwrap();
+            fs::write(&path, bytes).unwrap();
             let second = parse_with(&path, Some(serde_json::from_str(&kept).unwrap()));
 
             let at = format!("{name}, cut after line {}", index + 1);
@@ -637,7 +577,7 @@ fn polling_is_not_a_call() {
 }
 
 fn agents(text: &str) -> String {
-    format!("# AGENTS.md instructions for {PROJECT}\n\n<INSTRUCTIONS>\n{text}\n</INSTRUCTIONS>")
+    wrapped(PROJECT, text)
 }
 
 /// Each time Codex gives its model the rules, with what the text was.
@@ -653,19 +593,14 @@ fn loads(run: &Run) -> Vec<(u64, u64, &str)> {
 
 #[test]
 fn follows_the_rules_through_a_session() {
-    let compacted = json!({ "message": "", "replacement_history": [
-        { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": agents("One") }] },
-    ] });
-    let replaced = "These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\nThree";
-    let removed = "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nThe previously provided AGENTS.md instructions no longer apply.\n</INSTRUCTIONS>";
     let run = session(
         json!({}),
         &[
             said("user", &agents("One")),
             prompt("Go"),
-            ("compacted", compacted),
-            said("user", &agents(replaced)),
-            said("user", removed),
+            compacted(&[said("user", &agents("One"))]),
+            said("user", &agents(&replaced("Three"))),
+            said("user", chat::REMOVED),
         ],
     );
     let (one, three, none) = (fnv1a64(b"One"), fnv1a64(b"Three"), fnv1a64(b""));
@@ -687,6 +622,148 @@ fn follows_the_rules_through_a_session() {
     assert_eq!(details[3], (json!("AGENTS.md"), json!(true)));
 }
 
+/// Each context change: what it was, and its line.
+fn changes(run: &Run) -> Vec<(BoundaryKind, u64)> {
+    let changes = run.boundaries.iter();
+    changes
+        .map(|change| (change.kind, change.line_no))
+        .collect()
+}
+
+/// Codex gives its model a changed AGENTS.md in the middle of a chat. Once
+/// the model has been at work with the old one, that's a context change.
+#[test]
+fn a_changed_agents_md_is_a_context_change() {
+    use BoundaryKind::{Compaction, InstructionsChanged, SessionStart};
+    let one = said("user", &agents("One"));
+    let two = said("user", &agents(&replaced("Two")));
+    let three = said("user", &agents(&replaced("Three")));
+    let removed = said("user", chat::REMOVED);
+    let answer = said("assistant", "Done.");
+    let after = |more: &[&Line]| {
+        let mut lines = vec![one.clone(), prompt("Go"), answer.clone()];
+        lines.extend(more.iter().copied().cloned());
+        changes(&session(json!({}), &lines))
+    };
+    let start = (SessionStart, 2);
+
+    assert_eq!(after(&[&two]), [start, (InstructionsChanged, 5)]);
+    assert_eq!(after(&[&removed]), [start, (InstructionsChanged, 5)]);
+    // Codex can also send the same rules again.
+    assert_eq!(after(&[&one]), [start]);
+    // Two changes before the model goes on are one to it.
+    assert_eq!(after(&[&two, &three]), [start, (InstructionsChanged, 5)]);
+    assert_eq!(
+        after(&[&two, &answer, &three]),
+        [start, (InstructionsChanged, 5), (InstructionsChanged, 7)]
+    );
+    // What comes with a compaction belongs to it.
+    let made_room = compacted(std::slice::from_ref(&two));
+    assert_eq!(after(&[&made_room]), [start, (Compaction, 5)]);
+    let made_room = compacted(&[]);
+    assert_eq!(after(&[&made_room, &two]), [start, (Compaction, 5)]);
+}
+
+#[test]
+fn a_first_agents_md_can_come_late() {
+    use BoundaryKind::{InstructionsChanged, SessionStart};
+    let one = said("user", &agents("One"));
+    let run = session(
+        json!({}),
+        &[prompt("Go"), said("assistant", "Done."), one.clone()],
+    );
+    assert_eq!(changes(&run), [(SessionStart, 2), (InstructionsChanged, 4)]);
+    // The change comes with the rules it brought.
+    let load = of_kind(&run, EventKind::InstructionLoad)[0];
+    let change = &run.boundaries[1];
+    assert_eq!((change.event_seq, change.line_no), (load.seq, load.line_no));
+
+    // One that never applied can't stop applying.
+    let removed = said("user", chat::REMOVED);
+    let run = session(
+        json!({}),
+        &[prompt("Go"), said("assistant", "Done."), removed],
+    );
+    assert_eq!(changes(&run), [(SessionStart, 2)]);
+}
+
+#[test]
+fn a_new_model_and_new_rules_are_two_changes() {
+    use BoundaryKind::{InstructionsChanged, ModelSwitch, SessionStart};
+    let run = session(
+        json!({}),
+        &[
+            model("gpt-6-luna"),
+            said("user", &agents("One")),
+            prompt("Go"),
+            said("assistant", "Done."),
+            model("gpt-6-terra"),
+            said("user", &agents(&replaced("Two"))),
+        ],
+    );
+    assert_eq!(
+        changes(&run),
+        [
+            (SessionStart, 3),
+            (ModelSwitch, 6),
+            (InstructionsChanged, 7)
+        ]
+    );
+}
+
+/// The record of a command can come long after the model asked for it. What
+/// the model knew when it asked is what counts.
+#[test]
+fn a_record_says_when_its_command_was_asked_for() {
+    let npm = ran("exec-1", &["bash", "-lc", "npm install"], 0);
+    let over = "Script completed\nWall time 10.1 seconds\nOutput:\n";
+    let install = chat::runs("call-1", "npm install");
+    let asked = |lines: &[&Line]| {
+        let lines: Vec<Line> = lines.iter().copied().cloned().collect();
+        let run = session(json!({}), &lines);
+        let calls = of_kind(&run, EventKind::ToolCall);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        (calls[0].line_no, calls[0].detail["asked"].as_u64())
+    };
+    let go = prompt("Go");
+
+    // The program waits for it.
+    let done = program_said("call-1", over);
+    assert_eq!(asked(&[&go, &install, &npm, &done]), (4, Some(3)));
+    // It goes on after its program is over, also into the next turn.
+    let room = compacted(&[]);
+    assert_eq!(asked(&[&go, &install, &done, &room, &npm]), (6, Some(3)));
+    assert_eq!(asked(&[&go, &install, &go, &npm]), (5, Some(3)));
+    // Called without a program, it's on the line where it was asked for.
+    let direct = call("exec-1", "exec_command", json!({ "cmd": "npm install" }));
+    assert_eq!(asked(&[&go, &direct, &npm]), (3, None));
+}
+
+/// The rules changed, and a command still ran when its program was over.
+#[test]
+fn reads_a_changing_chat_the_same_in_two_parts() {
+    let lines = [
+        said("user", &agents("One")),
+        prompt("Go"),
+        chat::runs("call-1", "npm install"),
+        program_said(
+            "call-1",
+            "Script completed\nWall time 10.1 seconds\nOutput:\n",
+        ),
+        said("user", &agents(&replaced("Two"))),
+        ran("exec-1", &["bash", "-lc", "npm install"], 0),
+        said("user", &agents("Two")),
+        said("assistant", "Done."),
+        said("user", chat::REMOVED),
+        edited(
+            "exec-2",
+            json!({ "menu.md": { "type": "delete", "content": "" } }),
+        ),
+    ];
+    let text = chat::text(PROJECT, &json!({}), &lines);
+    reads_the_same_in_parts("rollout.jsonl", text.as_bytes());
+}
+
 #[test]
 fn reads_the_rules_in_their_oldest_wrapping() {
     let text = "<user_instructions>\n\nOne\n\n</user_instructions>";
@@ -706,6 +783,33 @@ fn a_forked_chat_starts_with_a_context_change() {
         run.boundaries[1].detail["from_session"],
         "01a2c000-0000-7000-8000-000000000001"
     );
+}
+
+/// Going back in a chat makes a new file, which keeps the chat's id and goes
+/// on from part of the first file.
+#[test]
+fn a_chat_that_went_back_continues_its_first_file() {
+    let first = "01a2c000-0000-7000-8000-000000000001";
+    let base = json!({ "thread_id": first, "end_ordinal_exclusive": 9, "end_byte_offset": 900 });
+    let run = session(
+        json!({ "id": first, "history_base": base }),
+        &[prompt("Go")],
+    );
+    assert_eq!(
+        run.boundaries[1].detail,
+        json!({ "from_session": first, "via": "revert" })
+    );
+    // What rules it had there isn't in this file, but that they went is.
+    let run = session(
+        json!({ "history_base": base }),
+        &[
+            prompt("Go"),
+            said("assistant", "Done."),
+            said("user", chat::REMOVED),
+        ],
+    );
+    let last = run.boundaries.last().unwrap();
+    assert_eq!(last.kind, BoundaryKind::InstructionsChanged);
 }
 
 /// Older forks repeat the first chat's header after their own.

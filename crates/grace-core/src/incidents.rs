@@ -10,6 +10,7 @@
 //!   hook log names the calls it refused; Claude Code's transcript shows the
 //!   refusal as the call's result.
 
+use crate::ToolId;
 use crate::checks::{
     self, Call, Check, CheckKind, Compiled, Matched, OrderState, pattern_to_plain,
 };
@@ -61,6 +62,8 @@ pub enum IncidentState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IncidentRow {
     pub id: i64,
+    /// The one that broke the rule.
+    pub tool: ToolId,
     pub project_name: String,
     pub project_path: String,
     pub rule_id: String,
@@ -82,8 +85,8 @@ pub struct BreakRow {
     pub turn: Option<u32>,
     /// When it broke, as the transcript has it.
     pub ts: Option<String>,
-    /// The tool of the call that broke the check, such as `Bash`; `None` for
-    /// a flag.
+    /// What the AI used for the call that broke the check, such as `Bash`;
+    /// `None` for a flag.
     pub tool: Option<String>,
     /// The part of the call that broke the check: a command's matching text,
     /// or the edited file's path in the project.
@@ -96,7 +99,7 @@ pub struct BreakRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TimelineItem {
     /// A context change (`session_start`, `compaction`, `resume`,
-    /// `model_switch`, `handoff`), or `break`.
+    /// `model_switch`, `instructions_changed`, `handoff`), or `break`.
     pub kind: String,
     pub line_no: u64,
     pub turn: Option<u32>,
@@ -581,6 +584,7 @@ fn periods(
 
 struct SessionInfo {
     id: i64,
+    tool: ToolId,
     session_id: String,
     source_file: String,
     project_path: Option<String>,
@@ -589,7 +593,7 @@ struct SessionInfo {
 }
 
 const SESSION_COLUMNS: &str =
-    "SELECT s.id, s.session_id, s.source_file, p.path, s.started_at, s.last_active_at
+    "SELECT s.id, s.session_id, s.source_file, p.path, s.started_at, s.last_active_at, s.tool
      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id";
 
 fn session_info(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionInfo> {
@@ -601,6 +605,7 @@ fn session_info(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionInfo> {
         project_path: row.get(3)?,
         started_ms: ms(row.get(4)?),
         last_active_ms: ms(row.get(5)?),
+        tool: ToolId::parse(&row.get::<_, String>(6)?).unwrap_or(ToolId::ClaudeCode),
     })
 }
 
@@ -653,7 +658,8 @@ struct Hit<'p> {
     input: ToolInput,
     period: &'p Period,
     matched: Matched,
-    /// Some when the check blocked at the time: what the hook log says.
+    /// Some when the check blocked calls in this tool at the time: what the
+    /// hook log says.
     block: Option<HookOutcome>,
 }
 
@@ -697,6 +703,16 @@ impl Judge<'_> {
         };
         let results = call_results(conn, session.id, first.seq)?;
         let prompted = last_prompt(conn, session.id, first.seq)?;
+        let continued = continued_calls(conn, session)?;
+        let repeats = |call: &CallRef| {
+            let calls = continued.as_ref();
+            calls.is_some_and(|calls| calls.contains(&call.tool_use_id))
+        };
+        // A chat that goes on from another without repeating it: what ran
+        // there isn't here.
+        let runs_on = continued.is_some() && !calls.iter().any(repeats);
+        // Grace's blocks work in Claude Code only, so far.
+        let blocks = session.tool == ToolId::ClaudeCode;
 
         let mut hits = Vec::new();
         // The last call judged, or passed over for good.
@@ -713,7 +729,7 @@ impl Judge<'_> {
                     period.covers(ms) && period.compiled.tools().contains(&call.tool.as_str())
                 })
                 .collect();
-            if on.is_empty() || results.refused.contains(&call.tool_use_id) {
+            if on.is_empty() || has_call(&results.refused, &call.tool_use_id) {
                 done = Some(call.seq);
                 continue;
             }
@@ -722,7 +738,7 @@ impl Judge<'_> {
                 done = Some(call.seq);
                 continue;
             };
-            let blocking = on.iter().any(|period| period.check.block);
+            let blocking = blocks && on.iter().any(|period| period.check.block);
             let logged = if blocking {
                 let hash = hooklog::input_hash(&input.name, &input.input);
                 log.find(ms, &session.session_id, &call.tool_use_id, &hash)?
@@ -736,7 +752,7 @@ impl Judge<'_> {
             // scan. A prompt after it means its turn is over.
             if blocking
                 && logged.is_none()
-                && !results.answered.contains(&call.tool_use_id)
+                && !has_call(&results.answered, &call.tool_use_id)
                 && prompted.is_none_or(|seq| seq < call.seq)
             {
                 break;
@@ -756,9 +772,10 @@ impl Judge<'_> {
                     order.entry(period.id.to_string()).or_insert(OrderState {
                         // A session already running when the check began
                         // may have run `first` before Grace was watching.
-                        first_seen: session
-                            .started_ms
-                            .is_none_or(|started| started < period.from_ms),
+                        first_seen: runs_on
+                            || session
+                                .started_ms
+                                .is_none_or(|started| started < period.from_ms),
                     })
                 } else {
                     &mut unordered
@@ -766,7 +783,11 @@ impl Judge<'_> {
                 let Some(matched) = period.compiled.check(&tool_call, self.folder, state) else {
                     continue;
                 };
-                let block = period.check.block.then(|| match &logged {
+                // It broke the rule in the chat this one goes on from.
+                if repeats(call) {
+                    continue;
+                }
+                let block = (blocks && period.check.block).then(|| match &logged {
                     Some((Decision::Error, error)) => {
                         HookOutcome::Failed(error.clone().unwrap_or_default())
                     }
@@ -899,17 +920,52 @@ fn broke(kind: &CheckKind, matched: &Matched, input: &ToolInput, folder: &Path) 
     }
 }
 
-/// The calls whose result, after event `from_seq`, is a PreToolUse hook's
-/// refusal: Claude Code writes it as an error result such as
-/// "PreToolUse:Bash hook error: R1: Use pnpm, never npm.", and the call never
-/// runs. Any hook's refusal counts.
 /// What came back for a session's calls, by tool-use ID.
 #[derive(Default)]
 struct CallResults {
     /// Calls with a result: they ran, or were refused or turned down.
     answered: HashSet<String>,
-    /// Calls Grace's hook refused, by the refusal Claude Code wrote.
+    /// Calls a hook refused, Grace's or another one, so they never ran. Claude
+    /// Code writes that as an error result such as "PreToolUse:Bash hook
+    /// error: R1: Use pnpm, never npm."; Codex's reader says so itself.
     refused: HashSet<String>,
+}
+
+/// Whether `ids` has a call. The calls of one Codex program are numbered, as
+/// in `call-9#2`, and the program gives one answer for them all.
+fn has_call(ids: &HashSet<String>, call: &str) -> bool {
+    let program = call.split_once('#').map(|(program, _)| program);
+    ids.contains(call) || program.is_some_and(|program| ids.contains(program))
+}
+
+/// The calls of the chat that a Codex session goes on from, if it does. A fork
+/// in the older format repeats them.
+fn continued_calls(conn: &Connection, session: &SessionInfo) -> Result<Option<HashSet<String>>> {
+    if session.tool != ToolId::Codex {
+        return Ok(None);
+    }
+    let told = |detail: String| serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null);
+    let resumed: Option<String> = conn
+        .query_row(
+            "SELECT detail FROM events WHERE session_ref = ?1 AND kind = 'resume' ORDER BY seq LIMIT 1",
+            [session.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(from) = resumed.map(told) else {
+        return Ok(None);
+    };
+    let mut statement = conn.prepare(
+        "SELECT e.detail FROM events e JOIN sessions s ON s.id = e.session_ref
+         WHERE s.session_id = ?1 AND s.tool = 'codex' AND e.kind = 'tool_call'",
+    )?;
+    let from = from["from_session"].as_str().unwrap_or_default();
+    let calls = statement.query_map([from], |row| row.get::<_, String>(0))?;
+    let mut ids = HashSet::new();
+    for detail in calls {
+        ids.extend(told(detail?)["tool_use_id"].as_str().map(String::from));
+    }
+    Ok(Some(ids))
 }
 
 /// The results recorded after `from_seq`.
@@ -928,10 +984,10 @@ fn call_results(conn: &Connection, session_ref: i64, from_seq: u64) -> Result<Ca
         let Some(id) = detail["tool_use_id"].as_str() else {
             continue;
         };
-        if detail["is_error"].as_bool() == Some(true)
+        let by_claude_code = detail["is_error"].as_bool() == Some(true)
             && summary.contains("PreToolUse:")
-            && summary.contains("hook error")
-        {
+            && summary.contains("hook error");
+        if by_claude_code || detail["refused"] == true {
             results.refused.insert(id.to_string());
         }
         results.answered.insert(id.to_string());
@@ -980,8 +1036,8 @@ fn open_incident(
     let now = timefmt::now_rfc3339();
     conn.execute(
         "INSERT INTO incidents
-         (project_path, session_ref, session_id, source_file, rule_id, rule_text, opened_at, notified_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         (project_path, session_ref, session_id, source_file, rule_id, rule_text, opened_at, notified_at, tool)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             project_path,
             session.id,
@@ -991,6 +1047,7 @@ fn open_incident(
             rule.text,
             now,
             notified.then_some(&now),
+            session.tool.as_str(),
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -1032,7 +1089,8 @@ fn insert_break(
 const ROW_SELECT: &str = "SELECT i.id, i.project_path, i.rule_id, i.rule_text, i.opened_at,
         g.id IS NOT NULL AND g.undone_at IS NULL,
         (SELECT b.verdict FROM breaks b WHERE b.incident_id = i.id ORDER BY b.line_no, b.id LIMIT 1),
-        (SELECT COUNT(*) FROM breaks b WHERE b.incident_id = i.id)
+        (SELECT COUNT(*) FROM breaks b WHERE b.incident_id = i.id),
+        i.tool
      FROM incidents i LEFT JOIN change_groups g ON g.id = i.fix_group";
 
 fn rows(conn: &Connection, filter: &str, params: impl Params) -> Result<Vec<IncidentRow>> {
@@ -1049,17 +1107,19 @@ fn rows(conn: &Connection, filter: &str, params: impl Params) -> Result<Vec<Inci
             row.get::<_, bool>(5)?,
             row.get::<_, Option<String>>(6)?,
             row.get::<_, i64>(7)?,
+            row.get::<_, String>(8)?,
         ))
     })?;
     let mut rows = Vec::new();
     for one in found {
-        let (id, project_path, rule_id, rule_text, opened_at, fixed, verdict, breaks) = one?;
+        let (id, project_path, rule_id, rule_text, opened_at, fixed, verdict, breaks, tool) = one?;
         // An incident always has a break; one without can't say what broke.
         let Some(verdict) = verdict.as_deref().and_then(VerdictKind::parse) else {
             continue;
         };
         rows.push(IncidentRow {
             id,
+            tool: ToolId::parse(&tool).unwrap_or(ToolId::ClaudeCode),
             project_name: project_name(&project_path),
             project_path,
             rule_id,

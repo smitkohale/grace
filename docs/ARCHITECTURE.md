@@ -77,7 +77,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 **Reading sessions**
 - `adapters/`: the `Adapter` trait (spec §7.3), `claude_code.rs` and `codex/`. An adapter reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising its `PARSER_VERSION` makes Grace read that tool's sessions again once. Entry types it doesn't know are counted in the `drift` table, never fatal. What both adapters share is in `parser.rs`.
-- `adapters/codex/`: Codex has written commands and edits in several ways, and `mod.rs` turns them all into the same events. `calls.rs` knows each shape, `program.rs` reads the calls out of Codex's small JavaScript programs, `patch.rs` reads its patches, and `messages.rs` tells the person's words from the text Codex adds.
+- `adapters/codex/`: Codex has written commands and edits in several ways, and `mod.rs` turns them all into the same events. `calls.rs` knows each shape, `program.rs` reads the calls out of Codex's small JavaScript programs, `patch.rs` reads its patches, and `messages.rs` tells the person's words from the text Codex adds. `context.rs` rebuilds what the model had been given at any line, following a forked chat into the one it continues. `agents_md.rs` works out which rules Codex would load for a folder, and what keeps the others out.
 - `redact.rs`: removes secrets and personal data before anything is stored or shown. Replacements read `[redacted:<kind>]`.
 - `scan.rs`: finds the sessions of every tool that's switched on, reads only what changed, and stores it. A session whose file moved, as when Codex archives a chat, stays the same session. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
@@ -96,7 +96,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 **Investigating breaks (M2)**
 - `incidents.rs`: finds breaks and records flags (4.3).
-- `verdict.rs`: decides why a rule broke.
+- `verdict.rs`: decides why a rule broke. How the evidence is found differs by tool: Claude Code's part is in the file itself, Codex's in `verdict/codex.rs`.
 - `fixes.rs`: one Fix it for each verdict (4.4).
 - `report.rs` and `regression.rs`: the report in `.grace/incidents/` and the test in `.grace/tests/` that each fix saves, and `grace test`.
 
@@ -139,6 +139,8 @@ A session that moved into a git worktree can leave an older copy of its transcri
 ### 4.2 The delivery check
 
 For each context change (a session's start, each compaction, a resume, a model switch), `manifest.rs` takes the first request sent afterwards, plus the instruction files loaded since. `evidence.rs` rebuilds that request's messages from the transcript. Each active rule is then **reached**, **cut short**, **changed** or **lost**, ignoring whitespace and markdown. The check also lists which instruction files loaded, and notices when CLAUDE.md shadows AGENTS.md.
+
+Codex doesn't write its requests down, but it writes everything it gives the model. So there the check takes the model's first answer after each change, and `adapters/codex/context.rs` rebuilds what it had by then. New AGENTS.md text in a chat is a context change too. When a part isn't on record and a rule isn't in the rest, the rule is **not on record** ("Couldn't check"): Grace says why and raises no alert.
 
 Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
 

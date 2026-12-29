@@ -23,7 +23,7 @@ pub struct Alert {
     pub project: String,
     pub session_ref: i64,
     pub boundary_idx: i64,
-    /// `compaction`, `resume`, `model_switch`, `session_start`, `handoff`.
+    /// The change it was lost at: a `BoundaryKind`, such as `compaction`.
     pub kind: String,
     pub rule_id: String,
     pub rule_text: String,
@@ -37,6 +37,7 @@ impl Alert {
             "compaction" => format!("{id} was lost after a compaction"),
             "resume" => format!("{id} was lost when the session resumed"),
             "model_switch" => format!("{id} was lost after a model switch"),
+            "instructions_changed" => format!("{id} was lost when AGENTS.md changed"),
             "handoff" => format!("{id} was lost in a hand-off"),
             _ => format!("{id} didn't load when the session started"),
         }

@@ -252,13 +252,15 @@ Verify each on a real machine before coding its adapter: formats change between 
 - Checked on 2026-12-29 with the VS Code extension's Codex (0.180.0-alpha.5.1, Windows), against OpenAI's source at `rust-v0.180.0`, and by field names only in 13 real sessions (0.129 to 0.176).
 - Sessions: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`; archived ones lie flat in `~/.codex/archived_sessions/`. `CODEX_HOME` moves both. A resumed chat keeps its file and id. Codex can compress sessions older than a week to `.jsonl.zst`, but that's experimental and off, so Grace counts those files and doesn't read them.
 - Each line has `timestamp`, `type` and `payload`. The first is `session_meta` (`id`, `cwd`, `cli_version`, `originator`, `git`). It doesn't hold the AGENTS.md text.
-- **The rules** arrive as a `user` message that starts `# AGENTS.md instructions for <folder>`, and again in `world_state` (`state.agents_md`, since about 0.145). When AGENTS.md changes, the next turn gets it again, with a sentence saying it replaces the earlier one. A removed file gets "The previously provided AGENTS.md instructions no longer apply."
-- **Which files:** `~/.codex/AGENTS.override.md` or `~/.codex/AGENTS.md`, then one file per folder from the Git root down to the working folder, the override first. Together at most 32 KiB; the rest is cut. A folder marked untrusted loads none. CLAUDE.md is never read.
-- **A compaction** is a `compacted` line. Its `replacement_history` is everything the model has afterwards, with the AGENTS.md text in it again.
+- **The rules** arrive as a `user` message that starts `# AGENTS.md instructions for <folder>`, and again in `world_state` (`state.agents_md`, since about 0.145).
+- **A chat keeps the AGENTS.md it began with.** Codex reads the project's files once, when the chat starts. Editing them doesn't reach a running chat, and a compaction sends the old text again. It reads them again when the chat is opened again after a restart, or when its folder, trust or limit changes. New text comes with a sentence saying that it replaces the earlier one, and a removed file with "The previously provided AGENTS.md instructions no longer apply." The person's own file, `~/.codex/AGENTS.md`, is read on every turn.
+- **Which files:** `~/.codex/AGENTS.override.md` or `~/.codex/AGENTS.md`, then one file per folder from the Git root down to the working folder: the first there is of `AGENTS.override.md`, `AGENTS.md` and the names in `project_doc_fallback_filenames`. The project's files share 32 KiB (`project_doc_max_bytes`): the one that crosses it is cut there, and later ones are skipped. A folder marked `trust_level = "untrusted"` in `config.toml`, or whose Git root is, loads none. CLAUDE.md is never read. Grace leaves out a project's own `.codex/config.toml`, which could raise the limit.
+- **What the model had** at some point is everything it was given since the chat began or was last compacted, so a model switch takes nothing away. The session file holds all of it: with a stand-in model that kept what it was sent, nothing was missing and nothing was extra, in a new chat, a fork, a second turn and after a compaction (0.180).
+- **A compaction** is a `compacted` line. Its `replacement_history` is everything the model has afterwards, with the AGENTS.md text in it again. Codex's own summary in it is encrypted. Older versions could leave the history out, so what the model kept isn't on record there.
 - **What the person asked:** `item_completed` with an item of type `UserMessage` holds only their words. A `user` message can also be text Codex added (rules, `<environment_context>`, the IDE's open files). Since 0.174, `content_item_kinds` names each part; before that, only its first words tell.
 - **Commands and edits** have changed shape several times: `shell_command` and `exec_command` calls, `apply_patch`, and since about 0.174 one tool, `exec`, whose input is a small JavaScript program that calls `tools.exec_command(…)` and `tools.apply_patch(…)`. From 0.177 each one also leaves a finished `CommandExecution` or `FileChange` item, if the session is in the newer format (`history_mode: "paginated"`); otherwise the program has to be read. A call that a hook refused leaves no such item. A command left running in the background gets its item only when it stops or Codex closes, so Grace sees it then.
 - **Chats of its own:** Codex also runs chats for its helpers, to review risky commands, and for its memory. The first line says so (`thread_source`), and Grace leaves them out.
-- **A forked chat** in the newer format holds only what's new and points to its parent (`history_base`). In the older format it repeats the parent's lines.
+- **A forked chat** in the newer format holds only what's new and points to its parent (`history_base`: the file, and up to which byte). In the older format it repeats the parent's lines. Going back in a chat also makes a new file, which points to the first one the same way. Old versions wrote `thread_rolled_back` instead, which Grace doesn't follow; none of the real sessions has one.
 - **Task lists:** `update_plan` calls. `codex exec` doesn't offer that tool.
 - Windows sessions from VS Code can spell the drive in lower case (`c:\`), where Claude Code writes `C:\`.
 - Never store the account fields (`account_scoped`, `creator_user_id`, `creator_account_id`, or the plan and limits in `token_count`), and never open `~/.codex/auth.json`.
@@ -327,13 +329,15 @@ Grace renders the rules into a managed block in `AGENTS.md`, so every agent that
 
 Checks, without any model, that every active rule reached the AI after each context change.
 
-- **Boundaries:** session start, each compaction, resume, model switch and (M4) hand-off.
+- **Boundaries:** session start, each compaction, resume, model switch, and from M4 a hand-off and new AGENTS.md text in a Codex chat.
 - At each boundary, take the first request after it (the request snapshot, or instruction attachments on older versions) and classify each rule:
   - `reached`: exact match after normalizing whitespace and markdown
   - `cut_short`: only a prefix is present
   - `changed`: fuzzy match below exact
   - `lost`: not present
-- Also list which instruction files loaded versus which Grace expected, and flag shadowing (e.g. CLAUDE.md present, so AGENTS.md is skipped).
+  - `not_on_record` (Codex): not present in what's on record, and some of what the model had isn't, such as a forked chat's parent that's gone. The label is "Couldn't check". It never raises an alert, and it's looked at again later.
+- **Codex** keeps no requests, so the model's first answer after a boundary stands for the request, and what it had is rebuilt from the session file (§7.6).
+- Also list which instruction files loaded versus which Grace expected, and say what keeps the rules out: CLAUDE.md, so Claude Code skips AGENTS.md; or for Codex an AGENTS.override.md, the size limit, or a folder marked as not trusted.
 - **Live mode:** the desktop app watches the session folders, re-reads what changed after a quiet moment, and checks right after each compaction. No hooks are needed, so nothing in the tool's settings changes. If a pinned rule is lost, Grace sends one notification, and never twice for the same loss. (Decided with the M1 plan; hooks arrive in M2, when "Fix it" re-sends pinned rules.)
 - **User sees:** on the Rules tab, one status cube per connected tool for every rule (reached, cut short, lost, not checked yet).
 - CLI: `grace manifest [--last | --session ID] [--project PATH] [--json]`. The exit code is non-zero when a pinned rule is lost, so it works in CI.
@@ -344,7 +348,7 @@ Checks, without any model, that every active rule reached the AI after each cont
 
 ### 8.3 Why it broke (Probable Cause), M2
 
-For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Code.
+For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Code, and M4 adds Codex.
 
 **Finding violations**
 1. Deterministic checks on tool calls. Start with four types: `bash_forbid` (Bash and PowerShell commands), `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit). A check is watched, so scans find its breaks, or blocking, so Grace's own hook refuses the call (below). Grace suggests a check from the rule's words. Plain words in a command check match only where a command starts: at the start of a line, after `&&`, `;`, `|` or a bracket, or after `sudo`, `env` and the like. So a commit message, a search or a package name that mentions them isn't a break. A written pattern matches anywhere. Each scan judges a tool call once, against the checks that were on when it ran.
@@ -353,8 +357,9 @@ For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Co
 
 **Decision procedure (no model needed)**
 1. The rule is absent from the request at the violation turn:
-   - It was never present in this session → **Never loaded**. Explain why: wrong file, CLAUDE.md shadowing AGENTS.md, path scope, or a tool that doesn't read that file.
-   - It was present earlier → **Lost at a context change**. Name it: compaction, resume or model switch. A hand-off gives **Lost in hand-off**.
+   - It was never present in this session → **Never loaded**. Explain why: wrong file, CLAUDE.md shadowing AGENTS.md, path scope, or a tool that doesn't read that file. For Codex: only in CLAUDE.md, hidden by AGENTS.override.md, after the size limit, or a folder marked as not trusted.
+   - It was present earlier → **Lost at a context change**. Name it: compaction, resume, model switch or a changed AGENTS.md. A hand-off gives **Lost in hand-off**.
+   - Some of what the model had isn't on record (Codex) → **Not on record**. Say what's missing, and claim nothing about the rule.
 2. Only part of the rule is present → **Cut short** (file too long, nested file loaded only partly, Ollama window).
 3. The rule is present, but a later instruction conflicts (user message, another instruction file, tool output, agent memory) → **Overridden**. Show both texts side by side.
 4. A safety check (hook) for this rule was configured but the tool call went through → **Safety check didn't fire** (hook didn't run, failed open, or had the wrong matcher). Show the hook logs.
@@ -371,7 +376,8 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 | Verdict | Fix |
 |---|---|
 | Never loaded | Move or import the rule to where this tool reads it (M2: Connect's AGENTS.md block, and `@AGENTS.md` in CLAUDE.md) |
-| Lost at a context change | Pin it, and re-send it after compaction via Grace's SessionStart(compact) hook |
+| Lost at a context change | Pin it, and re-send it after compaction via Grace's SessionStart(compact) hook. In Codex: put it in AGENTS.md, which Codex sends again after every compaction |
+| Not on record | Put it in AGENTS.md, so every new chat has it on record |
 | Lost in hand-off | Raise the pack budget or mark the rule as always included (M4; M2 gives advice and saves the report) |
 | Cut short | Shorten or split the file (M2: advice and the report); for Ollama, raise the context window (M6) |
 | Overridden | Show the conflict and record which wins as a Decision, in the person's words (prefilled "R1 wins: …") |

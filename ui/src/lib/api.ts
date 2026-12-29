@@ -88,7 +88,13 @@ export type EventKind =
   | "hook_run"
   | "unknown";
 
-export type BoundaryKind = "session_start" | "compaction" | "resume" | "model_switch" | "handoff";
+export type BoundaryKind =
+  | "session_start"
+  | "compaction"
+  | "resume"
+  | "model_switch"
+  | "instructions_changed"
+  | "handoff";
 
 export interface EventRow {
   seq: number;
@@ -340,7 +346,7 @@ export interface ProjectRules {
   suggested: { id: string | null; text: string }[];
 }
 
-export type DeliveryStatus = "reached" | "cut_short" | "changed" | "lost";
+export type DeliveryStatus = "reached" | "cut_short" | "changed" | "lost" | "not_on_record";
 
 export interface Delivery {
   rule_id: string;
@@ -356,6 +362,8 @@ export interface Check {
   request_line: number | null;
   files_loaded: string[];
   deliveries: Delivery[];
+  /** Why some of what the AI received isn't on record, when a rule wasn't in the rest. */
+  missing: string | null;
 }
 
 export interface Manifest {
@@ -401,6 +409,7 @@ export interface ChangeGroup {
 
 export type VerdictKind =
   | "never_loaded"
+  | "not_on_record"
   | "lost_at_context_change"
   | "lost_in_handoff"
   | "cut_short"
@@ -433,6 +442,8 @@ export interface Verdict {
 
 export interface IncidentRow {
   id: number;
+  /** The one that broke the rule. */
+  tool: ToolId;
   project_name: string;
   project_path: string;
   rule_id: string;

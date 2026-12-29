@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
+#[path = "../../grace-core/tests/chat/mod.rs"]
+mod chat;
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/claude_code")
@@ -583,6 +586,59 @@ fn manifest_shows_a_pinned_rule_lost_at_compaction_and_fails() {
         .arg(&project));
     let report: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(report["checks"][1]["deliveries"][1]["status"], "lost");
+}
+
+/// Codex keeps no requests, so its answers show what its model had.
+#[test]
+fn manifest_checks_a_codex_chat() {
+    let home = fake_home();
+    fs::create_dir_all(&home.grace_home).unwrap();
+    let config = "[tools.codex]\nenabled = true\n";
+    fs::write(home.grace_home.join("config.toml"), config).unwrap();
+    let project = project_with_rules(&home, true);
+    let folder = full_name(&project);
+    let with = |rules: &str| {
+        let text = chat::wrapped(&folder, rules);
+        chat::given("user", &[("agents_md.instructions", &text)])
+    };
+    let lines = [
+        with("- [R1] Use pnpm, never npm.\n- [R2] Never edit files in migrations/."),
+        chat::prompt("Add a price to every item."),
+        chat::said("assistant", "Every item has a price."),
+        with(&chat::replaced("- [R1] Use pnpm, never npm.")),
+        chat::said("assistant", "One rule now."),
+        ("compacted", json!({ "message": "A summary." })),
+        chat::said("assistant", "Where were we?"),
+    ];
+    let id = "01a2c000-0000-7000-8000-000000000002";
+    let day = home.home.join(".codex/sessions/2026/12/29");
+    fs::create_dir_all(&day).unwrap();
+    let file = day.join(format!("rollout-2026-12-29T10-00-00-{id}.jsonl"));
+    fs::write(file, chat::text(&folder, &json!({ "id": id }), &lines)).unwrap();
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["manifest", "--session", id, "--project"])
+        .arg(&project));
+    let (_, checks) = out.split_once('\n').unwrap();
+    assert_eq!(
+        checks.replace('\r', ""),
+        "
+Session started (line 2): first answer at line 4; loaded AGENTS.md
+  R1  reached
+  R2  reached (pinned)
+
+AGENTS.md changed (line 5): first answer at line 6; loaded AGENTS.md
+  R1  reached
+  R2  lost (pinned)
+
+Context compacted (line 7): first answer at line 8
+  Codex didn't write down what it kept when it compacted this chat.
+  R1  couldn't check
+  R2  couldn't check (pinned)
+",
+        "{err}"
+    );
+    assert!(ok, "nobody knows whether it's lost now: {err}");
 }
 
 /// A session that moved to another folder leaves its older copy behind. In

@@ -13,6 +13,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod chat;
+
 const TOKEN: &str = "test-token";
 
 struct Server {
@@ -321,6 +323,24 @@ id = "R1"
 text = "Use pnpm, never npm."
 "#;
 
+fn write_rules(project: &Path, keep_toml: &str) -> PathBuf {
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    let keep = project.join(".grace/keep.toml");
+    fs::write(&keep, keep_toml).unwrap();
+    keep
+}
+
+/// Rules written before any of the sessions here, so their checks judge them.
+fn date_back(keep: &Path) {
+    let day_before = grace_core::timefmt::parse_rfc3339_ms("2026-11-29T00:00:00Z").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(keep)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(day_before as u64))
+        .unwrap();
+}
+
 /// Maple & Moss with these rules, and verdict_ignored.jsonl's session, where
 /// Claude Code runs `npm install left-pad` (or `command`). With `watched`, the
 /// rules were written the day before the session, so its checks judge it.
@@ -328,17 +348,9 @@ fn start_ignored(keep_toml: &str, watched: bool, command: Option<&str>) -> Serve
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("Test User");
     let project = home.join("Projects").join("Maple & Moss");
-    fs::create_dir_all(project.join(".grace")).unwrap();
-    let keep = project.join(".grace/keep.toml");
-    fs::write(&keep, keep_toml).unwrap();
+    let keep = write_rules(&project, keep_toml);
     if watched {
-        let day_before = grace_core::timefmt::parse_rfc3339_ms("2026-11-29T00:00:00Z").unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&keep)
-            .unwrap()
-            .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(day_before as u64))
-            .unwrap();
+        date_back(&keep);
     }
     let real = serde_json::to_string(&project.display().to_string()).unwrap();
     let mut text = fs::read_to_string(
@@ -748,6 +760,72 @@ fn evidence_is_redacted() {
             .contains("Use pnpm, never npm."),
         "{request}"
     );
+}
+
+/// A Codex chat that goes on from another had what that one was given, so the
+/// evidence is in both files.
+#[test]
+fn shows_evidence_from_the_chat_a_session_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("Test User");
+    let project = home.join("Projects").join("Maple & Moss");
+    date_back(&write_rules(&project, R1_CHECKED));
+    fs::create_dir_all(dir.path().join("grace")).unwrap();
+    fs::write(
+        dir.path().join("grace/config.toml"),
+        "[tools.codex]\nenabled = true\n",
+    )
+    .unwrap();
+    let sessions = home.join(".codex/sessions/2026/12/29");
+    fs::create_dir_all(&sessions).unwrap();
+    let folder = project.display().to_string();
+    let write = |id: &str, mut fields: Value, lines: &[chat::Line]| {
+        fields["id"] = id.into();
+        let text = chat::text(&folder, &fields, lines);
+        let name = format!("rollout-2026-12-29T10-00-00-{id}.jsonl");
+        fs::write(sessions.join(&name), &text).unwrap();
+        (name, text.len())
+    };
+    let first = "01a2c000-0000-7000-8000-000000000001";
+    let second = "01a2c000-0000-7000-8000-000000000002";
+    let rules = chat::wrapped(&folder, "- [R1] Use pnpm, never npm.");
+    let (first_name, bytes) = write(
+        first,
+        json!({}),
+        &[
+            chat::given("user", &[("agents_md.instructions", &rules)]),
+            chat::prompt("Add a price to every item."),
+            chat::said("assistant", "Every item has a price."),
+        ],
+    );
+    let base = json!({ "thread_id": first, "end_ordinal_exclusive": 9, "end_byte_offset": bytes });
+    let (second_name, _) = write(
+        second,
+        json!({ "forked_from_id": first, "history_base": base }),
+        &[
+            chat::prompt("Add left-pad."),
+            chat::runs("call-1", "npm install left-pad"),
+            chat::ran("exec-1", &["bash", "-lc", "npm install left-pad"], 0),
+        ],
+    );
+
+    let server = serve(dir, home, project);
+    server.scanned();
+    let list = server.ok("GET", "/api/incidents", None);
+    assert_eq!(list[0]["tool"], "codex", "{list}");
+    let id = list[0]["id"].as_i64().unwrap();
+    let evidence = server.ok("GET", &format!("/api/incidents/{id}/evidence"), None);
+    let lines: Vec<_> = evidence
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| (one["file"].as_str().unwrap(), one["line"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(lines, [(&*first_name, 2), (&*second_name, 4)]);
+    let text = evidence[0]["text"].as_str().unwrap();
+    assert!(text.contains("Use pnpm, never npm."), "{text}");
+    let text = evidence[1]["text"].as_str().unwrap();
+    assert!(text.contains("npm install left-pad"), "{text}");
 }
 
 #[test]

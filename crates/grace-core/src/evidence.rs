@@ -8,11 +8,14 @@
 //! - tool calls, user messages and tool results in full, from the byte offset
 //!   the scan stores with each (parser v3).
 //!
-//! Codex puts what a line says in its `payload`, which Claude Code never has.
+//! Codex keeps no requests: what its model had been given is put together from
+//! the chat itself (`adapters/codex/context.rs`). Codex puts what a line says
+//! in its `payload`, which Claude Code never has.
 //!
 //! Nothing read here is stored or shown unredacted: the delivery check and the
 //! rule checks only compare it with rule text and patterns.
 
+use crate::ToolId;
 use crate::adapters::codex::calls::{self, Source};
 use crate::adapters::codex::{self, messages};
 use crate::store::Store;
@@ -74,14 +77,30 @@ pub struct InstructionLoad {
     pub path: String,
     /// Claude Code's file type: `Project`, `AutoMem`, …
     pub kind: String,
+    /// It stopped applying here (Codex).
+    pub removed: bool,
 }
 
-/// A request sent to the model.
+/// A request sent to the model. For Codex, the line of the model's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestRef {
     pub seq: u64,
     pub line_no: u64,
+    /// Empty for Codex.
     pub id: String,
+}
+
+/// Whether Codex wrote this session.
+pub(crate) fn is_codex(store: &Store, session_ref: i64) -> Result<bool> {
+    let tool: Option<String> = store
+        .conn()
+        .query_row(
+            "SELECT tool FROM sessions WHERE id = ?1",
+            [session_ref],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(tool.as_deref() == Some(ToolId::Codex.as_str()))
 }
 
 pub fn instruction_loads(store: &Store, session_ref: i64) -> Result<Vec<InstructionLoad>> {
@@ -107,6 +126,7 @@ pub fn instruction_loads(store: &Store, session_ref: i64) -> Result<Vec<Instruct
             file_index,
             path: detail["path"].as_str().unwrap_or_default().to_string(),
             kind: detail["type"].as_str().unwrap_or("unknown").to_string(),
+            removed: detail["removed"] == true,
         });
     }
     Ok(loads)
@@ -139,7 +159,12 @@ pub fn instruction_text(store: &Store, session_ref: i64, load: &InstructionLoad)
     }
 }
 
+/// The requests sent to the model, in order. Codex keeps none, but each answer
+/// of its model comes from one, which held everything before it in the chat.
 pub fn requests(store: &Store, session_ref: i64) -> Result<Vec<RequestRef>> {
+    if is_codex(store, session_ref)? {
+        return answers(store, session_ref);
+    }
     Ok(request_records(store, session_ref)?
         .into_iter()
         .map(|record| RequestRef {
@@ -148,6 +173,29 @@ pub fn requests(store: &Store, session_ref: i64) -> Result<Vec<RequestRef>> {
             id: record.id,
         })
         .collect())
+}
+
+/// Every line where Codex's model said or asked for something. A command's
+/// record can come later than that, and then says where it was.
+fn answers(store: &Store, session_ref: i64) -> Result<Vec<RequestRef>> {
+    let mut statement = store.conn().prepare(
+        "SELECT seq, line_no, detail FROM events
+         WHERE session_ref = ?1 AND kind IN ('assistant_message', 'tool_call') ORDER BY seq",
+    )?;
+    let mut rows = statement.query([session_ref])?;
+    let mut answers = Vec::new();
+    while let Some(row) = rows.next()? {
+        let detail: Value = serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or(Value::Null);
+        let line_no = row.get::<_, i64>(1)? as u64;
+        answers.push(RequestRef {
+            seq: row.get::<_, i64>(0)? as u64,
+            line_no: detail["asked"].as_u64().unwrap_or(line_no),
+            id: String::new(),
+        });
+    }
+    answers.sort_by_key(|answer| answer.line_no);
+    answers.dedup_by_key(|answer| answer.line_no);
+    Ok(answers)
 }
 
 /// Every message of a request, in order.
@@ -403,7 +451,7 @@ fn text_of(content: &Value) -> String {
     }
 }
 
-fn source_file(store: &Store, session_ref: i64) -> Result<PathBuf> {
+pub(crate) fn source_file(store: &Store, session_ref: i64) -> Result<PathBuf> {
     let path: Option<String> = store
         .conn()
         .query_row(
@@ -486,16 +534,11 @@ fn codex_text(kind: &str, payload: &Value) -> String {
     if let (true, Some(model)) = (kind == "turn_context", payload["model"].as_str()) {
         return format!("The model from here on: {model}.");
     }
-    let mut said: Vec<String> = messages::rules_in(payload)
-        .iter()
-        .map(|rules| match rules.removed {
-            true => "AGENTS.md no longer applies.".to_string(),
-            false => format!("AGENTS.md:\n{}", rules.text),
-        })
-        .collect();
-    if said.is_empty() {
-        said.extend(messages::parts(payload).map(|(_, text)| text.to_string()));
-    }
+    let mut said = match payload["replacement_history"].as_array() {
+        // Everything a compaction kept.
+        Some(kept) => kept.iter().flat_map(codex_message).collect(),
+        None => codex_message(payload),
+    };
     if let Some(record) = calls::record_in(payload) {
         said.extend(record.calls.iter().map(|call| {
             let tool = call.tool("Command");
@@ -511,6 +554,20 @@ fn codex_text(kind: &str, payload: &Value) -> String {
         true => format!("An entry of type {}.", codex::label(kind, payload)),
         false => said.join("\n"),
     }
+}
+
+/// What a message says: the rules, if they're in it, or else all of it.
+fn codex_message(message: &Value) -> Vec<String> {
+    let rules = messages::rules_in(message);
+    if rules.is_empty() {
+        let parts = messages::parts(message);
+        return parts.map(|(_, text)| text.to_string()).collect();
+    }
+    let rules = rules.iter().map(|rules| match rules.removed {
+        true => "AGENTS.md no longer applies.".to_string(),
+        false => format!("AGENTS.md:\n{}", rules.text),
+    });
+    rules.collect()
 }
 
 fn message_text(content: &Value) -> String {

@@ -7,7 +7,9 @@
 //! become the same events here. Verified against versions 0.129 to 0.180, and
 //! against Codex's own code for older ones.
 
+pub(crate) mod agents_md;
 pub(crate) mod calls;
+pub(crate) mod context;
 pub(crate) mod messages;
 mod patch;
 mod program;
@@ -85,6 +87,8 @@ const IGNORED: &[&str] = &[
 const RECORDS_ALL: (u32, u32) = (0, 177);
 /// Programs Grace waits for at a time. Codex runs one, now and then two.
 const MAX_PROGRAMS: usize = 16;
+/// Calls to remember that may still run when their program is over.
+const MAX_BACKGROUND: usize = 64;
 
 /// Reads Codex's sessions under its folder.
 pub struct Codex {
@@ -248,25 +252,24 @@ fn session_id(name: &str) -> Option<&str> {
     (id.bytes().all(hex) && id.matches('-').count() == 4).then_some(id)
 }
 
-/// Lines Grace doesn't need can be megabytes, so what they are is read from
-/// their start: `{"timestamp":"…","ordinal":4,"type":"world_state",…` or
+/// What a line is, and what's in it, read from its start, since a line can
+/// be megabytes: `{"timestamp":"…","ordinal":4,"type":"world_state",…` or
 /// `…,"type":"event_msg","payload":{"type":"token_count",…`.
+fn kinds(line: &str) -> Option<(&str, Option<&str>)> {
+    let start = line.find(r#""type":""#).filter(|start| *start < 120)?;
+    let (kind, rest) = line[start + 8..].split_once('"')?;
+    let inner = rest
+        .strip_prefix(r#","payload":{"type":""#)
+        .and_then(|rest| rest.split_once('"'));
+    Some((kind, inner.map(|(inner, _)| inner)))
+}
+
 fn ignorable_without_parsing(line: &str) -> bool {
-    let quoted = |text: &str| text.split_once('"').map(|(kind, _)| kind.to_string());
-    let Some(start) = line.find(r#""type":""#).filter(|start| *start < 120) else {
-        return false;
-    };
-    let rest = &line[start + 8..];
-    let Some(kind) = quoted(rest) else {
-        return false;
-    };
-    let inner = rest[kind.len()..]
-        .strip_prefix(r#"","payload":{"type":""#)
-        .and_then(quoted);
-    let label = match (kind.as_str(), inner) {
-        ("event_msg", Some(inner)) if inner != "user_message" => format!("event/{inner}"),
-        ("response_item", Some(inner)) => format!("response_item/{inner}"),
-        _ => kind,
+    let label = match kinds(line) {
+        Some(("event_msg", Some(inner))) if inner != "user_message" => format!("event/{inner}"),
+        Some(("response_item", Some(inner))) => format!("response_item/{inner}"),
+        Some((kind, _)) => kind.to_string(),
+        None => return false,
     };
     IGNORED.contains(&label.as_str())
 }
@@ -305,6 +308,13 @@ pub struct CodexState {
     open: Vec<String>,
     /// Its programs that haven't ended yet.
     programs: Vec<Waiting>,
+    /// Calls of ended programs that had no record by then, each with its key
+    /// and the program's line. One can still run, and get its record later.
+    background: Vec<(String, u64)>,
+    /// The AGENTS.md the model has now, by its text's fingerprint.
+    rules: Option<String>,
+    /// The model has answered since its context last changed.
+    answered: bool,
 }
 
 /// A program that hasn't ended, with its calls that have no record so far.
@@ -359,6 +369,7 @@ impl Reader<'_> {
                     _ => {}
                 }
                 if let Some(cell) = calls::waits_for(payload) {
+                    self.own.answered = true;
                     self.waits(&cell, str_at(payload, "call_id").unwrap_or_default());
                     return Ok(());
                 }
@@ -402,14 +413,22 @@ impl Reader<'_> {
         let branch = str_at(&header["git"], "branch").filter(|branch| !branch.is_empty());
         info.git_branch = branch.map(String::from);
         self.works_in(str_at(header, "cwd"));
-        if let Some(from) = str_at(header, "forked_from_id") {
+        // A fork goes on from another chat. Going back in a chat makes a new
+        // file too, which goes on from part of the one before.
+        let base = str_at(&header["history_base"], "thread_id");
+        let own_id = Some(self.p.state.info.session_id.as_str());
+        let went_back = base.is_some() && str_at(header, "id") != own_id;
+        let via = if went_back { "revert" } else { "fork" };
+        if let Some(from) = base.or(str_at(header, "forked_from_id")) {
             let short: String = from.chars().take(8).collect();
-            let detail = json!({ "from_session": from, "via": "fork" });
+            let detail = json!({ "from_session": from, "via": via });
             self.p
                 .boundary(BoundaryKind::Resume, e, detail.clone(), sink)?;
-            let summary = format!("Continued from session {short} (fork)");
+            let summary = format!("Continued from session {short} ({via})");
             let forked = ev(EventKind::Resume, "session_meta/forked", summary, detail);
             self.p.push(forked, e, sink)?;
+            // The model may have rules from there, which this file doesn't show.
+            self.own.rules = Some(String::new());
         }
         Ok(())
     }
@@ -439,6 +458,8 @@ impl Reader<'_> {
         let summary = "Context compacted".to_string();
         let compacted = ev(EventKind::Compaction, "compacted", summary, json!({}));
         self.p.push(compacted, e, sink)?;
+        self.own.answered = false;
+        self.own.rules = None;
         self.rules(payload, "compacted/agents_md", e, sink)
     }
 
@@ -483,6 +504,7 @@ impl Reader<'_> {
         e: &Value,
         sink: Sink,
     ) -> Result<()> {
+        self.own.answered = true;
         let said = Ev {
             model: self.p.state.last_model.clone(),
             ..ev(EventKind::AssistantMessage, label, summary, detail)
@@ -490,8 +512,21 @@ impl Reader<'_> {
         self.p.push(said, e, sink)
     }
 
+    /// The rules a line gives the model. Once it has been at work with other
+    /// ones, that's a context change.
     fn rules(&mut self, payload: &Value, label: &str, e: &Value, sink: Sink) -> Result<()> {
-        for rules in messages::rules_in(payload) {
+        let given = messages::rules_in(payload);
+        let Some(last) = given.last() else {
+            return Ok(());
+        };
+        let now = (!last.removed).then(|| fnv1a64(last.text.as_bytes()));
+        if self.own.answered && now != self.own.rules {
+            self.own.answered = false;
+            self.p
+                .boundary(BoundaryKind::InstructionsChanged, e, json!({}), sink)?;
+        }
+        self.own.rules = now;
+        for rules in given {
             let path = match rules.folder {
                 Some(folder) => patch::absolute(folder, "AGENTS.md"),
                 None => "AGENTS.md".to_string(),
@@ -540,6 +575,7 @@ impl Reader<'_> {
         let Some(first) = record.calls.first() else {
             return Ok(());
         };
+        self.own.answered = true;
         let tool = first.tool(&self.shell()).to_string();
         self.p.remember_tool(&record.id, &tool);
         self.own.open.push(record.id.clone());
@@ -567,6 +603,7 @@ impl Reader<'_> {
         {
             return self.called(record, "custom_tool_call/exec", e, sink);
         }
+        self.own.answered = true;
         let mut waiting = Vec::new();
         for (id, call) in record.numbered() {
             if matches!(call, Call::Command { text, .. } if text.is_empty()) {
@@ -626,14 +663,16 @@ impl Reader<'_> {
             .is_none_or(|known| matches!(first, Call::Edit(_)) && known != calls::APPLY_PATCH);
         if is_new {
             for (id, call) in record.numbered() {
-                let event = self.event(call, &id, label, e);
+                let mut event = self.event(call, &id, label, e);
+                if let Some(line) = self.asked_at(call) {
+                    event.detail["asked"] = line.into();
+                }
                 self.p.write(event, e, sink)?;
                 if let Some(edit) = self.edit(call, e)
                     && answer.as_ref().is_some_and(|answer| !answer.is_error)
                 {
                     sink(Parsed::Edit(edit))?;
                 }
-                self.has_record(call);
             }
         }
         if known.is_none() {
@@ -660,15 +699,29 @@ impl Reader<'_> {
     }
 
     /// Takes a call off the program that made it, now that its record is
-    /// written instead.
-    fn has_record(&mut self, call: &Call) {
-        for key in [call.key(&self.own.folder), call.unclear()] {
+    /// written instead. Gives the program's line: the model asked there.
+    fn asked_at(&mut self, call: &Call) -> Option<u64> {
+        let keys = [call.key(&self.own.folder), call.unclear()];
+        for key in &keys {
             for program in &mut self.own.programs {
-                if let Some(index) = program.calls.iter().position(|call| call.key == key) {
-                    program.calls.remove(index);
-                    return;
+                if let Some(index) = program.calls.iter().position(|call| call.key == *key) {
+                    return Some(program.calls.remove(index).event.line_no);
                 }
             }
+        }
+        let background = &mut self.own.background;
+        let index = keys
+            .iter()
+            .find_map(|key| background.iter().position(|(known, _)| known == key))?;
+        Some(background.remove(index).1)
+    }
+
+    /// An ended program's call without a record: it never ran, or it still
+    /// does.
+    fn may_still_run(&mut self, call: WaitingCall) {
+        self.own.background.push((call.key, call.event.line_no));
+        if self.own.background.len() > MAX_BACKGROUND {
+            self.own.background.remove(0);
         }
     }
 
@@ -714,10 +767,14 @@ impl Reader<'_> {
         let refused = answer.map_or(0, |answer| answer.refused);
         let (commands, others) = (self.own.records_commands, self.own.records_others);
         if commands && others {
+            let mut calls = program.calls;
+            for call in calls.split_off(refused.min(calls.len())) {
+                self.may_still_run(call);
+            }
             let Some(answer) = answer else {
                 return Ok(());
             };
-            for call in program.calls.into_iter().take(refused) {
+            for call in calls {
                 let part = |key| {
                     str_at(&call.event.detail, key)
                         .unwrap_or_default()

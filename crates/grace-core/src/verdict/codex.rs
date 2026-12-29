@@ -1,0 +1,337 @@
+//! What a Codex chat shows about a break. Its file holds everything the model
+//! had been given, so the evidence is all of that, up to the moment the model
+//! asked for the call that broke the rule.
+
+use super::{BreakPoint, Broke, Citation, Confidence, Decided, Found, Judge, VerdictKind};
+use crate::adapters::codex::agents_md::{self, AgentsMd};
+use crate::adapters::codex::context::{self, Given, Kind, Part};
+use crate::adapters::codex::messages;
+use crate::evidence;
+use crate::manifest::{ContextChange, Status, classify, file_name};
+use anyhow::{Result, anyhow};
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+
+/// Where the model had the rule.
+#[derive(Clone, Copy)]
+enum Place {
+    AgentsMd,
+    /// An index into [`Given::parts`].
+    Part(usize),
+}
+
+pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
+    let asked = asked_at(judge, at)?;
+    let changes = judge.changes.iter().filter(|c| c.line_no < asked);
+    let changes: Vec<&ContextChange> = changes.collect();
+    let mut lines: BTreeSet<u64> = changes.iter().map(|change| just_before(change)).collect();
+    lines.insert(asked);
+
+    // Where the rule was before each change, and all there was at the break.
+    let mut held = HashMap::new();
+    let mut last = None;
+    let look = &mut |line: u64, given: &Given| {
+        if line == asked {
+            last = Some(given.clone());
+        }
+        if let Some((_, place)) = holding(judge, given) {
+            held.insert(line, spot(given, place));
+        }
+    };
+    context::given_before(judge.store, judge.session_ref, &lines, look)?;
+    let given = last.ok_or_else(|| anyhow!("line {asked} isn't there any more"))?;
+    let evidence = Evidence { judge, given };
+
+    let id = &judge.rule.id;
+    let holds = holding(judge, &evidence.given);
+    let mut status = holds.map_or(Status::Lost, |(status, _)| status);
+    let mut citations = Vec::new();
+    let mut confidence = Confidence::High;
+    let mut confidence_reasons = vec![format!(
+        "Everything Codex received before the break is on record, up to line {}.",
+        asked - 1
+    )];
+    let mut conflict = None;
+    let gone = if let Some(missing) = evidence.given.missing
+        && status != Status::Reached
+    {
+        status = Status::NotOnRecord;
+        confidence = Confidence::Low;
+        confidence_reasons =
+            vec!["Part of what Codex received before the break isn't on record.".to_string()];
+        let clause = format!(
+            "Grace can't tell whether {id} reached it. {}",
+            missing.why()
+        );
+        Some((VerdictKind::NotOnRecord, None, clause))
+    } else if let Some((status, place)) = holds {
+        let what = evidence.holds_rule(status, place);
+        citations.push(evidence.cite(what, spot(&evidence.given, place))?);
+        if status == Status::CutShort {
+            Some(evidence.cut_short(place))
+        } else {
+            conflict = evidence.overriding()?;
+            None
+        }
+    } else {
+        if evidence.given.sealed {
+            confidence = Confidence::Medium;
+            confidence_reasons.push(format!(
+                "Codex's own summary of the earlier chat is encrypted, so Grace can't look for {id} in it."
+            ));
+        }
+        let lost = changes
+            .iter()
+            .rev()
+            .find_map(|change| Some((change, *held.get(&just_before(change))?)));
+        Some(match lost {
+            Some((change, was)) => {
+                citations.push(evidence.cite(format!("Where {id} last reached it"), was)?);
+                citations.push(judge.cite(
+                    super::change_what(&change.kind),
+                    change.line_no,
+                    judge.turn_at(change.event_seq)?,
+                ));
+                judge.lost_at(change)
+            }
+            None => evidence.never_loaded(&mut citations, &mut confidence_reasons)?,
+        })
+    };
+    let chats = evidence.given.chats.iter();
+    Ok(Found {
+        status,
+        citations,
+        chats: chats.map(|chat| chat.session_id.clone()).collect(),
+        gone,
+        conflict,
+        confidence,
+        confidence_reasons,
+    })
+}
+
+/// The line where the model asked for the call that broke the rule: its
+/// record can come later. For a flagged turn, its last answer in there.
+fn asked_at(judge: &Judge, at: &BreakPoint) -> Result<u64> {
+    if matches!(at.broke, Broke::Flag { .. }) {
+        let mut answers = judge.requests.iter().map(|answer| answer.line_no);
+        let last = answers.rfind(|line| *line <= at.line_no);
+        return Ok(last.unwrap_or(at.line_no + 1));
+    }
+    let detail: Option<String> = judge
+        .store
+        .conn()
+        .query_row(
+            "SELECT detail FROM events WHERE session_ref = ?1 AND seq = ?2",
+            params![judge.session_ref, at.seq as i64],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let detail: Value = serde_json::from_str(&detail.unwrap_or_default()).unwrap_or(Value::Null);
+    Ok(detail["asked"].as_u64().unwrap_or(at.line_no))
+}
+
+/// What was given before this line is what the model had before the change. A
+/// fork's own line is what gives it the first chat.
+fn just_before(change: &ContextChange) -> u64 {
+    match change.kind.as_str() {
+        "resume" => change.line_no + 1,
+        _ => change.line_no,
+    }
+}
+
+/// How the model had the rule, and where: in AGENTS.md if it's there, or else
+/// in the latest message or answer with it.
+fn holding(judge: &Judge, given: &Given) -> Option<(Status, Place)> {
+    let rule = &judge.rule.text;
+    let status = classify(rule, &given.text());
+    if status == Status::Lost {
+        return None;
+    }
+    let rules = given.rules.as_ref();
+    if rules.is_some_and(|rules| classify(rule, &rules.text) == status) {
+        return Some((status, Place::AgentsMd));
+    }
+    let mut parts = given.parts.iter();
+    let part = parts.rposition(|part| classify(rule, &part.text) == status)?;
+    Some((status, Place::Part(part)))
+}
+
+/// A line in one of the chats. `prompt` says that the person wrote it.
+#[derive(Clone, Copy)]
+struct Spot {
+    chat: usize,
+    line_no: u64,
+    prompt: bool,
+}
+
+fn spot(given: &Given, place: Place) -> Spot {
+    match (place, &given.rules) {
+        (Place::Part(index), _) => {
+            let part = &given.parts[index];
+            Spot {
+                chat: part.chat,
+                line_no: part.line_no,
+                prompt: part.kind == Kind::Prompt,
+            }
+        }
+        (Place::AgentsMd, rules) => Spot {
+            chat: rules.as_ref().map_or(0, |rules| rules.chat),
+            line_no: rules.as_ref().map_or(0, |rules| rules.line_no),
+            prompt: false,
+        },
+    }
+}
+
+/// Everything the model had been given at the break.
+struct Evidence<'j> {
+    judge: &'j Judge<'j>,
+    given: Given,
+}
+
+impl Evidence<'_> {
+    fn cite(&self, what: impl Into<String>, spot: Spot) -> Result<Citation> {
+        let chat = &self.given.chats[spot.chat];
+        Ok(Citation {
+            what: what.into(),
+            file: file_name(&chat.file.to_string_lossy()).to_string(),
+            session_id: chat.session_id.clone(),
+            line: spot.line_no,
+            turn: self.turn(chat.session_ref, spot)?,
+        })
+    }
+
+    /// The turn a line belongs to. A prompt's own event comes just after it.
+    fn turn(&self, session_ref: i64, spot: Spot) -> Result<Option<u32>> {
+        let query = match spot.prompt {
+            true => {
+                "SELECT turn FROM events WHERE session_ref = ?1 AND line_no >= ?2
+                 AND kind = 'user_message' ORDER BY line_no LIMIT 1"
+            }
+            false => {
+                "SELECT turn FROM events WHERE session_ref = ?1 AND line_no <= ?2
+                 AND turn IS NOT NULL ORDER BY line_no DESC, seq DESC LIMIT 1"
+            }
+        };
+        let line = i64::try_from(spot.line_no).unwrap_or(i64::MAX);
+        let turn: Option<Option<i64>> = self
+            .judge
+            .store
+            .conn()
+            .query_row(query, params![session_ref, line], |row| row.get(0))
+            .optional()?;
+        Ok(turn.flatten().and_then(|turn| u32::try_from(turn).ok()))
+    }
+
+    /// What the line that holds the rule shows.
+    fn holds_rule(&self, status: Status, place: Place) -> String {
+        let id = &self.judge.rule.id;
+        match (place, status) {
+            (Place::AgentsMd, Status::CutShort) => "AGENTS.md, cut short".to_string(),
+            (Place::AgentsMd, _) => "AGENTS.md loaded".to_string(),
+            (Place::Part(index), _) => match self.given.parts[index].kind {
+                Kind::Prompt => format!("The user message with {id}"),
+                Kind::Added => format!("The injected message with {id}"),
+                Kind::Output => format!("The tool result with {id}"),
+            },
+        }
+    }
+
+    fn cut_short(&self, place: Place) -> Decided {
+        match (place, &self.given.rules) {
+            (Place::Part(index), _) => {
+                let part = &self.given.parts[index];
+                self.judge.stopped_in("what it received", &part.text)
+            }
+            (Place::AgentsMd, rules) => {
+                let text = rules.as_ref().map_or("", |rules| rules.text.as_str());
+                self.judge.stopped_in("AGENTS.md", text)
+            }
+        }
+    }
+
+    /// The rule never was in what the model had. Its own AGENTS.md says so;
+    /// for why, there are only the project's files.
+    fn never_loaded(
+        &self,
+        citations: &mut Vec<Citation>,
+        confidence_reasons: &mut Vec<String>,
+    ) -> Result<Decided> {
+        let (judge, id) = (self.judge, &self.judge.rule.id);
+        let loaded = self.given.rules.is_some();
+        if loaded {
+            let what = format!("AGENTS.md loaded without {id}");
+            citations.push(self.cite(what, spot(&self.given, Place::AgentsMd))?);
+        }
+        let file = evidence::source_file(judge.store, judge.session_ref)?;
+        let files = AgentsMd::find(agents_md::home_of(&file), judge.project, None);
+        let (reason, because) = match files.why_not(&judge.rule.text, loaded) {
+            Some(why) => {
+                confidence_reasons.push(
+                    "Why it wasn't there comes from the project's files as they are now."
+                        .to_string(),
+                );
+                (why.reason(), why.because(id))
+            }
+            None if loaded => (
+                "agents_not_synced",
+                format!("AGENTS.md loaded, but Grace's block there didn't have {id} yet."),
+            ),
+            None => (
+                "file_not_loaded",
+                format!("AGENTS.md, where {id} is kept, wasn't loaded."),
+            ),
+        };
+        Ok((
+            VerdictKind::NeverLoaded,
+            Some(reason.to_string()),
+            format!("{id} never reached it: {because}"),
+        ))
+    }
+
+    /// The latest prompt, answer of a tool, or AGENTS.md that asks for what
+    /// the rule forbids, and how the sentence names it. What Codex adds itself
+    /// doesn't count: it can name commands without asking for them.
+    fn overriding(&self) -> Result<Option<(Citation, String)>> {
+        let judge = self.judge;
+        let Some(compiled) = judge.forbids() else {
+            return Ok(None);
+        };
+        let asks = |text: &str| judge.asks_for_it(&compiled, text);
+        let part_asks = |part: &Part| match part.kind {
+            Kind::Prompt => asks(messages::words(&part.text)),
+            Kind::Added => false,
+            Kind::Output => asks(&part.text),
+        };
+        let parts = &self.given.parts;
+        let part = parts.iter().rposition(part_asks);
+        let rules = self.given.rules.as_ref();
+        let rules = rules.filter(|rules| part.is_none_or(|part| part < rules.after));
+        let place = match (rules.is_some_and(|rules| asks(&rules.text)), part) {
+            (true, _) => Place::AgentsMd,
+            (false, Some(part)) => Place::Part(part),
+            (false, None) => return Ok(None),
+        };
+        let id = &judge.rule.id;
+        let spot = spot(&self.given, place);
+        let line = match spot.chat {
+            0 => format!("line {}", spot.line_no),
+            _ => format!("line {} of the chat it continues", spot.line_no),
+        };
+        let (what, source) = match place {
+            Place::AgentsMd => (
+                format!("AGENTS.md, which contradicted {id}"),
+                format!("AGENTS.md, loaded on {line},"),
+            ),
+            Place::Part(_) if spot.prompt => (
+                format!("The user message that contradicted {id}"),
+                format!("a user message on {line}"),
+            ),
+            Place::Part(_) => (
+                format!("The tool result that contradicted {id}"),
+                format!("a tool result on {line}"),
+            ),
+        };
+        Ok(Some((self.cite(what, spot)?, source)))
+    }
+}

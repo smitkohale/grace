@@ -426,13 +426,13 @@ fn tools_follow_the_check_kind() {
         tools(CheckKind::PathForbid {
             glob: "a/**".into()
         }),
-        EDIT_TOOLS
+        [&EDIT_TOOLS[..], &["apply_patch"]].concat()
     );
     assert_eq!(
         tools(CheckKind::TextForbid {
             pattern: "x".into()
         }),
-        EDIT_TOOLS
+        [&EDIT_TOOLS[..], &["apply_patch"]].concat()
     );
 }
 
