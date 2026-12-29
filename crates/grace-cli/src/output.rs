@@ -224,7 +224,9 @@ pub fn resume(card: &Card, now_ms: i64) -> String {
         (_, Some(started)) => last.push(format!("started {}", relative_time(now_ms - started))),
         _ => {}
     }
-    last.push(count(session.turns, "turn"));
+    if session.turns > 0 {
+        last.push(count(session.turns, "turn"));
+    }
     row(
         "Last session",
         vec![last.join(", "), format!("session {}", session.session_id)],

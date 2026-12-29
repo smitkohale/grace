@@ -106,7 +106,8 @@ function ProjectCard({ card }: { card: ResumeCard }) {
   } else if (session.started_at) {
     parts.push(t.home.started(relativeTime(session.started_at)));
   }
-  parts.push(t.home.turns(session.turns));
+  // 0 when you typed nothing: something else started the session.
+  if (session.turns > 0) parts.push(t.home.turns(session.turns));
   const files = card.files_changed;
   const shownFiles = files.recent.slice(0, SHOWN);
   const tasks = card.open_tasks.slice(0, SHOWN);

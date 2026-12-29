@@ -136,6 +136,13 @@ describe("Home", () => {
     ]);
   });
 
+  it("leaves out the turns when you typed nothing in the last session", async () => {
+    const last_session = { ...maple.last_session, turns: 0 };
+    home({ cards: [{ ...maple, last_session, last_asked: null }] });
+    renderWithQuery(<Home />);
+    expect(await screen.findByText("Claude Code · 2 hours ago · 20 min")).toBeInTheDocument();
+  });
+
   it("shows a card per project with where you left off and one next step", async () => {
     renderWithQuery(<Home />);
     const card = await screen.findByRole("region", { name: "Maple & Moss" });

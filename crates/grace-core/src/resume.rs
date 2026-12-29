@@ -747,11 +747,14 @@ fn brief_text(
         let from = from.trim_end_matches(" UTC");
         last += &format!(", {from} to {to} ({})", duration_text(ended - started));
     }
-    let turns = match session.turns {
-        1 => "1 turn".to_string(),
-        turns => format!("{turns} turns"),
+    // 0 when the person typed nothing: something else started the session.
+    // An AI reads "0 turns" as work that hardly began.
+    last += &match session.turns {
+        0 => String::new(),
+        1 => ", 1 turn".into(),
+        turns => format!(", {turns} turns"),
     };
-    lines.push(format!("{last}, {turns}."));
+    lines.push(format!("{last}."));
 
     if let Some(asked) = &card.last_asked {
         lines.push(format!("Last asked: “{}”", clip(&asked.text, chars)));

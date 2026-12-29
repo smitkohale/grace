@@ -845,6 +845,32 @@ fn the_brief_says_where_you_left_off_within_300_tokens() {
     );
 }
 
+/// The person types nothing in a session that another session or a schedule
+/// started. A real session read "0 turns" as work that had hardly begun.
+#[test]
+fn the_brief_leaves_out_turns_when_the_person_typed_nothing() {
+    let mut f = Fixture::new();
+    let maple = f.project("Maple & Moss");
+    f.session(
+        &maple,
+        Spec {
+            id: "m1",
+            started: "2026-12-17T08:49:00.000Z",
+            ended: "2026-12-17T10:09:00.000Z",
+            tasks: &[("Add a price to every item", TaskStatus::InProgress, 4)],
+            ..Spec::default()
+        },
+    );
+    let card = f.card("Maple & Moss");
+    assert_eq!(card.last_session.turns, 0);
+    let brief = resume::brief(&card, ms(NOW));
+    assert!(
+        brief.contains("08:49 to 10:09 UTC (1 h 20 min).\n"),
+        "{brief}"
+    );
+    assert!(!brief.contains("turn"), "{brief}");
+}
+
 #[test]
 fn the_brief_counts_other_scripts_carefully() {
     let mut f = Fixture::new();

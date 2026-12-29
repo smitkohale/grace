@@ -1299,6 +1299,51 @@ blocks = { tool = "Bash", part = "npm install" }
     );
 }
 
+/// Another session or a schedule can start one. Claude Code marks its first
+/// message as the app's, so the person typed nothing there.
+#[test]
+fn resume_leaves_out_turns_when_the_person_typed_nothing() {
+    let home = fake_home();
+    let folder = home
+        .home
+        .join(".claude/projects/C--Users-Test-User-Projects-Fern");
+    fs::create_dir_all(&folder).unwrap();
+    let id = "55555555-5555-4555-8555-555555555555";
+    let line = |uuid: &str, time: &str, more: Value| {
+        let mut line = json!({
+            "uuid": uuid, "sessionId": id, "timestamp": time,
+            "cwd": r"C:\Users\Test User\Projects\Fern", "version": "2.1.358"
+        });
+        line.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        format!("{line}\n")
+    };
+    let text = line(
+        "u1",
+        "2026-12-17T08:49:00.000Z",
+        json!({
+            "type": "user", "turnOrigin": "host_synthetic",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Water the ferns"}]}
+        }),
+    ) + &line(
+        "a1",
+        "2026-12-17T09:09:00.000Z",
+        json!({
+            "type": "assistant", "parentUuid": "u1",
+            "message": {
+                "id": "m1", "model": "claude-opus-5-5", "role": "assistant",
+                "content": [{"type": "text", "text": "Done."}]
+            }
+        }),
+    );
+    fs::write(folder.join(format!("{id}.jsonl")), text).unwrap();
+    let (ok, out, err) = run(home.grace().args(["resume", "Fern"]));
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("Claude Code, 20 min\n"), "{out}");
+    assert!(!out.contains("turn"), "{out}");
+}
+
 #[test]
 fn resume_says_where_you_left_off() {
     let home = fake_home();
