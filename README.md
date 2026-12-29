@@ -31,7 +31,7 @@ Version 0.3.0 is an early preview. Pick the file for your computer:
 | Computer | File |
 |---|---|
 | Windows | [Grace_0.3.0_x64-setup.exe](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_x64-setup.exe) (7 MB) |
-| Mac, Intel or Apple silicon | [Grace_0.3.0_universal.dmg](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_universal.dmg) (17 MB) |
+| Mac, Intel or Apple silicon | [Grace_0.3.0_universal.dmg](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_universal.dmg) (18 MB) |
 | Linux: Ubuntu or Debian | [Grace_0.3.0_amd64.deb](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_amd64.deb) (10 MB) |
 | Linux: other versions | [Grace_0.3.0_amd64.AppImage](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_amd64.AppImage) (84 MB) |
 

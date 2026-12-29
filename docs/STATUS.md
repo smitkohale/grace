@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is ready on the branch `release-0.3.0` and waits for the maintainer's OK. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-29. M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. `0.3.0` is ready to release (M3 progress): a real Claude Code session used the note on where you left off, and every check passes. GitHub now keeps the account's email private (item 7). `0.2.1` has been public as an early preview since 2026-12-28 (M2 progress). Next: `0.3.0`, then five testers (item 8) and Windows signing (item 4). Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since that day. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2026-12-29. M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. `0.3.0` is public as an early preview, installed on this machine first, and Mac installers now carry a valid signature (M3 progress). GitHub now keeps the account's email private (item 7). Next: M4, Hand-off. The maintainer wants Grace built to the end before more work on releases. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -359,18 +359,19 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - All 7 checks passed. The macOS one ran M3 on a Mac for the first time: 339 tests, and the hook's own time was 7.0 ms at p95.
   - That Mac has an Intel chip (`macos-15-intel`, free too). GitHub had too few with an Apple chip, and dropped the job on `macos-latest` twice, after 15 minutes each time. So nothing from M3 has been tested on an Apple chip, though Grace's own code is the same for both. Go back to `macos-latest` once GitHub has enough of them.
   - The app counts a dropped job as cancelled, so its Auto-fix says nothing.
-  - `release.yml` still builds the Mac installer on `macos-latest`, so a release could wait for a machine too.
 - **A real try of the brief on 2026-12-29,** with the maintainer's OK: two short sessions in the Claude app, in a throwaway project, on `main`'s code (`0879764`).
   - The first added drinks to a made-up menu and left "Add a price to every item" in progress. Home showed the changed file, that task and the right next step.
   - With the switch on, the second was asked where we left off, using no tools. It said to carry on with the prices, and named Grace's note as its source. Claude Code's transcript has the note word for word, as Grace's hook sent it. Grace's part took 0.7 ms.
   - Undo put the project's Claude Code settings back byte for byte.
   - **Found and fixed:** the note said "0 turns", since another session had started the first one and nobody typed in it. The second took that as work that had hardly begun. The note, Home and `grace resume` now leave out a count of 0.
   - Not tried for real: a resumed or cleared session, and what you last asked, because nobody typed in the first session. Tests cover both.
-- **`0.3.0` is ready** on the branch `release-0.3.0`: 351 Rust tests, 131 UI tests, 32 end-to-end tests, lint, licenses, the desktop app's lint, the security checklist (its Runs table) and the speed tests. Home's data for 20 projects took 21 ms (limit 250), and the hook's own time at p95 was 11.5 ms with 5 blocks and 1.2 ms for the brief (limit 30).
-- **Next, in this order,** each with the maintainer's OK:
-  1. Open a pull request for `release-0.3.0`. Once its 7 checks pass, move `main` straight forward to it and tag `v0.3.0`, as for `0.2.1`. The release workflow then builds the installers into a private draft.
-  2. Before it's published, install it over `0.2.1`, the Grace the maintainer uses. `C:\dev\grace-install-check\scripts\update_check.py` (not in the repo) does it as a person would and backs up `~/.grace` first. Quit Grace before it, and delete its backup after. Its "nothing lost" check compares counts, and `0.3.0` lists a session that moved into a git worktree once instead of twice. So first try the update on a copy of `~/.grace`, to know which counts to expect. The script hasn't run since its way of pressing the installer's buttons changed on 2026-12-28, so watch it.
-  3. Publish the draft with its own release notes, then point the README and the problem form to `0.3.0`, as `0d298c8` did for `0.2.1`. The README's list of what Grace does also needs a line on this version.
+- **`0.3.0` is public** since 2026-12-29, as an early preview. The maintainer said yes to each step.
+  - **The tag** `v0.3.0` is at `6ac178f`. Pull request 6's 7 checks passed, then `main` moved straight forward to it. Before that, on this machine: 351 Rust tests, 131 UI tests, 32 end-to-end tests, lint, licenses, the desktop app's lint, the security checklist and the speed tests. Home's data for 20 projects took 21 ms (limit 250), and the hook's own time at p95 was 11.5 ms with 5 blocks and 1.2 ms for the brief (limit 30).
+  - **Installed over `0.2.1` on this machine** before it was published, the way a person does. The settings, the one recorded change and every session stayed. She started without a white flash and showed her page after 0.5 s. Memory with the window open: 150 MB (limit 250).
+  - **The Mac installer** was built from the tag by a one-time job on an Intel Mac, since GitHub had too few with an Apple chip and dropped `release.yml`'s job twice. The app holds the code for both kinds of Mac, its signature is valid for both, and she kept running for 20 s on the Intel one.
+  - **Found on the way, and fixed:** `0.2.1`'s Mac app has a signature that isn't valid on a Mac with an Apple chip, and earlier versions were built the same way. macOS can call such an app damaged and give no way to open it. `0.3.0` is signed "ad hoc", which is free. `release.yml` now does this too, checks it, and runs on an Intel Mac.
+  - **Not tried:** the Mac app on a real Mac with an Apple chip, and the Linux installers.
+  - **Left over:** `C:\dev\grace-install-check\backup` holds the maintainer's Grace data from before the update, because `0.2.1` can't open the updated data. Delete it once they're happy with `0.3.0`.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
 
 ## Queue
@@ -378,7 +379,7 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
 
 **Close M0, M1 and M2**
-1. Maintainer: try Grace on Windows. [`v0.2.1`](https://github.com/smitkohale/grace/releases/tag/v0.2.1) is installed on this machine since 2026-12-28.
+1. Maintainer: try Grace on Windows. [`v0.3.0`](https://github.com/smitkohale/grace/releases/tag/v0.3.0) is installed on this machine since 2026-12-29.
    - **Before you send the link to anyone:** done on 2026-12-18, except for the "unknown publisher" warning (M2 progress, "The Windows install check"). It found three things to fix first: a second copy of Grace, a slow window that starts white, and a hidden tray icon. `0.2.1` fixes them, except for the slow start.
    - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
