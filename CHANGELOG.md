@@ -2,7 +2,7 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
-## 0.3.0: Where you left off (not released yet)
+## 0.3.0: Where you left off (2026-12-29, early preview)
 
 Open Grace, and Home says where you were in every project: what you last asked, what's left to do, and what to do next. None of this uses AI.
 
