@@ -523,7 +523,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
     - The SignPath Foundation signs installers for open-source projects. It needs a public repo, an OSI license, CI-built releases and proof that people use the project, so apply once they do.
     - The Microsoft Store signs the apps it distributes, and asks for no such proof. It needs an MSIX package, which Tauri doesn't make.
   - Signing alone doesn't end the warning at once: Windows can still show it for a signed installer until enough people have installed it. It never shows it for Store apps.
-  - macOS: signing needs a paid Apple Developer ID ($99/yr) with no free equivalent, so macOS builds stay unsigned (ad-hoc) and the download page shows the one-time "Open Anyway" step.
+  - macOS: signing needs a paid Apple Developer ID ($99/yr) with no free equivalent, so macOS builds only get the free "ad hoc" signature (`signingIdentity` in `tauri.conf.json`), and the download page shows the one-time "Open Anyway" step. Builds before `0.3.0` lacked it, and a Mac with an Apple chip can call such an app damaged.
   - Linux: no signing needed.
   - Until then, testers see "Windows protected your PC" and get short "Run anyway" instructions. Where Smart App Control is on, Windows can block an unsigned Grace, with no such step.
 - **Package name:** `grace` is taken on npm, crates.io and PyPI, and `grace-cli` on npm and crates.io. `grace-ai` and `getgrace` were free on all three on 2026-11-26. Pick one before the first release.

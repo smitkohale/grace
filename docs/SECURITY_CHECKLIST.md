@@ -61,6 +61,7 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 ## 9. The release itself
 
 - [ ] CI built the installers from the tagged commit, within the size budget (`scripts/check-sizes.mjs`). The CLI inside the app was built from the same commit: `beforeBuildCommand` in `app/src-tauri/tauri.conf.json` runs `scripts/prepare-sidecar.mjs`.
+- [ ] The Mac job's signature check passed, for both kinds of Mac. The free "ad hoc" signature is enough. Without a valid one, a Mac with an Apple chip can call a downloaded Grace damaged and give no way to open her.
 - [ ] Until signing is set up, the release notes say the installers aren't signed and how to open them anyway (`releaseBody` in `.github/workflows/release.yml`).
 
 ## Known gaps

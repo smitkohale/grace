@@ -28,6 +28,7 @@ Open Grace, and Home says where you were in every project: what you last asked, 
 - An "&" in a project's name was missing in the tray.
 - **A check that fails now says so.** When Grace couldn't read your sessions, her pages could still say "No problems found", and the tray said she was watching them. Now each page says what she couldn't do and why, with a Try again. The tray says it too, and Grace tries again every minute until it works. Commands such as `grace sessions` name the tool they couldn't read.
 - When a check found a lost rule and then failed, its notification never came.
+- A Mac with an Apple chip could call Grace damaged and give no way to open her, because the app's signature wasn't valid. Now it is, so you can choose Open Anyway.
 
 ## 0.2.1: Fixes from the first install (2026-12-28, early preview)
 

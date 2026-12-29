@@ -18,8 +18,11 @@ jobs:
             os: windows-latest
             args: ""
             rust_targets: ""
+          # An Intel Mac makes the same app: a universal build holds the code for
+          # both kinds. macos-latest has an Apple chip, and GitHub had too few of
+          # those on 2026-12-29: it dropped 0.3.0's Mac build twice.
           - name: macOS (universal)
-            os: macos-latest
+            os: macos-15-intel
             args: "--target universal-apple-darwin"
             rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
           - name: Linux
@@ -59,3 +62,16 @@ jobs:
           args: ${{ matrix.args }}
       - name: Installer size (20 MB budget)
         run: node scripts/check-sizes.mjs installers target
+      # The app is signed "ad hoc", for free (signingIdentity in tauri.conf.json).
+      # Without a valid signature, a Mac with an Apple chip can call a downloaded
+      # app damaged, with no way to open it.
+      - name: The Mac app's signature is valid for both kinds of Mac
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dmg"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" \
+            target/universal-apple-darwin/release/bundle/dmg/Grace_*_universal.dmg
+          for arch in arm64 x86_64; do
+            codesign --verify --deep --strict --architecture "$arch" "$RUNNER_TEMP/dmg/Grace.app"
+          done
