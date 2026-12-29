@@ -383,7 +383,9 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
 2. Maintainer: compare live Grace with the master render and point out any differences.
 3. Done 2026-12-17: `v0.2.0` published as a pre-release, at your request before item 1 (M2 progress), and the README's download steps and problem form merged into `main`.
-4. Maintainer: apply for free Windows signing (SignPath Foundation), now that `v0.2.0` is public.
+4. Maintainer: free Windows signing. The application to the SignPath Foundation is ready, and nothing has been sent (`docs/plans/windows-signing.md`, 2026-12-29).
+   - **Not yet:** Grace meets its rules except reputation. Of 96 projects it accepted, 4 have fewer than 100 stars, and Grace has none. Apply once people use her.
+   - **Decide:** a Microsoft Store version. It's free, needs no reputation and never shows the warning, but it takes some building, and Microsoft checks your ID.
 5. Done in M2's Task 1: the database race that made the rules-flow end-to-end test fail now and then. The cause and the fix are under M2 progress.
 6. Done 2026-12-29: a check that fails says so. It's on `main` (pull request 5, after all 7 checks passed) and written up for `0.3.0`.
    - **In the window,** the seven pages that check your sessions show what went wrong, the reason under Show details, and Try again. They no longer say there's nothing, such as "No problems found", when Grace couldn't look.
@@ -391,7 +393,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - **Found on the way, and fixed:** a lost rule's alert was marked as shown before it was. If a later step of the same check failed, nobody saw it.
    - **Checked:** 349 Rust tests, 130 UI tests, 32 end-to-end tests, lint, licenses, and the desktop app's lint. One end-to-end test puts a file where Claude Code keeps its sessions, then puts them back and presses Try again. The desktop app was tried on made-up data by breaking its settings file: the tray said so within 3 s of the next change to a session, tried again within a minute, and went back to normal by itself once the file was mended.
 7. Done 2026-12-29, with the maintainer: "Keep my email addresses private" and "Block command line pushes that expose my email" are on in GitHub's email settings. So the merge commits GitHub makes use the no-reply address from now on, and its Merge button is safe to use. The three made before (M2's two and pull request 5's) stay as they are.
-8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
+8. Maintainer: find five people who didn't build Grace. `0.2.1` is public, so send them the README's download link and watch them set it up (spec §14). On Windows, check first whether Smart App Control is on: it can block Grace there, and there's no Run anyway. The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
 
 **Before the public beta (after M3)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
