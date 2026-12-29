@@ -1,0 +1,35 @@
+---
+source: crates/grace-core/tests/codex.rs
+expression: "render(&sample(\"items.jsonl\"))"
+---
+boundary session_start seq  0 line  7 {}
+boundary compaction    seq 11 line 25 {}
+boundary model_switch  seq 13 line 27 {"from":"gpt-6-luna","to":"gpt-6-terra"}
+ 0 L7  t-  instruction_load  message/agents_md                  Loaded AGENTS.md (Project)
+ 1 L10 t1  user_message      item/UserMessage                   Add a price to every item on the menu.
+ 2 L12 t1  assistant_message message/assistant                  I'll look at the menu first.
+ 3 L13 t1  assistant_message reasoning                          (thinking)
+ 4 L17 t1  tool_call         item/CommandExecution              PowerShell: Get-Content menu.md; git status --short
+ 5 L17 t1  tool_result       item/CommandExecution              PowerShell result: - Masala chai - Lemon cake
+ 6 L20 t1  tool_call         item/FileChange                    apply_patch: C:\Users\Test User\Projects\Maple & Moss\menu.md
+ 7 L20 t1  tool_call         item/FileChange                    apply_patch: C:\Users\Test User\Projects\Maple & Moss\prices.md
+ 8 L20 t1  tool_result       item/FileChange                    apply_patch result: Success.
+ 9 L22 t1  tool_call         custom_tool_call/exec              PowerShell: npm install left-pad
+10 L23 t1  tool_result       custom_tool_call_output            PowerShell result (error): Script error: Command blocked by PreToolUse hook: R1: Use pnpm, never npm. (Blocked by Grace)
+11 L25 t1  compaction        compacted                          Context compacted
+12 L25 t1  instruction_load  compacted/agents_md                Loaded AGENTS.md (Project)
+13 L27 t1  model_switch      turn_context/model_switch          Model changed: gpt-6-luna → gpt-6-terra
+14 L29 t1  instruction_load  message/agents_md                  Loaded AGENTS.md (Project)
+15 L30 t1  hook_run          message/hook                       A hook added context
+16 L32 t2  user_message      item/UserMessage                   Now check that the tests pass.
+17 L35 t2  tool_call         item/CommandExecution              PowerShell: pnpm test
+18 L35 t2  tool_result       item/CommandExecution              PowerShell result (error): 1 test failed
+19 L37 t2  tool_call         item/McpToolCall                   mcp__notes__search: prices
+20 L37 t2  tool_result       item/McpToolCall                   mcp__notes__search result: No notes about prices.
+21 L38 t2  tool_call         item/WebSearch                     web_search: price of masala chai
+22 L39 t2  assistant_message message/assistant                  One test fails: the lemon cake has no price.
+info: title=Some("Add a price to every item on the menu.") turns=2 compactions=1 models=["gpt-6-luna", "gpt-6-terra"]
+info: version=Some("0.180.0") entrypoint=Some("codex_vscode") branch=Some("main") project=Some("c:\\Users\\Test User\\Projects\\Maple & Moss")
+info: started=Some("2026-12-29T09:00:00.000Z") last=Some("2026-12-29T09:00:39.000Z")
+info: first_prompt=Some("Add a price to every item on the menu.") last_prompt=Some("Now check that the tests pass.")
+stats: lines=40 bad=0 ignored=24 unknown={}

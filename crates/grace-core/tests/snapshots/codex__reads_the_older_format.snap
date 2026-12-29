@@ -1,0 +1,31 @@
+---
+source: crates/grace-core/tests/codex.rs
+expression: "render(&sample(\"legacy.jsonl\"))"
+---
+boundary session_start seq  0 line  3 {}
+boundary compaction    seq 16 line 26 {}
+ 0 L3  t-  instruction_load  message/agents_md                  Loaded AGENTS.md (Project)
+ 1 L8  t1  user_message      event/user_message                 Add the prices.
+ 2 L10 t1  assistant_message reasoning                          (thinking, 23 characters)
+ 3 L11 t1  tool_call         function_call                      Bash: cat menu.md && git status --short
+ 4 L12 t1  tool_result       function_call_output               Bash result: - Masala chai - Lemon cake
+ 5 L13 t1  tool_call         function_call                      Bash: npm run 'check prices'
+ 6 L14 t1  tool_result       function_call_output               Bash result (error): npm ERR! Missing script: "check prices"
+ 7 L15 t1  tool_call         custom_tool_call                   apply_patch: /home/test user/projects/maple-moss/prices.md
+ 8 L15 t1  tool_call         custom_tool_call                   apply_patch: /home/test user/projects/maple-moss/docs/menu.md
+ 9 L15 t1  tool_call         custom_tool_call                   apply_patch: /home/test user/projects/maple-moss/menu.md
+10 L15 t1  tool_call         custom_tool_call                   apply_patch: /home/test user/projects/maple-moss/old/menu.txt
+11 L16 t1  tool_result       event/patch_apply_end              apply_patch result: Success. Updated the following files: A prices.md M menu.md D old/menu.txt
+12 L18 t1  tool_call         function_call                      mcp__notes__search: prices
+13 L19 t1  tool_result       event/mcp_tool_call_end            mcp__notes__search result: No notes about prices.
+14 L21 t1  tool_call         event/web_search_end               web_search: price of masala chai
+15 L24 t1  assistant_message message/assistant                  Every item has a price.
+16 L26 t1  compaction        compacted                          Context compacted
+17 L26 t1  instruction_load  compacted/agents_md                Loaded AGENTS.md (Project)
+18 L29 t1  tool_call         local_shell_call                   Bash: git status
+19 L30 t1  tool_result       function_call_output               Bash result: nothing to commit
+info: title=Some("Add the prices.") turns=1 compactions=1 models=["gpt-5.1-codex"]
+info: version=Some("0.98.0") entrypoint=Some("codex_cli_rs") branch=Some("menu") project=Some("/home/test user/projects/maple-moss")
+info: started=Some("2026-12-10T09:00:00.000Z") last=Some("2026-12-10T09:00:29.000Z")
+info: first_prompt=Some("Add the prices.") last_prompt=Some("Add the prices.")
+stats: lines=30 bad=0 ignored=14 unknown={}

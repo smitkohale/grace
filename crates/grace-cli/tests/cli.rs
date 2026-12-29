@@ -45,7 +45,7 @@ fn fake_home() -> FakeHome {
     let day = home.join(".codex/sessions/2026/08/18");
     fs::create_dir_all(&day).unwrap();
     fs::write(
-        day.join("rollout-2026-08-18T13-48-50-abc.jsonl"),
+        day.join("rollout-2026-08-18T13-48-50-01a2c000-0000-7000-8000-000000000001.jsonl"),
         "{\"timestamp\":\"2026-08-18T08:18:50Z\",\"type\":\"session_meta\",\"payload\":{\"originator\":\"codex_vscode\",\"cli_version\":\"0.146.0-alpha.3.1\"}}\n",
     )
     .unwrap();
@@ -106,7 +106,7 @@ fn doctor_json_lists_five_tools() {
     assert_eq!(codex["found"], true);
     assert_eq!(codex["sessions"], 1);
     assert_eq!(codex["version"], "0.146.0-alpha.3.1");
-    assert_eq!(codex["readable_now"], false);
+    assert_eq!(codex["readable_now"], true);
     assert_eq!(tool("antigravity")["found"], true);
     assert_eq!(tool("ollama")["found"], false);
     assert_eq!(tool("cursor")["found"], false);

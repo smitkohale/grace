@@ -2,9 +2,9 @@
 //! "Find your tools" step). It reads session files' first lines and runs
 //! `--version` on known executables. It never opens credential files (R8).
 
-use crate::adapters::{Adapter, ClaudeCode};
+use crate::adapters::{Adapter, ClaudeCode, Codex};
 use crate::process;
-use crate::{ToolId, paths, timefmt};
+use crate::{ToolId, paths};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -80,6 +80,11 @@ impl DiscoveryEnv {
         ClaudeCode::new(self.claude_home.join("projects"))
     }
 
+    /// The Codex adapter for this environment.
+    pub fn codex(&self) -> Codex {
+        Codex::new(self.codex_home.clone())
+    }
+
     fn find_executable(&self, name: &str) -> Option<PathBuf> {
         let names: Vec<String> = if cfg!(windows) {
             vec![format!("{name}.exe"), format!("{name}.cmd")]
@@ -126,7 +131,7 @@ fn status(tool: ToolId) -> ToolStatus {
         data_dir: None,
         sessions: None,
         executable: None,
-        readable_now: tool == ToolId::ClaudeCode,
+        readable_now: matches!(tool, ToolId::ClaudeCode | ToolId::Codex),
         notes: Vec::new(),
     }
 }
@@ -170,24 +175,32 @@ fn codex(env: &DiscoveryEnv) -> ToolStatus {
     let exe = env.find_executable("codex");
     s.executable = exe.as_ref().map(|p| p.display().to_string());
     let extension = vscode_extension(env, "openai.chatgpt-");
-    let mut rollouts = Vec::new();
-    collect_rollouts(&dir, 0, &mut rollouts);
+    let adapter = env.codex();
+    let mut chats = adapter.discover();
+    chats
+        .sessions
+        .retain(|session| adapter.wanted(session).unwrap_or(false));
     s.found = dir.is_dir() || exe.is_some() || extension.is_some();
     if s.found {
-        s.sessions = Some(rollouts.len() as u64);
+        s.sessions = Some(chats.sessions.len() as u64);
     }
-    rollouts.sort_by_key(|(_, mtime)| std::cmp::Reverse(*mtime));
-    if let Some((newest, _)) = rollouts.first() {
-        s.version = first_json_lines(newest, 64 * 1024)
-            .first()
-            .and_then(|meta| meta["payload"]["cli_version"].as_str().map(String::from));
-    }
+    s.version = chats
+        .sessions
+        .first()
+        .and_then(|newest| adapter.version(newest));
     if extension.is_some() {
         s.notes
             .push("Found the Codex extension for VS Code.".into());
     }
-    s.notes
-        .push("Grace reads Codex sessions from a later update.".into());
+    match chats.compressed.len() {
+        0 => {}
+        1 => s
+            .notes
+            .push("1 chat is compressed, and Grace can't read that yet.".into()),
+        n => s.notes.push(format!(
+            "{n} chats are compressed, and Grace can't read those yet."
+        )),
+    }
     s
 }
 
@@ -248,35 +261,6 @@ fn cursor(env: &DiscoveryEnv) -> ToolStatus {
     s
 }
 
-/// `rollout-*.jsonl` and `rollout-*.jsonl.zst` under `sessions/YYYY/MM/DD`.
-fn collect_rollouts(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, i64)>) {
-    if depth > 4 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.is_dir() {
-            collect_rollouts(&path, depth + 1, out);
-        } else {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("rollout-")
-                && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
-            {
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(timefmt::system_time_ms)
-                    .unwrap_or(0);
-                out.push((path, mtime));
-            }
-        }
-    }
-}
-
 fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
     let dir = env.home.join(".vscode").join("extensions");
     std::fs::read_dir(dir)
@@ -288,7 +272,7 @@ fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
 
 /// Parses the complete JSON lines within the first `max_bytes` of a file.
 fn first_json_lines(path: &Path, max_bytes: u64) -> Vec<Value> {
-    if paths::is_credential_file(path) || path.extension().is_some_and(|e| e == "zst") {
+    if paths::is_credential_file(path) {
         return Vec::new();
     }
     let Ok(file) = std::fs::File::open(path) else {

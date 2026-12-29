@@ -1,7 +1,7 @@
 //! The SQLite store: migrations, writes, queries and drift records.
 
 use grace_core::adapters::{
-    EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
+    Discovered, EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
 };
 use grace_core::store::{SessionQuery, Store};
 use grace_core::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId};
@@ -228,12 +228,11 @@ fn detail_pages_events() {
 fn removing_missing_sessions_cascades() {
     let mut store = Store::open_in_memory().unwrap();
     write(&mut store, "/tmp/a.jsonl", 3);
-    assert_eq!(
-        store
-            .remove_missing(ToolId::ClaudeCode, &[session("/tmp/b.jsonl")], &[])
-            .unwrap(),
-        1
-    );
+    let found = Discovered {
+        sessions: vec![session("/tmp/b.jsonl")],
+        ..Discovered::default()
+    };
+    assert_eq!(store.remove_missing(ToolId::ClaudeCode, &found).unwrap(), 1);
     assert!(
         store
             .list_sessions(&SessionQuery::default())

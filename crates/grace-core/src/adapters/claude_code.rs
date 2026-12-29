@@ -4,19 +4,17 @@
 //! and turns each line into normalized events and context changes. Verified
 //! against Claude Code 2.1.330. Unknown entry types are logged, never fatal.
 
+use super::parser::{
+    Ev, Lines, PATH_CHARS, PROMPT_CHARS, Parser, REMEMBERED_TOOL_IDS, SUMMARY_CHARS, Sink, Stamp,
+    TEXT_WINDOW, TITLE_CHARS, ev, str_at, timestamp,
+};
 use super::{
-    Adapter, BlobRef, Discovered, EditRef, ParseOutcome, ParseState, ParseStats, Parsed,
-    SessionRef, TaskItem,
+    Adapter, BlobRef, Discovered, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, TaskItem,
 };
 use crate::fingerprint::fnv1a64;
-use crate::{
-    Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId, paths, prefix_chars,
-    truncate_chars,
-};
-use anyhow::{Context, Result, bail};
+use crate::{BoundaryKind, EventKind, Redactor, TaskStatus, ToolId, paths, prefix_chars};
+use anyhow::Result;
 use serde_json::{Value, json};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// 1: first release of the M0 parser (turns counted from `promptIndex`, 1-based).
@@ -24,15 +22,6 @@ use std::path::{Path, PathBuf};
 // 3: tool calls, user messages and tool results keep their line's byte offset (M2).
 // 4: each task's words and status, and the files edits changed (M3).
 const PARSER_VERSION: u32 = 4;
-const SUMMARY_CHARS: usize = 160;
-/// Edited files' paths are kept whole up to this many characters.
-const PATH_CHARS: usize = 400;
-const TITLE_CHARS: usize = 80;
-const PROMPT_CHARS: usize = 200;
-/// How much text to look at before summarizing (secrets are redacted within it).
-const TEXT_WINDOW: usize = SUMMARY_CHARS * 4 + 64;
-const REMEMBERED_TOOL_IDS: usize = 256;
-const MAX_KEPT_LINE_CAPACITY: usize = 16 << 20;
 
 /// Entry types that carry no event: bookkeeping, or context Grace doesn't need yet.
 const IGNORED_TYPES: &[&str] = &[
@@ -116,6 +105,10 @@ impl Adapter for ClaudeCode {
         PARSER_VERSION
     }
 
+    fn roots(&self) -> Vec<PathBuf> {
+        vec![self.root.clone()]
+    }
+
     fn discover(&self) -> Discovered {
         let mut found = Discovered::default();
         for project in found.list_root(&self.root) {
@@ -143,41 +136,9 @@ impl Adapter for ClaudeCode {
         redactor: &Redactor,
         sink: &mut dyn FnMut(Parsed) -> Result<()>,
     ) -> Result<ParseOutcome> {
-        if paths::is_credential_file(&session.path) {
-            bail!(
-                "refusing to read a credential file: {}",
-                session.path.display()
-            );
-        }
-        let state = state.unwrap_or_else(|| ParseState {
-            parser_version: PARSER_VERSION,
-            ..ParseState::new(&session.session_id)
-        });
-        let mut parser = Parser {
-            state,
-            stats: ParseStats::default(),
-            redactor,
-            line_start: 0,
-        };
-        let file = File::open(&session.path)
-            .with_context(|| format!("couldn't open {}", session.path.display()))?;
-        let mut reader = BufReader::with_capacity(256 * 1024, file);
-        reader.seek(SeekFrom::Start(parser.state.offset))?;
-
-        let mut buf = Vec::with_capacity(64 * 1024);
-        loop {
-            buf.clear();
-            let read = reader.read_until(b'\n', &mut buf)?;
-            // Stop at the end, or before a line Claude Code is still writing.
-            if read == 0 || buf.last() != Some(&b'\n') {
-                break;
-            }
-            let line_start = parser.state.offset;
-            parser.state.offset += read as u64;
-            parser.state.line_no += 1;
-            parser.stats.lines += 1;
-
-            let text = String::from_utf8_lossy(&buf);
+        let mut parser = Parser::new(session, state, PARSER_VERSION, redactor);
+        let mut lines = Lines::open(session, parser.state.offset)?;
+        while let Some(text) = lines.next(&mut parser)? {
             let line = text.trim();
             if line.is_empty() {
                 continue;
@@ -185,23 +146,14 @@ impl Adapter for ClaudeCode {
             if let Some(hash) = blob_hash(line) {
                 sink(Parsed::Blob(BlobRef {
                     hash: hash.to_string(),
-                    offset: line_start,
+                    offset: parser.line_start,
                     line_no: parser.state.line_no,
                 }))?;
             }
             if ignorable_without_parsing(line) {
                 parser.stats.ignored += 1;
-            } else {
-                match serde_json::from_str::<Value>(line) {
-                    Ok(entry) if entry.is_object() => {
-                        parser.line_start = line_start;
-                        parser.entry(&entry, sink)?
-                    }
-                    _ => parser.stats.bad_lines += 1,
-                }
-            }
-            if buf.capacity() > MAX_KEPT_LINE_CAPACITY {
-                buf = Vec::with_capacity(64 * 1024);
+            } else if let Some(entry) = parser.object(line) {
+                parser.entry(&entry, sink)?;
             }
         }
         Ok(parser.finish())
@@ -234,54 +186,7 @@ fn ignorable_without_parsing(line: &str) -> bool {
         .is_some_and(|end| IGNORED_TYPES.contains(&&rest[..end]))
 }
 
-/// An event before it gets its position.
-struct Ev {
-    kind: EventKind,
-    label: String,
-    summary: String,
-    detail: Value,
-    model: Option<String>,
-}
-
-fn ev(kind: EventKind, label: impl Into<String>, summary: String, detail: Value) -> Ev {
-    Ev {
-        kind,
-        label: label.into(),
-        summary,
-        detail,
-        model: None,
-    }
-}
-
-type Sink<'a> = &'a mut dyn FnMut(Parsed) -> Result<()>;
-
-struct Parser<'r> {
-    state: ParseState,
-    stats: ParseStats,
-    redactor: &'r Redactor,
-    /// Byte offset of the line being parsed.
-    line_start: u64,
-}
-
 impl Parser<'_> {
-    fn clean(&self, text: &str, max: usize) -> String {
-        self.redactor.summary(text, max)
-    }
-
-    /// The current turn, once the first prompt has started one.
-    fn turn(&self) -> Option<u32> {
-        (self.state.turn > 0).then_some(self.state.turn)
-    }
-
-    /// Counts a tool input whose shape Grace doesn't know, for the drift log.
-    fn unknown_input(&mut self, tool: &str) {
-        *self
-            .stats
-            .unknown
-            .entry(format!("tool_input/{tool}"))
-            .or_insert(0) += 1;
-    }
-
     fn entry(&mut self, e: &Value, sink: Sink) -> Result<()> {
         self.observe(e);
         match str_at(e, "type").unwrap_or("(no type)") {
@@ -329,26 +234,11 @@ impl Parser<'_> {
 
     /// Session-wide facts carried on most entries.
     fn observe(&mut self, e: &Value) {
-        let info = &mut self.state.info;
-        // The session's project: its first folder, or the folder it moved to
-        // later, but not the subfolders `cd` goes into along the way. Back in
-        // its first folder, that's the project again, also when it had gone
-        // to a folder above it.
-        if let Some(cwd) = str_at(e, "cwd").filter(|cwd| !cwd.is_empty()) {
-            let first = self
-                .state
-                .first_folder
-                .get_or_insert_with(|| cwd.to_string());
-            let inside = |folder: &str| paths::relative_to(cwd, folder).is_some();
-            let project = info.project_path.as_deref();
-            if inside(first) {
-                if project != Some(first.as_str()) {
-                    info.project_path = Some(first.clone());
-                }
-            } else if !project.is_some_and(inside) {
-                info.project_path = Some(cwd.to_string());
-            }
+        if let Some(cwd) = str_at(e, "cwd") {
+            self.in_folder(cwd);
         }
+        self.seen_at(str_at(e, "timestamp"));
+        let info = &mut self.state.info;
         if let Some(version) = str_at(e, "version") {
             info.version = Some(version.to_string());
         }
@@ -358,65 +248,6 @@ impl Parser<'_> {
         if let Some(branch) = str_at(e, "gitBranch").filter(|b| !b.is_empty()) {
             info.git_branch = Some(branch.to_string());
         }
-        if let Some(ts) = str_at(e, "timestamp") {
-            if info.started_at.is_none() {
-                info.started_at = Some(ts.to_string());
-            }
-            info.last_active_at = Some(ts.to_string());
-        }
-    }
-
-    fn ensure_started(&mut self, e: &Value, sink: Sink) -> Result<()> {
-        if self.state.started {
-            return Ok(());
-        }
-        self.state.started = true;
-        sink(Parsed::Boundary(Boundary {
-            kind: BoundaryKind::SessionStart,
-            event_seq: self.state.seq,
-            line_no: self.state.line_no,
-            timestamp: timestamp(e),
-            detail: json!({}),
-        }))
-    }
-
-    /// A context change at the next event.
-    fn boundary(&mut self, kind: BoundaryKind, e: &Value, detail: Value, sink: Sink) -> Result<()> {
-        self.ensure_started(e, sink)?;
-        sink(Parsed::Boundary(Boundary {
-            kind,
-            event_seq: self.state.seq,
-            line_no: self.state.line_no,
-            timestamp: timestamp(e),
-            detail,
-        }))
-    }
-
-    fn push(&mut self, mut ev: Ev, e: &Value, sink: Sink) -> Result<()> {
-        self.ensure_started(e, sink)?;
-        // Checks and verdicts read these entries back in full (`evidence`).
-        if matches!(
-            ev.kind,
-            EventKind::ToolCall | EventKind::UserMessage | EventKind::ToolResult
-        ) && let Value::Object(detail) = &mut ev.detail
-        {
-            detail.insert("offset".into(), self.line_start.into());
-        }
-        let event = Event {
-            seq: self.state.seq,
-            kind: ev.kind,
-            label: ev.label,
-            line_no: self.state.line_no,
-            turn: self.turn(),
-            timestamp: timestamp(e),
-            uuid: str_at(e, "uuid").map(String::from),
-            parent_uuid: str_at(e, "parentUuid").map(String::from),
-            model: ev.model,
-            summary: ev.summary,
-            detail: ev.detail,
-        };
-        self.state.seq += 1;
-        sink(Parsed::Event(event))
     }
 
     fn user(&mut self, e: &Value, sink: Sink) -> Result<()> {
@@ -465,11 +296,7 @@ impl Parser<'_> {
             if prompt_index.is_none() {
                 self.state.turn += 1;
             }
-            let prompt = self.clean(&words, PROMPT_CHARS);
-            if self.state.info.first_prompt.is_none() {
-                self.state.info.first_prompt = Some(prompt.clone());
-            }
-            self.state.info.last_prompt = Some(prompt);
+            self.asked(&words);
             self.state.info.turns = self.state.info.turns.max(self.state.turn);
         }
         let label = if human { "user/prompt" } else { "user/meta" };
@@ -491,19 +318,7 @@ impl Parser<'_> {
         let name = self.tool_name(id).unwrap_or("tool").to_string();
         let is_error = block["is_error"].as_bool() == Some(true);
         let text = content_text(&block["content"], TEXT_WINDOW);
-        let head = if is_error {
-            format!("{name} result (error)")
-        } else {
-            format!("{name} result")
-        };
-        let summary = if text.trim().is_empty() {
-            head
-        } else {
-            truncate_chars(
-                &format!("{head}: {}", self.clean(&text, SUMMARY_CHARS)),
-                SUMMARY_CHARS,
-            )
-        };
+        let summary = self.result_summary(&name, is_error, &text);
         let detail = json!({ "tool": name, "tool_use_id": id, "is_error": is_error });
         self.push(
             ev(EventKind::ToolResult, "user/tool_result", summary, detail),
@@ -559,24 +374,6 @@ impl Parser<'_> {
         tasks.position(|task| task.key.as_deref() == Some(key))
     }
 
-    fn tool_name(&self, id: &str) -> Option<&str> {
-        self.state
-            .tool_names
-            .iter()
-            .rev()
-            .find(|(known, _)| known == id)
-            .map(|(_, name)| name.as_str())
-    }
-
-    fn remember_tool(&mut self, id: &str, name: &str) {
-        self.state
-            .tool_names
-            .push((id.to_string(), name.to_string()));
-        if self.state.tool_names.len() > REMEMBERED_TOOL_IDS {
-            self.state.tool_names.remove(0);
-        }
-    }
-
     fn assistant(&mut self, e: &Value, sink: Sink) -> Result<()> {
         let message = &e["message"];
         let model = str_at(message, "model")
@@ -584,30 +381,9 @@ impl Parser<'_> {
             .map(String::from);
         let sidechain = e["isSidechain"].as_bool() == Some(true);
         if let Some(model) = &model {
-            if !self.state.info.models.contains(model) {
-                self.state.info.models.push(model.clone());
-            }
+            self.saw_model(model);
             if !sidechain {
-                if let Some(previous) = self.state.last_model.clone().filter(|p| p != model) {
-                    let detail = json!({ "from": previous, "to": model });
-                    self.boundary(BoundaryKind::ModelSwitch, e, detail.clone(), sink)?;
-                    let summary = format!("Model changed: {previous} → {model}");
-                    let switch = ev(
-                        EventKind::ModelSwitch,
-                        "assistant/model_switch",
-                        summary,
-                        detail,
-                    );
-                    self.push(
-                        Ev {
-                            model: Some(model.clone()),
-                            ..switch
-                        },
-                        e,
-                        sink,
-                    )?;
-                }
-                self.state.last_model = Some(model.clone());
+                self.answers(model, "assistant/model_switch", e, sink)?;
             }
         }
 
@@ -693,15 +469,7 @@ impl Parser<'_> {
         let id = str_at(block, "id").unwrap_or_default().to_string();
         self.remember_tool(&id, &name);
         let input = &block["input"];
-        let preview = tool_preview(input);
-        let summary = if preview.trim().is_empty() {
-            name.clone()
-        } else {
-            truncate_chars(
-                &format!("{name}: {}", self.clean(&preview, SUMMARY_CHARS)),
-                SUMMARY_CHARS,
-            )
-        };
+        let summary = self.call_summary(&name, input);
         let detail = json!({ "tool": name, "tool_use_id": id });
         let call = ev(EventKind::ToolCall, "assistant/tool_use", summary, detail);
         self.push(
@@ -762,11 +530,7 @@ impl Parser<'_> {
         input: &Value,
         e: &Value,
     ) -> (String, Value, bool) {
-        let at = Stamp {
-            line_no: self.state.line_no,
-            turn: self.turn(),
-            timestamp: timestamp(e),
-        };
+        let at = self.stamp(e);
         match tool {
             "TaskCreate" => {
                 let Some(subject) =
@@ -839,65 +603,10 @@ impl Parser<'_> {
                         false,
                     );
                 };
-                let tasks = &self.state.tasks;
-                let count = |status| tasks.iter().filter(|task| task.status == status).count();
-                let (total, done, active) = (
-                    tasks.len(),
-                    count(TaskStatus::Completed),
-                    count(TaskStatus::InProgress),
-                );
-                let noun = if total == 1 { "item" } else { "items" };
-                (
-                    format!("Task list: {total} {noun}, {done} done, {active} in progress"),
-                    json!({ "tool": tool, "items": total, "done": done, "in_progress": active }),
-                    changed,
-                )
+                let (summary, detail) = self.task_list(tool);
+                (summary, detail, changed)
             }
         }
-    }
-
-    /// A whole new list, from the desktop app's plan or TodoWrite. A task left
-    /// as it was keeps the line where it last changed.
-    fn replace_tasks(&mut self, tool: &str, items: &[Value], at: Stamp) -> bool {
-        let previous = std::mem::take(&mut self.state.tasks);
-        let mut unmatched = previous.clone();
-        let mut tasks = Vec::with_capacity(items.len());
-        for item in items {
-            let Some(text) = str_at(item, "content")
-                .or_else(|| str_at(item, "text"))
-                .or_else(|| str_at(item, "subject"))
-            else {
-                self.unknown_input(tool);
-                continue;
-            };
-            let text = self.clean(text, SUMMARY_CHARS);
-            let status = match str_at(item, "status").and_then(TaskStatus::parse) {
-                Some(status) => status,
-                None => {
-                    self.unknown_input(tool);
-                    TaskStatus::Pending
-                }
-            };
-            let kept = unmatched
-                .iter()
-                .position(|task| task.text == text && task.status == status)
-                .map(|index| unmatched.remove(index));
-            tasks.push(kept.unwrap_or_else(|| TaskItem {
-                text,
-                status,
-                line_no: at.line_no,
-                turn: at.turn,
-                timestamp: at.timestamp.clone(),
-                key: None,
-            }));
-        }
-        let changed = tasks.len() != previous.len()
-            || tasks
-                .iter()
-                .zip(&previous)
-                .any(|(new, old)| new.text != old.text || new.status != old.status);
-        self.state.tasks = tasks;
-        changed
     }
 
     /// The desktop app's plan, a step at a time: `advance` finishes the task
@@ -1231,41 +940,6 @@ impl Parser<'_> {
         }
         Ok(())
     }
-
-    /// Logged as drift; the event carries no content from the entry.
-    fn unknown(&mut self, label: String, e: &Value, sink: Sink) -> Result<()> {
-        *self.stats.unknown.entry(label.clone()).or_insert(0) += 1;
-        let summary = format!("Unknown entry: {label}");
-        self.push(ev(EventKind::Unknown, label, summary, json!({})), e, sink)
-    }
-
-    fn finish(mut self) -> ParseOutcome {
-        let title = self
-            .state
-            .custom_title
-            .clone()
-            .or_else(|| self.state.summary_title.clone())
-            .or_else(|| {
-                self.state
-                    .info
-                    .first_prompt
-                    .as_deref()
-                    .map(|prompt| truncate_chars(prompt, TITLE_CHARS))
-            });
-        self.state.info.title = title;
-        ParseOutcome {
-            state: self.state,
-            stats: self.stats,
-        }
-    }
-}
-
-fn str_at<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
-    value.get(key)?.as_str()
-}
-
-fn timestamp(e: &Value) -> Option<String> {
-    str_at(e, "timestamp").map(String::from)
 }
 
 /// A human typed it, rather than a hook, notification or the app itself.
@@ -1364,41 +1038,6 @@ fn content_chars(content: &Value) -> usize {
             .map(|text| text.chars().count())
             .sum(),
         _ => 0,
-    }
-}
-
-/// The most telling part of a tool's input: the command, path, query and so on.
-fn tool_preview(input: &Value) -> String {
-    const KEYS: [&str; 9] = [
-        "command",
-        "file_path",
-        "path",
-        "pattern",
-        "url",
-        "query",
-        "description",
-        "prompt",
-        "subject",
-    ];
-    KEYS.iter()
-        .find_map(|key| str_at(input, key))
-        .or_else(|| input.as_object()?.values().find_map(Value::as_str))
-        .map(|text| prefix_chars(text, TEXT_WINDOW).to_string())
-        .unwrap_or_default()
-}
-
-/// Where a task last changed.
-struct Stamp {
-    line_no: u64,
-    turn: Option<u32>,
-    timestamp: Option<String>,
-}
-
-impl Stamp {
-    fn apply(&self, task: &mut TaskItem) {
-        task.line_no = self.line_no;
-        task.turn = self.turn;
-        task.timestamp = self.timestamp.clone();
     }
 }
 

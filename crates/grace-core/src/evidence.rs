@@ -1,15 +1,20 @@
 //! Reading back what an AI actually received (spec §8.2). The scan stores only
 //! short summaries; the full text stays in the transcript and is read here, on
 //! demand, by line or byte offset:
-//! - instruction files Claude Code loaded (`instructions` attachments);
+//! - instruction files a tool loaded (Claude Code's `instructions`
+//!   attachments, Codex's AGENTS.md messages);
 //! - the messages of a request, rebuilt from its `base`, `keep` and `tail`
-//!   blob hashes, using the blob index the scan keeps;
+//!   blob hashes, using the blob index the scan keeps (Claude Code only);
 //! - tool calls, user messages and tool results in full, from the byte offset
 //!   the scan stores with each (parser v3).
+//!
+//! Codex puts what a line says in its `payload`, which Claude Code never has.
 //!
 //! Nothing read here is stored or shown unredacted: the delivery check and the
 //! rule checks only compare it with rule text and patterns.
 
+use crate::adapters::codex::calls::{self, Source};
+use crate::adapters::codex::{self, messages};
 use crate::store::Store;
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
@@ -46,6 +51,8 @@ pub struct CallRef {
     pub tool: String,
     pub tool_use_id: String,
     pub offset: u64,
+    /// The folder the AI worked in, for an edit that names its file from there.
+    pub folder: Option<String>,
 }
 
 /// A request's messages that the transcript keeps a copy of. Claude Code
@@ -57,12 +64,12 @@ pub struct RequestMessages {
     pub unavailable: usize,
 }
 
-/// An instruction file Claude Code loaded, and where the transcript says so.
+/// An instruction file a tool loaded, and where the transcript says so.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InstructionLoad {
     pub seq: u64,
     pub line_no: u64,
-    /// Which file of that attachment line (one line can load several).
+    /// Which file of that line (one line can load several).
     pub file_index: usize,
     pub path: String,
     /// Claude Code's file type: `Project`, `AutoMem`, …
@@ -116,8 +123,14 @@ pub fn instruction_text(store: &Store, session_ref: i64, load: &InstructionLoad)
             file.display()
         )
     })?;
-    match entry["attachment"]["files"][load.file_index]["content"].as_str() {
-        Some(content) => Ok(content.to_string()),
+    let text = match codex(&entry) {
+        Some(payload) => messages::rules_in(payload)
+            .get(load.file_index)
+            .map(|rules| rules.text),
+        None => entry["attachment"]["files"][load.file_index]["content"].as_str(),
+    };
+    match text {
+        Some(text) => Ok(text.to_string()),
         None => bail!(
             "line {} of {} doesn't hold that instruction file any more",
             load.line_no,
@@ -221,6 +234,7 @@ pub fn calls_after(
                 .unwrap_or_default()
                 .to_string(),
             offset,
+            folder: detail["folder"].as_str().map(String::from),
         });
     }
     Ok(calls)
@@ -238,12 +252,26 @@ pub fn entry_at(store: &Store, session_ref: i64, offset: u64) -> Result<Value> {
     })
 }
 
-/// The call `tool_use_id` in an assistant entry, if the entry holds it.
-pub fn tool_input(entry: &Value, tool_use_id: &str) -> Option<ToolInput> {
+/// What a line of a Codex session says.
+fn codex(entry: &Value) -> Option<&Value> {
+    entry.get("payload").filter(|payload| payload.is_object())
+}
+
+/// What `call` was given, in full, if the entry holds it.
+pub fn tool_input(entry: &Value, call: &CallRef) -> Option<ToolInput> {
+    if let Some(payload) = codex(entry) {
+        let record = calls::record_in(payload)?;
+        let (_, found) = record.numbered().find(|(id, _)| *id == call.tool_use_id)?;
+        return Some(ToolInput {
+            // A line can leave out which shell ran a command.
+            name: call.tool.clone(),
+            input: found.input(call.folder.as_deref().unwrap_or_default()),
+        });
+    }
     let block = entry["message"]["content"]
         .as_array()?
         .iter()
-        .find(|block| block["type"] == "tool_use" && block["id"] == tool_use_id)?;
+        .find(|block| block["type"] == "tool_use" && block["id"] == call.tool_use_id.as_str())?;
     Some(ToolInput {
         name: block["name"].as_str()?.to_string(),
         input: block["input"].clone(),
@@ -252,6 +280,9 @@ pub fn tool_input(entry: &Value, tool_use_id: &str) -> Option<ToolInput> {
 
 /// A user entry's own words: its text, without tool results.
 pub fn user_text(entry: &Value) -> String {
+    if let Some(payload) = codex(entry) {
+        return messages::prompt_in(payload).map_or_else(String::new, |prompt| prompt.words);
+    }
     match &entry["message"]["content"] {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
@@ -266,6 +297,15 @@ pub fn user_text(entry: &Value) -> String {
 
 /// The text of the result for `tool_use_id`, if the entry holds it.
 pub fn tool_result_text(entry: &Value, tool_use_id: &str) -> Option<String> {
+    if let Some(payload) = codex(entry) {
+        // A line holds one answer, though not always under the call's own id:
+        // a program's can come with the call that waited for it.
+        let answer = match calls::record_in(payload).map(|record| record.from) {
+            Some(Source::Ran(answer)) => answer,
+            _ => calls::answer_in(payload).map(|(_, answer)| answer),
+        };
+        return answer.map(|answer| answer.text);
+    }
     entry["message"]["content"]
         .as_array()?
         .iter()
@@ -416,7 +456,11 @@ pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMa
 /// message's words and tool calls, a tool's result, or the files an
 /// instruction load held. Other entries are named by their type.
 pub fn line_text(entry: &Value) -> String {
-    match entry["type"].as_str().unwrap_or_default() {
+    let kind = entry["type"].as_str().unwrap_or_default();
+    if let Some(payload) = codex(entry) {
+        return codex_text(kind, payload);
+    }
+    match kind {
         "user" | "assistant" | "api-request-blob" => message_text(&entry["message"]["content"]),
         "attachment" => attachment_text(&entry["attachment"]),
         "system" => match entry["content"].as_str() {
@@ -429,6 +473,43 @@ pub fn line_text(entry: &Value) -> String {
         "api-request" => "A request sent to the model.".to_string(),
         "" => String::new(),
         other => format!("An entry of type {other}."),
+    }
+}
+
+fn codex_text(kind: &str, payload: &Value) -> String {
+    if let Some(prompt) = messages::prompt_in(payload) {
+        return match prompt.words.is_empty() {
+            true => "(an image)".to_string(),
+            false => prompt.words,
+        };
+    }
+    if let (true, Some(model)) = (kind == "turn_context", payload["model"].as_str()) {
+        return format!("The model from here on: {model}.");
+    }
+    let mut said: Vec<String> = messages::rules_in(payload)
+        .iter()
+        .map(|rules| match rules.removed {
+            true => "AGENTS.md no longer applies.".to_string(),
+            false => format!("AGENTS.md:\n{}", rules.text),
+        })
+        .collect();
+    if said.is_empty() {
+        said.extend(messages::parts(payload).map(|(_, text)| text.to_string()));
+    }
+    if let Some(record) = calls::record_in(payload) {
+        said.extend(record.calls.iter().map(|call| {
+            let tool = call.tool("Command");
+            format!("{tool}: {}", call_text(&call.input("")))
+        }));
+        if let Source::Ran(Some(answer)) = record.from {
+            said.push(answer.text);
+        }
+    } else if let Some((_, answer)) = calls::answer_in(payload) {
+        said.push(answer.text);
+    }
+    match said.is_empty() {
+        true => format!("An entry of type {}.", codex::label(kind, payload)),
+        false => said.join("\n"),
     }
 }
 
@@ -464,6 +545,12 @@ fn call_text(input: &Value) -> String {
     let written = ["new_string", "content", "new_source"]
         .iter()
         .find_map(|key| input[*key].as_str());
+    if let (Some(file), Some(to)) = (file, input["moved_to"].as_str()) {
+        return format!("{file} (moved to {to})");
+    }
+    if let (Some(file), true) = (file, input["deleted"] == true) {
+        return format!("{file} (deleted)");
+    }
     match (file, written) {
         (Some(file), Some(text)) => format!("{file}\n{text}"),
         (Some(file), None) => file.to_string(),

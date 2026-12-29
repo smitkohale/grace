@@ -63,22 +63,23 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 | `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
 | `app/src-tauri/` | The desktop app, all in `src/main.rs`, with `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
-| `tests/fixtures/claude_code/` | Tiny synthetic transcripts. |
+| `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
 | `scripts/` | `check-licenses.mjs`, `check-sizes.mjs` and `prepare-sidecar.mjs`. |
 | `.github/workflows/` | `ci.yml` and `release.yml`. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
-Planned in the spec but not built yet: adapters for other tools (Codex comes with M4), `grace mcp`, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
+Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, `grace mcp`, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
 
 ## 3. The engine, module by module
 
 All paths are under `crates/grace-core/src/`. Each module starts with a comment saying what it does and why.
 
 **Reading sessions**
-- `adapters/`: the `Adapter` trait (spec §7.3) and `claude_code.rs`, the only adapter so far. It reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising `PARSER_VERSION` makes Grace read every session again once. Entry types it doesn't know are counted in the `drift` table, never fatal.
+- `adapters/`: the `Adapter` trait (spec §7.3), `claude_code.rs` and `codex/`. An adapter reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising its `PARSER_VERSION` makes Grace read that tool's sessions again once. Entry types it doesn't know are counted in the `drift` table, never fatal. What both adapters share is in `parser.rs`.
+- `adapters/codex/`: Codex has written commands and edits in several ways, and `mod.rs` turns them all into the same events. `calls.rs` knows each shape, `program.rs` reads the calls out of Codex's small JavaScript programs, `patch.rs` reads its patches, and `messages.rs` tells the person's words from the text Codex adds.
 - `redact.rs`: removes secrets and personal data before anything is stored or shown. Replacements read `[redacted:<kind>]`.
-- `scan.rs`: finds every adapter's sessions, reads only what changed, and stores it. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
+- `scan.rs`: finds the sessions of every tool that's switched on, reads only what changed, and stores it. A session whose file moved, as when Codex archives a chat, stays the same session. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
 - `evidence.rs`: reads full text back from a transcript when it's needed, by line or byte offset: instruction files, a request's messages rebuilt from its blob hashes, and whole tool calls. The store keeps only short summaries and offsets, and nothing read here is stored.
 - `discover.rs`: which AI tools are installed, for `grace doctor` and "Find your tools". It reads only first lines and `--version`.
@@ -180,7 +181,7 @@ At start, the desktop app (`app/src-tauri/src/main.rs`):
 1. binds a random port on 127.0.0.1, makes a fresh token, and runs the local API in-process;
 2. opens the window, unless another Grace is running;
 3. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
-4. watches `~/.claude/projects`, and 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
+4. watches the session folders of the tools that are switched on, and follows a switch within a minute; 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
 5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
 
 The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms (`useScan`). After a scan that failed, each page that starts one shows `ScanProblem`, and doesn't call an empty list empty.
@@ -245,7 +246,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 ## 7. Tests
 
 - **Engine and CLI:** unit tests sit in each module. Integration tests are in `crates/grace-core/tests/`, one file per area, and in `crates/grace-cli/tests/` (the commands, the hook's speed and the uninstaller step). Snapshots (`insta`) are in `crates/grace-core/tests/snapshots/`. The API's tests need the `server` feature: plain `cargo test` turns it on through the CLI, and on its own the engine needs `cargo test -p grace-core --all-features`.
-- **Fixtures:** `tests/fixtures/claude_code/` holds tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, and each verdict. Never commit real transcripts (R9).
+- **Fixtures:** `tests/fixtures/claude_code/` and `tests/fixtures/codex/` hold tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, each verdict, and each way Codex has written its sessions. Never commit real transcripts (R9).
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
 - **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.

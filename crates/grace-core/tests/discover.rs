@@ -1,7 +1,8 @@
 //! Tool discovery with a hand-built environment.
 
-use grace_core::ToolId;
+use grace_core::config::{Config, ToolConfig};
 use grace_core::discover::{DiscoveryEnv, doctor};
+use grace_core::{ToolId, scan};
 use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -74,4 +75,60 @@ fn doctor_never_opens_credential_files() {
     let report = doctor(&env);
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("SENTINEL"));
+}
+
+#[test]
+fn doctor_counts_the_codex_chats_grace_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_for(dir.path());
+    let day = env.codex_home.join("sessions/2026/12/29");
+    let archive = env.codex_home.join("archived_sessions");
+    fs::create_dir_all(&day).unwrap();
+    fs::create_dir_all(&archive).unwrap();
+    let name =
+        |n: u32| format!("rollout-2026-12-29T14-30-00-01a2c000-0000-7000-8000-00000000000{n}");
+    let header = |thread: &str| {
+        let header = serde_json::json!({
+            "type": "session_meta",
+            "payload": { "cli_version": "0.180.0", "source": "vscode", "thread_source": thread },
+        });
+        format!("{header}\n")
+    };
+    fs::write(day.join(name(1) + ".jsonl"), header("user")).unwrap();
+    fs::write(archive.join(name(2) + ".jsonl"), header("user")).unwrap();
+    fs::write(day.join(name(3) + ".jsonl"), header("subagent")).unwrap();
+    fs::write(day.join(name(4) + ".jsonl.zst"), "compressed").unwrap();
+
+    let codex = doctor(&env).tools.remove(1);
+    assert_eq!(codex.tool, ToolId::Codex);
+    assert_eq!(codex.sessions, Some(2));
+    assert_eq!(codex.version.as_deref(), Some("0.180.0"));
+    assert!(codex.readable_now);
+    let notes = codex.notes.join("\n");
+    assert!(notes.contains("1 chat is compressed"), "{notes}");
+}
+
+/// Codex is a new folder for Grace to read, so she waits to be asked.
+#[test]
+fn reads_and_watches_only_the_tools_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_for(dir.path());
+    let mut config = Config::default();
+    let tools = |config: &Config| -> Vec<ToolId> {
+        let adapters = scan::adapters_for(config, &env);
+        adapters.iter().map(|adapter| adapter.tool()).collect()
+    };
+    let claude = env.claude_home.join("projects");
+    assert_eq!(tools(&config), [ToolId::ClaudeCode]);
+    assert_eq!(
+        scan::folders_for(&config, &env),
+        std::slice::from_ref(&claude)
+    );
+
+    let on = ToolConfig { enabled: true };
+    config.tools.insert(ToolId::Codex.as_str().to_string(), on);
+    assert_eq!(tools(&config), [ToolId::ClaudeCode, ToolId::Codex]);
+    let codex = ["sessions", "archived_sessions"].map(|name| env.codex_home.join(name));
+    let both = [vec![claude], codex.to_vec()].concat();
+    assert_eq!(scan::folders_for(&config, &env), both);
 }

@@ -718,7 +718,7 @@ impl Judge<'_> {
                 continue;
             }
             let entry = evidence::entry_at(self.store, session.id, call.offset)?;
-            let Some(input) = evidence::tool_input(&entry, &call.tool_use_id) else {
+            let Some(input) = evidence::tool_input(&entry, call) else {
                 done = Some(call.seq);
                 continue;
             };

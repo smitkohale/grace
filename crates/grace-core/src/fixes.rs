@@ -879,11 +879,9 @@ impl Fixer<'_> {
             return Ok(None);
         };
         let entry = evidence::entry_at(self.store, session_ref, call.offset)?;
-        Ok(
-            evidence::tool_input(&entry, &call.tool_use_id).and_then(|input| {
-                checks::edited_file(&input.input)
-                    .and_then(|file| checks::relative_path(self.project, file))
-            }),
-        )
+        Ok(evidence::tool_input(&entry, &call).and_then(|input| {
+            checks::edited_file(&input.input)
+                .and_then(|file| checks::relative_path(self.project, file))
+        }))
     }
 }

@@ -3,7 +3,7 @@
 
 mod migrations;
 
-use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, Unlisted};
+use crate::adapters::{Discovered, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
 use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, paths, timefmt};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
@@ -544,28 +544,56 @@ impl Store {
         Ok(seq.map(|seq| seq as u64))
     }
 
-    /// Drops sessions of `tool` whose files are gone: not in `present`, nor in
-    /// a folder that couldn't be listed, where they may still be.
-    pub fn remove_missing(
-        &mut self,
-        tool: ToolId,
-        present: &[SessionRef],
-        unlisted: &[Unlisted],
-    ) -> Result<u64> {
-        let present: HashSet<_> = present
+    /// Takes over the new place of each session whose file moved, as when
+    /// Codex archives a chat, so it stays the same session here.
+    pub fn follow_moved(&mut self, tool: ToolId, present: &[SessionRef]) -> Result<()> {
+        let files = self.source_files(tool)?;
+        let mut known: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+        let place = |session: &SessionRef| session.path.to_string_lossy().into_owned();
+        let places: HashSet<String> = present.iter().map(place).collect();
+        let tx = self.conn.transaction()?;
+        for file in files.iter().filter(|file| !places.contains(&file.path)) {
+            let copies = present
+                .iter()
+                .filter(|session| session.session_id == file.session_id);
+            let Some(now) = copies.map(place).find(|place| !known.contains(place)) else {
+                continue;
+            };
+            for table in [
+                "sessions SET source_file = ?2 WHERE id",
+                "incidents SET source_file = ?2 WHERE session_ref",
+            ] {
+                tx.execute(
+                    &format!("UPDATE {table} = ?1"),
+                    params![file.session_ref, now],
+                )?;
+            }
+            known.insert(now);
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Drops sessions of `tool` whose files are gone: not in `found`, nor in
+    /// a folder that couldn't be listed, where they may still be. One the tool
+    /// compressed isn't gone either.
+    pub fn remove_missing(&mut self, tool: ToolId, found: &Discovered) -> Result<u64> {
+        let present: HashSet<_> = found
+            .sessions
             .iter()
             .map(|session| session.path.to_string_lossy())
             .collect();
         let mut gone = self.source_files(tool)?;
-        gone.retain(|(_, file)| {
-            !present.contains(file.as_str())
-                && !unlisted
+        gone.retain(|file| {
+            !present.contains(file.path.as_str())
+                && !found.compressed.contains(&file.session_id)
+                && !found
+                    .unlisted
                     .iter()
-                    .any(|unlisted| inside(file, &unlisted.folder))
+                    .any(|unlisted| inside(&file.path, &unlisted.folder))
         });
         let tx = self.conn.transaction()?;
-        for (id, _) in &gone {
-            tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        for file in &gone {
+            tx.execute("DELETE FROM sessions WHERE id = ?1", [file.session_ref])?;
         }
         tx.commit()?;
         Ok(gone.len() as u64)
@@ -574,15 +602,21 @@ impl Store {
     /// Whether any session of `tool` was read from a file in `folder`.
     pub fn has_sessions_in(&self, tool: ToolId, folder: &Path) -> Result<bool> {
         let files = self.source_files(tool)?;
-        Ok(files.iter().any(|(_, file)| inside(file, folder)))
+        Ok(files.iter().any(|file| inside(&file.path, folder)))
     }
 
-    /// Each session of `tool`: its id here and the file it was read from.
-    fn source_files(&self, tool: ToolId) -> Result<Vec<(i64, String)>> {
+    /// The file each session of `tool` was read from.
+    fn source_files(&self, tool: ToolId) -> Result<Vec<SourceFile>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, source_file FROM sessions WHERE tool = ?1")?;
-        let files = stmt.query_map([tool.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            .prepare("SELECT id, session_id, source_file FROM sessions WHERE tool = ?1")?;
+        let files = stmt.query_map([tool.as_str()], |row| {
+            Ok(SourceFile {
+                session_ref: row.get(0)?,
+                session_id: row.get(1)?,
+                path: row.get(2)?,
+            })
+        })?;
         Ok(files.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -641,6 +675,12 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
+}
+
+struct SourceFile {
+    session_ref: i64,
+    session_id: String,
+    path: String,
 }
 
 /// Receives one session's parsed items inside [`Store::write_session`].
@@ -821,7 +861,19 @@ pub fn project_name(path: &str) -> String {
         .to_string()
 }
 
+/// The project in this folder. Tools spell the same folder differently, so
+/// one Grace knows already keeps its first spelling.
 fn upsert_project(conn: &Connection, path: &str) -> Result<i64> {
+    let path = &paths::capital_drive(path);
+    let folder = paths::folder_key(path);
+    let mut stmt = conn.prepare_cached("SELECT id, path FROM projects ORDER BY id")?;
+    let known = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    for project in known {
+        let (id, path) = project?;
+        if paths::folder_key(&path) == folder {
+            return Ok(id);
+        }
+    }
     Ok(conn.query_row(
         "INSERT INTO projects (path, name) VALUES (?1, ?2)
          ON CONFLICT(path) DO UPDATE SET name = excluded.name RETURNING id",

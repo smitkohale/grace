@@ -98,7 +98,7 @@ fn first_break(s: &Setup, rule: &Rule) -> BreakPoint {
     let mut order = OrderState::default();
     for call in evidence::calls_after(&s.store, s.session, None).unwrap() {
         let entry = evidence::entry_at(&s.store, s.session, call.offset).unwrap();
-        let input = evidence::tool_input(&entry, &call.tool_use_id).unwrap();
+        let input = evidence::tool_input(&entry, &call).unwrap();
         let sent = Call {
             tool: &input.name,
             input: &input.input,

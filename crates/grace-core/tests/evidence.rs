@@ -1,11 +1,11 @@
 //! Reading back what the model received: instruction files and rebuilt requests.
 
-use grace_core::adapters::{Adapter, ClaudeCode};
+use grace_core::adapters::{Adapter, ClaudeCode, Codex};
 use grace_core::evidence::{self, Message};
 use grace_core::scan::scan;
-use grace_core::store::{SessionQuery, Store};
+use grace_core::store::{EventRow, SessionQuery, Store};
 use grace_core::{EventKind, Redactor};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
@@ -43,9 +43,23 @@ fn scanned_text(text: &str) -> Setup {
         text,
     )
     .unwrap();
+    scanned_by(dir, Box::new(ClaudeCode::new(root)))
+}
+
+/// A Codex session, in a Codex folder of its own.
+fn scanned_codex(text: &str) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("codex");
+    let day = home.join("sessions/2026/12/29");
+    fs::create_dir_all(&day).unwrap();
+    let name = "rollout-2026-12-29T14-30-00-01a2c000-0000-7000-8000-000000000001.jsonl";
+    fs::write(day.join(name), text).unwrap();
+    scanned_by(dir, Box::new(Codex::new(home)))
+}
+
+fn scanned_by(dir: tempfile::TempDir, adapter: Box<dyn Adapter>) -> Setup {
     let mut store = Store::open(&dir.path().join("grace.db")).unwrap();
-    let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(root))];
-    let report = scan(&mut store, &adapters, &Redactor::default(), &mut |_| {}).unwrap();
+    let report = scan(&mut store, &[adapter], &Redactor::default(), &mut |_| {}).unwrap();
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     let session = store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
     Setup {
@@ -53,6 +67,32 @@ fn scanned_text(text: &str) -> Setup {
         store,
         session,
     }
+}
+
+const CODEX_SAMPLES: [&str; 4] = ["items", "direct", "programs", "legacy"];
+
+fn codex_sample(name: &str) -> String {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/codex");
+    let text = fs::read_to_string(samples.join(name).with_extension("jsonl")).unwrap();
+    text.replace("\r\n", "\n")
+}
+
+fn events(s: &Setup, kind: EventKind) -> Vec<EventRow> {
+    let detail = s.store.session_detail(s.session, None, 1000).unwrap();
+    let mut events = detail.unwrap().events;
+    events.retain(|event| event.kind.as_str() == kind.as_str());
+    events
+}
+
+/// The transcript entry an event came from.
+fn entry_of(s: &Setup, event: &EventRow) -> Value {
+    let offset = event.detail["offset"].as_u64().unwrap();
+    evidence::entry_at(&s.store, s.session, offset).unwrap()
+}
+
+/// The words of `text`, as a summary shows them.
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn message(role: &str, text: &str, line_no: u64) -> Message {
@@ -109,12 +149,11 @@ fn tool_calls_keep_their_line_offset() {
     assert_eq!(calls[0].turn, Some(1));
     for call in &calls {
         let entry = evidence::entry_at(&s.store, s.session, call.offset).unwrap();
-        let input =
-            evidence::tool_input(&entry, &call.tool_use_id).expect("the line holds the call");
+        let input = evidence::tool_input(&entry, call).expect("the line holds the call");
         assert_eq!(input.name, call.tool);
     }
     let first = evidence::entry_at(&s.store, s.session, calls[0].offset).unwrap();
-    assert!(evidence::tool_input(&first, "toolu_0002").is_none());
+    assert!(evidence::tool_input(&first, &calls[1]).is_none());
 }
 
 #[test]
@@ -164,7 +203,7 @@ fn full_command_is_read_back() {
         .find(|c| c.tool_use_id == "toolu_long")
         .expect("the long call was stored");
     let entry = evidence::entry_at(&s.store, s.session, long.offset).unwrap();
-    let input = evidence::tool_input(&entry, "toolu_long").unwrap();
+    let input = evidence::tool_input(&entry, &long).unwrap();
     assert_eq!(input.input["command"].as_str(), Some(command.as_str()));
 }
 
@@ -282,4 +321,155 @@ fn counts_messages_the_transcript_keeps_no_copy_of() {
     let request = evidence::request_messages(&s.store, s.session, "dreq-04").unwrap();
     assert_eq!(request.messages.len(), 2);
     assert_eq!(request.unavailable, 1);
+}
+
+#[test]
+fn every_codex_call_is_read_back() {
+    for name in CODEX_SAMPLES {
+        let s = scanned_codex(&codex_sample(name));
+        let stored = events(&s, EventKind::ToolCall);
+        let calls = evidence::calls_after(&s.store, s.session, None).unwrap();
+        assert_eq!(calls.len(), stored.len(), "{name}");
+        for (call, event) in calls.iter().zip(&stored) {
+            let at = format!("{name}: {} on line {}", event.summary, call.line_no);
+            let entry = evidence::entry_at(&s.store, s.session, call.offset).unwrap();
+            let input = evidence::tool_input(&entry, call).unwrap_or_else(|| panic!("{at}"));
+            assert_eq!(input.name, call.tool, "{at}");
+            let shown = ["command", "file_path", "query", "chars", "code"]
+                .iter()
+                .find_map(|key| input.input[*key].as_str());
+            let summary = match shown {
+                Some(words) => format!("{}: {}", call.tool, on_one_line(words)),
+                None => call.tool.clone(),
+            };
+            assert_eq!(event.summary, summary, "{at}");
+        }
+    }
+}
+
+#[test]
+fn every_codex_answer_and_prompt_is_read_back() {
+    for name in CODEX_SAMPLES {
+        let s = scanned_codex(&codex_sample(name));
+        for event in events(&s, EventKind::ToolResult) {
+            let at = format!("{name}: {} on line {}", event.summary, event.line_no);
+            let id = event.detail["tool_use_id"].as_str().unwrap();
+            let text = evidence::tool_result_text(&entry_of(&s, &event), id);
+            let text = on_one_line(&text.unwrap_or_else(|| panic!("{at}")));
+            assert!(event.summary.ends_with(&text), "{at}: {text}");
+        }
+        for event in events(&s, EventKind::UserMessage) {
+            let words = evidence::user_text(&entry_of(&s, &event));
+            assert_eq!(on_one_line(&words), event.summary, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_call_inside_a_codex_program_is_read_back_in_full() {
+    let long = ["pnpm exec vitest run", &"src/menu.test.ts ".repeat(20)].join(" ");
+    let patch =
+        "*** Begin Patch\n*** Update File: ../docs/menu.md\n@@\n-Tea\n+Tea, Rs 40\n*** End Patch";
+    let code = format!(
+        "await tools.exec_command({{cmd: \"git status\"}});\n\
+         await tools.exec_command({{cmd: {}}});\n\
+         await tools.apply_patch({});",
+        json!(long),
+        json!(patch)
+    );
+    let line = |payload: Value| {
+        let entry = json!({
+            "timestamp": "2026-12-25T09:01:00.000Z", "type": "response_item", "payload": payload,
+        });
+        format!("{entry}\n")
+    };
+    let program = line(json!({
+        "type": "custom_tool_call", "status": "completed", "call_id": "call-9",
+        "name": "exec", "input": code,
+    }));
+    let answer = line(json!({
+        "type": "custom_tool_call_output", "call_id": "call-9",
+        "output": [{ "type": "input_text", "text": "Script completed\nWall time 9.0 seconds\nOutput:\n" }],
+    }));
+    let s = scanned_codex(&[codex_sample("programs"), program, answer].concat());
+    let calls = evidence::calls_after(&s.store, s.session, None).unwrap();
+    let input = |id: &str| {
+        let call = calls.iter().find(|call| call.tool_use_id == id).unwrap();
+        let entry = evidence::entry_at(&s.store, s.session, call.offset).unwrap();
+        evidence::tool_input(&entry, call).unwrap().input
+    };
+    assert_eq!(input("call-9#1"), json!({ "command": "git status" }));
+    assert_eq!(input("call-9#2"), json!({ "command": long }));
+    assert_eq!(
+        input("call-9#3"),
+        json!({
+            "file_path": r"c:\Users\Test User\Projects\docs\menu.md",
+            "new_string": "Tea, Rs 40",
+        })
+    );
+}
+
+#[test]
+fn reads_back_the_rules_codex_loaded() {
+    let removed = json!({
+        "timestamp": "2026-12-29T09:01:00.000Z", "type": "response_item",
+        "payload": { "type": "message", "role": "user", "content": [{
+            "type": "input_text",
+            "text": "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nThe previously provided AGENTS.md \
+                     instructions no longer apply.\n</INSTRUCTIONS>",
+        }] },
+    });
+    let s = scanned_codex(&format!("{}{removed}\n", codex_sample("items")));
+    let loads = evidence::instruction_loads(&s.store, s.session).unwrap();
+    let lines: Vec<u64> = loads.iter().map(|load| load.line_no).collect();
+    assert_eq!(lines, [7, 25, 29, 41]);
+    let text =
+        |index: usize| evidence::instruction_text(&s.store, s.session, &loads[index]).unwrap();
+    for index in 0..3 {
+        let text = text(index);
+        assert!(text.starts_with("# Maple & Moss\n"), "{text}");
+        assert!(text.contains("- [R1] Use pnpm, never npm.\n"), "{text}");
+        assert!(text.ends_with("<!-- grace:end -->\n"), "{text}");
+    }
+    assert_eq!(text(3), "");
+}
+
+#[test]
+fn a_codex_line_reads_as_plain_words() {
+    let line = |name: &str, line_no: usize| {
+        let sample = codex_sample(name);
+        let line = sample.lines().nth(line_no - 1).unwrap();
+        evidence::line_text(&serde_json::from_str(line).unwrap())
+    };
+    let rules = line("items", 7);
+    assert!(rules.starts_with("AGENTS.md:\n# Maple & Moss\n"), "{rules}");
+    assert_eq!(line("items", 10), "Add a price to every item on the menu.");
+    assert_eq!(line("items", 12), "I'll look at the menu first.");
+    let code = "PowerShell: Get-Content menu.md; git status --short";
+    let ran = line("items", 17);
+    assert_eq!(ran, format!("{code}\n- Masala chai\n- Lemon cake\n"));
+    // Inside a program, nothing says which shell runs it.
+    assert_eq!(
+        line("items", 14),
+        "Command: Get-Content menu.md; git status --short"
+    );
+    assert_eq!(line("items", 18), "- Masala chai\n- Lemon cake\n");
+    assert!(line("items", 23).contains("R1: Use pnpm, never npm. (Blocked by Grace)"));
+    let kept = line("items", 25);
+    assert!(kept.contains("- [R1] Use pnpm, never npm."), "{kept}");
+    assert_eq!(line("items", 27), "The model from here on: gpt-6-terra.");
+    assert_eq!(line("items", 2), "An entry of type event/task_started.");
+    let edits = line("legacy", 15);
+    assert!(
+        edits.contains("apply_patch: prices.md\n# Prices"),
+        "{edits}"
+    );
+    assert!(
+        edits.contains("apply_patch: docs/menu.md (moved to menu.md)"),
+        "{edits}"
+    );
+    assert!(
+        edits.contains("apply_patch: old/menu.txt (deleted)"),
+        "{edits}"
+    );
 }

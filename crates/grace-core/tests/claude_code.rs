@@ -1,10 +1,11 @@
 //! Claude Code adapter v0 against synthetic fixtures shaped like 2.1.330 transcripts.
 
-use grace_core::adapters::{
-    Adapter, ClaudeCode, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, TaskItem,
-};
+mod reading;
+
+use grace_core::adapters::{Adapter, ClaudeCode, ParseState, Parsed, SessionRef, TaskItem};
 use grace_core::paths::is_credential_file;
-use grace_core::{Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
+use grace_core::{BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
+use reading::{Run, render, write_temp};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -12,116 +13,23 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/claude_code")
-        .join(name)
+    reading::fixture("claude_code", name)
 }
 
 fn session_ref(path: &Path) -> SessionRef {
-    let meta = fs::metadata(path).unwrap();
-    SessionRef {
-        tool: ToolId::ClaudeCode,
-        session_id: path.file_stem().unwrap().to_string_lossy().into_owned(),
-        path: path.to_path_buf(),
-        size: meta.len(),
-        mtime_ms: None,
-    }
+    reading::session_ref(&reader(path), path)
 }
 
-struct Run {
-    events: Vec<Event>,
-    boundaries: Vec<Boundary>,
-    /// The session's task list after each update.
-    tasks: Vec<Vec<TaskItem>>,
-    edits: Vec<EditRef>,
-    outcome: ParseOutcome,
+fn reader(path: &Path) -> ClaudeCode {
+    ClaudeCode::new(path.parent().unwrap().to_path_buf())
 }
 
 fn parse_with(path: &Path, state: Option<ParseState>) -> Run {
-    let adapter = ClaudeCode::new(path.parent().unwrap().to_path_buf());
-    let (mut events, mut boundaries) = (Vec::new(), Vec::new());
-    let (mut tasks, mut edits) = (Vec::new(), Vec::new());
-    let mut sink = |item: Parsed| -> anyhow::Result<()> {
-        match item {
-            Parsed::Event(event) => events.push(event),
-            Parsed::Boundary(boundary) => boundaries.push(boundary),
-            Parsed::Blob(_) => {}
-            Parsed::Tasks(list) => tasks.push(list),
-            Parsed::Edit(edit) => edits.push(edit),
-        }
-        Ok(())
-    };
-    let outcome = adapter
-        .parse(&session_ref(path), state, &Redactor::default(), &mut sink)
-        .unwrap();
-    Run {
-        events,
-        boundaries,
-        tasks,
-        edits,
-        outcome,
-    }
+    reading::read(&reader(path), path, state)
 }
 
 fn parse(path: &Path) -> Run {
     parse_with(path, None)
-}
-
-fn write_temp(dir: &Path, name: &str, lines: &[&str]) -> PathBuf {
-    let path = dir.join(name);
-    let mut text = lines.join("\n");
-    text.push('\n');
-    fs::write(&path, text).unwrap();
-    path
-}
-
-/// A readable dump for snapshots: context changes, events, then session info.
-fn render(run: &Run) -> String {
-    let mut out = String::new();
-    for b in &run.boundaries {
-        out += &format!(
-            "boundary {:<13} seq {:>2} line {:>2} {}\n",
-            b.kind.as_str(),
-            b.event_seq,
-            b.line_no,
-            b.detail
-        );
-    }
-    for e in &run.events {
-        let turn = e.turn.map_or_else(|| "-".to_string(), |t| t.to_string());
-        out += &format!(
-            "{:>2} L{:<2} t{:<2} {:<17} {:<34} {}\n",
-            e.seq,
-            e.line_no,
-            turn,
-            e.kind.as_str(),
-            e.label,
-            e.summary
-        );
-    }
-    let info = &run.outcome.state.info;
-    out += &format!(
-        "info: title={:?} turns={} compactions={} models={:?}\n",
-        info.title, info.turns, info.compactions, info.models
-    );
-    out += &format!(
-        "info: version={:?} entrypoint={:?} branch={:?} project={:?}\n",
-        info.version, info.entrypoint, info.git_branch, info.project_path
-    );
-    out += &format!(
-        "info: started={:?} last={:?}\n",
-        info.started_at, info.last_active_at
-    );
-    out += &format!(
-        "info: first_prompt={:?} last_prompt={:?}\n",
-        info.first_prompt, info.last_prompt
-    );
-    let stats = &run.outcome.stats;
-    out += &format!(
-        "stats: lines={} bad={} ignored={} unknown={:?}\n",
-        stats.lines, stats.bad_lines, stats.ignored, stats.unknown
-    );
-    out
 }
 
 #[test]

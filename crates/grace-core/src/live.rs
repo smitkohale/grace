@@ -135,7 +135,33 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
 
 /// Keeps a watcher alive while held; dropping it stops watching.
 pub struct Watcher {
-    _inner: notify::RecommendedWatcher,
+    inner: notify::RecommendedWatcher,
+    watched: Vec<PathBuf>,
+}
+
+impl Watcher {
+    /// Watches these folders from here on, and no others. Folders that don't
+    /// exist yet are skipped, so call this again now and then.
+    pub fn follow(&mut self, folders: &[PathBuf]) -> Result<()> {
+        let there: Vec<&PathBuf> = folders.iter().filter(|folder| folder.is_dir()).collect();
+        let (still, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.watched)
+            .into_iter()
+            .partition(|folder| there.contains(&folder));
+        self.watched = still;
+        for folder in gone {
+            // One that was deleted isn't watched any more anyway.
+            let _ = self.inner.unwatch(&folder);
+        }
+        for folder in there {
+            if !self.watched.contains(folder) {
+                self.inner
+                    .watch(folder, RecursiveMode::Recursive)
+                    .with_context(|| format!("couldn't watch {}", folder.display()))?;
+                self.watched.push(folder.clone());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Watches folders (recursively) and calls `on_change` once things have been
@@ -147,7 +173,7 @@ pub fn watch(
     mut on_change: impl FnMut() + Send + 'static,
 ) -> Result<Watcher> {
     let (sender, receiver) = channel::<()>();
-    let mut inner = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let inner = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if let Ok(event) = event
             && !event.kind.is_access()
         {
@@ -155,11 +181,11 @@ pub fn watch(
         }
     })
     .context("couldn't start watching for new sessions")?;
-    for folder in folders.iter().filter(|folder| folder.is_dir()) {
-        inner
-            .watch(folder, RecursiveMode::Recursive)
-            .with_context(|| format!("couldn't watch {}", folder.display()))?;
-    }
+    let mut watcher = Watcher {
+        inner,
+        watched: Vec::new(),
+    };
+    watcher.follow(folders)?;
     std::thread::Builder::new()
         .name("grace-watch".into())
         .spawn(move || {
@@ -178,5 +204,5 @@ pub fn watch(
             }
         })
         .context("couldn't start the watcher thread")?;
-    Ok(Watcher { _inner: inner })
+    Ok(watcher)
 }

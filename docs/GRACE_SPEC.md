@@ -196,7 +196,12 @@ grace/
 ```rust
 pub trait Adapter: Send + Sync {
     fn tool(&self) -> ToolId;                           // ClaudeCode, Codex, ...
-    fn discover(&self) -> Result<Vec<SessionRef>>;      // read-only
+    fn roots(&self) -> Vec<PathBuf>;                    // the folders to watch
+    /// Read-only. Names the folders it couldn't list, and the sessions the tool
+    /// compressed, so nothing read before is dropped.
+    fn discover(&self) -> Discovered;
+    /// False for a session the tool ran for itself, not for the person.
+    fn wanted(&self, s: &SessionRef) -> Result<bool>;
     /// Streams a session from `state` (None = from the start) and calls `sink`
     /// for every event and context change, in order. Returns the state to resume
     /// from next time, so growing transcripts are read incrementally.
@@ -205,7 +210,7 @@ pub trait Adapter: Send + Sync {
 }
 ```
 
-Context changes (boundaries) are detected in the same pass, so a 100 MB transcript is never held in memory. The tool version comes from the entries themselves. Unknown entry types become `Event { kind: Unknown, .. }` and are logged, never fatal. (Refined in M0 from the first draft, which had separate `events` and `boundaries` passes.)
+Context changes (boundaries) are detected in the same pass, so a 100 MB transcript is never held in memory. The tool version comes from the entries themselves. Unknown entry types become `Event { kind: Unknown, .. }` and are logged, never fatal. (Refined in M0 from the first draft, which had separate `events` and `boundaries` passes, and in M4 with Codex.)
 
 ### 7.4 Normalized events
 
@@ -251,7 +256,9 @@ Verify each on a real machine before coding its adapter: formats change between 
 - **Which files:** `~/.codex/AGENTS.override.md` or `~/.codex/AGENTS.md`, then one file per folder from the Git root down to the working folder, the override first. Together at most 32 KiB; the rest is cut. A folder marked untrusted loads none. CLAUDE.md is never read.
 - **A compaction** is a `compacted` line. Its `replacement_history` is everything the model has afterwards, with the AGENTS.md text in it again.
 - **What the person asked:** `item_completed` with an item of type `UserMessage` holds only their words. A `user` message can also be text Codex added (rules, `<environment_context>`, the IDE's open files). Since 0.174, `content_item_kinds` names each part; before that, only its first words tell.
-- **Commands and edits** have changed shape several times: `shell_command` and `exec_command` calls, `apply_patch`, and since about 0.174 one tool, `exec`, whose input is a small JavaScript program that calls `tools.exec_command(…)` and `tools.apply_patch(…)`. From 0.180 each one also leaves a finished `CommandExecution` or `FileChange` item; 0.174 and 0.176 don't, so there the program has to be read. A call that a hook refused leaves no such item.
+- **Commands and edits** have changed shape several times: `shell_command` and `exec_command` calls, `apply_patch`, and since about 0.174 one tool, `exec`, whose input is a small JavaScript program that calls `tools.exec_command(…)` and `tools.apply_patch(…)`. From 0.177 each one also leaves a finished `CommandExecution` or `FileChange` item, if the session is in the newer format (`history_mode: "paginated"`); otherwise the program has to be read. A call that a hook refused leaves no such item. A command left running in the background gets its item only when it stops or Codex closes, so Grace sees it then.
+- **Chats of its own:** Codex also runs chats for its helpers, to review risky commands, and for its memory. The first line says so (`thread_source`), and Grace leaves them out.
+- **A forked chat** in the newer format holds only what's new and points to its parent (`history_base`). In the older format it repeats the parent's lines.
 - **Task lists:** `update_plan` calls. `codex exec` doesn't offer that tool.
 - Windows sessions from VS Code can spell the drive in lower case (`c:\`), where Claude Code writes `C:\`.
 - Never store the account fields (`account_scoped`, `creator_user_id`, `creator_account_id`, or the plan and limits in `token_count`), and never open `~/.codex/auth.json`.

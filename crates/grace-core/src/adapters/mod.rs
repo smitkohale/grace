@@ -1,6 +1,8 @@
 //! Tool adapters turn each tool's session files into normalized events (spec §7.3).
 
 pub mod claude_code;
+pub mod codex;
+mod parser;
 
 use crate::{Boundary, Event, Redactor, TaskStatus, ToolId, timefmt};
 use anyhow::Result;
@@ -11,6 +13,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 pub use claude_code::ClaudeCode;
+pub use codex::Codex;
 
 /// A session file found on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +32,9 @@ pub struct Discovered {
     pub sessions: Vec<SessionRef>,
     /// Folders that couldn't be listed, so their sessions may still be there.
     pub unlisted: Vec<Unlisted>,
+    /// Sessions whose file the tool compressed, by id. Grace can't read those,
+    /// but keeps what she read before.
+    pub compressed: Vec<String>,
 }
 
 /// A folder of sessions that couldn't be listed.
@@ -164,6 +170,9 @@ pub struct ParseState {
     /// Edits whose result isn't read yet, by tool use id. An edit counts
     /// only once its result says it worked.
     pub pending_edits: Vec<(String, EditRef)>,
+    /// What only Codex's reader needs to remember.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex: Option<codex::CodexState>,
 }
 
 impl ParseState {
@@ -250,6 +259,17 @@ pub trait Adapter: Send + Sync {
 
     /// Finds session files, and says which folders it couldn't look in.
     fn discover(&self) -> Discovered;
+
+    /// The folders to watch for changes.
+    fn roots(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Whether a session Grace hasn't read yet is one of the person's own,
+    /// rather than one the tool runs on the side.
+    fn wanted(&self, _session: &SessionRef) -> Result<bool> {
+        Ok(true)
+    }
 
     /// Streams a session from `state` (None = from the start) and calls `sink`
     /// for every event and context change, in order.

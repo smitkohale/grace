@@ -1,10 +1,11 @@
 //! Scanning real files: skipping, incremental reads, resets and removals.
 
 use grace_core::adapters::{
-    Adapter, ClaudeCode, Discovered, ParseOutcome, ParseState, Parsed, SessionRef,
+    Adapter, ClaudeCode, Codex, Discovered, ParseOutcome, ParseState, Parsed, SessionRef,
 };
+use grace_core::incidents;
 use grace_core::scan::{ScanReport, scan};
-use grace_core::store::{SessionQuery, Store};
+use grace_core::store::{SessionQuery, SessionRow, Store};
 use grace_core::{Redactor, ToolId};
 use serde_json::json;
 use std::fs;
@@ -451,5 +452,195 @@ fn unknown_types_are_recorded_as_drift() {
     assert_eq!(
         (drift[0].label.as_str(), drift[0].version.as_str()),
         ("future-thing", "2.1.330")
+    );
+}
+
+const CHAT: &str = "01a2c000-0000-7000-8000-000000000001";
+const OTHER_CHAT: &str = "01a2c000-0000-7000-8000-000000000002";
+
+/// Codex's folder, next to Claude Code's.
+struct CodexSetup {
+    claude: Setup,
+    home: PathBuf,
+}
+
+impl CodexSetup {
+    fn new() -> Self {
+        let claude = setup();
+        let home = claude.root.with_file_name("codex");
+        fs::create_dir_all(home.join("sessions/2026/12/29")).unwrap();
+        Self { claude, home }
+    }
+
+    fn file(&self, id: &str) -> PathBuf {
+        let day = self.home.join("sessions/2026/12/29");
+        day.join(format!("rollout-2026-12-29T14-30-00-{id}.jsonl"))
+    }
+
+    /// Moves a chat to where Codex keeps archived ones.
+    fn archive(&self, id: &str) -> PathBuf {
+        let archive = self.home.join("archived_sessions");
+        fs::create_dir_all(&archive).unwrap();
+        let to = archive.join(self.file(id).file_name().unwrap());
+        fs::rename(self.file(id), &to).unwrap();
+        to
+    }
+
+    /// A scan of both tools that reads everything it finds.
+    fn run(&mut self) -> ScanReport {
+        let report = self.scan();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.unread.is_empty(), "{:?}", report.unread);
+        report
+    }
+
+    fn scan(&mut self) -> ScanReport {
+        let adapters: Vec<Box<dyn Adapter>> = vec![
+            Box::new(ClaudeCode::new(self.claude.root.clone())),
+            Box::new(Codex::new(self.home.clone())),
+        ];
+        let store = &mut self.claude.store;
+        scan(store, &adapters, &Redactor::default(), &mut |_| {}).unwrap()
+    }
+
+    fn sessions(&self) -> Vec<SessionRow> {
+        let store = &self.claude.store;
+        store.list_sessions(&SessionQuery::default()).unwrap()
+    }
+}
+
+fn codex_sample(name: &str) -> String {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/codex");
+    let text = fs::read_to_string(samples.join(name)).unwrap();
+    text.replace("\r\n", "\n")
+}
+
+/// The first line of a chat in `folder`, with `extra` fields.
+fn codex_header(folder: &str, extra: serde_json::Value) -> String {
+    let mut header = json!({ "cwd": folder, "cli_version": "0.180.0", "source": "vscode" });
+    header
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let line = json!({
+        "timestamp": "2026-12-29T09:00:00.000Z", "type": "session_meta", "payload": header,
+    });
+    format!("{line}\n")
+}
+
+#[test]
+fn chats_codex_runs_on_the_side_are_left_out() {
+    let mut s = CodexSetup::new();
+    fs::write(s.file(CHAT), codex_sample("items.jsonl")).unwrap();
+    let side = codex_header(r"c:\Maple", json!({ "thread_source": "guardian_review" }));
+    fs::write(s.file(OTHER_CHAT), side).unwrap();
+    for skipped in [0, 1] {
+        let report = s.run();
+        assert_eq!((report.sessions_found, report.skipped), (1, skipped));
+        let ids: Vec<String> = s.sessions().into_iter().map(|row| row.session_id).collect();
+        assert_eq!(ids, [CHAT]);
+    }
+}
+
+#[test]
+fn a_codex_chat_counts_once_its_first_line_is_whole() {
+    let mut s = CodexSetup::new();
+    let text = codex_sample("items.jsonl");
+    fs::write(s.file(CHAT), &text[..200]).unwrap();
+    assert_eq!(s.run().sessions_found, 0);
+    assert!(s.sessions().is_empty());
+
+    fs::write(s.file(CHAT), &text).unwrap();
+    assert_eq!(s.run().sessions_found, 1);
+    assert_eq!(s.sessions()[0].event_count, 23);
+}
+
+#[test]
+fn an_archived_codex_chat_stays_the_same_session() {
+    let mut s = CodexSetup::new();
+    let project = s.home.with_file_name("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    let keep = "version = 1\n[[rules]]\nid = \"R1\"\ntext = \"Use pnpm, never npm.\"\n";
+    fs::write(project.join(".grace/keep.toml"), keep).unwrap();
+    let prompt = json!({
+        "timestamp": "2026-12-29T09:00:01.000Z", "type": "event_msg",
+        "payload": { "type": "user_message", "message": "Install it" },
+    });
+    let header = codex_header(&project.display().to_string(), json!({}));
+    fs::write(s.file(CHAT), format!("{header}{prompt}\n")).unwrap();
+    s.run();
+    let before = s.sessions().remove(0);
+    let store = &mut s.claude.store;
+    let incident = incidents::flag(store, before.id, 1, "R1", None).unwrap();
+
+    let archived = s.archive(CHAT).display().to_string();
+    let report = s.run();
+    assert_eq!((report.parsed, report.skipped, report.removed), (0, 1, 0));
+    let after = s.sessions().remove(0);
+    assert_eq!((after.id, after.source_file), (before.id, archived.clone()));
+    // What Grace found in it still leads to its lines.
+    let detail = incidents::detail(&s.claude.store, incident)
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.source_file, archived);
+    assert_eq!(detail.session_ref, Some(before.id));
+}
+
+#[test]
+fn a_compressed_codex_chat_keeps_what_was_read() {
+    let mut s = CodexSetup::new();
+    fs::write(s.file(CHAT), codex_sample("items.jsonl")).unwrap();
+    s.run();
+    let compressed = s.file(CHAT).with_extension("jsonl.zst");
+    fs::rename(s.file(CHAT), &compressed).unwrap();
+    let report = s.run();
+    assert_eq!((report.sessions_found, report.removed), (0, 0));
+    assert_eq!(s.sessions()[0].event_count, 23);
+
+    fs::remove_file(&compressed).unwrap();
+    assert_eq!(s.run().removed, 1);
+}
+
+#[test]
+fn a_codex_folder_that_is_away_loses_no_chat() {
+    let mut s = CodexSetup::new();
+    fs::write(s.file(CHAT), codex_sample("items.jsonl")).unwrap();
+    s.run();
+    s.archive(CHAT);
+    fs::write(s.file(OTHER_CHAT), codex_sample("direct.jsonl")).unwrap();
+    s.run();
+    let away = s.home.with_file_name("away");
+    fs::rename(&s.home, &away).unwrap();
+
+    let report = s.scan();
+    assert_eq!(report.removed, 0);
+    assert_eq!(report.unread.len(), 2, "{:?}", report.unread);
+    assert_eq!(s.sessions().len(), 2);
+
+    fs::rename(&away, &s.home).unwrap();
+    assert_eq!(s.run().skipped, 2);
+}
+
+#[test]
+fn both_tools_share_a_project_however_they_spell_its_folder() {
+    let folder = r"C:\Users\Test User\Projects\Maple & Moss";
+    let paths = |s: &CodexSetup| -> Vec<String> {
+        let projects = s.claude.store.list_projects().unwrap();
+        projects.into_iter().map(|project| project.path).collect()
+    };
+    let mut s = CodexSetup::new();
+    // Codex in VS Code writes `c:\`.
+    fs::write(s.file(CHAT), codex_sample("items.jsonl")).unwrap();
+    s.run();
+    assert_eq!(paths(&s), [folder]);
+
+    fs::write(&s.claude.file, fixture_text("basic.jsonl")).unwrap();
+    s.run();
+    assert_eq!(paths(&s), [folder]);
+    let rows = s.sessions();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.project_path.as_deref() == Some(folder))
     );
 }

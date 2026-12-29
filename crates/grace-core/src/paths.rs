@@ -84,6 +84,16 @@ pub fn relative_to(path: &str, folder: &str) -> Option<String> {
     }
 }
 
+/// `c:\Maple` as `C:\Maple`, the way Windows shows it. VS Code hands Codex
+/// the small letter.
+pub(crate) fn capital_drive(path: &str) -> String {
+    let mut path = path.to_string();
+    if path.as_bytes().get(1) == Some(&b':') {
+        path[..1].make_ascii_uppercase();
+    }
+    path
+}
+
 /// One folder's spelling for comparing: `/` between folders, no trailing `/`,
 /// and no case on Windows.
 pub(crate) fn folder_key(path: &str) -> String {

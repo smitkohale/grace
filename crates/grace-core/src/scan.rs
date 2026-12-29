@@ -1,6 +1,6 @@
 //! Scanning: discover sessions, read only what changed, store the results.
 
-use crate::adapters::{Adapter, Discovered, ParseStats, SessionRef};
+use crate::adapters::{Adapter, ParseStats, SessionRef};
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::fingerprint::fnv1a64;
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// How many leading bytes identify a file (to notice files replaced in place).
@@ -59,13 +59,25 @@ impl fmt::Display for Unread {
     }
 }
 
-/// The adapters to scan with, given the user's settings. M0 reads Claude Code only.
+/// The adapters to scan with, given the user's settings.
 pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>> {
     let mut adapters: Vec<Box<dyn Adapter>> = Vec::new();
     if config.tool_enabled(ToolId::ClaudeCode) {
         adapters.push(Box::new(env.claude_code()));
     }
+    if config.tool_enabled(ToolId::Codex) {
+        adapters.push(Box::new(env.codex()));
+    }
     adapters
+}
+
+/// The folders those adapters' sessions are in, to watch for changes.
+pub fn folders_for(config: &Config, env: &DiscoveryEnv) -> Vec<PathBuf> {
+    let adapters = adapters_for(config, env);
+    adapters
+        .iter()
+        .flat_map(|adapter| adapter.roots())
+        .collect()
 }
 
 /// Brings the store up to date with every adapter's sessions. One bad session
@@ -81,10 +93,12 @@ pub fn scan(
     let mut report = ScanReport::default();
     for adapter in adapters {
         let tool = adapter.tool();
-        let Discovered { sessions, unlisted } = adapter.discover();
+        let found = adapter.discover();
+        store.follow_moved(tool, &found.sessions)?;
+        report.removed += store.remove_missing(tool, &found)?;
+        let sessions = found.sessions;
         report.sessions_found += sessions.len();
-        report.removed += store.remove_missing(tool, &sessions, &unlisted)?;
-        for folder in unlisted {
+        for folder in found.unlisted {
             if !folder.missing || store.has_sessions_in(tool, &folder.folder)? {
                 let why = folder.why;
                 report.unread.push(Unread { tool, why });
@@ -103,14 +117,15 @@ pub fn scan(
             let outcome =
                 panics::caught(|| scan_session(store, adapter.as_ref(), session, redactor));
             match outcome {
-                Ok(Some((added, stats))) => {
+                Ok(Outcome::Read(added, stats)) => {
                     report.parsed += 1;
                     report.events_added += added;
                     for (label, count) in stats.unknown {
                         *report.unknown.entry(label).or_insert(0) += count;
                     }
                 }
-                Ok(None) => report.skipped += 1,
+                Ok(Outcome::Unchanged) => report.skipped += 1,
+                Ok(Outcome::NotTheirs) => report.sessions_found -= 1,
                 Err(err) => report
                     .errors
                     .push(format!("{}: {err:#}", session.path.display())),
@@ -127,15 +142,26 @@ pub fn scan(
     Ok(report)
 }
 
-/// Reads one session if it changed. `Ok(None)` means it was unchanged.
+enum Outcome {
+    /// How many events were new, and what else the reader counted.
+    Read(u64, ParseStats),
+    Unchanged,
+    /// The tool ran it for itself, not for the person.
+    NotTheirs,
+}
+
+/// Reads one session if it changed.
 fn scan_session(
     store: &mut Store,
     adapter: &dyn Adapter,
     session: &SessionRef,
     redactor: &Redactor,
-) -> Result<Option<(u64, ParseStats)>> {
+) -> Result<Outcome> {
     let key = session.path.to_string_lossy().into_owned();
     let stored = store.stored(&key)?;
+    if stored.is_none() && !adapter.wanted(session)? {
+        return Ok(Outcome::NotTheirs);
+    }
     let same_start = match stored.as_ref().and_then(|s| s.head_hash.as_deref()) {
         Some(head) => same_head(&session.path, head)?,
         None => false,
@@ -158,7 +184,7 @@ fn scan_session(
                 && s.file_size == session.size
                 && s.file_mtime_ms == session.mtime_ms =>
         {
-            return Ok(None);
+            return Ok(Outcome::Unchanged);
         }
         // Grew since last time: carry on from where the last read stopped.
         Some(s)
@@ -184,7 +210,7 @@ fn scan_session(
         result.version.as_deref(),
         &result.stats.unknown,
     )?;
-    Ok(Some((result.events_added, result.stats)))
+    Ok(Outcome::Read(result.events_added, result.stats))
 }
 
 fn read_prefix(path: &Path, len: u64) -> Result<Vec<u8>> {

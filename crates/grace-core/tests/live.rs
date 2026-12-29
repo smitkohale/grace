@@ -266,6 +266,35 @@ fn the_watcher_reports_changes_after_a_quiet_moment() {
 }
 
 #[test]
+fn the_watcher_follows_a_change_of_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let [claude, codex] = ["projects", "sessions"].map(|name| dir.path().join(name));
+    fs::create_dir_all(&claude).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let both = [claude.clone(), codex.clone()];
+    let mut watcher = live::watch(&both, Duration::from_millis(200), move || {
+        let _ = sender.send(());
+    })
+    .unwrap();
+    let changed = |folder: &Path, wait: u64| {
+        fs::write(folder.join("session.jsonl"), "x\n").unwrap();
+        receiver.recv_timeout(Duration::from_millis(wait)).is_ok()
+    };
+    assert!(changed(&claude, 10_000));
+
+    // Codex was used for the first time after Grace started.
+    fs::create_dir_all(&codex).unwrap();
+    assert!(!changed(&codex, 800));
+    watcher.follow(&both).unwrap();
+    assert!(changed(&codex, 10_000));
+
+    // Switched off again.
+    watcher.follow(&both[..1]).unwrap();
+    assert!(!changed(&codex, 800));
+    assert!(changed(&claude, 10_000));
+}
+
+#[test]
 fn the_watcher_keeps_going_after_a_check_crashes() {
     let dir = tempfile::tempdir().unwrap();
     let watched = dir.path().join("projects");
