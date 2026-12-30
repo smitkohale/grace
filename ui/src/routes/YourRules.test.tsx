@@ -41,6 +41,7 @@ const project = (over: Partial<ProjectSummary>): ProjectSummary => ({
   rules: 0,
   sessions: 2,
   last_active_at: "2026-11-25T09:01:01.000Z",
+  last_tool: "claude_code",
   ...over,
 });
 

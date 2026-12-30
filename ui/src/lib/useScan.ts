@@ -4,6 +4,8 @@ import { t } from "../strings/en";
 import { api, type ScanJob } from "./api";
 
 const POLL_MS = 400;
+/** How often she starts over because somebody else's scan was running. */
+const TRIES = 3;
 
 /** What stopped the last scan, in Grace's words, and why when she knows. */
 export interface ScanFailure {
@@ -21,9 +23,26 @@ function failure(status: ScanJob | null): ScanFailure | null {
   };
 }
 
+/** What a scan can change: sessions, problems (M2), where you left off (M3) and hand-offs (M4). */
+const SCANNED = [["sessions"], ["projects"], ["incidents"], ["home"], ["project"], ["handoff"]];
+
+/** Reads what's new. Somebody else's scan may have begun too early to see it. */
+async function scan(onStatus: (status: ScanJob) => void): Promise<void> {
+  for (let tries = 0; tries < TRIES; tries += 1) {
+    const { started } = await api.startScan();
+    for (;;) {
+      const status = await api.scanStatus();
+      onStatus(status);
+      if (!status.running) break;
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+    if (started) return;
+  }
+}
+
 /**
  * Reads new session data now and whenever the window comes back into view,
- * then refreshes the sessions, projects and problems lists. Scans are incremental, so this is
+ * then refreshes what a scan can change. Scans are incremental, so this is
  * cheap. After one that failed, a page shows `ScanProblem`, and an empty list
  * doesn't mean there's nothing.
  */
@@ -32,34 +51,28 @@ export function useScan() {
   const [status, setStatus] = useState<ScanJob | null>(null);
   const [unreachable, setUnreachable] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const busy = useRef(false);
+  const running = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
 
-  const rescan = useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setScanning(true);
-    try {
-      await api.startScan();
-      for (;;) {
-        const next = await api.scanStatus();
-        setStatus(next);
-        if (!next.running) break;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  /** Asked for during a scan, it reads again afterwards, and ends after that. */
+  const rescan = useCallback((): Promise<void> => {
+    again.current = true;
+    running.current ??= (async () => {
+      setScanning(true);
+      while (again.current) {
+        again.current = false;
+        try {
+          await scan(setStatus);
+          setUnreachable(false);
+          for (const queryKey of SCANNED) await queryClient.invalidateQueries({ queryKey });
+        } catch {
+          setUnreachable(true);
+        }
       }
-      setUnreachable(false);
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      // Each scan also looks for broken rules (M2).
-      await queryClient.invalidateQueries({ queryKey: ["incidents"] });
-      // Where you left off, and project timelines and tasks (M3).
-      await queryClient.invalidateQueries({ queryKey: ["home"] });
-      await queryClient.invalidateQueries({ queryKey: ["project"] });
-    } catch {
-      setUnreachable(true);
-    } finally {
-      busy.current = false;
+      running.current = null;
       setScanning(false);
-    }
+    })();
+    return running.current;
   }, [queryClient]);
 
   useEffect(() => {

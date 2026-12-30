@@ -128,7 +128,7 @@ function Report({ incident }: { incident: Incident }) {
         <h2 id={timelineId} className="font-display text-lg font-semibold">
           {t.why.timeline}
         </h2>
-        <p className="text-muted">{t.why.timelineHelp(row.rule_id)}</p>
+        <p className="text-muted">{t.why.timelineHelp(row.rule_id, t.toolNames[row.tool])}</p>
         <ol className="mt-3 space-y-2" aria-labelledby={timelineId}>
           {incident.timeline.map((item) => (
             <TimelineRow key={`${item.kind}-${item.line_no}`} item={item} ruleId={row.rule_id} />

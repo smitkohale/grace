@@ -16,6 +16,12 @@ pub fn home_dir() -> Option<PathBuf> {
     env_path("GRACE_DISCOVERY_HOME").or_else(dirs::home_dir)
 }
 
+/// Whether a test gave Grace a home folder of its own. This computer's apps
+/// aren't part of it, so she mustn't open them.
+pub fn is_test_home() -> bool {
+    env_path("GRACE_DISCOVERY_HOME").is_some()
+}
+
 /// Grace's own data folder: `$GRACE_HOME` or `~/.grace`.
 pub fn grace_home() -> PathBuf {
     env_path("GRACE_HOME")

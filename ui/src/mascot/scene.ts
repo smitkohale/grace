@@ -30,6 +30,7 @@ import {
   type MascotState,
   nextBlinkDelay,
   poseFor,
+  streamed,
   waveAngle,
 } from "./motion";
 
@@ -186,6 +187,13 @@ export async function createGraceScene(
   const cubes: Object3D[] = [];
   for (let k = 0; model.getObjectByName(`Cube${k}`); k++) cubes.push(find(`Cube${k}`));
   const cubeHome = cubes.map((cube) => cube.position.clone());
+  // A stream takes more than those two. These only show while she carries.
+  const spares = [...cubes, ...cubes].map((cube) => {
+    const spare = cube.clone();
+    cube.parent?.add(spare);
+    return spare;
+  });
+  const stream = [...cubes, ...spares];
   const pupilHome = pupils.map((pupil) => pupil.position.clone());
   const ahogeHome = ahoge.rotation.z;
   const pupilMaterials = pupils.flatMap((pupil) => materialsOf(pupil));
@@ -313,7 +321,11 @@ export async function createGraceScene(
     const wave = waveLeft > 0 ? waveAngle(1 - waveLeft / WAVE_SECONDS) : 0;
     (arms[1] as Object3D).rotation.z = wave;
 
-    // Cubes: float, orbit while thinking, rest while sleeping, burst when pressed.
+    // Cubes: float, orbit while thinking, stream away while carrying, rest while
+    // sleeping, burst when pressed.
+    const streams = pose.cubes === "stream";
+    for (const spare of spares) spare.visible = streams;
+    for (const cube of cubes) cube.scale.setScalar(1);
     burstLeft = Math.max(0, burstLeft - dt);
     const out = burstLeft > 0 ? burst(1 - burstLeft / BURST_SECONDS) : 0;
     cubes.forEach((cube, k) => {
@@ -328,7 +340,7 @@ export async function createGraceScene(
         );
       } else if (pose.cubes === "rest") {
         cube.position.set(home.x - 0.05 * k, 0.05, home.z + 0.1 * k);
-      } else {
+      } else if (!streams) {
         cube.position.set(home.x, home.y + 0.03 * Math.sin(time * 1.3 + k * 1.7), home.z);
       }
       if (out > 0) {
@@ -341,6 +353,13 @@ export async function createGraceScene(
       }
       cube.rotation.x += dt * 0.4;
       cube.rotation.y += dt * 0.6;
+    });
+    if (!streams) return;
+    stream.forEach((cube, k) => {
+      const { x, y, size } = streamed(time * 0.22 + k / stream.length);
+      // From where her tail starts, along it and past its tip.
+      cube.position.set(0.62 + 0.86 * x, 0.5 + 0.34 * x + 0.12 * y, 0.16);
+      cube.scale.setScalar(size);
     });
   }
 

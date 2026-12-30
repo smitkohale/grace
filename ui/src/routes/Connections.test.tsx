@@ -1,6 +1,6 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "../lib/api";
+import { ApiError, api, type Reader } from "../lib/api";
 import { renderWithQuery } from "../test/render";
 import { Connections } from "./Connections";
 
@@ -14,11 +14,34 @@ vi.mock("../lib/api", async (importOriginal) => {
       undoChange: vi.fn(),
       changeGroups: vi.fn(),
       undoGroup: vi.fn(async () => []),
+      tools: vi.fn(),
+      saveConfig: vi.fn(),
+      startScan: vi.fn(async () => ({ started: true })),
     },
   };
 });
 
+const claude: Reader = {
+  tool: "claude_code",
+  name: "Claude Code",
+  found: true,
+  folder: "C:/Users/Test User/.claude/projects",
+  on: true,
+  offer: false,
+  compressed: 0,
+};
+const codex: Reader = {
+  ...claude,
+  tool: "codex",
+  name: "Codex",
+  folder: "C:/Users/Test User/.codex/sessions",
+  on: false,
+  compressed: 2,
+};
+
 beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.tools).mockResolvedValue([claude, codex]);
   vi.mocked(api.changeGroups).mockResolvedValue([]);
   vi.mocked(api.changes).mockResolvedValue([
     {
@@ -38,6 +61,50 @@ beforeEach(() => {
       undone_at: "2026-12-02T11:00:00Z",
     },
   ]);
+});
+
+describe("What Grace reads", () => {
+  it("has a switch for each AI, with the folder and what it can't read", async () => {
+    renderWithQuery(<Connections />);
+    const reads = within(await screen.findByRole("region", { name: "What I read" }));
+    expect(await reads.findByRole("switch", { name: "Read Claude Code sessions" })).toBeChecked();
+    expect(reads.getByRole("switch", { name: "Read Codex sessions" })).not.toBeChecked();
+    expect(reads.getByText(claude.folder)).toBeInTheDocument();
+    expect(reads.getByText(codex.folder)).toBeInTheDocument();
+    expect(
+      reads.getByText("2 older chats are compressed, so I can't read them yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("reads one from now on, and stops when it's turned off", async () => {
+    vi.mocked(api.saveConfig).mockImplementation(async ({ tools }) => {
+      vi.mocked(api.tools).mockResolvedValue([claude, { ...codex, on: !!tools?.codex?.enabled }]);
+      return { onboarding_done: true, redact_emails: false, tools: {} };
+    });
+    renderWithQuery(<Connections />);
+    const reading = await screen.findByRole("switch", { name: "Read Codex sessions" });
+    fireEvent.click(reading);
+    await waitFor(() => expect(reading).toBeChecked());
+    expect(api.saveConfig).toHaveBeenCalledWith({ tools: { codex: { enabled: true } } });
+    await waitFor(() => expect(api.startScan).toHaveBeenCalledTimes(1));
+    fireEvent.click(reading);
+    await waitFor(() => expect(reading).not.toBeChecked());
+    expect(api.saveConfig).toHaveBeenLastCalledWith({ tools: { codex: { enabled: false } } });
+    expect(api.startScan).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when an AI isn't here, and when a switch couldn't be saved", async () => {
+    vi.mocked(api.tools).mockResolvedValue([claude, { ...codex, found: false, compressed: 0 }]);
+    vi.mocked(api.saveConfig).mockRejectedValue(new TypeError("Failed to fetch"));
+    renderWithQuery(<Connections />);
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Read Codex sessions" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Read Claude Code sessions" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "I couldn't save that. Your data is safe. Try again.",
+    );
+    expect(screen.getByRole("switch", { name: "Read Claude Code sessions" })).toBeChecked();
+  });
 });
 
 describe("Connections", () => {

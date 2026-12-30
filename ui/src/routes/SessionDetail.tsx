@@ -6,6 +6,7 @@ import {
   CircleHelp,
   CornerDownLeft,
   FileText,
+  Forward,
   Layers,
   ListChecks,
   type LucideIcon,
@@ -38,7 +39,7 @@ const EVENT_ICON: Record<EventKind, LucideIcon> = {
   compaction: Layers,
   resume: RotateCcw,
   model_switch: Shuffle,
-  handoff: RotateCcw,
+  handoff: Forward,
   task_update: ListChecks,
   hook_run: Webhook,
   unknown: CircleHelp,
@@ -136,7 +137,9 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
                   : null,
                 t.sessions.turns(session.turns),
                 session.models.join(", ") || null,
-                session.version ? t.detail.version(session.version) : null,
+                session.version
+                  ? t.detail.version(t.toolNames[session.tool], session.version)
+                  : t.toolNames[session.tool],
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -156,6 +159,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
               {first.boundaries.map((boundary) => {
                 const Icon = BOUNDARY_ICON[boundary.kind];
                 const extra = boundaryDetail(boundary);
+                const mark = boundary.kind === "handoff" ? boundary.detail.mark : null;
                 return (
                   <li key={`${boundary.kind}-${boundary.event_seq}-${boundary.line_no}`}>
                     <Card className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
@@ -169,6 +173,11 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
                       />
                       <span className="font-medium">{t.detail.boundary[boundary.kind]}</span>
                       {extra && <span className="text-muted">{extra}</span>}
+                      {typeof mark === "string" && (
+                        <Link href={`/handoffs/${mark}`} className="text-teal-strong underline">
+                          {t.detail.seeHandoff}
+                        </Link>
+                      )}
                       <span className="ml-auto font-mono text-xs text-muted">
                         {dateTime(boundary.timestamp)} · {t.detail.line(boundary.line_no)}
                       </span>

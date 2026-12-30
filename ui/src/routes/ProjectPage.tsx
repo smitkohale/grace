@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
+import { ContinueButton } from "../components/ContinueButton";
 import { RuleAdvanced } from "../components/RuleAdvanced";
 import { RulesPicker } from "../components/RulesPicker";
 import { StatusCube } from "../components/StatusCube";
@@ -9,20 +10,31 @@ import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
-import { ApiError, api, type Check, errorMessage, type Rule } from "../lib/api";
+import { api, type Check, errorMessage, type Rule, type SessionCheck } from "../lib/api";
 import { cn } from "../lib/cn";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
 import { ProjectOverview } from "./ProjectOverview";
 import { ProjectTasks } from "./ProjectTasks";
 
-/** The last context change that was actually checked (a request followed it). */
-function latestChecked(checks: Check[]): Check | undefined {
-  return [...checks].reverse().find((check) => check.request_line !== null);
+/** An AI's last session here, and its last context change that could be checked. */
+interface Checked {
+  session: SessionCheck["session"];
+  check?: Check;
+  /** The line that shows it: the first request after the change, or Codex's first answer. */
+  evidence?: string;
 }
 
-function evidenceLine(check: Check): string {
-  return t.project.evidenceLine(t.detail.boundary[check.kind], check.line_no, check.request_line);
+function latestChecked({ session, manifest }: SessionCheck): Checked {
+  for (const check of [...manifest.checks].reverse()) {
+    if (check.request_line === null) continue;
+    const { kind, line_no, request_line } = check;
+    const change = t.detail.boundary[kind];
+    const evidence = t.project.evidenceLine(change, line_no, session.tool, request_line);
+    return { session, check, evidence };
+  }
+  return { session };
 }
 
 export type ProjectTab = "overview" | "rules" | "tasks";
@@ -48,11 +60,16 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
         <ArrowLeft className="size-4" aria-hidden="true" />
         {t.projects.title}
       </Link>
-      <header className="mt-4">
-        <h1 className="font-display text-3xl font-semibold tracking-tight break-words">
-          {project?.name ?? " "}
-        </h1>
-        {project && <p className="mt-1 font-mono text-xs break-all text-muted">{project.path}</p>}
+      <header className="mt-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl font-semibold tracking-tight break-words">
+            {project?.name ?? " "}
+          </h1>
+          {project && <p className="mt-1 font-mono text-xs break-all text-muted">{project.path}</p>}
+        </div>
+        {project?.exists && (
+          <ContinueButton project={id} name={project.name} last={project.last_tool} />
+        )}
       </header>
       <nav aria-label={t.project.tabs} className="mt-6 border-b border-line">
         <ul className="flex flex-wrap gap-x-1">
@@ -81,7 +98,7 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
   );
 }
 
-/** The Rules tab: one status cube per tool for every rule. */
+/** The Rules tab: one status cube per AI for every rule. */
 function ProjectRules({ id }: { id: number }) {
   const queryClient = useQueryClient();
   const decisionsId = useId();
@@ -94,16 +111,16 @@ function ProjectRules({ id }: { id: number }) {
     queryKey: ["project", id, "manifest"],
     queryFn: () => api.projectManifest(id),
     enabled: hasRules,
-    retry: false,
   });
   const preview = useQuery({
     queryKey: ["project", id, "connect"],
     queryFn: () => api.connectPreview(id),
     enabled: hasRules,
   });
+  const { names } = useReaders();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
-  const check = manifest.data ? latestChecked(manifest.data.manifest.checks) : undefined;
-  const noSession = manifest.error instanceof ApiError && manifest.error.status === 404;
+  const latest = (manifest.data ?? []).map(latestChecked);
+  const checked = latest.filter((one) => one.check);
 
   return (
     <section className="mt-8" aria-labelledby="rules-heading">
@@ -129,14 +146,17 @@ function ProjectRules({ id }: { id: number }) {
       {rules.data?.has_rules && (
         <>
           <p className="text-muted">{t.project.rulesHelp}</p>
-          {manifest.data?.manifest.shadowing && (
-            <Card className="mt-4 flex items-start gap-3 px-4 py-3">
-              <TriangleAlert
-                className="mt-0.5 size-4 shrink-0 text-amber-strong"
-                aria-hidden="true"
-              />
-              <p>{manifest.data.manifest.shadowing}</p>
-            </Card>
+          {manifest.data?.map(
+            ({ session, manifest: { shadowing } }) =>
+              shadowing && (
+                <Card key={session.tool} className="mt-4 flex items-start gap-3 px-4 py-3">
+                  <TriangleAlert
+                    className="mt-0.5 size-4 shrink-0 text-amber-strong"
+                    aria-hidden="true"
+                  />
+                  <p>{shadowing}</p>
+                </Card>
+              ),
           )}
           {preview.data && (
             <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -156,25 +176,29 @@ function ProjectRules({ id }: { id: number }) {
               )}
             </p>
           )}
-          <p className="mt-4 text-muted">
-            {manifest.data && check ? (
-              <>
-                <Link
-                  href={`/sessions/${manifest.data.session.id}`}
-                  className="text-teal-strong underline"
-                >
-                  {t.project.checkedIn(manifest.data.session.title ?? t.sessions.untitled)}
+          <div className="mt-4 text-muted">
+            {checked.map(({ session, evidence }) => (
+              <p key={session.tool}>
+                <Link href={`/sessions/${session.id}`} className="text-teal-strong underline">
+                  {t.project.checkedIn(
+                    session.title ?? t.sessions.untitled,
+                    latest.length > 1 ? t.toolNames[session.tool] : null,
+                  )}
                 </Link>
-                {". "}
-                {evidenceLine(check)}
-              </>
-            ) : manifest.isPending ? null : noSession || manifest.data ? (
-              t.project.notChecked
-            ) : null}
-          </p>
+                {`. ${evidence}`}
+              </p>
+            ))}
+            {manifest.data && checked.length === 0 && <p>{t.project.notChecked(names)}</p>}
+          </div>
           <ul className="mt-3 space-y-2">
             {rules.data.rules.map((rule) => (
-              <RuleRow key={rule.id} projectId={id} rule={rule} check={check} onChanged={refresh} />
+              <RuleRow
+                key={rule.id}
+                projectId={id}
+                rule={rule}
+                latest={latest}
+                onChanged={refresh}
+              />
             ))}
           </ul>
           <AddRule projectId={id} onAdded={refresh} />
@@ -207,18 +231,28 @@ function ProjectRules({ id }: { id: number }) {
 function RuleRow({
   projectId,
   rule,
-  check,
+  latest,
   onChanged,
 }: {
   projectId: number;
   rule: Rule;
-  check: Check | undefined;
+  latest: Checked[];
   onChanged: () => void;
 }) {
   const editId = useId();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(rule.text);
-  const delivery = check?.deliveries.find((d) => d.rule_id === rule.id);
+  const cubes = latest.map(({ session, check, evidence }) => {
+    const delivery = check?.deliveries.find((one) => one.rule_id === rule.id);
+    return {
+      name: t.toolNames[session.tool],
+      status: delivery?.status ?? ("not_checked" as const),
+      evidence: delivery && evidence,
+      missing: delivery?.status === "not_on_record" ? check?.missing : null,
+    };
+  });
+  const several = cubes.length > 1;
+  const shown = cubes.filter((cube) => cube.evidence);
   const blocked = rule.blocked_this_week ?? 0;
   const update = useMutation({
     mutationFn: (edit: { text?: string; pinned?: boolean }) =>
@@ -237,11 +271,24 @@ function RuleRow({
     <li aria-label={`${rule.id}: ${rule.text}`}>
       <Card className="px-4 py-3">
         <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-          <StatusCube
-            status={delivery?.status ?? "not_checked"}
-            tool={t.project.tool}
-            className="w-32 shrink-0"
-          />
+          {several ? (
+            <ul className="shrink-0 space-y-1">
+              {cubes.map((cube) => (
+                <li key={cube.name} className="flex items-center">
+                  <StatusCube status={cube.status} tool={cube.name} className="w-32" />
+                  <span aria-hidden="true" className="w-24 text-sm text-muted">
+                    {cube.name}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <StatusCube
+              status={cubes[0]?.status ?? "not_checked"}
+              tool={cubes[0]?.name}
+              className="w-32 shrink-0"
+            />
+          )}
           <div className="min-w-0 flex-1">
             {editing ? (
               <form onSubmit={save} className="flex flex-wrap gap-2">
@@ -299,10 +346,18 @@ function RuleRow({
           </p>
         )}
         <RuleAdvanced projectId={projectId} rule={rule} onChanged={onChanged} />
-        {delivery && check && (
+        {shown.length > 0 && (
           <details className="mt-2">
             <summary className="cursor-pointer text-teal-strong">{t.project.evidence}</summary>
-            <p className="mt-1 font-mono text-xs text-muted">{evidenceLine(check)}</p>
+            {shown.map((cube) => (
+              <div key={cube.name} className="mt-1 text-muted">
+                <p className="font-mono text-xs">
+                  {several && `${cube.name}: `}
+                  {cube.evidence}
+                </p>
+                {cube.missing && <p>{cube.missing}</p>}
+              </div>
+            ))}
           </details>
         )}
         {update.isError && (

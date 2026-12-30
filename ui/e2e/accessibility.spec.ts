@@ -7,8 +7,10 @@ import { open } from "./open";
 
 const auth = { Authorization: "Bearer e2e-token" };
 const spriteSheet = (page: Page) => page.getByRole("link", { name: /Fix the sprite sheet/ });
-// The Maple & Moss project's ID, found once the fixture sessions are scanned.
+// The Maple & Moss project's ID, found once the fixture sessions are scanned,
+// and a hand-off from it.
 let project = 0;
+let mark = "";
 
 const screens: {
   name: string;
@@ -87,6 +89,17 @@ const screens: {
     ready: (page) => page.getByRole("checkbox", { name: "Call the café" }),
   },
   {
+    name: "Continue in Codex",
+    go: (page) => open(page, `#/projects/${project}/continue/codex`),
+    ready: (page) => page.getByRole("button", { name: "Continue in Codex" }),
+  },
+  {
+    // One that nobody has pasted yet.
+    name: "Hand-off",
+    go: (page) => open(page, `#/handoffs/${mark}`),
+    ready: (page) => page.getByRole("list", { name: "What to do now" }),
+  },
+  {
     name: "Connections",
     go: (page) => open(page, "#/connections"),
     // The rules flow leaves one undone change here.
@@ -145,6 +158,13 @@ test.beforeAll(async ({ request }) => {
     const added = await request.post(tasks, { headers: auth, data: { text: "Call the café" } });
     expect(added.ok()).toBe(true);
   }
+  // This only writes the note: nothing is copied or opened.
+  const started = await request.post(`/api/projects/${project}/handoff`, {
+    headers: auth,
+    data: { to: "codex", add_rules: false },
+  });
+  expect(started.ok()).toBe(true);
+  mark = (await started.json()).handoff.mark;
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -213,6 +233,8 @@ test("each screen has its own title", async ({ page }) => {
     Project: "Maple & Moss: Rules · Grace",
     Overview: "Maple & Moss: Overview · Grace",
     Tasks: "Maple & Moss: Tasks · Grace",
+    "Continue in Codex": "Continue in Codex: Maple & Moss · Grace",
+    "Hand-off": "Hand-off to Codex: Maple & Moss · Grace",
     Connections: "Connections · Grace",
     Problems: "Problems · Grace",
   });
@@ -221,7 +243,7 @@ test("each screen has its own title", async ({ page }) => {
 test("each session in the list reads clearly to screen readers", async ({ page }) => {
   await open(page, "#/sessions");
   await expect(spriteSheet(page)).toHaveAccessibleName(
-    /^Fix the sprite sheet\. Last prompt: Now add a test\. Project: Maple & Moss\. Last active [^.]+\. 2 turns$/,
+    /^Fix the sprite sheet\. Last prompt: Now add a test\. Project: Maple & Moss\. Claude Code\. Last active [^.]+\. 2 turns$/,
     { timeout: 20_000 },
   );
 });

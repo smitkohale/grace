@@ -83,7 +83,9 @@ pub fn find(tool: ToolId, env: &DiscoveryEnv) -> Option<Found> {
 
 /// Whether an app on this computer opens links that start with `scheme`.
 pub fn handles(scheme: &str) -> bool {
-    if cfg!(windows) {
+    if crate::paths::is_test_home() {
+        false
+    } else if cfg!(windows) {
         let mut query = process::command("reg");
         query.args(["query", &format!(r"HKCR\{scheme}"), "/v", "URL Protocol"]);
         query

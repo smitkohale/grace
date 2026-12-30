@@ -9,12 +9,14 @@ import { Skeleton } from "../components/ui/skeleton";
 import { api, type SessionRow } from "../lib/api";
 import { relativeTime } from "../lib/time";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useReaders } from "../lib/useReaders";
 import { useScan } from "../lib/useScan";
 import { GraceMascot } from "../mascot/GraceMascot";
 import { t } from "../strings/en";
 
 function Row({ row }: { row: SessionRow }) {
   const title = row.title ?? t.sessions.untitled;
+  const tool = t.toolNames[row.tool];
   const lastActive = relativeTime(row.last_active_at);
   const turns = t.sessions.turns(row.turns);
   const compactions = row.compactions > 0 ? t.sessions.compactions(row.compactions) : null;
@@ -26,6 +28,7 @@ function Row({ row }: { row: SessionRow }) {
           title,
           lastPrompt: row.last_prompt,
           project: row.project_name,
+          tool,
           lastActive,
           length: compactions ? `${turns}, ${compactions}` : turns,
         })}
@@ -37,7 +40,10 @@ function Row({ row }: { row: SessionRow }) {
         </span>
         {/* One wrapping line when the list is narrow; three columns when it's wide. */}
         <span className="flex flex-wrap gap-x-3 text-muted @2xl:contents">
-          <span className="max-w-full min-w-0 truncate">{row.project_name ?? "–"}</span>
+          <span className="flex max-w-full min-w-0 flex-wrap gap-x-3 @2xl:block">
+            <span className="block max-w-full truncate">{row.project_name ?? "–"}</span>
+            <span className="block">{tool}</span>
+          </span>
           <span>{lastActive}</span>
           <span className="flex flex-wrap gap-x-3 @2xl:flex-col">
             <span>{turns}</span>
@@ -60,6 +66,7 @@ export function Sessions() {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query.trim());
   const scan = useScan();
+  const { names } = useReaders();
   const sessions = useQuery({
     queryKey: ["sessions", deferredQuery],
     queryFn: () => api.sessions({ q: deferredQuery || undefined, limit: 500 }),
@@ -141,7 +148,7 @@ export function Sessions() {
                 ? t.sessions.reading
                 : deferredQuery
                   ? t.sessions.noMatch(deferredQuery)
-                  : t.sessions.empty}
+                  : t.sessions.empty(names)}
             </p>
           </Card>
         )}

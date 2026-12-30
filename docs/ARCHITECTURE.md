@@ -84,7 +84,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
 - `evidence.rs`: reads full text back from a transcript when it's needed, by line or byte offset: instruction files, a request's messages rebuilt from its blob hashes, and whole tool calls. The store keeps only short summaries and offsets, and nothing read here is stored.
 - `discover.rs`: which AI tools are installed, for `grace doctor` and "Find your tools". It reads only first lines and `--version`.
-- `paths.rs` and `config.rs`: where everything lives, with environment variables that keep tests away from real data (`GRACE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GRACE_DISCOVERY_HOME`), the credential files Grace never opens, and Grace's settings in `~/.grace/config.toml`.
+- `paths.rs` and `config.rs`: where everything lives, with environment variables that keep tests away from real data (`GRACE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GRACE_DISCOVERY_HOME`), the credential files Grace never opens, and Grace's settings in `~/.grace/config.toml`. In a test's home (`GRACE_DISCOVERY_HOME`) Grace never looks for this computer's own Codex or Claude app, so a test can't open one.
 
 **Rules**
 - `keep.rs`: `.grace/keep.toml` holds the rules, their pins and checks, and decisions. It imports bullet rules from AGENTS.md and CLAUDE.md, and writes Grace's block into AGENTS.md between `<!-- grace:begin … -->` and `<!-- grace:end -->`. Hand edits keep their comments and layout (`toml_edit`).
@@ -125,6 +125,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `rules.rs`: projects, rules, checks, blocks, the delivery check, Connect, changes and undo, and the self-test.
 - `incidents.rs`: problems, their evidence, Fix it, reports and flags.
 - `left_off.rs`: Home, a project's Overview, its tasks, its uncommitted changes and the brief's switch.
+- `handoffs.rs`: which AIs Grace reads or could read, what a hand-off would take, starting one, opening the other app, and what arrived.
 
 **Helpers:** `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a), `panics.rs` (a crash becomes an error), `process.rs` (starting programs without a console window on Windows) and `window_theme.rs` (whether the desktop window was last light or dark, so the next one starts in that colour).
 
@@ -215,7 +216,8 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 4. When a scan reads a prompt that ends with a mark, the reader records a hand-off as a context change (`adapters/parser.rs`). The chat's title and "last asked" stay what the person really asked, not the note.
 5. `handoff::arrivals` finds the chats with the mark, wherever they are, and says what arrived in each: the note (whole, edited or in part), and every rule and decision.
 6. If a rule breaks in such a chat and was never there, `verdict.rs` looks at the first AI's session, as it was when the note was written. If the rule was there, it got lost in the hand-off, and the verdict cites a line in each session. `fixes.rs` then puts the rule where the second AI loads it.
-7. After each scan, `live.rs` looks at the hand-offs whose chats have grown, and notifies once for each one that lost rules. Rules that weren't going to load when the person carried on don't count, nor do those they changed since.
+7. After each scan, `handoff::look_for_lost` looks at the hand-offs whose chats have grown, and saves which rules each one lost. `live.rs` notifies once for each, and Home lists them. Rules that weren't going to load when the person carried on don't count, nor do those they changed since.
+8. In the window, `useCarryOn` copies the note first and then asks the API to open the app. `HandoffPage` asks for a scan every few seconds until there's an answer, then less and less, and only while the page can be seen.
 
 ## 5. What Grace keeps, and where
 
@@ -248,7 +250,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 6 | M2 | `change_groups` | Changes undone together, and how to take out just Grace's part |
 | 7 | M2 | `check_periods`, `check_progress`, `incidents`, `breaks` | When each check was on, how far each session was judged, and the breaks |
 | 8 | M3 | `session_tasks`, `session_edits`, `user_tasks`; the views `latest_sessions` and `project_sessions`; `rule_deliveries.rule_text` | Each session's task list and the files it edited, your own tasks, each session once, and the words each rule was checked with |
-| 9 | M4 | `handoffs`; `incidents.tool` | Each note Grace wrote for another AI, with the rules and decisions it was to come with, and which AI broke a rule |
+| 9 | M4 | `handoffs`; `incidents.tool` | Each note Grace wrote for another AI, with the rules and decisions it was to come with, the change that brought them along and those that got lost; and which AI broke a rule |
 
 Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 
@@ -266,7 +268,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **Engine and CLI:** unit tests sit in each module. Integration tests are in `crates/grace-core/tests/`, one file per area, and in `crates/grace-cli/tests/` (the commands, the hook's speed and the uninstaller step). Snapshots (`insta`) are in `crates/grace-core/tests/snapshots/`. The API's tests need the `server` feature: plain `cargo test` turns it on through the CLI, and on its own the engine needs `cargo test -p grace-core --all-features`.
 - **Fixtures:** `tests/fixtures/claude_code/` and `tests/fixtures/codex/` hold tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, each verdict, and each way Codex has written its sessions. Never commit real transcripts (R9).
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
-- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
+- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), the hand-off (M4), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion). They keep what a page copies inside the page, so they never touch the clipboard of the person at the computer.
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
 ## 8. Building and releasing

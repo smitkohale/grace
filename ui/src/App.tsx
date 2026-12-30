@@ -3,10 +3,12 @@ import { Redirect, Route, Router, Switch } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
 import { AppShell } from "./components/AppShell";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, type ToolId } from "./lib/api";
 import { Connections } from "./routes/Connections";
 import { ConnectStep, ProjectConnect } from "./routes/ConnectStep";
+import { ContinueIn } from "./routes/ContinueIn";
 import { FindTools } from "./routes/FindTools";
+import { HandoffPage } from "./routes/HandoffPage";
 import { Home } from "./routes/Home";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
@@ -80,6 +82,31 @@ export function App() {
             {(params) => (
               <AppShell>
                 <ProjectConnect projectId={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/continue/:to/from/:from">
+            {(params) => (
+              <AppShell>
+                <ContinueIn
+                  project={Number(params.id)}
+                  to={params.to as ToolId}
+                  from={params.from as ToolId}
+                />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/continue/:to">
+            {(params) => (
+              <AppShell>
+                <ContinueIn project={Number(params.id)} to={params.to as ToolId} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/handoffs/:mark">
+            {(params) => (
+              <AppShell>
+                <HandoffPage key={params.mark} mark={params.mark} />
               </AppShell>
             )}
           </Route>

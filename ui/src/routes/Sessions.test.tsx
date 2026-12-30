@@ -61,11 +61,11 @@ describe("Sessions", () => {
     renderWithQuery(<Sessions />);
     expect(await screen.findByText("Fix the sprite sheet")).toBeInTheDocument();
     expect(screen.getByText("Maple & Moss")).toBeInTheDocument();
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
     expect(screen.getByText("2 turns")).toBeInTheDocument();
     expect(screen.getByText("1 compaction")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Fix the sprite sheet/ })).toHaveAttribute(
-      "href",
-      "/sessions/1",
-    );
+    expect(
+      screen.getByRole("link", { name: /^Fix the sprite sheet.*Maple & Moss\. Claude Code\./ }),
+    ).toHaveAttribute("href", "/sessions/1");
   });
 });

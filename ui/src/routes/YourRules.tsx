@@ -9,6 +9,7 @@ import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { api } from "../lib/api";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useReaders } from "../lib/useReaders";
 import { useScan } from "../lib/useScan";
 import { t } from "../strings/en";
 
@@ -19,6 +20,7 @@ export function YourRules() {
   const groupName = useId();
   usePageTitle(t.rules.pageTitle);
   const scan = useScan();
+  const { names } = useReaders();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const usable = (projects.data ?? []).filter((project) => project.exists);
   const [chosen, setChosen] = useState<number | null>(null);
@@ -43,7 +45,7 @@ export function YourRules() {
         {projects.isPending && <Skeleton className="h-24" />}
         {projects.data && projects.data.length === 0 && !scan.failed && (
           <p role="status" className="text-muted">
-            {scan.scanning ? t.sessions.reading : t.rules.noProjects}
+            {scan.scanning ? t.sessions.reading : t.rules.noProjects(names)}
           </p>
         )}
         {projects.data && projects.data.length > 0 && (

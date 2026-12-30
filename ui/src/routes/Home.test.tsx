@@ -1,6 +1,6 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type HomeData, type ResumeCard } from "../lib/api";
+import { api, type HomeData, type Reader, type ResumeCard } from "../lib/api";
 import { renderWithQuery } from "../test/render";
 import { Home } from "./Home";
 
@@ -12,6 +12,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       ...actual.api,
       home: vi.fn(),
       uncommitted: vi.fn(),
+      tools: vi.fn(),
+      saveConfig: vi.fn(),
       startScan: vi.fn(async () => ({ started: true })),
       scanStatus: vi.fn(async () => ({
         running: false,
@@ -79,6 +81,22 @@ const fern: ResumeCard = {
   next_step: { kind: "problem", incident_id: 4, rule_id: "R1", rule_text: "Use pnpm, never npm." },
 };
 
+const claude: Reader = {
+  tool: "claude_code",
+  name: "Claude Code",
+  found: true,
+  folder: "C:/Users/Test User/.claude/projects",
+  on: true,
+  offer: false,
+  compressed: 0,
+};
+const codex: Reader = {
+  ...claude,
+  tool: "codex",
+  name: "Codex",
+  folder: "C:/Users/Test User/.codex/sessions",
+};
+
 function home(data: Partial<HomeData>) {
   vi.mocked(api.home).mockResolvedValue({
     needs_a_look: [],
@@ -91,6 +109,7 @@ function home(data: Partial<HomeData>) {
 beforeEach(() => {
   home({});
   vi.mocked(api.uncommitted).mockResolvedValue(null);
+  vi.mocked(api.tools).mockResolvedValue([claude, { ...codex, found: false, on: false }]);
 });
 
 describe("Home", () => {
@@ -120,10 +139,18 @@ describe("Home", () => {
         { kind: "lost", rules: lost("R2"), change: "session_start", ...maple },
         { kind: "lost", rules: lost("R1", "R2", "R3"), change: "compaction", ...maple },
         { kind: "lost", rules: lost("R1", "R2", "R3", "R4"), change: "resume", ...maple },
+        { kind: "handoff", mark: "7K2F", tool: "codex", rules: lost("R1"), ...maple },
+        {
+          kind: "handoff",
+          mark: "9A4C",
+          tool: "claude_code",
+          rules: lost("R1", "R2", "R3", "R4"),
+          ...maple,
+        },
       ],
     });
     renderWithQuery(<Home />);
-    expect(await screen.findByText("4 things need a look.")).toBeInTheDocument();
+    expect(await screen.findByText("6 things need a look.")).toBeInTheDocument();
     const links = within(screen.getByRole("list", { name: "What needs a look" }));
     const hrefs = links
       .getAllByRole("link")
@@ -133,6 +160,11 @@ describe("Home", () => {
       ["R2 didn't load when the session started in Maple & Moss.", "/projects/7"],
       ["R1, R2 and R3 were lost after a compaction in Maple & Moss.", "/projects/7"],
       ["4 rules were lost when the session resumed in Maple & Moss.", "/projects/7"],
+      ["R1 didn't make it to Codex after the hand-off in Maple & Moss.", "/handoffs/7K2F"],
+      [
+        "4 rules didn't make it to Claude Code after the hand-off in Maple & Moss.",
+        "/handoffs/9A4C",
+      ],
     ]);
   });
 
@@ -215,6 +247,59 @@ describe("Home", () => {
     );
   });
 
+  it("carries on in your other AI, from each card", async () => {
+    vi.mocked(api.tools).mockResolvedValue([claude, codex]);
+    const inCodex = { ...fern, last_session: { ...fern.last_session, tool: "codex" as const } };
+    home({ cards: [maple, inCodex] });
+    renderWithQuery(<Home />);
+    const card = async (name: string) => within(await screen.findByRole("region", { name }));
+    expect(
+      await (await card("Maple & Moss")).findByRole("button", {
+        name: "Continue in Codex: Maple & Moss",
+      }),
+    ).toBeEnabled();
+    expect(
+      (await card("Fern")).getByRole("button", { name: "Continue in Claude Code: Fern" }),
+    ).toBeEnabled();
+  });
+
+  it("offers to read an AI that it found, until you've answered", async () => {
+    vi.mocked(api.tools).mockResolvedValue([claude, { ...codex, on: false, offer: true }]);
+    renderWithQuery(<Home />);
+    expect(
+      await screen.findByText("I found Codex on this computer. Shall I read its sessions too?"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(codex.folder)).toBeInTheDocument();
+    vi.mocked(api.saveConfig).mockImplementation(async () => {
+      vi.mocked(api.tools).mockResolvedValue([claude, codex]);
+      return { onboarding_done: true, redact_emails: false, tools: {} };
+    });
+    const scans = vi.mocked(api.startScan).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Read its sessions" }));
+    await waitFor(() => expect(screen.queryByText(/^I found Codex/)).toBeNull());
+    expect(api.saveConfig).toHaveBeenCalledWith({ tools: { codex: { enabled: true } } });
+    await waitFor(() => expect(api.startScan).toHaveBeenCalledTimes(scans + 1));
+  });
+
+  it("names every AI that it reads when there's nothing yet, or says there's none", async () => {
+    vi.mocked(api.tools).mockResolvedValue([claude, codex]);
+    home({ cards: [] });
+    const { unmount } = renderWithQuery(<Home />);
+    expect(
+      await screen.findByText(
+        "No sessions in the last 30 days. Start a chat in Claude Code or Codex and I'll pick it up.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    vi.mocked(api.tools).mockResolvedValue([{ ...claude, on: false }]);
+    renderWithQuery(<Home />);
+    expect(
+      await screen.findByText(
+        "I'm not reading any AI's sessions yet. You can turn that on in Connections.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("teaches the next step when there's nothing yet", async () => {
     home({ cards: [] });
     renderWithQuery(<Home />);
@@ -237,9 +322,9 @@ describe("Home", () => {
     });
     home({ cards: [] });
     renderWithQuery(<Home />);
-    expect(await screen.findByText("Reading your Claude Code sessions…")).toBeInTheDocument();
+    expect(await screen.findByText("Reading your sessions…")).toBeInTheDocument();
     expect(await screen.findByText(/No sessions in the last 30 days/)).toBeInTheDocument();
-    expect(screen.queryByText("Reading your Claude Code sessions…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reading your sessions…")).not.toBeInTheDocument();
   });
 
   it("promises nothing after a failed check, but keeps what it knows", async () => {

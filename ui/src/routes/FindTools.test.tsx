@@ -1,6 +1,6 @@
-import { fireEvent, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import type { DoctorReport } from "../lib/api";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type DoctorReport } from "../lib/api";
 import { renderWithQuery } from "../test/render";
 import { FindTools } from "./FindTools";
 
@@ -14,6 +14,7 @@ const { report } = vi.hoisted(() => {
     sessions: null,
     executable: null,
     readable_now: false,
+    compressed: 0,
     notes: [],
     ...over,
   });
@@ -32,7 +33,9 @@ const { report } = vi.hoisted(() => {
         name: "Codex",
         sessions: 11,
         data_dir: "C:\\Users\\Test User\\.codex\\sessions",
+        readable_now: true,
       }),
+      tool({ tool: "antigravity", name: "Antigravity" }),
       tool({ tool: "ollama", name: "Ollama", found: false }),
     ],
   };
@@ -47,10 +50,17 @@ vi.mock("../lib/api", async (importOriginal) => {
       ...actual.api,
       doctor: vi.fn(async () => report),
       config: vi.fn(async () => ({ onboarding_done: false, redact_emails: true, tools: {} })),
+      saveConfig: vi.fn(async () => ({ onboarding_done: false, redact_emails: true, tools: {} })),
+      startScan: vi.fn(async () => ({ started: true })),
     },
   };
 });
 vi.mock("../mascot/GraceMascot", () => ({ GraceMascot: () => <div data-testid="grace" /> }));
+
+beforeEach(() => vi.clearAllMocks());
+
+const reads = (name: string) => screen.findByRole("switch", { name: `Read ${name} sessions` });
+const next = () => fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
 describe("FindTools", () => {
   it("shows one card per tool, naming the folder Grace reads", async () => {
@@ -62,18 +72,51 @@ describe("FindTools", () => {
     expect(screen.getByText("Version 2.1.330 · 3 sessions")).toBeInTheDocument();
   });
 
-  it("lets people turn Claude Code reading off", async () => {
+  it("reads what it found once people go on", async () => {
     renderWithQuery(<FindTools />);
-    const toggle = await screen.findByRole("switch", { name: "Read Claude Code sessions" });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(await reads("Claude Code")).toBeChecked();
+    expect(await reads("Codex")).toBeChecked();
+    expect(api.saveConfig).not.toHaveBeenCalled();
+    next();
+    await waitFor(() => expect(api.startScan).toHaveBeenCalled());
+    expect(api.saveConfig).toHaveBeenCalledWith({
+      tools: { claude_code: { enabled: true }, codex: { enabled: true } },
+    });
+  });
+
+  it("lets people turn reading off, one AI at a time", async () => {
+    renderWithQuery(<FindTools />);
+    fireEvent.click(await reads("Claude Code"));
+    expect(await reads("Claude Code")).not.toBeChecked();
+    expect(await reads("Codex")).toBeChecked();
+    fireEvent.click(await reads("Codex"));
+    next();
+    await waitFor(() =>
+      expect(api.saveConfig).toHaveBeenCalledWith({
+        tools: { claude_code: { enabled: false }, codex: { enabled: false } },
+      }),
+    );
+    expect(api.startScan).not.toHaveBeenCalled();
+  });
+
+  it("asks about an AI that isn't here yet when it is", async () => {
+    const [claude, codex, ...others] = report.tools;
+    vi.mocked(api.doctor).mockResolvedValueOnce({
+      ...report,
+      tools: [claude, { ...codex, found: false }, ...others] as DoctorReport["tools"],
+    });
+    renderWithQuery(<FindTools />);
+    await reads("Claude Code");
+    next();
+    await waitFor(() =>
+      expect(api.saveConfig).toHaveBeenCalledWith({ tools: { claude_code: { enabled: true } } }),
+    );
   });
 
   it("says plainly what isn't found or isn't supported yet", async () => {
     renderWithQuery(<FindTools />);
     expect(await screen.findByText("Not found")).toBeInTheDocument();
     expect(screen.getByText("Found. Supported in a later update.")).toBeInTheDocument();
-    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
   });
 });

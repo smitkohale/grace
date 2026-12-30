@@ -435,7 +435,7 @@ Shows what you worked on and where you left off, across tools.
 - A rule that reached the first tool but not the second gets the verdict **Lost in hand-off** when it breaks (§8.3). Before that, Grace sends one notification for each hand-off that lost rules. It leaves out rules that the person knew wouldn't load, and those they changed or removed since.
 - One project timeline across Claude Code and Codex sessions.
 - **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop` (a stub until M7). Connected through each tool's settings, off at first.
-- **User sees:** "Continue in Codex" on the project card, and the hand-off on the timeline.
+- **User sees:** "Continue in Codex" on the project card and the project page; a page for each hand-off that says what to do next, and then what arrived; the hand-off on the timeline; and one status cube per AI beside each rule. Codex's sessions have a switch on Connections. People who already use Grace are asked once, on Home.
 - CLI: `grace handoff [project] --to codex [--from claude-code] [--last]`. It prints the note, copies it and opens the other tool. When some rules wouldn't arrive, it says which, shows the change and stops (exit code 1): `--yes` makes the change and carries on, `--without-rules` goes on as it is. `--print` only prints the note.
 - **Demo to record:** Claude Code follows R1 → "Continue in Codex" → Codex breaks R1 → Grace shows the exact step and turn where R1 got lost, and fixes it.
 - **Acceptance:** the demo runs end to end on a clean machine; a test covers a hand-off that loses a rule, in each direction.
