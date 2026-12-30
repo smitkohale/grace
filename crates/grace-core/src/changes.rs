@@ -6,6 +6,9 @@
 //! ([`Structural`]), keeping a copy of the file first. Otherwise it refuses,
 //! so it never overwrites someone's later edits. Changes made together, such
 //! as one Fix it, form a group that is undone as a whole or not at all.
+//!
+//! Several blocks can share one of Grace's hooks. Whichever is undone first,
+//! the hook stays while another block needs it, and goes with the last one.
 
 use crate::checks::Check;
 use crate::claude_settings::{self, HookPlan};
@@ -269,6 +272,7 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
         files.insert(path.clone(), step.result.clone().unwrap_or(current));
         steps.push((path, step));
     }
+    let idle = idle_hooks(store, grace_home, &files)?;
     let now = timefmt::now_rfc3339();
     let mut undone = Vec::new();
     for (change, (path, step)) in found.into_iter().zip(steps) {
@@ -279,11 +283,52 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
             ..change.change
         });
     }
+    for (path, step) in idle {
+        apply(grace_home, &path, &step)?;
+    }
     store.conn().execute(
         "UPDATE change_groups SET undone_at = ?1 WHERE id = ?2 AND undone_at IS NULL",
         params![now, group],
     )?;
     Ok(undone)
+}
+
+/// What an undo takes out besides its own changes: a hook that was there
+/// already when the block was turned on, and that nothing needs any more. A
+/// settings file that Grace can't read stays as it is.
+fn idle_hooks(
+    store: &Store,
+    grace_home: &Path,
+    after: &HashMap<PathBuf, Option<Vec<u8>>>,
+) -> Result<Vec<(PathBuf, Step)>> {
+    let undoing = Undoing { grace_home, after };
+    let mut steps = Vec::new();
+    let projects = after.keys().filter_map(|path| {
+        let project = path.parent()?.parent()?;
+        (*path == Keep::path_for(project)).then_some(project)
+    });
+    for project in projects {
+        let path = claude_settings::settings_path(project);
+        let current = read_if_present(&path).ok().flatten();
+        let Some(current) = current.filter(|_| !after.contains_key(&path)) else {
+            continue;
+        };
+        let now = claude_settings::installed(&String::from_utf8_lossy(&current));
+        let structural = Structural::RemoveClaudeHooks {
+            before: now.clone(),
+            after: now,
+        };
+        let created = store.conn().query_row(
+            "SELECT backup IS NULL FROM changes WHERE path = ?1 ORDER BY id LIMIT 1",
+            [path.display().to_string()],
+            |row| row.get(0),
+        );
+        let created = created.optional()?.unwrap_or(false);
+        if let Ok(Some(step)) = without_part(&structural, &path, current, created, &undoing) {
+            steps.push((path, step));
+        }
+    }
+    Ok(steps)
 }
 
 /// What undoing one change does to its file.
@@ -304,6 +349,21 @@ struct Undoing<'a> {
 }
 
 impl Undoing<'_> {
+    /// Whether a file can go back to exactly what it was. Not when this undo
+    /// turns a block off whose hook another block has come to need.
+    fn can_go_back(&self, structural: &Structural, path: &Path) -> Result<bool> {
+        Ok(match structural {
+            Structural::RemoveClaudeHooks { before, after } => {
+                let project = path.parent().and_then(Path::parent);
+                let rules = project.map(Keep::path_for);
+                !rules.is_some_and(|rules| self.after.contains_key(&rules))
+                    || before.pre_tool_use.is_none() && after.pre_tool_use.is_none()
+                    || before.pre_tool_use == self.hook_needed(path)?
+            }
+            _ => true,
+        })
+    }
+
     /// The PreToolUse matcher that the blocks in the project of `settings`
     /// need once the undo is done. A keep.toml Grace can't read needs none:
     /// Grace's hook lets every call through while it can't read the rules.
@@ -348,7 +408,15 @@ fn follows_rules(change: &Stored) -> bool {
 }
 
 fn plan_undo(found: &Stored, current: Option<Vec<u8>>, undoing: &Undoing) -> Result<Step> {
-    if current.as_deref().map(fnv1a64).as_deref() == Some(found.after_hash.as_str()) {
+    let path = Path::new(&found.change.path);
+    let structural = found.structural.as_deref();
+    let structural = structural.map(serde_json::from_str::<Structural>);
+    let as_left = current.as_deref().map(fnv1a64).as_deref() == Some(found.after_hash.as_str());
+    let exactly = match &structural {
+        Some(Ok(structural)) => as_left && undoing.can_go_back(structural, path)?,
+        _ => as_left,
+    };
+    if exactly {
         let before = match &found.backup {
             Some(file) => Some(
                 std::fs::read(file)
@@ -361,8 +429,8 @@ fn plan_undo(found: &Stored, current: Option<Vec<u8>>, undoing: &Undoing) -> Res
             keep_copy: None,
         });
     }
-    let structural: Structural = match &found.structural {
-        Some(json) => serde_json::from_str(json)
+    let structural = match structural {
+        Some(structural) => structural
             .with_context(|| format!("Grace can't read how to undo change {}.", found.change.id))?,
         None => bail!(refusal(found)),
     };
@@ -374,25 +442,32 @@ fn plan_undo(found: &Stored, current: Option<Vec<u8>>, undoing: &Undoing) -> Res
     let Some(current) = current else {
         return Ok(leave);
     };
-    let Ok(text) = std::str::from_utf8(&current) else {
+    if std::str::from_utf8(&current).is_err() {
         bail!(refusal(found));
-    };
-    let path = Path::new(&found.change.path);
-    let Some(after) = without_graces_part(&structural, path, text, undoing)? else {
-        return Ok(leave);
-    };
-    if after == text {
-        return Ok(leave);
     }
-    let result = if found.backup.is_none() && after.trim().is_empty() {
-        None
-    } else {
-        Some(after.into_bytes())
+    let created = found.backup.is_none();
+    Ok(without_part(&structural, path, current, created, undoing)?.unwrap_or(leave))
+}
+
+/// The step that takes just Grace's part out of a file, or `None` when that
+/// changes nothing. A file that Grace `created` goes once it's empty.
+fn without_part(
+    structural: &Structural,
+    path: &Path,
+    current: Vec<u8>,
+    created: bool,
+    undoing: &Undoing,
+) -> Result<Option<Step>> {
+    let text = std::str::from_utf8(&current)?;
+    let after = without_graces_part(structural, path, text, undoing)?;
+    let Some(after) = after.filter(|after| after != text) else {
+        return Ok(None);
     };
-    Ok(Step {
-        result: Some(result),
+    let empty = matches!(after.trim(), "" | "{}");
+    Ok(Some(Step {
+        result: Some((!(created && empty)).then(|| after.into_bytes())),
         keep_copy: Some(current),
-    })
+    }))
 }
 
 fn refusal(found: &Stored) -> String {

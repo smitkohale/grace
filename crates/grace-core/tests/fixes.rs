@@ -483,6 +483,44 @@ fn undoing_one_block_keeps_the_others() {
     assert_eq!(hooks(), HookPlan::default());
 }
 
+/// Both blocks watch commands, so the second one found Grace's hook there
+/// already, and changed no settings.
+#[test]
+fn undoing_a_block_keeps_the_hook_another_one_shares() {
+    let yarn = Check {
+        kind: CheckKind::BashForbid {
+            pattern: r"\byarn\b".into(),
+        },
+        block: false,
+    };
+    let mut s = setup_from(
+        "verdict_ignored.jsonl",
+        &[
+            ("R1", R1, Some(npm(false))),
+            ("R2", "Never use yarn.", Some(yarn)),
+        ],
+    );
+    let before = files(&s.project);
+    let settings = claude_settings::settings_path(&s.project);
+    let block = |s: &mut Setup, id: &str| {
+        let (cli, project) = (Some(s.cli.as_path()), s.project.clone());
+        fixes::apply_block(&mut s.store, &s.grace_home, cli, &project, id, true, &[])
+            .unwrap()
+            .group_id
+            .expect("a change group")
+    };
+    let r1 = block(&mut s, "R1");
+    let hook = fs::read(&settings).unwrap();
+    let r2 = block(&mut s, "R2");
+    assert_eq!(fs::read(&settings).unwrap(), hook);
+
+    changes::undo_group(&mut s.store, &s.grace_home, r1).unwrap();
+    assert_eq!(fs::read(&settings).unwrap(), hook, "R2's block needs it");
+    // Nothing needs it any more, and Grace made the file.
+    changes::undo_group(&mut s.store, &s.grace_home, r2).unwrap();
+    assert_eq!(files(&s.project), before);
+}
+
 #[test]
 fn undo_leaves_files_someone_changed_after_a_fix() {
     let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
