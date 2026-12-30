@@ -68,7 +68,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". Uncommitted changes appear a moment after the card, since git can be slow.
 - Each card ends with one **Next step**, and a link to act on it: "Look at why R1 broke", "Carry on with “Add the tea list”.", "Review the 3 uncommitted files, then commit them.", or "Pick up from what you last asked".
 - Buttons: **Open project**, and from M4 **Continue in…**: the other AI on this computer that Grace can read (Codex after Claude Code, and the other way round; ChatGPT, Claude and Gemini join in M6). It's the project page's main button too.
-- A hand-off that lost rules is one of the things that need a look: "R1 was lost in a hand-off to Codex in Maple & Moss."
+- A hand-off that lost rules is one of the things that need a look: "R1 didn't make it to Codex after the hand-off in Maple & Moss."
 - When there's an AI on this computer that Grace doesn't read yet, one line offers it: "I found Codex on this computer. Shall I read its sessions too?", with the folder she'd read, **Read its sessions** and **Not now**. She asks once.
 - Empty state, with Grace: "No sessions in the last 30 days. Start a chat in Claude Code or Codex and I'll pick it up." It names the AIs she reads. During the first scan she says she's still reading.
 

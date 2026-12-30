@@ -217,7 +217,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 5. `handoff::arrivals` finds the chats with the mark, wherever they are, and says what arrived in each: the note (whole, edited or in part), and every rule and decision.
 6. If a rule breaks in such a chat and was never there, `verdict.rs` looks at the first AI's session, as it was when the note was written. If the rule was there, it got lost in the hand-off, and the verdict cites a line in each session. `fixes.rs` then puts the rule where the second AI loads it.
 7. After each scan, `handoff::look_for_lost` looks at the hand-offs whose chats have grown, and saves which rules each one lost. `live.rs` notifies once for each, and Home lists them. Rules that weren't going to load when the person carried on don't count, nor do those they changed since.
-8. In the window, `useCarryOn` copies the note first and then asks the API to open the app. `HandoffPage` asks for a scan every few seconds until there's an answer, then less and less, and only while the page can be seen.
+8. In the window, `useCarryOn` copies the note first and then asks the API to open the app. `HandoffPage` asks for a scan every 4 seconds for 5 minutes, then every 30, until there's an answer, and only while the page can be seen.
 
 ## 5. What Grace keeps, and where
 
