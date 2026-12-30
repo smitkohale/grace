@@ -505,6 +505,33 @@ fn older_parser_state_is_reparsed() {
     assert_eq!(s.event_count(), 17, "re-read from the start, not appended");
 }
 
+/// Before version 5, two scans that ran at once could save a session twice
+/// (see above). Reading every session again puts that right.
+#[test]
+fn a_session_that_an_older_grace_saved_twice_is_put_right() {
+    let mut s = setup();
+    fs::write(&s.file, fixture_text("compaction.jsonl")).unwrap();
+    let old: Vec<Box<dyn Adapter>> = vec![Box::new(Versioned(ClaudeCode::new(s.root.clone()), 4))];
+    scan(&mut s.store, &old, &Redactor::default(), &mut |_| {}).unwrap();
+    let once = s.event_count();
+    let database = s._dir.path().join("grace home/grace.db");
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO events (session_ref, seq, kind, label, line_no, turn, summary)
+                 SELECT session_ref, seq + 1000, kind, label, line_no, turn, summary FROM events;
+             UPDATE sessions SET event_count = 2 * event_count;",
+        )
+        .unwrap();
+    assert_eq!(s.event_count(), 2 * once);
+
+    s.run();
+    assert_eq!(s.event_count(), once);
+    let session = s.store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
+    let detail = s.store.session_detail(session, None, 100).unwrap().unwrap();
+    assert_eq!(detail.events.len() as u64, once);
+}
+
 #[test]
 fn unknown_types_are_recorded_as_drift() {
     let mut s = setup();

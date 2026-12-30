@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 // 2: blob index, and requests keep their base and tail hashes (M1).
 // 3: tool calls, user messages and tool results keep their line's byte offset (M2).
 // 4: each task's words and status, and the files edits changed (M3).
-const PARSER_VERSION: u32 = 4;
+// 5: nothing new. Two scans at once could save a session twice until then (M4).
+const PARSER_VERSION: u32 = 5;
 
 /// Entry types that carry no event: bookkeeping, or context Grace doesn't need yet.
 const IGNORED_TYPES: &[&str] = &[
