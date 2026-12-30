@@ -279,6 +279,16 @@ fn called(tool: &str, given: Option<Value>) -> Vec<Call> {
     }
 }
 
+/// What Codex asks a hook about: a command, `Bash` in every shell, or a patch.
+/// Both are in `command`.
+pub(crate) fn asked(tool: &str, input: &Value) -> Vec<Call> {
+    match tool {
+        "Bash" => command(input),
+        APPLY_PATCH => called(tool, Some(input["command"].clone())),
+        _ => other(tool, input.clone()),
+    }
+}
+
 fn other(tool: &str, input: Value) -> Vec<Call> {
     let tool = tool.to_string();
     vec![Call::Other { tool, input }]

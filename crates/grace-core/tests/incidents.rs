@@ -2,7 +2,6 @@
 //! Grace's hook refused aren't breaks, and each rule broken in a session is one
 //! incident. Synthetic "Maple & Moss" sessions, moved into a real temp project.
 
-use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::changes::{self, Write};
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
@@ -16,6 +15,7 @@ use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
 use grace_core::verdict::VerdictKind;
+use grace_core::{Redactor, ToolId};
 use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -166,6 +166,7 @@ impl Setup {
         hooklog::append(
             &self.grace_home,
             &Entry {
+                ai: ToolId::ClaudeCode,
                 ts: "2026-11-30T10:00:05.400Z".into(),
                 project: Some(self.project.display().to_string()),
                 session_id: SESSION.into(),

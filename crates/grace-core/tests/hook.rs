@@ -3,7 +3,7 @@
 
 use grace_core::hook::{HookInput, Reply, find_project, pre_tool_use, reply_json, session_start};
 use grace_core::hooklog::{self, Decision, Entry, HookLog};
-use grace_core::{keep, timefmt};
+use grace_core::{ToolId, keep, timefmt};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -41,6 +41,7 @@ impl Setup {
     fn call(&self, session: &str, tool: &str, input: Value) -> HookInput {
         HookInput {
             session_id: session.into(),
+            transcript_path: None,
             cwd: Some(self.project.clone()),
             hook_event_name: "PreToolUse".into(),
             tool_name: Some(tool.into()),
@@ -428,6 +429,7 @@ fn input_hash_ignores_key_order() {
 
 fn entry(n: u32, session: &str, project: &str, decision: Decision) -> Entry {
     Entry {
+        ai: ToolId::ClaudeCode,
         ts: timefmt::now_rfc3339(),
         project: Some(project.into()),
         session_id: session.into(),

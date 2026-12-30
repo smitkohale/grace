@@ -1,7 +1,8 @@
 //! Grace's hook for Claude Code (design §6). Claude Code runs `grace hook
 //! claude-code pre-tool-use` before each tool call the project's blocks
 //! cover, and `grace hook claude-code session-start` after a compaction, or
-//! when a session starts in a project with the brief on.
+//! when a session starts in a project with the brief on. What's different for
+//! Codex is in [`codex`].
 //!
 //! The hook reads only the project's `.grace/keep.toml` and its brief, writes
 //! only its log and per-session notes under `~/.grace`, and never opens the
@@ -9,6 +10,7 @@
 //! When something of Grace's own goes wrong, the call goes ahead and the
 //! error goes to the log: a broken Grace never stops someone's work.
 
+pub mod codex;
 mod sample;
 
 use crate::briefs;
@@ -17,7 +19,7 @@ use crate::hooklog::{self, Decision, Entry};
 use crate::keep::{self, Keep, Rule};
 use crate::process;
 use crate::redact::{Redactor, truncate_chars};
-use crate::timefmt;
+use crate::{ToolId, timefmt};
 use anyhow::{Context as _, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,21 +31,25 @@ use std::process::{ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// What Claude Code sends a hook on stdin: the fields Grace uses.
+/// What Claude Code and Codex send a hook on stdin: the fields Grace uses.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct HookInput {
     pub session_id: String,
+    /// The session's own file.
+    pub transcript_path: Option<PathBuf>,
+    /// In Codex, the folder the command runs in, not always the chat's own.
     pub cwd: Option<PathBuf>,
     pub hook_event_name: String,
     pub tool_name: Option<String>,
     pub tool_input: Value,
     pub tool_use_id: Option<String>,
-    /// For SessionStart: `startup`, `resume`, `clear` or `compact`.
+    /// For SessionStart: `startup`, `resume`, `clear` or `compact`, and
+    /// `fork` in Codex.
     pub source: Option<String>,
 }
 
-/// What the hook tells Claude Code.
+/// What the hook tells the AI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     /// Refuse the call, in the rule's own words: "R1: Use pnpm, never npm.".
@@ -76,20 +82,19 @@ pub fn pre_tool_use(input: &HookInput, grace_home: &Path) -> Reply {
         Some(project) => decide(input, tool, project, grace_home),
         None => Ok(Reply::Allow),
     };
-    log(
-        grace_home,
-        input,
-        tool,
-        project.as_deref(),
-        &outcome,
-        started,
-    );
+    let project = project.as_deref();
+    let ai = ToolId::ClaudeCode;
+    log(grace_home, ai, input, tool, project, &outcome, started);
     outcome.unwrap_or(Reply::Allow)
 }
 
 /// After a compaction, sends the project's pinned rules back to the model in
 /// the block's format. Other starts get the project's brief, when it's on.
 pub fn session_start(input: &HookInput, grace_home: &Path) -> Reply {
+    started(ToolId::ClaudeCode, input, grace_home)
+}
+
+fn started(ai: ToolId, input: &HookInput, grace_home: &Path) -> Reply {
     let started = Instant::now();
     let project = input.cwd.as_deref().and_then(find_project);
     let outcome = match (input.source.as_deref(), &project, &input.cwd) {
@@ -99,26 +104,21 @@ pub fn session_start(input: &HookInput, grace_home: &Path) -> Reply {
         }
         _ => Ok(Reply::Allow),
     };
-    log(
-        grace_home,
-        input,
-        "SessionStart",
-        project.as_deref(),
-        &outcome,
-        started,
-    );
+    let project = project.as_deref();
+    let event = "SessionStart";
+    log(grace_home, ai, input, event, project, &outcome, started);
     outcome.unwrap_or(Reply::Allow)
 }
 
-/// Logs input from Claude Code that Grace couldn't read. The hook then says
+/// Logs input from the AI that Grace couldn't read. The hook then says
 /// nothing, so the call goes ahead.
-pub fn unreadable(event: &str, error: anyhow::Error, grace_home: &Path) {
-    let input = HookInput::default();
-    log(grace_home, &input, event, None, &Err(error), Instant::now());
+pub fn unreadable(ai: ToolId, event: &str, error: anyhow::Error, grace_home: &Path) {
+    let (input, now) = (HookInput::default(), Instant::now());
+    log(grace_home, ai, &input, event, None, &Err(error), now);
 }
 
-/// Claude Code's JSON for a reply to `event` (`PreToolUse` or `SessionStart`),
-/// or `None` when the hook prints nothing.
+/// The JSON for a reply to `event` (`PreToolUse` or `SessionStart`), the same
+/// for Claude Code and Codex, or `None` when the hook prints nothing.
 pub fn reply_json(reply: &Reply, event: &str) -> Option<String> {
     let output = match reply {
         Reply::Deny { reason, .. } if event == "PreToolUse" => json!({
@@ -220,6 +220,14 @@ impl Block {
     fn ordered(&self) -> bool {
         matches!(self.check.kind, CheckKind::RequireBefore { .. })
     }
+
+    fn deny(&self, reason: String, matched: String) -> Reply {
+        Reply::Deny {
+            rule_id: self.rule.id.clone(),
+            reason,
+            matched,
+        }
+    }
 }
 
 fn blocks(project: &Path) -> Result<Vec<Block>> {
@@ -260,42 +268,69 @@ pub fn refusing_rules(project: &Path, tool: &str, tool_input: &Value) -> Result<
 
 fn decide(input: &HookInput, tool: &str, project: &Path, grace_home: &Path) -> Result<Reply> {
     let blocks = blocks(project)?;
-    let call = Call {
-        tool,
-        input: &input.tool_input,
-    };
+    let notes = notes_path(grace_home, ToolId::ClaudeCode, &input.session_id);
+    let calls = [(tool.to_string(), input.tool_input.clone())];
+    Ok(match first_refused(&blocks, &calls, project, &notes)? {
+        Some(Refused { block, matched, .. }) => {
+            let reason = format!("{}: {}", block.rule.id, block.rule.text);
+            block.deny(reason, matched)
+        }
+        None => Reply::Allow,
+    })
+}
+
+/// A call that a block refuses.
+struct Refused<'b> {
+    /// Which of the calls.
+    call: usize,
+    block: &'b Block,
+    matched: String,
+}
+
+/// The first of `calls`, each a tool and its input, that a block refuses. They
+/// go ahead together or not at all.
+fn first_refused<'b>(
+    blocks: &'b [Block],
+    calls: &[(String, Value)],
+    project: &Path,
+    notes_path: &Path,
+) -> Result<Option<Refused<'b>>> {
     // Only commands count for "run this first": other tools leave the
     // session's notes alone.
-    let ordered = COMMAND_TOOLS.contains(&tool) && blocks.iter().any(Block::ordered);
-    let notes_path = notes_path(grace_home, &input.session_id);
+    let is_command = |tool: &str| COMMAND_TOOLS.contains(&tool);
+    let ordered =
+        calls.iter().any(|(tool, _)| is_command(tool)) && blocks.iter().any(Block::ordered);
     let mut notes = if ordered {
-        load_notes(&notes_path)?
+        load_notes(notes_path)?
     } else {
         BTreeMap::new()
     };
     let before = notes.clone();
-    for block in &blocks {
-        let tracked = ordered && block.ordered();
-        let mut order = match tracked {
-            true => notes.get(&block.rule.id).copied().unwrap_or_default(),
-            false => OrderState::default(),
-        };
-        if let Some(matched) = block.compiled.check(&call, project, &mut order) {
-            return Ok(Reply::Deny {
-                rule_id: block.rule.id.clone(),
-                reason: format!("{}: {}", block.rule.id, block.rule.text),
-                matched: matched.part,
-            });
-        }
-        if tracked {
-            notes.insert(block.rule.id.clone(), order);
+    for (n, (tool, input)) in calls.iter().enumerate() {
+        let call = Call { tool, input };
+        for block in blocks {
+            let tracked = is_command(tool) && block.ordered();
+            let mut order = match tracked {
+                true => notes.get(&block.rule.id).copied().unwrap_or_default(),
+                false => OrderState::default(),
+            };
+            if let Some(matched) = block.compiled.check(&call, project, &mut order) {
+                return Ok(Some(Refused {
+                    call: n,
+                    block,
+                    matched: matched.part,
+                }));
+            }
+            if tracked {
+                notes.insert(block.rule.id.clone(), order);
+            }
         }
     }
     // The call goes ahead, so what it runs counts for "run this first".
     if notes != before {
-        save_notes(&notes_path, &notes)?;
+        save_notes(notes_path, &notes)?;
     }
-    Ok(Reply::Allow)
+    Ok(None)
 }
 
 fn pinned_block(project: &Path) -> Result<Reply> {
@@ -315,6 +350,7 @@ fn pinned_block(project: &Path) -> Result<Reply> {
 
 fn log(
     grace_home: &Path,
+    ai: ToolId,
     input: &HookInput,
     tool: &str,
     project: Option<&Path>,
@@ -342,6 +378,7 @@ fn log(
     };
     let entry = Entry {
         ts: timefmt::now_rfc3339(),
+        ai,
         project: project.map(|path| path.to_string_lossy().into_owned()),
         session_id: input.session_id.clone(),
         tool_use_id: input.tool_use_id.clone(),
@@ -357,9 +394,9 @@ fn log(
     let _ = hooklog::append(grace_home, &entry);
 }
 
-/// `~/.grace/state/claude-code-<session>.json`, with the session ID cut down
-/// to letters, digits and `-`.
-fn notes_path(grace_home: &Path, session_id: &str) -> PathBuf {
+/// `~/.grace/state/<AI>-<session>.json`, with the session ID cut down to
+/// letters, digits and `-`.
+fn notes_path(grace_home: &Path, ai: ToolId, session_id: &str) -> PathBuf {
     let safe: String = session_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -370,7 +407,8 @@ fn notes_path(grace_home: &Path, session_id: &str) -> PathBuf {
     } else {
         safe
     };
-    hooklog::state_dir(grace_home).join(format!("claude-code-{safe}.json"))
+    let ai = ai.to_string().replace('_', "-");
+    hooklog::state_dir(grace_home).join(format!("{ai}-{safe}.json"))
 }
 
 fn load_notes(path: &Path) -> Result<BTreeMap<String, OrderState>> {

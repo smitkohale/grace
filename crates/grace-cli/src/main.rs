@@ -11,6 +11,7 @@ mod rules;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use grace_core::ToolId;
 use grace_core::api::{self, ApiOptions};
 use grace_core::discover::{self, DiscoveryEnv};
 use grace_core::store::{SessionQuery, Store};
@@ -109,7 +110,8 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
-    /// Grace's hook for Claude Code, and a test that each block works.
+    /// Grace's hook for Claude Code and Codex, and a test that each block
+    /// works.
     Hook {
         #[command(subcommand)]
         action: HookAction,
@@ -207,6 +209,9 @@ enum HookAction {
     /// What Claude Code runs: pre-tool-use or session-start. Reads Claude
     /// Code's input, answers on stdout, and always exits 0.
     ClaudeCode { event: String },
+    /// What Codex runs: pre-tool-use or session-start. Reads Codex's input,
+    /// answers on stdout, and always exits 0.
+    Codex { event: String },
     /// Send a sample call for each rule with Block on through the hook, and
     /// check that it's refused; and check that a new session gets where you
     /// left off, when that's on. Exits with 1 when one doesn't work.
@@ -272,15 +277,17 @@ enum KeepAction {
 }
 
 fn main() -> ExitCode {
-    // Claude Code runs `grace hook claude-code EVENT` before tool calls. It
-    // skips the argument parser, whose errors exit with 2: Claude Code takes
-    // that as a refusal, and a broken Grace must never stop someone's work.
+    // Claude Code and Codex run `grace hook AI EVENT` before tool calls. It
+    // skips the argument parser, whose errors exit with 2: both take that as
+    // a refusal, and a broken Grace must never stop someone's work.
     let args: Vec<OsString> = std::env::args_os().collect();
-    if let [_, first, second, event] = args.as_slice() {
-        if first == "hook" && second == "claude-code" && !event.to_string_lossy().starts_with('-') {
-            hook::claude_code(event);
-            return ExitCode::SUCCESS;
-        }
+    if let [_, first, ai, event] = args.as_slice()
+        && first == "hook"
+        && let Some(ai) = hook::ai(ai)
+        && !event.to_string_lossy().starts_with('-')
+    {
+        hook::answer(ai, event);
+        return ExitCode::SUCCESS;
     }
     let cli = Cli::parse_from(args);
     if let Command::Hook {
@@ -339,7 +346,11 @@ fn main() -> ExitCode {
         }
         Command::Hook { action } => match action {
             HookAction::ClaudeCode { event } => {
-                hook::claude_code(event.as_ref());
+                hook::answer(ToolId::ClaudeCode, event.as_ref());
+                Ok(())
+            }
+            HookAction::Codex { event } => {
+                hook::answer(ToolId::Codex, event.as_ref());
                 Ok(())
             }
             HookAction::SelfTest { .. } => unreachable!("handled above"),

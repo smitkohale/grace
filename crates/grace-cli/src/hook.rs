@@ -1,23 +1,32 @@
-//! `grace hook`: what Claude Code runs before tool calls and when a session
-//! starts or is compacted, and a test that it works.
+//! `grace hook`: what Claude Code and Codex run before tool calls and when a
+//! session starts or is compacted, and a test that it works.
 
 use crate::rules;
 use anyhow::{Context, Result, bail};
-use grace_core::changes;
 use grace_core::claude_settings::{self, HookPlan};
-use grace_core::hook::{self, HookInput, SelfTestResult};
+use grace_core::hook::{self, HookInput, SelfTestResult, codex};
 use grace_core::keep::Keep;
 use grace_core::paths;
 use grace_core::store::Store;
+use grace_core::{ToolId, changes};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Answers one Claude Code hook call: `pre-tool-use` or `session-start`.
+/// The AI in `grace hook AI EVENT`.
+pub fn ai(name: &OsStr) -> Option<ToolId> {
+    match name.to_str()? {
+        "claude-code" => Some(ToolId::ClaudeCode),
+        "codex" => Some(ToolId::Codex),
+        _ => None,
+    }
+}
+
+/// Answers one hook call of `ai`: `pre-tool-use` or `session-start`.
 /// Whatever goes wrong, it says nothing, so the call goes ahead; the reason
 /// goes to Grace's hook log.
-pub fn claude_code(event: &OsStr) {
-    // Read everything first, so Claude Code never writes into a closed pipe.
+pub fn answer(ai: ToolId, event: &OsStr) {
+    // Read everything first, so the AI never writes into a closed pipe.
     let mut input = Vec::new();
     let read = io::stdin().read_to_end(&mut input);
     let event = match event.to_str() {
@@ -29,11 +38,16 @@ pub fn claude_code(event: &OsStr) {
     let parsed = read
         .map_err(anyhow::Error::from)
         .and_then(|_| Ok(serde_json::from_slice::<HookInput>(&input)?))
-        .context("Grace couldn't read what Claude Code sent");
-    let reply = match parsed {
-        Ok(input) if event == "PreToolUse" => hook::pre_tool_use(&input, &grace_home),
-        Ok(input) => hook::session_start(&input, &grace_home),
-        Err(err) => return hook::unreadable(event, err, &grace_home),
+        .with_context(|| format!("Grace couldn't read what {} sent", ai.display_name()));
+    let input = match parsed {
+        Ok(input) => input,
+        Err(err) => return hook::unreadable(ai, event, err, &grace_home),
+    };
+    let reply = match (ai, event) {
+        (ToolId::Codex, "PreToolUse") => codex::pre_tool_use(&input, &grace_home),
+        (ToolId::Codex, _) => codex::session_start(&input, &grace_home),
+        (_, "PreToolUse") => hook::pre_tool_use(&input, &grace_home),
+        _ => hook::session_start(&input, &grace_home),
     };
     if let Some(json) = hook::reply_json(&reply, event) {
         let _ = writeln!(io::stdout().lock(), "{json}");

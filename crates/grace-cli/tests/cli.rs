@@ -789,9 +789,13 @@ check = { type = "path_forbid", glob = "migrations/**", block = true }
 
 /// Runs `grace hook claude-code EVENT` with `input` on stdin: (exit code, stdout).
 fn hook(home: &FakeHome, event: &str, input: &str) -> (Option<i32>, String) {
+    hook_for(home, "claude-code", event, input)
+}
+
+fn hook_for(home: &FakeHome, ai: &str, event: &str, input: &str) -> (Option<i32>, String) {
     let mut child = home
         .grace()
-        .args(["hook", "claude-code", event])
+        .args(["hook", ai, event])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -856,6 +860,50 @@ fn hook_prints_claude_codes_deny_json() {
         decisions,
         [Decision::Deny, Decision::Allow, Decision::Error]
     );
+}
+
+/// Codex takes the same answers, but doesn't tell its model which of the
+/// commands it ran was refused.
+#[test]
+fn hook_answers_codex_too() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let call = |command: &str| {
+        json!({
+            "session_id": "s1", "transcript_path": null, "cwd": project,
+            "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": { "command": command }, "tool_use_id": "exec-1"
+        })
+        .to_string()
+    };
+    let ask = |event: &str, input: &str| hook_for(&home, "codex", event, input);
+    let (code, out) = ask("pre-tool-use", &call("npm install left-pad"));
+    assert_eq!(code, Some(0));
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(
+        reply["hookSpecificOutput"]["permissionDecisionReason"],
+        "R1: Use pnpm, never npm. (Grace stopped `npm install`.)"
+    );
+    // Allowed, or whatever goes wrong: nothing printed, and the call goes ahead.
+    let nothing = (Some(0), String::new());
+    assert_eq!(ask("pre-tool-use", &call("pnpm install")), nothing);
+    assert_eq!(ask("pre-tool-use", "not JSON"), nothing);
+    assert_eq!(ask("stop", &call("npm install")), nothing);
+
+    let log = grace_core::hooklog::read_since(&home.grace_home, 0).unwrap();
+    let entries: Vec<_> = log.entries.iter().map(|e| (e.ai, e.decision)).collect();
+    use grace_core::hooklog::Decision;
+    let codex = grace_core::ToolId::Codex;
+    assert_eq!(
+        entries,
+        [
+            (codex, Decision::Deny),
+            (codex, Decision::Allow),
+            (codex, Decision::Error)
+        ]
+    );
+    let why = log.entries[2].error.as_deref().unwrap();
+    assert!(why.contains("what Codex sent"), "{why}");
 }
 
 /// Grace's hooks in the project's Claude Code settings, running this build.
