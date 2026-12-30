@@ -121,23 +121,11 @@ pub struct Arrival {
     pub request_line: Option<u64>,
     pub rules: Vec<Arrived>,
     pub decisions: Vec<Arrived>,
+    /// How many of them arrived. `None` before that line.
+    pub got: Option<Got>,
 }
 
 impl Arrival {
-    /// How many of the rules and decisions arrived, once that's known.
-    pub fn got(&self) -> Option<Got> {
-        let arrived = |one: &&Arrived| one.status == Some(Status::Reached);
-        let count = |all: &[Arrived]| Count {
-            arrived: all.iter().filter(arrived).count(),
-            of: all.len(),
-        };
-        self.request_line?;
-        Some(Got {
-            rules: count(&self.rules),
-            decisions: count(&self.decisions),
-        })
-    }
-
     /// The rules that would have loaded, and then weren't there.
     fn lost(&self) -> impl Iterator<Item = &Carried> {
         let lost = |one: &&Arrived| one.carried.loads && one.status == Some(Status::Lost);
@@ -166,7 +154,21 @@ pub struct Got {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Count {
     pub arrived: usize,
+    /// The ones that nobody can check, because part of what the AI was given
+    /// isn't on record.
+    pub unsure: usize,
     pub of: usize,
+}
+
+impl Count {
+    fn of(all: &[Arrived]) -> Count {
+        let how_many = |status| all.iter().filter(|one| one.status == Some(status)).count();
+        Count {
+            arrived: how_many(Status::Reached),
+            unsure: how_many(Status::NotOnRecord),
+            of: all.len(),
+        }
+    }
 }
 
 /// What it takes to carry on in `to`, from the project's last session, or its
@@ -529,6 +531,9 @@ pub fn arrivals(store: &Store, handoff: &Handoff) -> Result<Vec<Arrival>> {
                 why: why.and_then(|(absence, status)| absence.why(one, status)),
             }
         });
+        let rules: Vec<_> = arrived.by_ref().take(handoff.rules.len()).collect();
+        let decisions: Vec<_> = arrived.collect();
+        let request_line = check.as_ref().and_then(|check| check.request_line);
         arrivals.push(Arrival {
             session_ref: sent.session_ref,
             tool,
@@ -536,9 +541,13 @@ pub fn arrivals(store: &Store, handoff: &Handoff) -> Result<Vec<Arrival>> {
             at: sent.at,
             elsewhere,
             note: how_much_of(&handoff.note, &message),
-            request_line: check.as_ref().and_then(|check| check.request_line),
-            rules: arrived.by_ref().take(handoff.rules.len()).collect(),
-            decisions: arrived.collect(),
+            request_line,
+            got: request_line.map(|_| Got {
+                rules: Count::of(&rules),
+                decisions: Count::of(&decisions),
+            }),
+            rules,
+            decisions,
         });
     }
     Ok(arrivals)

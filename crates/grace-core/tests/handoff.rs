@@ -978,6 +978,38 @@ fn a_note_can_come_later_in_a_session() {
     assert!(found.checks.iter().all(reached), "{found:?}");
 }
 
+/// Older versions of Codex don't write down what they keep when they make
+/// room, so a rule that isn't there may have been.
+#[test]
+fn counts_what_nobody_can_check_apart() {
+    let mut s = Setup::new();
+    let handoff = s.handed_over(true);
+    let mut lines = s.answered("Which menu is this?");
+    lines.push((
+        "compacted",
+        json!({ "message": "They asked about a menu." }),
+    ));
+    lines.extend(asks(&handoff.note));
+    s.save_chat(1, &lines);
+    assert_eq!(s.arrivals(&handoff)[0].got, None, "it hasn't answered yet");
+    lines.push(said("assistant", "On it."));
+    s.save_chat(1, &lines);
+    assert_eq!(
+        s.arrival(&handoff),
+        "codex 8, Whole note: R1 not_on_record, R2 not_on_record, D1 not_on_record"
+    );
+    let count = |of| Count {
+        arrived: 0,
+        unsure: of,
+        of,
+    };
+    let got = Got {
+        rules: count(2),
+        decisions: count(1),
+    };
+    assert_eq!(s.arrivals(&handoff)[0].got, Some(got));
+}
+
 /// The person decides where to paste it.
 #[test]
 fn a_note_can_go_to_another_tool_than_planned() {
@@ -1675,7 +1707,11 @@ fn the_timeline_has_the_hand_off_between_the_two_sessions() {
     };
     let tools: Vec<_> = items.iter().map(tool).collect();
     assert_eq!(tools, [Some(ToolId::Codex), None, Some(ToolId::ClaudeCode)]);
-    let count = |arrived, of| Count { arrived, of };
+    let count = |arrived, of| Count {
+        arrived,
+        unsure: 0,
+        of,
+    };
     let got = Got {
         rules: count(1, 2),
         decisions: count(1, 1),

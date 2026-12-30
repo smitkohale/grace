@@ -1072,7 +1072,8 @@ fn save_chat(server: &Server, id: &str, lines: &[chat::Line]) {
     let name = format!("rollout-2026-12-29T10-00-00-{id}.jsonl");
     fs::write(
         sessions.join(name),
-        text.replace("2026-12-29", &today[..10]),
+        // Only when each line was written, not what it says.
+        text.replace("2026-12-29T", &today[..11]),
     )
     .unwrap();
 }
@@ -1193,7 +1194,8 @@ fn a_hand_off_through_the_api() {
     let arrival = &view["arrivals"][0];
     assert_eq!(
         (&arrival["tool"], &arrival["note"]),
-        (&json!("codex"), &json!("whole"))
+        (&json!("codex"), &json!("whole")),
+        "{note}"
     );
     for rule in arrival["rules"].as_array().unwrap() {
         assert_eq!(
@@ -1201,6 +1203,13 @@ fn a_hand_off_through_the_api() {
             (&json!("reached"), &Value::Null)
         );
     }
+    assert_eq!(
+        arrival["got"],
+        json!({
+            "rules": { "arrived": 2, "unsure": 0, "of": 2 },
+            "decisions": { "arrived": 0, "unsure": 0, "of": 0 },
+        })
+    );
 
     // Each AI has a column on the Rules tab, the latest first.
     let checks = server.ok("GET", &format!("/api/projects/{id}/manifest"), None);

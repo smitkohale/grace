@@ -169,7 +169,6 @@ fn handoffs(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<Timel
         let ours = handoff.project_path == project.path;
         for arrival in handoff::arrivals(store, &handoff)? {
             let here = arrival.elsewhere.as_ref() == Some(&project.path);
-            let got = arrival.got();
             let Some(at) = arrival.at.filter(|at| at.as_str() >= from) else {
                 continue;
             };
@@ -188,7 +187,7 @@ fn handoffs(store: &Store, project: &ProjectRow, from: &str) -> Result<Vec<Timel
                         turn: None,
                     },
                     note: arrival.note,
-                    got,
+                    got: arrival.got,
                 },
             });
         }
