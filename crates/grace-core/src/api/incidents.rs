@@ -295,13 +295,10 @@ pub(super) async fn fix_preview(
     State(state): State<Shared>,
     Path(id): Path<i64>,
 ) -> ApiResult<FixPlan> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let store = Store::open(&db)?;
+        let store = Store::open(&state.db_path())?;
         exists(&store, id)?;
-        fixes::plan(&store, &grace_home, cli.as_deref(), id)
+        fixes::plan(&store, &state.hooks()?, id)
             .map(Json)
             .map_err(refused)
     })
@@ -315,13 +312,10 @@ pub(super) async fn fix_apply(
     Path(id): Path<i64>,
     Json(choice): Json<FixChoice>,
 ) -> ApiResult<AppliedFix> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let mut store = Store::open(&db)?;
+        let mut store = Store::open(&state.db_path())?;
         exists(&store, id)?;
-        fixes::apply(&mut store, &grace_home, cli.as_deref(), id, &choice)
+        fixes::apply(&mut store, &state.hooks()?, id, &choice)
             .map(Json)
             .map_err(refused)
     })
@@ -333,12 +327,10 @@ pub(super) async fn save_report(
     State(state): State<Shared>,
     Path(id): Path<i64>,
 ) -> ApiResult<Change> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
     blocking_api(move || {
-        let mut store = Store::open(&db)?;
+        let mut store = Store::open(&state.db_path())?;
         exists(&store, id)?;
-        fixes::save_report(&mut store, &grace_home, id)
+        fixes::save_report(&mut store, &state.hooks()?, id)
             .map(Json)
             .map_err(refused)
     })

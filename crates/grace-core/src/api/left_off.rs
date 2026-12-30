@@ -181,7 +181,7 @@ pub(super) async fn uncommitted(
 
 #[derive(Debug, Serialize)]
 pub(super) struct Brief {
-    /// Whether new Claude Code sessions in the project get it.
+    /// Whether new sessions in the project get it.
     on: bool,
     /// What a session starting now would get; `null` before the project's
     /// first session.
@@ -189,12 +189,11 @@ pub(super) struct Brief {
 }
 
 pub(super) async fn brief(State(state): State<Shared>, Path(id): Path<i64>) -> ApiResult<Brief> {
-    let db = state.db_path();
     blocking_api(move || {
-        let store = Store::open(&db)?;
+        let store = Store::open(&state.db_path())?;
         let folder = folder(&store, id)?;
         Ok(Json(Brief {
-            on: briefs::is_on(FsPath::new(&folder)),
+            on: briefs::is_on(&state.opts.grace_home, FsPath::new(&folder)),
             text: briefs::text(&store, id, timefmt::now_ms())?,
         }))
     })
@@ -208,12 +207,10 @@ pub(super) async fn brief_preview(
     Path(id): Path<i64>,
     Query(query): Query<SwitchQuery>,
 ) -> ApiResult<SwitchPlan> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let project = Store::open(&db)?.project(id)?.ok_or(ApiError::NotFound)?;
-        briefs::plan(&grace_home, cli.as_deref(), &project, query.on)
+        let store = Store::open(&state.db_path())?;
+        let project = store.project(id)?.ok_or(ApiError::NotFound)?;
+        briefs::plan(&store, &state.hooks()?, &project, query.on)
             .map(Json)
             .map_err(bad_input)
     })
@@ -236,23 +233,20 @@ pub(super) async fn brief_apply(
     Path(id): Path<i64>,
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<AppliedBrief> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let mut store = Store::open(&db)?;
+        let mut store = Store::open(&state.db_path())?;
         let project = store.project(id)?.ok_or(ApiError::NotFound)?;
+        let hooks = state.hooks()?;
         let switch = briefs::apply(
             &mut store,
-            &grace_home,
-            cli.as_deref(),
+            &hooks,
             &project,
             request.on,
             &request.files,
             timefmt::now_ms(),
         )
         .map_err(bad_input)?;
-        let tried = claude_settings::test_brief(FsPath::new(&project.path), &grace_home);
+        let tried = claude_settings::test_brief(FsPath::new(&project.path), &hooks.grace_home);
         Ok(Json(AppliedBrief {
             switch,
             problem: tried.and_then(Result::err),

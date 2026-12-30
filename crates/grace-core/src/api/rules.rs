@@ -482,20 +482,13 @@ pub(super) async fn block_preview(
     Path((id, rule_id)): Path<(i64, String)>,
     Query(query): Query<SwitchQuery>,
 ) -> ApiResult<SwitchPlan> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let row = project(&Store::open(&db)?, id)?;
-        fixes::plan_block(
-            &grace_home,
-            cli.as_deref(),
-            FsPath::new(&row.path),
-            &rule_id,
-            query.on,
-        )
-        .map(Json)
-        .map_err(bad_input)
+        let store = Store::open(&state.db_path())?;
+        let row = project(&store, id)?;
+        let folder = FsPath::new(&row.path);
+        fixes::plan_block(&store, &state.hooks()?, folder, &rule_id, query.on)
+            .map(Json)
+            .map_err(bad_input)
     })
     .await
 }
@@ -514,16 +507,12 @@ pub(super) async fn block_apply(
     Path((id, rule_id)): Path<(i64, String)>,
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<AppliedSwitch> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let mut store = Store::open(&db)?;
+        let mut store = Store::open(&state.db_path())?;
         let row = project(&store, id)?;
         fixes::apply_block(
             &mut store,
-            &grace_home,
-            cli.as_deref(),
+            &state.hooks()?,
             FsPath::new(&row.path),
             &rule_id,
             request.on,

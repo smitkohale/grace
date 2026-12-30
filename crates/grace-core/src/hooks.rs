@@ -1,0 +1,216 @@
+//! Where Grace's hooks go. Claude Code has them in each project's own
+//! settings. Codex has one list for every project, so there an entry stays as
+//! long as any project needs it.
+
+use crate::claude_settings::{self, HookPlan};
+use crate::codex_settings::{self, CodexHooks};
+use crate::config::Config;
+use crate::connect::PlannedChange;
+use crate::discover::{self, DiscoveryEnv};
+use crate::hooks_file::read_text;
+use crate::keep::{Keep, Rule};
+use crate::store::Store;
+use crate::{ToolId, briefs, sidecar};
+use anyhow::{Result, bail};
+use std::path::{Path, PathBuf};
+
+/// The AIs that get Grace's hooks, and the program the hooks run.
+#[derive(Debug, Clone)]
+pub struct Hooks {
+    pub grace_home: PathBuf,
+    /// The CLI that applying a hook change copies into Grace's folder.
+    /// Without it, the hooks need the copy that's already there.
+    pub cli: Option<PathBuf>,
+    /// The AIs that Grace reads on this computer.
+    pub ais: Vec<ToolId>,
+    /// Codex's own folder.
+    pub codex_home: PathBuf,
+}
+
+/// A file's text as it is, or as the changes at hand will leave it.
+pub(crate) type Read<'r> = &'r dyn Fn(&Path) -> Result<Option<String>>;
+
+impl Hooks {
+    /// For the AIs that Grace reads here, or Claude Code while there's none.
+    pub fn new(env: &DiscoveryEnv, config: &Config, cli: Option<PathBuf>) -> Hooks {
+        let mut ais = discover::reads(env, config);
+        if ais.is_empty() {
+            ais.push(ToolId::ClaudeCode);
+        }
+        Hooks {
+            grace_home: env.grace_home.clone(),
+            cli,
+            ais,
+            codex_home: env.codex_home.clone(),
+        }
+    }
+
+    /// The same, for `ai` too: the one that broke a rule.
+    pub(crate) fn also(&self, ai: ToolId) -> Hooks {
+        let mut ais = vec![ToolId::ClaudeCode, ToolId::Codex];
+        ais.retain(|one| *one == ai || self.covers(*one));
+        Hooks {
+            ais,
+            ..self.clone()
+        }
+    }
+
+    fn covers(&self, ai: ToolId) -> bool {
+        self.ais.contains(&ai)
+    }
+
+    /// The AIs by name: "Claude Code", or "Claude Code or Codex".
+    pub(crate) fn names(&self, between: &str) -> String {
+        let names: Vec<&str> = self.ais.iter().map(|ai| ai.display_name()).collect();
+        names.join(&format!(" {between} "))
+    }
+
+    /// Grace's hooks run the CLI in her folder: it has to be there, or one to
+    /// copy.
+    pub(crate) fn ready(&self) -> Result<()> {
+        if self.cli.is_none() && !self.program().is_file() {
+            bail!(
+                "Grace's safety check program isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn install_program(&self) -> Result<()> {
+        if let Some(cli) = &self.cli {
+            sidecar::install(cli, &self.grace_home)?;
+        }
+        Ok(())
+    }
+
+    fn program(&self) -> PathBuf {
+        sidecar::installed_cli(&self.grace_home)
+    }
+
+    /// Claude Code's settings for `project`, with Grace's hooks as `plan`.
+    pub(crate) fn in_claude_code(
+        &self,
+        project: &Path,
+        plan: &HookPlan,
+    ) -> Result<Vec<PlannedChange>> {
+        claude_settings::planned(project, &self.program(), plan)
+    }
+
+    /// What the blocks in `keep`, the project's rules as they will be, change
+    /// in the AIs' settings. `on` when one was turned on: that's when an AI
+    /// without the hook gets it.
+    pub(crate) fn for_blocks(
+        &self,
+        store: &Store,
+        project: &Path,
+        keep: &Keep,
+        on: bool,
+    ) -> Result<Vec<PlannedChange>> {
+        let mut changes = Vec::new();
+        let now = claude_settings::installed_in(project)?;
+        if self.covers(ToolId::ClaudeCode) || now.pre_tool_use.is_some() {
+            let plan = claude_settings::plan_for(&keep.rules()?, &now);
+            changes.extend(self.in_claude_code(project, &plan)?);
+        }
+        let now = codex_settings::installed_in(&self.codex_home)?;
+        let pre_tool_use = match on {
+            true => now.pre_tool_use || self.covers(ToolId::Codex),
+            false => {
+                let (file, text) = (Keep::path_for(project), keep.to_text());
+                let read = |path: &Path| match path == file {
+                    true => Ok(Some(text.clone())),
+                    false => read_text(path),
+                };
+                now.pre_tool_use
+                    && (has_blocks(project, &read) || self.needed(store, &read)?.pre_tool_use)
+            }
+        };
+        let wanted = CodexHooks {
+            pre_tool_use,
+            ..now
+        };
+        changes.extend(codex_settings::planned(
+            &self.codex_home,
+            &self.program(),
+            wanted,
+        )?);
+        Ok(changes)
+    }
+
+    /// What turning `project`'s note at the start of a session on or off
+    /// changes. In Claude Code the hook in the project's settings says that
+    /// it's on. Without Claude Code, a list in Grace's folder does.
+    pub(crate) fn for_note(
+        &self,
+        store: &Store,
+        project: &Path,
+        name: &str,
+        on: bool,
+    ) -> Result<Vec<PlannedChange>> {
+        let mut changes = Vec::new();
+        let claude_code = self.covers(ToolId::ClaudeCode);
+        if claude_code || !on {
+            let plan = HookPlan {
+                session_start_brief: on,
+                ..claude_settings::installed_in(project)?
+            };
+            changes.extend(self.in_claude_code(project, &plan)?);
+        }
+        if !claude_code || !on {
+            changes.extend(briefs::listed(&self.grace_home, project, name, on)?);
+        }
+        let now = codex_settings::installed_in(&self.codex_home)?;
+        let session_start = match on {
+            true => now.session_start || self.covers(ToolId::Codex),
+            false => {
+                let read = |path: &Path| {
+                    let planned = changes
+                        .iter()
+                        .find(|change| Path::new(&change.path) == path);
+                    match planned {
+                        Some(change) => Ok(Some(change.after.clone())),
+                        None => read_text(path),
+                    }
+                };
+                now.session_start && self.needed(store, &read)?.session_start
+            }
+        };
+        let wanted = CodexHooks {
+            session_start,
+            ..now
+        };
+        changes.extend(codex_settings::planned(
+            &self.codex_home,
+            &self.program(),
+            wanted,
+        )?);
+        Ok(changes)
+    }
+
+    fn needed(&self, store: &Store, read: Read) -> Result<CodexHooks> {
+        needed_in_codex(store, &self.grace_home, read)
+    }
+}
+
+/// The hooks that any of the projects needs in Codex's settings.
+pub(crate) fn needed_in_codex(store: &Store, grace_home: &Path, read: Read) -> Result<CodexHooks> {
+    let mut needed = CodexHooks::default();
+    for project in store.list_projects()? {
+        let folder = Path::new(&project.path);
+        needed.pre_tool_use |= has_blocks(folder, read);
+        needed.session_start |= briefs::is_on_in(grace_home, folder, read);
+    }
+    Ok(needed)
+}
+
+/// Whether a rule in the project has its block on. Rules that Grace can't read
+/// right now may have one.
+fn has_blocks(project: &Path, read: Read) -> bool {
+    let path = Keep::path_for(project);
+    let rules = read(&path).and_then(|text| match text {
+        Some(text) => Keep::parse(&path, &text)?.rules(),
+        None => Ok(Vec::new()),
+    });
+    let blocked = |rule: &Rule| rule.check.as_ref().is_some_and(|check| check.block);
+    rules.map_or(true, |rules| rules.iter().any(blocked))
+}

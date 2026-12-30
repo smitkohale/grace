@@ -5,6 +5,7 @@
 use crate::Redactor;
 use crate::config::{Config, ToolConfig};
 use crate::discover::{self, DiscoveryEnv};
+use crate::hooks::Hooks;
 use crate::scan::{self, ScanReport};
 use crate::store::{SessionQuery, Store};
 use axum::extract::{Path, Query, Request, State};
@@ -85,6 +86,13 @@ impl AppState {
 
     fn db_path(&self) -> PathBuf {
         self.opts.grace_home.join("grace.db")
+    }
+
+    /// Where Grace's hooks go, by her settings as they are now.
+    fn hooks(&self) -> anyhow::Result<Hooks> {
+        let config = Config::load(&self.opts.grace_home)?;
+        let (env, cli) = (&self.opts.discovery, self.opts.cli.clone());
+        Ok(Hooks::new(env, &config, cli))
     }
 }
 

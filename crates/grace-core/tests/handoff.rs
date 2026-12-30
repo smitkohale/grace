@@ -15,6 +15,7 @@ use grace_core::fixes::{self, FixKind};
 use grace_core::handoff::{
     self, Arrival, Carried, Count, Got, Handoff, NoteArrived, Plan, Started,
 };
+use grace_core::hooks::Hooks;
 use grace_core::incidents::{self, IncidentDetail};
 use grace_core::keep::Keep;
 use grace_core::manifest::{self, Status};
@@ -457,12 +458,13 @@ impl Setup {
     fn fixed(&mut self, look: impl FnOnce(&Setup)) -> Vec<String> {
         let id = incidents::list(&self.store, None).unwrap()[0].id;
         let home = self.at("grace");
-        let plan = fixes::plan(&self.store, &home, None, id).unwrap();
+        let hooks = Hooks::new(&self.env(), &Config::default(), None);
+        let plan = fixes::plan(&self.store, &hooks, id).unwrap();
         assert_eq!(plan.kind, FixKind::Connect, "{plan:?}");
         let files: Vec<String> = plan.changes.iter().map(|one| one.file.clone()).collect();
         let before: Vec<_> = files.iter().map(|file| self.read(file)).collect();
         let choice = fixes::FixChoice::default();
-        let applied = fixes::apply(&mut self.store, &home, None, id, &choice).unwrap();
+        let applied = fixes::apply(&mut self.store, &hooks, id, &choice).unwrap();
         look(self);
         changes::undo_group(&mut self.store, &home, applied.group_id).unwrap();
         let after: Vec<_> = files.iter().map(|file| self.read(file)).collect();

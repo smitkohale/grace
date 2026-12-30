@@ -12,6 +12,7 @@ use grace_core::adapters::{Adapter, Codex};
 use grace_core::checks::{Check as RuleCheck, CheckKind};
 use grace_core::connect;
 use grace_core::fixes::{self, FixKind, FixPlan};
+use grace_core::hooks::Hooks;
 use grace_core::incidents::{self, IncidentDetail};
 use grace_core::keep::{Keep, Rule};
 use grace_core::live;
@@ -20,7 +21,7 @@ use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
 use grace_core::verdict::{Citation, Confidence, Verdict, VerdictKind};
-use grace_core::{Redactor, changes};
+use grace_core::{Redactor, ToolId, changes};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -123,6 +124,15 @@ impl Setup {
     /// Codex's own folder.
     fn codex(&self) -> PathBuf {
         self.dir.path().join("codex")
+    }
+
+    fn hooks(&self) -> Hooks {
+        Hooks {
+            grace_home: self.grace_home(),
+            cli: None,
+            ais: vec![ToolId::Codex],
+            codex_home: self.codex(),
+        }
     }
 
     fn file(&self, n: u8) -> PathBuf {
@@ -578,7 +588,7 @@ fn never(prepare: impl Fn(&Setup) -> Option<String>) -> (Verdict, FixPlan) {
     assert_eq!(v.kind, VerdictKind::NeverLoaded, "{}", v.sentence);
     assert_eq!(v.confidence, Confidence::High);
     let id = incidents::list(&s.store, None).unwrap()[0].id;
-    let plan = fixes::plan(&s.store, &s.grace_home(), None, id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks(), id).unwrap();
     (v, plan)
 }
 
@@ -737,7 +747,7 @@ fn a_rule_that_is_in_agents_md_by_now_needs_a_new_chat() {
         fs::write(&change.path, &change.after).unwrap();
     }
     let id = incidents::list(&s.store, None).unwrap()[0].id;
-    let plan = fixes::plan(&s.store, &s.grace_home(), None, id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks(), id).unwrap();
     assert_eq!(plan.kind, FixKind::Advice);
     assert_eq!(
         plan.advice.as_deref(),
@@ -786,7 +796,7 @@ fn lost_when_agents_md_changed() {
             ("break", 10, None),
         ]
     );
-    let plan = fixes::plan(&s.store, &s.grace_home(), None, detail.row.id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks(), detail.row.id).unwrap();
     assert_eq!(plan.kind, FixKind::Connect);
     assert_eq!(changed(&plan), ["AGENTS.md"]);
 }
@@ -1114,7 +1124,7 @@ fn not_on_record_when_the_first_chat_is_gone() {
 
     // Adding it to AGENTS.md helps either way.
     let id = incidents::list(&s.store, None).unwrap()[0].id;
-    let plan = fixes::plan(&s.store, &s.grace_home(), None, id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks(), id).unwrap();
     assert_eq!(plan.kind, FixKind::Connect);
     assert_eq!(changed(&plan), ["AGENTS.md"]);
 }
@@ -1363,7 +1373,7 @@ fn a_block_in_claude_code_says_nothing_about_codex() {
     let found = s.judge(&[("R1", R1, npm())], true);
     assert_eq!(found[0].breaks[0].verdict.kind, VerdictKind::Ignored);
     // Nor does a fix turn one on.
-    let plan = fixes::plan(&s.store, &s.grace_home(), None, found[0].row.id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks(), found[0].row.id).unwrap();
     assert_eq!(plan.kind, FixKind::Advice);
 }
 
@@ -1376,7 +1386,7 @@ fn a_fix_looks_at_what_codex_will_load() {
     let lines = [s.begun(&["R2"]), installs().to_vec()].concat();
     assert_eq!(s.why(&lines).reason.as_deref(), Some("agents_not_synced"));
     let id = incidents::list(&s.store, None).unwrap()[0].id;
-    let plan = |s: &Setup| fixes::plan(&s.store, &s.grace_home(), None, id).unwrap();
+    let plan = |s: &Setup| fixes::plan(&s.store, &s.hooks(), id).unwrap();
     assert_eq!(plan(&s).kind, FixKind::Connect);
 
     s.write("AGENTS.override.md", "Only tests today.");
@@ -1407,8 +1417,8 @@ fn a_fix_puts_the_rule_in_agents_md_and_undoes_it() {
     s.why(&lines);
     let id = incidents::list(&s.store, None).unwrap()[0].id;
     let home = s.grace_home();
-    let choice = fixes::FixChoice::default();
-    let applied = fixes::apply(&mut s.store, &home, None, id, &choice).unwrap();
+    let (hooks, choice) = (s.hooks(), fixes::FixChoice::default());
+    let applied = fixes::apply(&mut s.store, &hooks, id, &choice).unwrap();
     let agents = s.project().join("AGENTS.md");
     let text = fs::read_to_string(&agents).unwrap();
     assert!(text.contains(R1), "{text}");

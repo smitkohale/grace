@@ -4,15 +4,15 @@
 mod common;
 
 use common::{Fixture, NOW, Spec, ms};
-use grace_core::briefs;
-use grace_core::changes;
 use grace_core::checks::{Check, CheckKind};
 use grace_core::claude_settings::{self, settings_path};
 use grace_core::fixes::{self, AppliedSwitch};
 use grace_core::hook::{HookInput, Reply, session_start};
+use grace_core::hooks::Hooks;
 use grace_core::keep::Keep;
 use grace_core::resume;
 use grace_core::store::{ProjectRow, Store};
+use grace_core::{ToolId, briefs, changes};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,8 +20,8 @@ struct Setup {
     f: Fixture,
     folder: PathBuf,
     grace_home: PathBuf,
-    /// A stand-in for the CLI the desktop app carries.
-    cli: PathBuf,
+    /// With a stand-in for the CLI the desktop app carries.
+    hooks: Hooks,
 }
 
 /// Maple & Moss, with one session from this morning.
@@ -32,11 +32,17 @@ fn setup() -> Setup {
     let grace_home = f.dir.path().join("grace home");
     let cli = f.dir.path().join("grace-cli");
     fs::write(&cli, "a stand-in CLI").unwrap();
+    let hooks = Hooks {
+        grace_home: grace_home.clone(),
+        cli: Some(cli),
+        ais: vec![ToolId::ClaudeCode],
+        codex_home: f.dir.path().join(".codex"),
+    };
     Setup {
         f,
         folder,
         grace_home,
-        cli,
+        hooks,
     }
 }
 
@@ -62,16 +68,7 @@ impl Setup {
 
     fn switch(&mut self, on: bool) -> AppliedSwitch {
         let row = self.row();
-        briefs::apply(
-            &mut self.f.store,
-            &self.grace_home,
-            Some(&self.cli),
-            &row,
-            on,
-            &[],
-            ms(NOW),
-        )
-        .unwrap()
+        briefs::apply(&mut self.f.store, &self.hooks, &row, on, &[], ms(NOW)).unwrap()
     }
 
     /// What Grace's hook answers when a session starts in `folder`.
@@ -94,8 +91,8 @@ impl Setup {
 #[test]
 fn turning_it_on_shows_its_change_first_then_new_sessions_get_the_brief() {
     let mut s = setup();
-    assert!(!briefs::is_on(&s.folder));
-    let plan = briefs::plan(&s.grace_home, Some(&s.cli), &s.row(), true).unwrap();
+    assert!(!briefs::is_on(&s.grace_home, &s.folder));
+    let plan = briefs::plan(&s.f.store, &s.hooks, &s.row(), true).unwrap();
     assert_eq!(
         plan.summary,
         "Tell each new Claude Code session in Maple & Moss where you left off."
@@ -110,7 +107,7 @@ fn turning_it_on_shows_its_change_first_then_new_sessions_get_the_brief() {
     assert_eq!(s.starts("startup", &s.folder), Reply::Allow);
 
     let applied = s.switch(true);
-    assert!(briefs::is_on(&s.folder));
+    assert!(briefs::is_on(&s.grace_home, &s.folder));
     assert_eq!(
         fs::read_to_string(settings_path(&s.folder)).unwrap(),
         plan.changes[0].after
@@ -129,7 +126,7 @@ fn turning_it_on_shows_its_change_first_then_new_sessions_get_the_brief() {
     // One Undo takes it all back.
     changes::undo_group(&mut s.f.store, &s.grace_home, applied.group_id.unwrap()).unwrap();
     assert!(!settings_path(&s.folder).exists());
-    assert!(!briefs::is_on(&s.folder));
+    assert!(!briefs::is_on(&s.grace_home, &s.folder));
     briefs::refresh(&s.f.store, &s.grace_home, ms(NOW)).unwrap();
     assert_eq!(s.brief_files(), 0, "a brief nobody asked for is removed");
 }
@@ -193,16 +190,7 @@ fn it_keeps_graces_other_hooks_and_they_keep_it() {
     keep.save().unwrap();
     let hooks = |s: &Setup| claude_settings::installed_in(&s.folder).unwrap();
     let block = |s: &mut Setup, on: bool| {
-        fixes::apply_block(
-            &mut s.f.store,
-            &s.grace_home,
-            Some(&s.cli),
-            &s.folder,
-            "R1",
-            on,
-            &[],
-        )
-        .unwrap()
+        fixes::apply_block(&mut s.f.store, &s.hooks, &s.folder, "R1", on, &[]).unwrap()
     };
 
     let brief = s.switch(true);
@@ -237,12 +225,14 @@ fn turning_it_on_twice_changes_nothing_and_it_needs_graces_program() {
     s.switch(true);
     assert_eq!(s.switch(true).group_id, None);
 
-    let other = setup();
-    let err = briefs::plan(&other.grace_home, None, &other.row(), true).unwrap_err();
+    let mut other = setup();
+    other.hooks.cli = None;
+    let plan = |on| briefs::plan(&other.f.store, &other.hooks, &other.row(), on);
+    let err = plan(true).unwrap_err();
     assert!(
         err.to_string().contains("isn't on this computer yet"),
         "{err}"
     );
     // Turning it off never needs the program.
-    assert!(briefs::plan(&other.grace_home, None, &other.row(), false).is_ok());
+    assert!(plan(false).is_ok());
 }

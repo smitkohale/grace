@@ -362,7 +362,7 @@ pub fn start(
         summary: format!("Put your rules where {} loads them.", to.display_name()),
         changes: plan.changes,
     };
-    let made = fixes::apply_switch(store, &env.grace_home, None, &project.path, changes, &[])?;
+    let made = fixes::apply_switch(store, &env.grace_home, &project.path, changes, &[])?;
 
     let folder = Path::new(&project.path);
     let (rules, decisions) = carried(folder, &Loaded::find(to, env, folder, &[]))?;

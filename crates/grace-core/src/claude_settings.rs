@@ -9,15 +9,13 @@ use crate::changes::Structural;
 use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
 use crate::hook::{self, SelfTestResult};
+use crate::hooks_file::{self, Style, command, group_hooks, read_text, runs_grace, split_command};
 use crate::keep::{self, Rule};
 use crate::process;
-use crate::sidecar;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::Result;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::ser::PrettyFormatter;
 use serde_json::{Map, Value, json};
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -30,9 +28,6 @@ const BRIEF: &str = "startup|resume|clear";
 const TIMEOUT: u64 = 5;
 /// What Grace adds to `.gitignore`.
 const IGNORE_LINE: &str = ".claude/settings.local.json";
-const INVALID: &str = "settings.local.json isn't valid JSON, so Grace changed nothing.";
-const LAYOUT: &str =
-    "settings.local.json isn't laid out the way Claude Code reads it, so Grace changed nothing.";
 
 /// Which of Grace's hooks a project needs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,14 +65,7 @@ pub fn hook_command(cli: &Path, event: &str) -> String {
     } else {
         path.into_owned()
     };
-    let mut quoted = String::from("\"");
-    for c in path.chars() {
-        if matches!(c, '"' | '$' | '`' | '\\') {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    format!("{quoted}\" {MARK} {event}")
+    format!("{} {MARK} {event}", hooks_file::quoted(&path))
 }
 
 /// The hooks the rules need: PreToolUse for the tools their blocks cover. The
@@ -382,25 +370,6 @@ fn try_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), Stri
     }))
 }
 
-/// Whether `command` starts Grace's own program: the copy in `grace_home`,
-/// or the one running now.
-fn runs_grace(command: &[String], grace_home: &Path) -> bool {
-    let Some(program) = command
-        .first()
-        .and_then(|program| std::fs::canonicalize(program).ok())
-    else {
-        return false;
-    };
-    [
-        Some(sidecar::installed_cli(grace_home)),
-        std::env::current_exe().ok(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|own| std::fs::canonicalize(own).ok())
-    .any(|own| own == program)
-}
-
 fn summary(before: &HookPlan, plan: &HookPlan) -> String {
     let mut purposes = Vec::new();
     if plan.pre_tool_use.is_some() {
@@ -415,17 +384,7 @@ fn summary(before: &HookPlan, plan: &HookPlan) -> String {
     if purposes.is_empty() {
         return "Take Grace's hooks out of Claude Code".into();
     }
-    let hooks = if purposes.len() == 1 { "hook" } else { "hooks" };
-    let start = if *before == HookPlan::default() {
-        format!("Add Grace's {hooks} to")
-    } else {
-        format!("Update Grace's {hooks} in")
-    };
-    let purposes = match purposes.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => purposes.concat(),
-    };
-    format!("{start} Claude Code, to {purposes}")
+    hooks_file::summary("Claude Code", *before != HookPlan::default(), &purposes)
 }
 
 /// Whether a hook entry's matcher covers `tool`, as Claude Code reads it:
@@ -436,35 +395,12 @@ fn covers(matcher: &str, tool: &str) -> bool {
         || Regex::new(&format!("^(?:{matcher})$")).is_ok_and(|names| names.is_match(tool))
 }
 
-/// The settings as an object; `None` or a blank file is no settings yet.
 fn parse(current: Option<&str>) -> Result<Map<String, Value>> {
-    let text = current.unwrap_or_default();
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.trim().is_empty() {
-        return Ok(Map::new());
-    }
-    let value: Value = serde_json::from_str(text).map_err(|_| anyhow!(INVALID))?;
-    let Value::Object(root) = value else {
-        bail!(LAYOUT);
-    };
-    match root.get("hooks") {
-        None => {}
-        Some(Value::Object(events)) if events.values().all(Value::is_array) => {}
-        Some(_) => bail!(LAYOUT),
-    }
-    Ok(root)
-}
-
-fn command(hook: &Value) -> Option<&str> {
-    hook["command"].as_str()
+    hooks_file::parse(current, "settings.local.json", "Claude Code")
 }
 
 fn is_graces(hook: &Value) -> bool {
     command(hook).is_some_and(|command| command.contains(MARK))
-}
-
-fn group_hooks(group: &Value) -> impl Iterator<Item = &Value> {
-    group["hooks"].as_array().into_iter().flatten()
 }
 
 /// Every group holding one of Grace's hooks, with its event, in file order.
@@ -515,119 +451,4 @@ fn remove_graces(root: &mut Map<String, Value>) -> bool {
         root.retain(|key, _| key != "hooks");
     }
     removed
-}
-
-/// A command split into words as bash would, for the plain forms Grace
-/// writes: words between spaces, and double quotes in which `\` escapes
-/// `"`, `$`, `` ` `` and `\`. `None` for anything else, such as single
-/// quotes, variables or `&&`.
-fn split_command(command: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                in_word = true;
-                loop {
-                    match chars.next()? {
-                        '"' => break,
-                        '\\' => {
-                            let next = chars.next()?;
-                            if !matches!(next, '"' | '$' | '`' | '\\') {
-                                word.push('\\');
-                            }
-                            word.push(next);
-                        }
-                        '$' | '`' => return None,
-                        other => word.push(other),
-                    }
-                }
-            }
-            c if c.is_whitespace() => {
-                if in_word {
-                    words.push(std::mem::take(&mut word));
-                    in_word = false;
-                }
-            }
-            '\'' | '$' | '`' | '\\' | ';' | '&' | '|' | '<' | '>' | '(' | ')' => return None,
-            c => {
-                in_word = true;
-                word.push(c);
-            }
-        }
-    }
-    if in_word {
-        words.push(word);
-    }
-    (!words.is_empty()).then_some(words)
-}
-
-fn read_text(path: &Path) -> Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
-    }
-}
-
-/// How a settings file is laid out, so Grace writes it back the same way.
-struct Style {
-    /// One level of indent; `None` keeps it all on one line.
-    indent: Option<String>,
-    crlf: bool,
-    final_newline: bool,
-    bom: bool,
-}
-
-impl Style {
-    fn of(current: Option<&str>) -> Style {
-        let Some(text) = current.filter(|text| !text.trim().is_empty()) else {
-            // Claude Code's own layout.
-            return Style {
-                indent: Some("  ".into()),
-                crlf: false,
-                final_newline: true,
-                bom: false,
-            };
-        };
-        let indent = text.trim().contains('\n').then(|| {
-            text.lines()
-                .skip(1)
-                .map(|line| &line[..line.len() - line.trim_start().len()])
-                .find(|space| !space.is_empty())
-                .unwrap_or("  ")
-                .to_string()
-        });
-        Style {
-            indent,
-            crlf: text.contains("\r\n"),
-            final_newline: text.ends_with('\n'),
-            bom: text.starts_with('\u{feff}'),
-        }
-    }
-
-    fn write(&self, root: &Map<String, Value>) -> Result<String> {
-        let mut text = match &self.indent {
-            Some(indent) => {
-                let mut out = Vec::new();
-                let formatter = PrettyFormatter::with_indent(indent.as_bytes());
-                let mut writer = serde_json::Serializer::with_formatter(&mut out, formatter);
-                root.serialize(&mut writer)?;
-                String::from_utf8(out)?
-            }
-            None => serde_json::to_string(root)?,
-        };
-        if self.final_newline {
-            text.push('\n');
-        }
-        if self.crlf {
-            text = text.replace('\n', "\r\n");
-        }
-        if self.bom {
-            text.insert(0, '\u{feff}');
-        }
-        Ok(text)
-    }
 }

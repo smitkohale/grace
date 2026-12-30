@@ -146,6 +146,13 @@ pub fn doctor(env: &DiscoveryEnv) -> DoctorReport {
     }
 }
 
+/// The tools whose sessions Grace reads on this computer.
+pub fn reads(env: &DiscoveryEnv, config: &Config) -> Vec<ToolId> {
+    let mut tools = vec![ToolId::ClaudeCode, ToolId::Codex];
+    tools.retain(|tool| config.tool_enabled(*tool) && is_here(*tool, env));
+    tools
+}
+
 /// The tools whose sessions Grace can read. Quicker than [`doctor`]: it runs
 /// nothing and opens no session.
 pub fn readers(env: &DiscoveryEnv, config: &Config) -> Vec<Reader> {
