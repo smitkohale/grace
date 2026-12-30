@@ -144,6 +144,53 @@ fn sessions_json_lists_fixture_sessions() {
     let text = String::from_utf8_lossy(&again.stdout);
     assert!(text.contains("Fix the sprite sheet"), "{text}");
     assert!(text.contains("2 turns"), "{text}");
+
+    let (ok, out, err) = run(home.grace().args(["sessions", "--search", "saffron"]));
+    assert!(ok, "{err}");
+    assert_eq!(out, "No sessions match.\n");
+}
+
+#[test]
+fn with_nothing_to_show_yet_the_commands_name_the_ais_that_grace_reads() {
+    let home = fake_home();
+    let start = |ais: &str| format!("Start a chat in {ais} and Grace will pick it up.");
+    let (ok, out, err) = run(home.grace().args(["sessions", "--no-scan"]));
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("No sessions yet. {}\n", start("Claude Code")));
+
+    read_codex_too(&home);
+    let (_, out, _) = run(home.grace().args(["sessions", "--no-scan"]));
+    let both = start("Claude Code or Codex");
+    assert_eq!(out, format!("No sessions yet. {both}\n"));
+    let (ok, _, err) = run(home.grace().args(["resume", "--no-scan"]));
+    assert!(!ok);
+    assert!(
+        err.contains(&format!("Grace hasn't seen any AI sessions yet. {both}")),
+        "{err}"
+    );
+
+    let neither = "[tools.claude_code]\nenabled = false\n";
+    fs::write(home.grace_home.join("config.toml"), neither).unwrap();
+    let (_, out, _) = run(home.grace().args(["sessions", "--no-scan"]));
+    assert_eq!(
+        out,
+        "No sessions yet. Grace isn't reading any AI's sessions. Turn one on in the app, under Connections.\n"
+    );
+}
+
+#[test]
+fn a_project_without_a_session_says_so_whatever_the_ai() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+    let (ok, _, err) = run(home.grace().args(["manifest", "--project"]).arg(&project));
+    assert!(!ok);
+    assert!(
+        err.contains(
+            "No session found for this project. Pass --session with an ID from `grace sessions`."
+        ),
+        "{err}"
+    );
 }
 
 fn http(port: u16, request: &str) -> (u16, String) {

@@ -445,6 +445,7 @@ fn sessions(
     } else {
         rules::scanned_store()?.0
     };
+    let filtered = search.is_some() || project.is_some();
     let rows = store.list_sessions(&SessionQuery {
         q: search,
         project,
@@ -453,6 +454,10 @@ fn sessions(
     })?;
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else if rows.is_empty() && filtered {
+        println!("No sessions match.");
+    } else if rows.is_empty() {
+        println!("No sessions yet. {}", left_off::how_to_start()?);
     } else {
         print!("{}", output::sessions(&rows, grace_core::timefmt::now_ms()));
     }

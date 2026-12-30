@@ -396,7 +396,7 @@ pub(crate) fn find_session(
     };
     row.ok_or_else(|| {
         anyhow!(
-            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
+            "No session found{}. Pass --session with an ID from `grace sessions`.",
             if session.is_some() {
                 " with that ID"
             } else {
