@@ -52,7 +52,12 @@ fn tls() -> ureq::tls::TlsConfig {
 }
 
 /// Built in on Linux, so nothing in Grace needs an OpenSSL that may be missing.
+///
+/// `ring` has no post-quantum key exchange yet, which rustls marks as
+/// deprecated. Its usual encryption is sound, and the alternative, `aws-lc-rs`,
+/// is a new dependency.
 #[cfg(target_os = "linux")]
+#[allow(deprecated)]
 fn tls() -> ureq::tls::TlsConfig {
     // Fails only when it's set already.
     let _ = rustls::crypto::ring::default_provider().install_default();

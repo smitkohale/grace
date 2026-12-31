@@ -439,6 +439,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - Press **Trust** on Codex's Hooks page after turning a block on.
 
 10. A model as judge for rules without checks (spec §8.3), left out of M5 with the plan. It would send whole sessions to a model, so it needs its own design first.
+11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 12.7 MB.
 
 **Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.

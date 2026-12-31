@@ -46,6 +46,7 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
 }
 
 /// Nvidia's own tool, on Windows and Linux: "NVIDIA GeForce RTX 4070, 12282".
+#[cfg(not(target_os = "macos"))]
 fn nvidia() -> Option<(String, f64)> {
     let args = [
         "--query-gpu=name,memory.total",
@@ -54,6 +55,7 @@ fn nvidia() -> Option<(String, f64)> {
     parse_nvidia(&output("nvidia-smi", &args)?)
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn parse_nvidia(text: &str) -> Option<(String, f64)> {
     let cards = text.lines().filter_map(|line| {
         let (name, mb) = line.rsplit_once(',')?;
