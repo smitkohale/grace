@@ -79,7 +79,7 @@ pub struct IncidentRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BreakRow {
     pub id: i64,
-    /// `check` or `flag`.
+    /// `check`, `flag`, or `report` when the AI said so itself.
     pub found_by: String,
     pub line_no: u64,
     pub turn: Option<u32>,
@@ -91,7 +91,7 @@ pub struct BreakRow {
     /// The part of the call that broke the check: a command's matching text,
     /// or the edited file's path in the project.
     pub matched: Option<String>,
-    /// The person's own words, for a flag.
+    /// The person's own words for a flag, the AI's for a report.
     pub note: Option<String>,
     pub verdict: Verdict,
 }
@@ -203,6 +203,30 @@ pub fn flag(
     rule_id: &str,
     note: Option<&str>,
 ) -> Result<i64> {
+    let of = (session_ref, turn, rule_id);
+    pointed_out(store, of, note, "flag")
+}
+
+/// The same when the AI says so itself. A turn that's on record for this rule
+/// already stays as it is.
+pub fn report(
+    store: &mut Store,
+    session_ref: i64,
+    turn: u32,
+    rule_id: &str,
+    note: Option<&str>,
+) -> Result<i64> {
+    let of = (session_ref, turn, rule_id);
+    pointed_out(store, of, note, "report")
+}
+
+fn pointed_out(
+    store: &mut Store,
+    (session_ref, turn, rule_id): (i64, u32, &str),
+    note: Option<&str>,
+    found_by: &str,
+) -> Result<i64> {
+    let by_ai = found_by == "report";
     let store: &Store = store;
     let conn = store.conn();
     let session = session(conn, session_ref)?;
@@ -237,8 +261,9 @@ pub fn flag(
     let existing = incident_for(&tx, &session.session_id, rule_id)?;
     if let Some(id) = existing {
         let flagged: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM breaks WHERE incident_id = ?1 AND found_by = 'flag' AND turn = ?2)",
-            params![id, turn],
+            "SELECT EXISTS (SELECT 1 FROM breaks
+             WHERE incident_id = ?1 AND turn = ?2 AND (?3 OR found_by = 'flag'))",
+            params![id, turn, by_ai],
             |row| row.get(0),
         )?;
         if flagged {
@@ -251,7 +276,10 @@ pub fn flag(
         line_no: line_no as u64,
         turn: Some(turn),
         ts,
-        broke: Broke::Flag { note: note.clone() },
+        broke: match by_ai {
+            true => Broke::Report { note: note.clone() },
+            false => Broke::Flag { note: note.clone() },
+        },
     };
     let folder = PathBuf::from(project_path);
     let verdict = verdict::decide(
@@ -268,7 +296,16 @@ pub fn flag(
         Some(id) => id,
         None => open_incident(&tx, project_path, &session, &rule, false)?,
     };
-    insert_break(&tx, id, "flag", &at, None, None, note.as_deref(), &verdict)?;
+    insert_break(
+        &tx,
+        id,
+        found_by,
+        &at,
+        None,
+        None,
+        note.as_deref(),
+        &verdict,
+    )?;
     tx.commit()?;
     Ok(id)
 }

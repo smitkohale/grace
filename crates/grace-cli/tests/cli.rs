@@ -1340,6 +1340,101 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
     }
 }
 
+/// `grace mcp` as an AI starts it, with these lines on stdin.
+fn ask_grace(home: &FakeHome, project: &Path, ai: &str, lines: &str) -> (bool, String, String) {
+    let mut child = home
+        .grace()
+        .args(["mcp", ai])
+        .env("CLAUDE_PROJECT_DIR", project)
+        .env("CLAUDE_CODE_SESSION_ID", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let _ = stdin.write_all(lines.as_bytes());
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn mcp_answers_line_by_line_until_the_ai_is_done() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let lines = concat!(
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\r\n",
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_rules","arguments":{}}}"#,
+        "\n",
+    );
+    let (ok, out, err) = ask_grace(&home, &project, "claude-code", lines);
+    assert!(ok, "{err}");
+    let answers: Vec<Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(answers.len(), 2, "{out}");
+    assert_eq!(answers[0]["result"]["serverInfo"]["name"], "grace");
+    let told = answers[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(told.contains("- [R1]"), "{told}");
+
+    let (ok, out, err) = ask_grace(&home, &project, "gemini", "");
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(err.contains("claude-code or codex"), "{err}");
+}
+
+#[test]
+fn hook_remove_all_stops_the_ais_from_asking_too() {
+    let home = fake_home();
+    let claudes = home.home.join(".claude.json");
+    let codexs = home.home.join(".codex/config.toml");
+    let entry = json!({ "command": "C:/old/grace.exe", "args": ["mcp", "claude-code"] });
+    let theirs = json!({ "command": "docs.exe" });
+    let text = json!({ "mcpServers": { "docs": theirs, "grace": entry }, "numStartups": 3 });
+    fs::write(&claudes, text.to_string()).unwrap();
+    let mine = "model = \"gpt-6\"\n";
+    let with = format!(
+        "{mine}\n[mcp_servers.grace]\ncommand = \"C:/old/grace.exe\"\nargs = [\"mcp\", \"codex\"]\nenabled = false\n"
+    );
+    fs::write(&codexs, &with).unwrap();
+    let remove = |more: &[&str]| {
+        let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all"]).args(more));
+        assert!(ok, "{out}{err}");
+        out
+    };
+
+    let out = remove(&[]);
+    assert!(
+        out.contains(".claude.json") && out.contains("config.toml"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&codexs).unwrap(),
+        with,
+        "nothing changed yet"
+    );
+    let out = remove(&["--yes"]);
+    assert!(out.contains("Codex can't ask Grace any more."), "{out}");
+    let now: Value = serde_json::from_str(&fs::read_to_string(&claudes).unwrap()).unwrap();
+    assert_eq!(
+        now,
+        json!({ "mcpServers": { "docs": theirs }, "numStartups": 3 })
+    );
+    assert_eq!(
+        fs::read_to_string(&codexs).unwrap().trim_end(),
+        mine.trim_end()
+    );
+    assert!(remove(&["--yes"]).contains("no AI can ask her"));
+}
+
 /// Codex has one entry for all projects, so taking them out of one leaves it.
 #[test]
 fn hook_remove_all_takes_codexs_entry_out_too() {
@@ -1407,7 +1502,7 @@ fn hook_remove_all_without_grace_data_creates_nothing() {
     assert!(ok, "{out}{err}");
     assert_eq!(
         out.trim(),
-        "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's."
+        "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's, and no AI can ask her."
     );
     assert!(!home.grace_home.exists(), "{out}");
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "not JSON");

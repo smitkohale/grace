@@ -5,6 +5,7 @@
 pub mod adapters;
 #[cfg(feature = "server")]
 pub mod api;
+pub mod ask;
 pub mod briefs;
 pub mod changes;
 pub mod checks;
@@ -26,6 +27,7 @@ pub mod incidents;
 pub mod keep;
 pub mod live;
 pub mod manifest;
+pub mod mcp;
 pub mod open_in;
 pub mod overview;
 pub mod panics;

@@ -22,6 +22,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod ask;
 mod handoffs;
 mod incidents;
 mod left_off;
@@ -114,6 +115,9 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/health", get(health))
         .route("/api/doctor", get(doctor))
         .route("/api/tools", get(handoffs::tools))
+        .route("/api/ask", get(ask::list))
+        .route("/api/ask/{tool}", post(ask::apply))
+        .route("/api/ask/{tool}/preview", get(ask::preview))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))

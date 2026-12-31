@@ -1154,6 +1154,39 @@ fn the_tools_grace_reads_through_the_api() {
     assert_eq!(codex(), json!([true, true, false]));
 }
 
+/// The switches that let an AI ask Grace.
+#[test]
+fn who_can_ask_grace_through_the_api() {
+    let server = start();
+    let asking = |n: usize| server.ok("GET", "/api/ask", None)[n]["on"].clone();
+    let there = server.ok("GET", "/api/ask", None);
+    assert_eq!(
+        there.as_array().unwrap().len(),
+        1,
+        "only the AIs here: {there}"
+    );
+    save_chat(&server, "01a2c000-0000-7000-8000-000000000001", &[]);
+    assert_eq!((asking(0), asking(1)), (json!(false), json!(false)));
+
+    let plan = server.ok("GET", "/api/ask/codex/preview?on=true", None);
+    assert_eq!(files(&plan["changes"]), ["config.toml"], "{plan}");
+    let shown = plan["changes"][0]["after"].as_str().unwrap();
+    assert!(shown.contains("[mcp_servers.grace]"), "{shown}");
+    assert_eq!(asking(1), false, "nothing changed yet");
+    let applied = server.ok("POST", "/api/ask/codex", Some(json!({ "on": true })));
+    assert_eq!((asking(0), asking(1)), (json!(false), json!(true)));
+    let undo = format!("/api/change-groups/{}/undo", applied["group_id"]);
+    server.ok("POST", &undo, None);
+    assert_eq!(asking(1), false);
+
+    assert_eq!(
+        server
+            .call("GET", "/api/ask/cursor/preview?on=true", None)
+            .0,
+        404
+    );
+}
+
 /// Carrying on in Codex: from the button to what arrived.
 #[test]
 fn a_hand_off_through_the_api() {

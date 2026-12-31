@@ -11,6 +11,7 @@
 //! projects. Whichever is undone first, the hook stays while something else
 //! needs it, and goes with the last one.
 
+use crate::ask::{self, Entry};
 use crate::checks::Check;
 use crate::claude_settings::{self, HookPlan};
 use crate::codex_settings::{self, CodexHooks};
@@ -18,7 +19,7 @@ use crate::fingerprint::fnv1a64;
 use crate::hooks_file::read_text;
 use crate::keep::{self, Keep};
 use crate::store::Store;
-use crate::{briefs, hooks, sidecar, timefmt};
+use crate::{ToolId, briefs, hooks, sidecar, timefmt};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,9 @@ pub enum Structural {
     },
     /// A decision Grace recorded, by its ID.
     RemoveDecision(String),
+    /// Grace's entry among the servers an AI starts, as the change found it.
+    /// Undo puts that back.
+    AskEntry { ai: ToolId, before: Option<Entry> },
 }
 
 /// One file for Grace to write.
@@ -226,6 +230,7 @@ pub fn undo(store: &mut Store, grace_home: &Path, id: i64) -> Result<Change> {
         grace_home,
         after: &HashMap::new(),
     };
+    let _lock = ask::Lock::on(&path)?;
     let step = plan_undo(&found, read_if_present(&path)?, &undoing)?;
     apply(grace_home, &path, &step)?;
     let now = timefmt::now_rfc3339();
@@ -263,6 +268,11 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
     };
     // Each file's changes stay newest first.
     found.sort_by_key(turn);
+    let mut paths: Vec<&str> = found.iter().map(|one| one.change.path.as_str()).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let locks = paths.iter().map(|path| ask::Lock::on(Path::new(path)));
+    let _locks: Vec<ask::Lock> = locks.collect::<Result<_>>()?;
     // Plan every step first, each on the file as the newer steps leave it.
     let mut files: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
     let mut steps = Vec::new();
@@ -590,6 +600,7 @@ fn without_graces_part(
             undoing.in_codex()?,
         ),
         Structural::RemoveNewFile => Ok(None),
+        Structural::AskEntry { ai, before } => ask::with_entry(*ai, Some(text), before.as_ref()),
         Structural::RemoveBlock => Ok(keep::without_block(text)),
         Structural::RenderBlock => {
             // A block someone took out stays out, and a keep.toml Grace can't
@@ -711,10 +722,10 @@ fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Copies a file's bytes into `~/.grace/backups`, under a name no other
-/// backup has.
+/// Copies a file's bytes into `~/.grace/backups`, or to where
+/// [`ask::backup_folder`] says, under a name no other backup has.
 fn back_up(grace_home: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf> {
-    let dir = grace_home.join("backups");
+    let dir = ask::backup_folder(path).unwrap_or_else(|| grace_home.join("backups"));
     std::fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
     let name = path
         .file_name()
@@ -734,6 +745,7 @@ fn back_up(grace_home: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf> {
             .open(&file)
         {
             Ok(mut out) => {
+                as_private(path, &file).with_context(failed)?;
                 out.write_all(bytes).with_context(failed)?;
                 return Ok(file);
             }
@@ -743,9 +755,20 @@ fn back_up(grace_home: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     }
 }
 
+/// Lets nobody read a copy of `path` who can't read `path` itself.
+fn as_private(path: &Path, copy: &Path) -> std::io::Result<()> {
+    match std::fs::metadata(path) {
+        Ok(meta) if cfg!(unix) => std::fs::set_permissions(copy, meta.permissions()),
+        _ => Ok(()),
+    }
+}
+
 /// Writes through a temporary file in the same folder, so a crash never
-/// leaves a half-written file behind.
+/// leaves a half-written file behind. A link stays one: what it leads to
+/// changes.
 fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let target = std::fs::read_link(path).and_then(|_| std::fs::canonicalize(path));
+    let path = target.as_deref().unwrap_or(path);
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("couldn't create {}", dir.display()))?;
@@ -755,8 +778,14 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.grace-tmp"));
-    std::fs::write(&temp, bytes).with_context(|| format!("couldn't write {}", temp.display()))?;
-    std::fs::rename(&temp, path).with_context(|| format!("couldn't save {}", path.display()))
+    let saved = std::fs::write(&temp, b"")
+        .and_then(|()| as_private(path, &temp))
+        .and_then(|()| std::fs::write(&temp, bytes))
+        .and_then(|()| std::fs::rename(&temp, path));
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    saved.with_context(|| format!("couldn't save {}", path.display()))
 }
 
 #[cfg(test)]

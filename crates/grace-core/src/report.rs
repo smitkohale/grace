@@ -201,6 +201,15 @@ fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
                 Some(note) => format!("you flagged this turn as breaking {id}: “{note}”"),
                 None => format!("you flagged this turn as breaking {id}"),
             },
+            Some(one) if one.found_by == "report" => {
+                let ai = incident.row.tool.display_name();
+                match &one.note {
+                    Some(note) => {
+                        format!("{ai} reported that this turn broke {id} (model opinion): “{note}”")
+                    }
+                    None => format!("{ai} reported that this turn broke {id}"),
+                }
+            }
             Some(one) => match &one.matched {
                 Some(part) => format!("{id} broke: `{part}`"),
                 None => format!("{id} broke"),

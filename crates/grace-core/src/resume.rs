@@ -5,7 +5,7 @@
 
 use crate::incidents::{self, IncidentState};
 use crate::manifest::{self, Status};
-use crate::store::{ProjectRow, SessionQuery, Store};
+use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
 use crate::{BoundaryKind, Redactor, TaskStatus, ToolId, timefmt};
 use crate::{handoff, paths, process, redact, tasks};
 use anyhow::Result;
@@ -293,6 +293,27 @@ pub fn card(store: &Store, project_id: i64) -> Result<Option<Card>> {
     card_from(store, project_id, None)
 }
 
+/// The same for the chat with this session ID, as it was left before it: that
+/// chat isn't the last session. `None` when the project has no other.
+pub fn card_before(store: &Store, project_id: i64, session_id: &str) -> Result<Option<Card>> {
+    let Some(project) = store.project(project_id)? else {
+        return Ok(None);
+    };
+    let query = SessionQuery {
+        project: Some(project.path.clone()),
+        limit: 2,
+        ..SessionQuery::default()
+    };
+    let sessions = store.list_sessions(&query)?;
+    match sessions
+        .into_iter()
+        .find(|one| one.session_id != session_id)
+    {
+        Some(last) => build_from(store, &project, last, &open_problems(store)?).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// The same for the project's last session with `tool`, if it names one.
 pub fn card_from(store: &Store, project_id: i64, tool: Option<ToolId>) -> Result<Option<Card>> {
     let Some(project) = store.project(project_id)? else {
@@ -388,6 +409,15 @@ fn build(
     let Some(last) = store.list_sessions(&query)?.into_iter().next() else {
         return Ok(None);
     };
+    build_from(store, project, last, problems).map(Some)
+}
+
+fn build_from(
+    store: &Store,
+    project: &ProjectRow,
+    last: SessionRow,
+    problems: &[(String, OpenProblem)],
+) -> Result<Card> {
     let edits = store.session_edits(last.id)?;
     let files_changed = FilesChanged {
         total: edits.len(),
@@ -439,7 +469,7 @@ fn build(
         },
     };
     card.next_step = next_step(&card);
-    Ok(Some(card))
+    Ok(card)
 }
 
 /// The session's last prompt, as the reader stored it (redacted).

@@ -199,7 +199,7 @@ fn load(store: &Store, incident_id: i64) -> Result<IncidentDetail> {
 /// undone together. If a file can't be written, what was already written is
 /// undone, so half a change never stays. A check or block it changed counts
 /// from now.
-fn write_group(
+pub(crate) fn write_group(
     store: &mut Store,
     grace_home: &Path,
     project_path: &str,

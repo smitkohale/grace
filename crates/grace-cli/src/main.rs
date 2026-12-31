@@ -5,6 +5,7 @@ mod assets;
 mod handoff;
 mod hook;
 mod left_off;
+mod mcp;
 mod output;
 mod problems;
 mod rules;
@@ -115,6 +116,12 @@ enum Command {
     Hook {
         #[command(subcommand)]
         action: HookAction,
+    },
+    /// What an AI can ask Grace while it works. Claude Code and Codex start
+    /// this themselves, once you let them on Connections in the app.
+    Mcp {
+        /// claude-code or codex.
+        ai: String,
     },
     /// Why a rule broke in a session: the sentence, the verdict, its
     /// confidence and the transcript lines it rests on.
@@ -356,6 +363,7 @@ fn main() -> ExitCode {
             HookAction::SelfTest { .. } => unreachable!("handled above"),
             HookAction::Remove { all, project, yes } => hook::remove(all, project, yes),
         },
+        Command::Mcp { ai } => mcp::serve(&ai),
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
             project,

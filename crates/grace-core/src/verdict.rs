@@ -135,6 +135,8 @@ pub enum Broke {
     Order { first: String, then: String },
     /// A turn the person flagged, with their note.
     Flag { note: Option<String> },
+    /// A turn the AI itself reported, in its own words.
+    Report { note: Option<String> },
 }
 
 /// Where a rule broke. `seq` is the breaking call's event; for a flag, the
@@ -968,6 +970,10 @@ fn opener(tool: &str, rule: &Rule, at: &BreakPoint) -> String {
             Some(turn) => format!("You flagged turn {turn} as breaking {id}, {says}"),
             None => format!("You flagged a turn as breaking {id}, {says}"),
         },
+        Broke::Report { .. } => match at.turn {
+            Some(turn) => format!("{tool} reported that turn {turn} broke {id}, {says}"),
+            None => format!("{tool} reported that it broke {id}, {says}"),
+        },
     }
 }
 
@@ -986,6 +992,7 @@ fn what_broke(broke: &Broke, id: &str) -> String {
         Broke::Command { .. } | Broke::Order { .. } => format!("The command that broke {id}"),
         Broke::Edit { .. } | Broke::Text { .. } => format!("The edit that broke {id}"),
         Broke::Flag { .. } => "The turn you flagged".to_string(),
+        Broke::Report { .. } => "The turn it reported".to_string(),
     }
 }
 

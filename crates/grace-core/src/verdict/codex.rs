@@ -138,7 +138,7 @@ pub(super) fn had(
 /// The line where the model asked for the call that broke the rule: its
 /// record can come later. For a flagged turn, its last answer in there.
 fn asked_at(judge: &Judge, at: &BreakPoint) -> Result<u64> {
-    if matches!(at.broke, Broke::Flag { .. }) {
+    if matches!(at.broke, Broke::Flag { .. } | Broke::Report { .. }) {
         let mut answers = judge.requests.iter().map(|answer| answer.line_no);
         let last = answers.rfind(|line| *line <= at.line_no);
         return Ok(last.unwrap_or(at.line_no + 1));

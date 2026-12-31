@@ -11,7 +11,7 @@ use grace_core::hook::{self, HookInput, SelfTestResult, codex};
 use grace_core::hooks::Hooks;
 use grace_core::keep::Keep;
 use grace_core::store::Store;
-use grace_core::{ToolId, briefs, changes, listed, paths};
+use grace_core::{ToolId, ask, briefs, changes, listed, paths};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -207,7 +207,7 @@ fn print_blocks(results: &[SelfTestResult]) -> bool {
 
 /// Takes Grace's hooks out of the project's Claude Code settings, or with
 /// `all`, out of every project's that Grace's change history names and out of
-/// Codex's. Without `yes` it only shows what it would change.
+/// Codex's, along with the entries that let an AI ask Grace. Without `yes` it only shows what it would change.
 pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
     let env = DiscoveryEnv::from_system();
     let codex = codex_settings::hooks_path(&env.codex_home);
@@ -254,18 +254,36 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
             }
         }
     }
-    if planned.is_empty() && failed == 0 {
+    let mut asking = Vec::new();
+    for ai in [ToolId::ClaudeCode, ToolId::Codex] {
+        match ask::is_there(&env, ai) {
+            _ if !all => {}
+            Ok(true) => asking.push(ai),
+            Ok(false) => {}
+            Err(err) => {
+                eprintln!(
+                    "Couldn't check whether {} can ask Grace: {err:#}",
+                    ai.display_name()
+                );
+                failed += 1;
+            }
+        }
+    }
+    if planned.is_empty() && asking.is_empty() && failed == 0 {
         match all {
             true => println!(
-                "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's."
+                "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's, and no AI can ask her."
             ),
             false => println!("Grace's hooks aren't in this project's Claude Code settings."),
         }
     } else if !yes {
-        if !planned.is_empty() {
-            println!("Grace would take its hooks out of:");
+        if !planned.is_empty() || !asking.is_empty() {
+            println!("Grace would take her entries out of:");
             for (path, ..) in &planned {
                 println!("  {}", path.display());
+            }
+            for ai in &asking {
+                println!("  {}", ask::settings_path(&env, *ai).display());
             }
             println!(
                 "Nothing was changed. Run again with --yes to remove them; you can undo it later."
@@ -291,6 +309,23 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
                     path.display(),
                     change.id
                 );
+            }
+        }
+    }
+    if yes && !asking.is_empty() {
+        let (mut store, _) = rules::open_store()?;
+        for ai in asking {
+            let app = ai.display_name();
+            match ask::remove(&mut store, &env, ai) {
+                Ok(Some(change)) => println!(
+                    "{app} can't ask Grace any more. Undo with `grace undo {}`.",
+                    change.id
+                ),
+                Ok(None) => {}
+                Err(err) => {
+                    eprintln!("Couldn't stop {app} from asking Grace: {err:#}");
+                    failed += 1;
+                }
             }
         }
     }
