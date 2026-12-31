@@ -1,0 +1,75 @@
+# Temporary (docs/plans/m5.md, Task 1): how big the Mac installer and the Linux
+# CLI get, and whether each system's keychain works. Publishes nothing.
+name: Size probe
+on:
+  push:
+    branches: [m5-ask-grace]
+    paths: [".github/workflows/size-probe.yml", "tools/size-probe/**"]
+permissions:
+  contents: read
+jobs:
+  libraries:
+    name: Libraries (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Sizes
+        working-directory: tools/size-probe
+        run: |
+          mkdir out
+          for v in "" ureq-native ureq-ring keys "keys ureq-native" "keys ureq-ring"; do
+            name="${v:-base}"; name="${name// /+}"
+            cargo build --release -q --features "$v" || { echo "$name FAILED"; continue; }
+            cp target/release/probe "out/$name"
+            echo "SIZE $name $(wc -c < "out/$name") zlib $(gzip -9c "out/$name" | wc -c) lzma $(xz -6c "out/$name" | wc -c)"
+          done
+      - name: Encryption works
+        working-directory: tools/size-probe
+        run: |
+          for v in ureq-native ureq-ring; do ./out/$v get https://api.github.com/zen 2>&1 | head -c 200; echo; done
+          if [ "$RUNNER_OS" = Linux ]; then ldd out/ureq-native; ldd out/keys+ureq-ring; fi
+      - name: Keychain works
+        working-directory: tools/size-probe
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "without a service:"; ./out/keys secret 2>&1 || true
+            sudo apt-get update -q && sudo apt-get install -yq gnome-keyring dbus-x11 >/dev/null
+            dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; sleep 1; ./out/keys secret'
+          else
+            ./out/keys secret
+          fi
+  mac:
+    name: Mac installer, two ways
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C app tauri build --target universal-apple-darwin
+      - name: Compare
+        run: |
+          set -euo pipefail
+          cd target/universal-apple-darwin/release/bundle/dmg
+          for f in UDZO ULFO ULMO; do
+            hdiutil convert -quiet Grace_*_universal.dmg -format $f -o "$RUNNER_TEMP/$f.dmg"
+            echo "SIZE $f $(wc -c < "$RUNNER_TEMP/$f.dmg")"
+          done
+          echo "SIZE today $(wc -c < Grace_*_universal.dmg)"
+          mkdir -p "$RUNNER_TEMP/m"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/m" "$RUNNER_TEMP/ULMO.dmg"
+          ls -la "$RUNNER_TEMP/m" "$RUNNER_TEMP/m/Grace.app/Contents/MacOS"
+          for arch in arm64 x86_64; do codesign --verify --deep --strict --architecture "$arch" "$RUNNER_TEMP/m/Grace.app"; done
+          echo "opens, and its signature is valid"
