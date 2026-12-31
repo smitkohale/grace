@@ -36,6 +36,7 @@ const TELLTALE = {
   "BSD-3-Clause": "endorse or promote products derived from this software",
   "BSL-1.0": "boost software license - version 1.0",
   "CC0-1.0": "cc0 1.0 universal",
+  "CDLA-Permissive-2.0": "community data license agreement - permissive - version 2.0",
   ISC: "permission to use, copy, modify, and/or distribute this software",
   MIT: "permission is hereby granted, free of charge",
   "MIT-0": "permission is hereby granted, free of charge",
