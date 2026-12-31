@@ -23,5 +23,5 @@
 
 ## Not included
 
-- The AppImage also carries Linux's web engine and other system libraries, many under the LGPL. Checked on 2027-01-01: most notices come along, the full texts don't (`docs/STATUS.md`).
+- The AppImage also carries Linux's web engine and other system libraries, many under the LGPL. Checked on 2027-01-01: most notices come along, the full texts don't, and some parts are GPL. The maintainer chose to stop making the AppImage (`docs/STATUS.md`).
 - The versions already public stay as they are. People get this with the next release.

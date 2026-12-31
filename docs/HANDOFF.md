@@ -77,7 +77,7 @@ That's about 24% built. Grace's core promise works end to end:
 | Local-first: no telemetry, network only to configured AI providers | Privacy | R7, spec §4.2 |
 | The mascot is a live, interactive 3D model that must look "exactly the same" as the master render | The maintainer's explicit request | DESIGN §5, memory notes |
 | Window RAM budget raised from 200 to 250 MB | Live 3D adds about 45 MB; WebView2 alone uses about 170 MB. The maintainer chose this over using stills. | Spec §11 |
-| The AppImage is exempt from the 20 MB installer budget | It must bundle WebKitGTK (about 80 MB); the other installers are 4–10 MB | Spec §11 (R14), `scripts/check-sizes.mjs` |
+| No AppImage after 0.3.0; Linux gets the `.deb` | It carries GPL and LGPL system libraries, without their full texts | R16, STATUS Decisions, `scripts/check-sizes.mjs` |
 | Public repo `smitkohale/grace`, Apache-2.0 | Free CI, Pages and Windows signing need a public OSI-licensed repo | STATUS Decisions, ADR 0001 |
 | Windows signing through the SignPath Foundation (later); macOS unsigned, with "Open Anyway" | Both free; Apple's signing costs $99 a year | Spec §10 |
 | Live checks come from a file watcher, not Claude Code hooks (M1) | Same result, and nothing in the user's Claude Code settings changes | Spec §8.2, M1 plan |
