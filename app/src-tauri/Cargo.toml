@@ -24,5 +24,12 @@ tauri-plugin-notification = "2"
 anyhow = "1"
 tauri-plugin-single-instance = "2.4.5"
 
-[lints]
-workspace = true
+# Both already come with Tauri, in these versions and with these features.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com"] }
+
+# The workspace forbids unsafe code, which can't be lifted for one file. Here
+# it's denied instead, and only src/web_view.rs allows it, to call Windows.
+[lints.rust]
+unsafe_code = "deny"

@@ -62,7 +62,7 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
 | `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
-| `app/src-tauri/` | The desktop app, all in `src/main.rs`, with `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
+| `app/src-tauri/` | The desktop app: `src/main.rs`, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |

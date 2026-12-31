@@ -22,6 +22,7 @@ Start in Claude Code, carry on in Codex, and see that your rules came along. Gra
 
 - Grace reads every Claude Code session again once after this update.
 - After this update, an older Grace can't open her data any more.
+- **Crash reports stay on your computer (Windows).** If the part of Windows that draws Grace's window crashed, its report could go to Microsoft with some of what was open, when Windows was allowed to send optional diagnostic data. Grace now turns that off. The README's Privacy section says where the reports are.
 
 ### Fixed
 
