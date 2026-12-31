@@ -33,7 +33,6 @@ Version 0.3.0 is an early preview. Pick the file for your computer:
 | Windows | [Grace_0.3.0_x64-setup.exe](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_x64-setup.exe) (7 MB) |
 | Mac, Intel or Apple silicon | [Grace_0.3.0_universal.dmg](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_universal.dmg) (18 MB) |
 | Linux: Ubuntu or Debian | [Grace_0.3.0_amd64.deb](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_amd64.deb) (10 MB) |
-| Linux: other versions | [Grace_0.3.0_amd64.AppImage](https://github.com/smitkohale/grace/releases/download/v0.3.0/Grace_0.3.0_amd64.AppImage) (84 MB) |
 
 The release notes are on the [release page](https://github.com/smitkohale/grace/releases/tag/v0.3.0).
 
@@ -41,7 +40,7 @@ The installers aren't signed yet, so your computer warns you the first time:
 
 - **Windows:** if you see "Windows protected your PC", choose **More info**, then **Run anyway**. Grace installs for you only, without admin rights. If Windows says Smart App Control blocked Grace, she can't run on that computer yet: Windows has no way to allow a single app that isn't signed.
 - **Mac:** open the file and drag Grace to Applications. The first time, macOS won't let Grace open: go to **System Settings**, then **Privacy & Security**, and choose **Open Anyway**.
-- **Linux:** open the .deb with your software installer. For the AppImage, allow it to run as a program in its file properties, then open it.
+- **Linux:** open the .deb with your software installer. There's no download for other kinds of Linux yet.
 
 When Grace opens, setup takes about two minutes. Grace shows which folders she will read, and changes none of your files until you say yes.
 

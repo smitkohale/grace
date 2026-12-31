@@ -30,7 +30,7 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Install
 - The website's download button picks the right installer for the visitor's OS.
-- Windows: per-user installer, no admin rights. macOS: drag to Applications. Linux: AppImage or .deb.
+- Windows: per-user installer, no admin rights. macOS: drag to Applications. Linux: .deb.
 - The installers aren't signed yet, so the download page says what to expect:
   - Windows: "Windows protected your PC", then More info and Run anyway. Where Smart App Control is on, Windows can block Grace, and there's no such step. The free ways to sign, and why they wait, are in `docs/plans/windows-signing.md`.
   - macOS: the one-time "Open Anyway" step in System Settings. This stays, because Apple's signing costs money.

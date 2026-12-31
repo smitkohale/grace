@@ -16,6 +16,10 @@ What changed in each version of Grace, newest first. Versions before 0.2.0 were 
 
 - Pressing Skip setup right after Continue could still take you to the next setup step. Now you stay on Home.
 
+### Removed
+
+- **The Linux AppImage.** It carried parts of Linux whose licenses don't fit Grace's rule for what she ships. On Ubuntu or Debian, use the .deb. There's no download for other kinds of Linux yet.
+
 ## 0.3.0: Where you left off (2026-12-29, early preview)
 
 Open Grace, and Home says where you were in every project: what you last asked, what's left to do, and what to do next. None of this uses AI.
