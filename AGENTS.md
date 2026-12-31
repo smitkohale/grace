@@ -37,13 +37,14 @@ Confirmed in M0 (CI runs the same; see `.github/workflows/ci.yml`).
 - **Rust checks** (engine and CLI): `cargo fmt --all --check && cargo clippy -p grace-core -p grace-cli --all-targets -- -D warnings && cargo test`
 - **Desktop app check:** `pnpm -C ui build && node scripts/prepare-sidecar.mjs --debug`, then `cargo clippy -p grace-app -- -D warnings`. The script builds the CLI the app carries, which the app's build step needs. Linux also needs WebKitGTK.
 - **UI checks:** `pnpm install`, then `pnpm -C ui lint && pnpm -C ui test`
-- **End-to-end:** `cargo build -p grace-cli && pnpm -C ui build && pnpm -C ui e2e`. Locally it uses the installed Edge.
+- **End-to-end:** `cargo build -p grace-cli && node scripts/licenses.mjs && pnpm -C ui build && pnpm -C ui e2e`. Locally it uses the installed Edge.
 - **Desktop app (dev):** `pnpm -C app tauri dev`. Quit an installed Grace first (tray, Quit Grace): only one Grace runs at a time, so the dev copy would hand over to it and exit.
 - **CLI:** `cargo run -p grace-cli -- --help`
 - **Web UI without the desktop app:** `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`
 - **Mascot model:** `blender -b --factory-startup -P assets/brand/mascot/build_grace.py -- --out assets/brand/mascot/grace.glb`. Add `--compare FILE` for a front view aligned to the master render.
 - **Mascot stills and app icon:** `pnpm -C ui build && node ui/scripts/render-stills.mjs`, then `pnpm -C app tauri icon ../assets/brand/mascot/renders/grace-icon-1024.png --output src-tauri/icons`
 - **Licenses (R16):** `node scripts/check-licenses.mjs`. CI also runs `cargo deny check licenses`.
+- **License texts for the About page:** `node --test scripts/licenses.test.mjs && node scripts/licenses.mjs`. The second fails when something that ships has no license text; add it to `assets/licenses/kept.json`. Building the app runs it first.
 
 ## Working agreement
 

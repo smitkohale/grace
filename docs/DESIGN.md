@@ -113,6 +113,10 @@ Grace's engine is sophisticated. Users should never feel that.
 - Every tool, Connected or Not connected, with what Grace changed and an Undo button.
 - Ollama status, browser extension pairing, AI providers and keys (kept in the OS keychain), privacy, and "Remove Grace completely".
 
+### About Grace
+- Linked at the bottom of the sidebar. Grace waves, next to her version and her own license.
+- **Made with open source:** every part other people made, in four folds: Fonts, The window, The engine, Also inside. Each part opens to its license text, and says where its source is when its license asks for that.
+
 ### Tray / menu bar
 - A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
 - The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss". With no problem, it says where you left off: "Last worked in Maple & Moss, 2 hours ago".

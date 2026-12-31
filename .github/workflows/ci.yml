@@ -77,6 +77,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
+      - name: Other people's licenses, for the About page
+        run: node scripts/licenses.mjs
       - run: pnpm -C ui build
       - run: cargo build -p grace-cli
       - run: pnpm -C ui exec playwright install --with-deps chromium
@@ -123,3 +125,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node scripts/check-licenses.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Everything that ships has its license text
+        run: node --test scripts/licenses.test.mjs && node scripts/licenses.mjs

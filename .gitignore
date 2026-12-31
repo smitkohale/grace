@@ -4,6 +4,7 @@
 # Node
 node_modules/
 /ui/dist/
+/ui/public/licenses.json
 /ui/test-results/
 /ui/playwright-report/
 *.tsbuildinfo
