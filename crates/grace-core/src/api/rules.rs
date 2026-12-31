@@ -582,7 +582,7 @@ pub(super) struct SelfTestRequest {
     project_id: i64,
 }
 
-/// Runs each block's sample call through Grace's hook as Claude Code would.
+/// Runs each block's sample call through Grace's hook as the AI would.
 pub(super) async fn self_test(
     State(state): State<Shared>,
     Json(request): Json<SelfTestRequest>,

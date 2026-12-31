@@ -15,6 +15,9 @@ vi.mock("../lib/api", async (importOriginal) => {
       projectManifest: vi.fn(),
       tools: vi.fn(),
       connectPreview: vi.fn(),
+      hooks: vi.fn(),
+      blockPreview: vi.fn(),
+      setBlock: vi.fn(),
       updateRule: vi.fn(async () => ({
         id: "R1",
         text: "Use pnpm, never npm.",
@@ -87,6 +90,7 @@ const inCodex: SessionCheck = {
 };
 
 beforeEach(() => {
+  vi.mocked(api.hooks).mockResolvedValue({ blocks: [], note: [] });
   vi.mocked(api.projects).mockResolvedValue([maple]);
   vi.mocked(api.tools).mockResolvedValue([claude, { ...claude, tool: "codex", name: "Codex" }]);
   vi.mocked(api.projectRules).mockResolvedValue({
@@ -278,6 +282,45 @@ describe("Project page, Rules tab", () => {
     const r2 = screen.getByRole("listitem", { name: /R2/ });
     expect(within(r2).queryByText(/Blocked/)).toBeNull();
     expect(within(r2).queryByRole("link", { name: /broke/ })).toBeNull();
+  });
+
+  it("says that a block doesn't work in Codex yet, and leads to what's left to do", async () => {
+    const check = { type: "bash_forbid" as const, pattern: String.raw`\bnpm\b`, block: true };
+    vi.mocked(api.projectRules).mockResolvedValue({
+      has_rules: true,
+      keep_path: "C:/p/.grace/keep.toml",
+      rules: [
+        { id: "R1", text: "Use pnpm, never npm.", pinned: false, applies_to: [], check },
+        { id: "R2", text: "Never edit files in migrations/.", pinned: true, applies_to: [] },
+      ],
+      decisions: [],
+      suggested: [],
+    });
+    vi.mocked(api.hooks).mockResolvedValue({
+      blocks: [
+        { tool: "claude_code", state: "on" },
+        { tool: "codex", state: "off" },
+      ],
+      note: [],
+    });
+    vi.mocked(api.blockPreview).mockResolvedValue({ on: true, summary: "", changes: [] });
+    vi.mocked(api.setBlock).mockResolvedValue({ group_id: 5, changes: [] });
+    renderWithQuery(<ProjectPage id={1} />);
+    const left = await screen.findByRole("region", { name: "Left to do" });
+    expect(within(left).getByText("Blocks don't work in Codex yet")).toBeInTheDocument();
+    const r1 = within(screen.getByRole("listitem", { name: /R1/ }));
+    fireEvent.click(r1.getByText("Advanced"));
+    expect(r1.getByText("It doesn't work in Codex yet.")).toBeInTheDocument();
+    fireEvent.click(r1.getByRole("button", { name: "See what's left to do" }));
+    expect(left).toHaveFocus();
+    const r2 = within(screen.getByRole("listitem", { name: /R2/ }));
+    expect(r2.queryByText("It doesn't work in Codex yet.")).toBeNull();
+    // Turning R1's block on again adds only what's missing.
+    expect(api.blockPreview).toHaveBeenCalledWith(1, "R1", true);
+    const add = within(left).getByRole("button", { name: "Add them to Codex" });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await waitFor(() => expect(api.setBlock).toHaveBeenCalledWith(1, "R1", true, []));
   });
 
   it("keeps each rule's check under Advanced", async () => {

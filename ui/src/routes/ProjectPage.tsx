@@ -3,6 +3,7 @@ import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
 import { ContinueButton } from "../components/ContinueButton";
+import { HookHelp } from "../components/HookHelp";
 import { RuleAdvanced } from "../components/RuleAdvanced";
 import { RulesPicker } from "../components/RulesPicker";
 import { StatusCube } from "../components/StatusCube";
@@ -12,6 +13,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { api, type Check, errorMessage, type Rule, type SessionCheck } from "../lib/api";
 import { cn } from "../lib/cn";
+import { notRunBy, useHooks } from "../lib/useHooks";
 import { usePageTitle } from "../lib/usePageTitle";
 import { useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
@@ -118,6 +120,10 @@ function ProjectRules({ id }: { id: number }) {
     enabled: hasRules,
   });
   const { names } = useReaders();
+  const helpId = useId();
+  const hooks = useHooks(hasRules ? id : null);
+  const notIn = notRunBy(hooks.data?.blocks);
+  const blocked = rules.data?.rules.find((rule) => rule.check?.block);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
   const latest = (manifest.data ?? []).map(latestChecked);
   const checked = latest.filter((one) => one.check);
@@ -190,6 +196,17 @@ function ProjectRules({ id }: { id: number }) {
             ))}
             {manifest.data && checked.length === 0 && <p>{t.project.notChecked(names)}</p>}
           </div>
+          {blocked && (
+            <HookHelp
+              id={helpId}
+              projectId={id}
+              use="blocks"
+              repair={{
+                preview: () => api.blockPreview(id, blocked.id, true),
+                apply: (files) => api.setBlock(id, blocked.id, true, files),
+              }}
+            />
+          )}
           <ul className="mt-3 space-y-2">
             {rules.data.rules.map((rule) => (
               <RuleRow
@@ -197,6 +214,8 @@ function ProjectRules({ id }: { id: number }) {
                 projectId={id}
                 rule={rule}
                 latest={latest}
+                notIn={notIn}
+                onShowWhatsLeft={() => document.getElementById(helpId)?.focus()}
                 onChanged={refresh}
               />
             ))}
@@ -232,11 +251,16 @@ function RuleRow({
   projectId,
   rule,
   latest,
+  notIn,
+  onShowWhatsLeft,
   onChanged,
 }: {
   projectId: number;
   rule: Rule;
   latest: Checked[];
+  /** The AIs that don't run the project's blocks yet, by name. */
+  notIn: string[];
+  onShowWhatsLeft: () => void;
   onChanged: () => void;
 }) {
   const editId = useId();
@@ -345,7 +369,13 @@ function RuleRow({
             )}
           </p>
         )}
-        <RuleAdvanced projectId={projectId} rule={rule} onChanged={onChanged} />
+        <RuleAdvanced
+          projectId={projectId}
+          rule={rule}
+          notIn={notIn}
+          onShowWhatsLeft={onShowWhatsLeft}
+          onChanged={onChanged}
+        />
         {shown.length > 0 && (
           <details className="mt-2">
             <summary className="cursor-pointer text-teal-strong">{t.project.evidence}</summary>

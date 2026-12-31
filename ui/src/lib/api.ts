@@ -271,6 +271,10 @@ export const api = {
     }),
   blockPreview: (project: number, ruleId: string, on: boolean) =>
     request<SwitchPlan>(`/api/projects/${project}/rules/${ruleId}/block?on=${on}`),
+  hooks: (project: number) => request<ProjectHooks>(`/api/projects/${project}/hooks`),
+  /** Opens Codex's list of hooks. `app` is null when there's none to open. */
+  openCodexHooks: () =>
+    request<{ app: HandoffApp | null }>("/api/codex/hooks/open", { method: "POST" }),
   tools: () => request<Reader[]>("/api/tools"),
   handoffPlan: (project: number, to: ToolId, from?: ToolId) =>
     request<HandoffPlan>(
@@ -583,7 +587,21 @@ export interface AppliedSwitch {
   problem?: string | null;
 }
 
-/** Where you left off, for new Claude Code sessions in a project (M3). */
+export type HookState = "off" | "switched_off" | "waiting" | "on";
+
+/** Whether an AI runs one of Grace's hooks. */
+export interface HookRun {
+  tool: ToolId;
+  state: HookState;
+}
+
+/** Every AI that Grace reads, for what's on in the project; empty for what's off. */
+export interface ProjectHooks {
+  blocks: HookRun[];
+  note: HookRun[];
+}
+
+/** Where you left off, for new sessions in a project (M3). */
 export interface Brief {
   on: boolean;
   /** What a session starting now would get; null before the first session. */

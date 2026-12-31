@@ -10,8 +10,8 @@ export function queryClient(): QueryClient {
 }
 
 /** Renders with a fresh query client that doesn't retry. */
-export function renderWithQuery(ui: ReactElement) {
-  return render(<QueryClientProvider client={queryClient()}>{ui}</QueryClientProvider>);
+export function renderWithQuery(ui: ReactElement, client = queryClient()) {
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
 /** The same at an address, and records where it goes from there. */

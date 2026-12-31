@@ -94,6 +94,7 @@ Grace's engine is sophisticated. Users should never feel that.
 ### Rules tab
 - Each rule is a row with one status cube per AI used in the project, each checked in its latest session there: reached, cut short, lost, not checked yet (section 6). With only one AI there's one cube, and its name is left out.
 - Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands that run “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
+- **What's left to do** (M4): when a block is on but an AI doesn't run it, a card above the rules says so. If the AI's settings don't have it, the card shows the change and a button that adds it. If Codex waits for the person, it says "Now press Trust in Codex" with three steps and a button that opens that page. It goes away by itself once it's done, and says so. The rule's Block switch says "It doesn't work in Codex yet." and leads to the card. The note's switch on the Overview tab and Why it broke use the same card.
 - Each rule says how often its block refused a call this week, and links to Why it broke while a problem is open. The project's decisions are listed at the end.
 
 ### Problems

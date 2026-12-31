@@ -340,7 +340,8 @@ export const en = {
   },
   brief: {
     label: "Tell new sessions where you left off",
-    help: "When you start or resume a Claude Code session in this project, it gets a short note: what you last asked, what's left to do, the files changed and any open problems. Claude Code sends the note to its AI along with your chat.",
+    help: (tools: string[]) =>
+      `When you start or resume a ${list(tools, "or")} session in this project, it gets a short note: what you last asked, what's left to do, the files changed and any open problems. ${and(tools)} ${tools.length === 1 ? "sends the note to its" : "send the note to their"} AI along with your chat.`,
     now: "What the note says now",
     on: "Done. The next session in this project starts with the note.",
     off: "Done. New sessions here start without the note.",
@@ -598,11 +599,62 @@ export const en = {
     saveError: "I couldn't save that check. Your rules are safe. Try again.",
     block: "Block",
     blockLabel: (id: string) => `Refuse calls that break ${id}`,
-    blockHelp: "Grace refuses the call before Claude Code runs it, in the rule's own words.",
+    blockHelp: "Grace refuses the call before your AI runs it, in the rule's own words.",
+    notYet: (tools: string[]) => `It doesn't work in ${list(tools, "or")} yet.`,
+    whatsLeft: "See what's left to do",
     blockOn: (id: string) => `Done. I'll refuse calls that break ${id}.`,
     blockOff: (id: string) => `Done. I'll still notice when ${id} breaks.`,
     blocked: (n: number) => (n === 1 ? "Blocked 1 time this week" : `Blocked ${n} times this week`),
     openIncident: (id: string) => `Why ${id} broke`,
+  },
+  /** What's left to do before an AI runs a block or the note. */
+  hooks: {
+    label: "Left to do",
+    trust: "Now press Trust in Codex",
+    trustMeans: {
+      blocks: "Codex runs your blocks once you trust Grace there. Once is enough for all projects.",
+      note: "New Codex chats get the note once you trust Grace there. Once is enough for all projects.",
+    },
+    switchedOff: {
+      blocks: "Blocks are switched off in Codex",
+      note: "The note is switched off in Codex",
+    },
+    offMeans: {
+      blocks: "So Codex doesn't check your rules before it runs something.",
+      note: "So new Codex chats start without it.",
+    },
+    /** What Codex calls Grace's hooks on that page (codex_settings.rs). */
+    entry: { blocks: "Checking your rules with Grace", note: "Getting your notes from Grace" },
+    openPage: "In Codex, open Settings, then Hooks, then User config.",
+    press: (entry: string) => `Press Trust beside “${entry}”.`,
+    switchOn: (entry: string) => `Switch on “${entry}”.`,
+    newChat: "Start a new chat. One that's open already goes on without it.",
+    open: "Open Hooks in Codex",
+    opened: (app: HandoffApp | null): string => {
+      if (app === "vs_code")
+        return "I opened VS Code. If VS Code asks whether Codex may open a link, choose Open.";
+      return app
+        ? "I opened the Codex app's settings. Choose Hooks there."
+        : "I didn't find an app to open. Open Codex yourself.";
+    },
+    openError: "I couldn't open Codex. Open it yourself.",
+    command: "If you use the codex command, type /hooks there instead.",
+    missing: {
+      blocks: (tool: string) => `Blocks don't work in ${tool} yet`,
+      note: (tool: string) => `New ${tool} sessions don't get the note yet`,
+    },
+    change: "I can put that right. This is what I'd change:",
+    add: {
+      blocks: (tool: string) => `Add them to ${tool}`,
+      note: (tool: string) => `Add it to ${tool}`,
+    },
+    added: "Added.",
+    /** In place of "Done", while an AI doesn't run it yet. */
+    almost: (tools: string[]) => `It's on. One thing is left to do in ${and(tools)}.`,
+    done: {
+      blocks: "Codex runs your blocks now, in every new chat.",
+      note: "New Codex chats get the note now.",
+    },
   },
   changeSwitch: {
     turnOn: "Turn on",

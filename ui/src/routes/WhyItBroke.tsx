@@ -4,6 +4,7 @@ import { type ReactNode, useId, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { ChangesPreview, chosenOptional } from "../components/ChangesPreview";
+import { HookHelp } from "../components/HookHelp";
 import { StatusCube } from "../components/StatusCube";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -20,6 +21,7 @@ import {
   type TimelineItem,
 } from "../lib/api";
 import { relativeTime } from "../lib/time";
+import { isUpToCodex, useHooks } from "../lib/useHooks";
 import { usePageTitle } from "../lib/usePageTitle";
 import { t } from "../strings/en";
 
@@ -194,6 +196,14 @@ function FixPanel({ incident }: { incident: Incident }) {
   const [applied, setApplied] = useState<AppliedFix | null>(null);
   const [undone, setUndone] = useState(false);
   const [report, setReport] = useState<Change | null>(null);
+  // A block that Codex broke may wait for the person to do something there.
+  const project = incident.row.tool === "codex" ? incident.project_id : null;
+  const hooks = useHooks(project);
+  const verdict = incident.breaks[0]?.verdict;
+  const upToCodex =
+    verdict?.kind === "safety_check_didnt_fire" &&
+    verdict.reason !== "didnt_match" &&
+    (hooks.data?.blocks ?? []).some((run) => run.tool === "codex" && isUpToCodex(run));
   const preview = useQuery({
     queryKey: ["incident", id, "fix"],
     queryFn: () => api.fixPreview(id),
@@ -244,30 +254,33 @@ function FixPanel({ incident }: { incident: Incident }) {
 
   if (group !== null) {
     return (
-      <Card className="mt-3 space-y-2 px-4 py-3">
-        <p className="font-medium">{t.why.fixed}</p>
-        <p>{t.why.testSaved}</p>
-        {applied?.self_test && (
-          <div>
-            <p>{t.why.selfTest}</p>
-            <ul className="mt-1 list-disc pl-5">
-              {applied.self_test.map((result) => (
-                <li key={`${result.rule_id} ${result.tool} ${result.sample}`}>
-                  {t.why.selfTestResult(result.rule_id, result.refused, result.message)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <Button variant="secondary" onClick={() => undo.mutate(group)} disabled={undo.isPending}>
-          {t.why.undo}
-        </Button>
-        {undo.isError && (
-          <p role="alert" className="text-coral">
-            {errorMessage(undo.error, t.why.undoError)}
-          </p>
-        )}
-      </Card>
+      <>
+        <Card className="mt-3 space-y-2 px-4 py-3">
+          <p className="font-medium">{t.why.fixed}</p>
+          <p>{t.why.testSaved}</p>
+          {applied?.self_test && (
+            <div>
+              <p>{t.why.selfTest}</p>
+              <ul className="mt-1 list-disc pl-5">
+                {applied.self_test.map((result) => (
+                  <li key={`${result.rule_id} ${result.tool} ${result.sample}`}>
+                    {t.why.selfTestResult(result.rule_id, result.refused, result.message)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <Button variant="secondary" onClick={() => undo.mutate(group)} disabled={undo.isPending}>
+            {t.why.undo}
+          </Button>
+          {undo.isError && (
+            <p role="alert" className="text-coral">
+              {errorMessage(undo.error, t.why.undoError)}
+            </p>
+          )}
+        </Card>
+        {project !== null && <HookHelp projectId={project} use="blocks" />}
+      </>
     );
   }
 
@@ -282,14 +295,23 @@ function FixPanel({ incident }: { incident: Incident }) {
       )}
       {preview.data?.kind === "advice" && (
         <>
-          {preview.data.advice && <p className="break-words">{preview.data.advice}</p>}
+          {upToCodex && project !== null ? (
+            <HookHelp projectId={project} use="blocks" />
+          ) : (
+            preview.data.advice && <p className="break-words">{preview.data.advice}</p>
+          )}
           {report ? (
             <p role="status" className="break-all">
               {t.why.reportSaved(report.path)}
             </p>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <Button size="lg" onClick={() => save.mutate()} disabled={save.isPending}>
+              <Button
+                size="lg"
+                variant={upToCodex ? "secondary" : undefined}
+                onClick={() => save.mutate()}
+                disabled={save.isPending}
+              >
                 {t.why.saveReport}
               </Button>
               <Button variant="ghost" size="lg" onClick={() => navigate("/problems")}>

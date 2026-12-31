@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { contrastProblems } from "./contrast";
@@ -313,5 +314,68 @@ test("a rule that got lost on the way is found, fixed and undone", async ({ page
   await expect(page.getByText("Undone. The problem is open again.")).toBeVisible({
     timeout: 20_000,
   });
+  expectSameFiles(before, snapshot(project.path));
+});
+
+/** What Codex does before it runs a command, once its owner trusts Grace. */
+function codexAsks(command: string): string {
+  const name = process.platform === "win32" ? "grace.exe" : "grace";
+  const grace = resolve(import.meta.dirname, "../../target/debug", name);
+  const codex = resolve(chats, "..");
+  const call = {
+    session_id: "01a2c000-0000-7000-8000-000000000004",
+    turn_id: "t1",
+    transcript_path: null,
+    cwd: project.path,
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command },
+    tool_use_id: "exec-1",
+  };
+  return execFileSync(grace, ["hook", "codex", "pre-tool-use"], {
+    input: JSON.stringify(call),
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GRACE_HOME: resolve(codex, "../../grace"),
+      GRACE_DISCOVERY_HOME: resolve(codex, ".."),
+      CODEX_HOME: codex,
+    },
+  });
+}
+
+test("a block waits for Trust in Codex, works there, and goes again", async ({ page }) => {
+  const before = snapshot(project.path);
+  const settings = resolve(chats, "../hooks.json");
+  expect(existsSync(settings)).toBe(false);
+  await start(page);
+  await open(page, `#/projects/${project.id}`);
+  const r1 = page.getByRole("listitem", { name: /^R1/ });
+  await r1.getByText("Advanced").click({ timeout: 20_000 });
+  await r1.getByRole("switch", { name: "Refuse calls that break R1" }).click();
+  await expect(r1.getByText(settings)).toBeVisible({ timeout: 20_000 });
+  expect(existsSync(settings), "nothing is written before the yes").toBe(false);
+  await r1.getByRole("button", { name: "Turn on" }).click();
+
+  const left = page.getByRole("region", { name: "Left to do" });
+  await expect(left.getByText("Now press Trust in Codex")).toBeVisible({ timeout: 20_000 });
+  await expect(r1.getByText("It's on. One thing is left to do in Codex.")).toBeVisible();
+  await r1.getByRole("button", { name: "See what's left to do" }).click();
+  await expect(left).toBeFocused();
+  await left.getByRole("button", { name: "Open Hooks in Codex" }).click();
+  await expect(left.getByText("I didn't find an app to open. Open Codex yourself.")).toBeVisible();
+  await expectReadable(page);
+
+  // They press Trust, and Codex asks from then on.
+  expect(codexAsks("npm install left-pad")).toContain(`R1: ${R1}`);
+  await expect(left.getByRole("status")).toHaveText(
+    "Codex runs your blocks now, in every new chat.",
+    { timeout: 20_000 },
+  );
+  await expect(left.getByText("Now press Trust in Codex")).toBeHidden();
+
+  await r1.getByRole("button", { name: "Undo" }).click();
+  await expect(r1.getByText("Undone.")).toBeVisible({ timeout: 20_000 });
+  expect(existsSync(settings)).toBe(false);
   expectSameFiles(before, snapshot(project.path));
 });

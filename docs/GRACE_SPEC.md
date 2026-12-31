@@ -382,7 +382,7 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 | Lost in hand-off | Put it where the second AI loads it, as for Never loaded: Grace's block in AGENTS.md, and for Claude Code also `@AGENTS.md` in CLAUDE.md |
 | Cut short | Shorten or split the file (M2: advice and the report); for Ollama, raise the context window (M6) |
 | Overridden | Show the conflict and record which wins as a Decision, in the person's words (prefilled "R1 wins: …") |
-| Safety check didn't fire | Repair the hook entry and run the hook self-test; a check that didn't match gets advice to widen it |
+| Safety check didn't fire | Repair the hook entry and run the hook self-test; a check that didn't match gets advice to widen it. In Codex, an entry that waits for Trust or is switched off gets the steps to do there, because Grace never does that for anyone |
 | Ignored | Turn on the rule's block (a PreToolUse deny), with Grace's suggested check if it has none. The Quick check comes in M7. |
 
 **Blocking: Grace's own hook** (decided with the maintainer, 2026-12-03; not Claude Code's permission rules, which can't refuse in the rule's words, check text or "run this first", or count blocks):
@@ -391,10 +391,11 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 - It reads only `.grace/keep.toml`, never the database. When something inside Grace goes wrong, the call goes ahead. Every decision goes to `~/.grace/logs/hooks-YYYY-MM-DD.jsonl` (kept 30 days), which is how Grace counts blocks and tells a refused call from a break.
 - Grace's own time is 5.9 ms at p95 (budget 30 ms, §11). A refusal takes about 0.1 s end to end on Windows (§9).
 - `grace hook self-test` sends a sample call for each block through the installed entry; `grace hook remove [--all]` takes the entries out.
+- **In Codex (M4):** `grace hook codex pre-tool-use` and `session-start` do the same from one entry each in Codex's own `hooks.json`, for all projects (§9). They go in when the first project needs them, and out with the last. A block counts as on there only once the person has pressed Trust. Until then the Rules tab and Why it broke say "Now press Trust in Codex" and open that page. A chat that was open before doesn't notice, so Grace says to start a new one. `grace hook remove` for one project leaves Codex's entry, which other projects use; `--all` takes it out, and so does the Windows uninstaller.
 
 **Outputs**
 - Incident report `.grace/incidents/<date>-<rule>.md` in a no-blame format: Summary, Timeline, Evidence, Probable Cause, Contributing factors, Fix, Test. **Cite, don't quote** (decided with the maintainer): evidence is the transcript file name, session, line and turn, and the only quoted text is the rule, the part that broke it (redacted) and the person's own note.
-- Regression test `.grace/tests/<date>-<rule>.toml`: the rule, verdict, fix and citation, and what to expect (the block still stops the matched part, the rule is pinned and re-sent, CLAUDE.md imports AGENTS.md, the Decision exists, or the hook self-test passes). No transcript text. Run with `grace test`, which exits 1 when one fails.
+- Regression test `.grace/tests/<date>-<rule>.toml`: the rule, verdict, fix and citation, and what to expect (the block still stops the matched part, the rule is pinned and re-sent, CLAUDE.md imports AGENTS.md, the Decision exists, or the hook self-test passes, in Claude Code or in Codex). No transcript text. Run with `grace test`, which exits 1 when one fails.
 - Fix it writes its changes, the report and the test as one change group, so one Undo takes it all back and reopens the problem.
 - **User sees:** the "Why it broke" screen: one sentence, the moment on a timeline, a "Fix it" button with undo, and "Show evidence" for the transcript lines.
 - CLI: `grace why R1 [--last|--session ID] [--json]`, `grace flag`, `grace incidents [--project]`, `grace test [--project]`, `grace hook …`.
@@ -518,6 +519,7 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
 - **Codex hooks, as observed** (0.180.0-alpha.5.1 on Windows, 2026-12-29, in a test copy with its own settings folder and a pretend model):
   - A hook does nothing until the person presses Trust on Codex's Hooks page. Until then the command goes ahead, and `codex exec` says nothing about it. Grace never presses Trust.
   - Trust belongs to the entry's exact words and its place in the file. So Grace's entry goes last, and changing it means trusting it again. `hooks.state` in `config.toml` shows whether it's trusted or switched off.
+  - A chat that's already open notices neither a new entry nor its Trust. A new chat does at once, also when Codex kept running.
   - A PreToolUse refusal works for commands and for edits (`tool_name` is `Bash` or `apply_patch`, the text is in `tool_input.command`). The model reads "Command blocked by PreToolUse hook: <reason>".
   - Codex runs the hook in the session's shell. `C:\Users\"Some Name"\…\grace.exe` works in both cmd and PowerShell. Its default time limit is 600 s, so Grace sets 5.
   - A refusal takes 0.34 to 0.39 s. Each allowed command takes about 0.25 s longer (0.66 to 0.78 s instead of 0.43 to 0.47 s). An `mcp_tool` hook, which asks a program that's already running, adds about 0.07 s and refuses in 0.10 to 0.14 s, but needs a second entry, in `config.toml`.

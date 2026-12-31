@@ -17,10 +17,16 @@ const KINDS: Kind[] = ["bash_forbid", "path_forbid", "text_forbid", "require_bef
 export function RuleAdvanced({
   projectId,
   rule,
+  notIn = [],
+  onShowWhatsLeft,
   onChanged,
 }: {
   projectId: number;
   rule: Rule;
+  /** The AIs that don't run this project's blocks yet, by name. */
+  notIn?: string[];
+  /** Leads to what's left to do about that. */
+  onShowWhatsLeft?: () => void;
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -100,9 +106,20 @@ export function RuleAdvanced({
             previewKey={["block-preview", projectId, rule.id]}
             preview={(on) => api.blockPreview(projectId, rule.id, on)}
             apply={(on, files) => api.setBlock(projectId, rule.id, on, files)}
-            done={(on) => (on ? t.advanced.blockOn(rule.id) : t.advanced.blockOff(rule.id))}
+            done={(on) => {
+              if (!on) return t.advanced.blockOff(rule.id);
+              return notIn.length > 0 ? t.hooks.almost(notIn) : t.advanced.blockOn(rule.id);
+            }}
             onChanged={onChanged}
           />
+        )}
+        {check?.block && notIn.length > 0 && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{t.advanced.notYet(notIn)}</span>
+            <Button variant="ghost" size="sm" onClick={onShowWhatsLeft}>
+              {t.advanced.whatsLeft}
+            </Button>
+          </p>
         )}
       </div>
     </details>

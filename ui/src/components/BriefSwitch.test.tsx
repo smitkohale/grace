@@ -13,6 +13,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       brief: vi.fn(),
       briefPreview: vi.fn(),
       setBrief: vi.fn(),
+      hooks: vi.fn(),
+      tools: vi.fn(),
       undoGroup: vi.fn(async () => []),
     },
   };
@@ -23,6 +25,8 @@ const SWITCH = { name: "Tell new sessions where you left off" };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(api.tools).mockResolvedValue([]);
+  vi.mocked(api.hooks).mockResolvedValue({ blocks: [], note: [] });
   vi.mocked(api.brief).mockResolvedValue({ on: false, text: NOTE });
   vi.mocked(api.briefPreview).mockResolvedValue({
     on: true,
@@ -72,6 +76,35 @@ it("is off until you say yes, and shows the exact note first", async () => {
   await waitFor(() => expect(api.undoGroup).toHaveBeenCalledWith(8));
   expect(await screen.findByText("Undone.")).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("switch", SWITCH)).not.toBeChecked());
+});
+
+it("names every AI that gets the note, and says when Codex waits for Trust", async () => {
+  const reads = { found: true, folder: "", on: true, offer: false, compressed: 0 };
+  vi.mocked(api.tools).mockResolvedValue([
+    { ...reads, tool: "claude_code", name: "Claude Code" },
+    { ...reads, tool: "codex", name: "Codex" },
+  ]);
+  vi.mocked(api.hooks).mockResolvedValue({
+    blocks: [],
+    note: [
+      { tool: "claude_code", state: "on" },
+      { tool: "codex", state: "waiting" },
+    ],
+  });
+  renderWithQuery(<BriefSwitch projectId={7} />);
+  expect(
+    await screen.findByText(/Claude Code and Codex send the note to their AI/),
+  ).toBeInTheDocument();
+  // Nothing is left to do for what's off.
+  expect(screen.queryByText("Now press Trust in Codex")).toBeNull();
+  fireEvent.click(await screen.findByRole("switch", SWITCH));
+  await screen.findByText(/^Tell each new Claude Code session/);
+  vi.mocked(api.brief).mockResolvedValue({ on: true, text: NOTE });
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+  expect(screen.getByText("Press Trust beside “Getting your notes from Grace”.")).toBeVisible();
+  expect(screen.getByText("It's on. One thing is left to do in Codex.")).toBeInTheDocument();
+  expect(screen.queryByText(/^Done\./)).toBeNull();
 });
 
 it("says when it's on but the note didn't get through", async () => {
