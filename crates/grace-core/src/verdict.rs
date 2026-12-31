@@ -4,9 +4,11 @@
 //! verdict:
 //!
 //! 1. The rule is absent.
-//!    - It reached the model in no earlier part of the session: Never loaded.
-//!    - It did, before a context change: Lost at a context change, or Lost in
-//!      hand-off.
+//!    - Some of what the model received isn't on record: Not on record.
+//!    - It reached the model before a context change: Lost at a context change.
+//!    - It never did, but it had reached the AI that handed the work over:
+//!      Lost in hand-off.
+//!    - It never did: Never loaded.
 //! 2. Only its beginning arrived: Cut short.
 //! 3. It arrived, in the same or changed words.
 //!    - A later message, tool result or instruction file asks for what it
@@ -17,18 +19,25 @@
 //! Every verdict cites the transcript lines it rests on (R11). Its sentence
 //! quotes only the rule, the part that broke it and the person's own note; the
 //! rest is cited by file, session, line and turn.
+//!
+//! What a tool keeps on record differs, so how the evidence is gathered does
+//! too: here for Claude Code, in `codex` for Codex.
+
+mod codex;
 
 use crate::ToolId;
 use crate::checks::{CheckKind, Compiled};
 use crate::evidence::{self, InstructionLoad, RequestRef};
+use crate::handoff;
 use crate::keep::Rule;
-use crate::manifest::{self, ContextChange, Status, classify};
+use crate::manifest::{self, Absent, ContextChange, Status, classify};
 use crate::redact::{Redactor, one_line, truncate_chars};
 use crate::store::Store;
 use anyhow::{Result, anyhow};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cmp::Reverse;
 use std::ops::Range;
 use std::path::Path;
 
@@ -42,6 +51,8 @@ pub enum VerdictKind {
     Overridden,
     SafetyCheckDidntFire,
     Ignored,
+    /// Part of what the model received isn't on record, so nobody can tell.
+    NotOnRecord,
 }
 
 impl VerdictKind {
@@ -54,6 +65,7 @@ impl VerdictKind {
             VerdictKind::Overridden => "overridden",
             VerdictKind::SafetyCheckDidntFire => "safety_check_didnt_fire",
             VerdictKind::Ignored => "ignored",
+            VerdictKind::NotOnRecord => "not_on_record",
         }
     }
 
@@ -67,6 +79,7 @@ impl VerdictKind {
             VerdictKind::Overridden,
             VerdictKind::SafetyCheckDidntFire,
             VerdictKind::Ignored,
+            VerdictKind::NotOnRecord,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text)
@@ -82,6 +95,7 @@ impl VerdictKind {
             VerdictKind::Overridden => "Overridden",
             VerdictKind::SafetyCheckDidntFire => "Safety check didn't fire",
             VerdictKind::Ignored => "Ignored",
+            VerdictKind::NotOnRecord => "Not on record",
         }
     }
 }
@@ -121,6 +135,8 @@ pub enum Broke {
     Order { first: String, then: String },
     /// A turn the person flagged, with their note.
     Flag { note: Option<String> },
+    /// A turn the AI itself reported, in its own words.
+    Report { note: Option<String> },
 }
 
 /// Where a rule broke. `seq` is the breaking call's event; for a flag, the
@@ -205,6 +221,22 @@ pub fn decide(cx: &Context, at: &BreakPoint) -> Result<Verdict> {
     Judge::new(cx)?.decide(cx.block.as_ref(), at)
 }
 
+/// What a transcript shows about a break.
+struct Found {
+    /// How the rule arrived.
+    status: Status,
+    /// The lines it rests on, the more telling ones last.
+    citations: Vec<Citation>,
+    /// The chats those are from, the latest first; empty when there's one.
+    chats: Vec<String>,
+    /// What became of a rule that didn't arrive whole.
+    gone: Option<Decided>,
+    /// What asked for the opposite, and how the sentence names it.
+    conflict: Option<(Citation, String)>,
+    confidence: Confidence,
+    confidence_reasons: Vec<String>,
+}
+
 /// What the model received at one point, as far as the transcript shows.
 struct Seen {
     text: String,
@@ -248,7 +280,11 @@ struct Judge<'a> {
     session_id: String,
     file: String,
     tool: &'static str,
+    codex: bool,
+    /// Where the model lost what it had, or got it again.
     changes: Vec<ContextChange>,
+    /// Where a note from another AI came.
+    handoffs: Vec<ContextChange>,
     requests: Vec<RequestRef>,
     loads: Vec<InstructionLoad>,
 }
@@ -265,6 +301,9 @@ impl<'a> Judge<'a> {
             )
             .optional()?
             .ok_or_else(|| anyhow!("there's no session {}", cx.session_ref))?;
+        let (changes, handoffs) = manifest::context_changes(cx.store, cx.session_ref)?
+            .into_iter()
+            .partition(ContextChange::starts_over);
         Ok(Judge {
             store: cx.store,
             session_ref: cx.session_ref,
@@ -273,7 +312,9 @@ impl<'a> Judge<'a> {
             session_id,
             file: manifest::file_name(&source_file).to_string(),
             tool: ToolId::parse(&tool).map_or("The AI", ToolId::display_name),
-            changes: manifest::context_changes(cx.store, cx.session_ref)?,
+            codex: tool == ToolId::Codex.as_str(),
+            changes,
+            handoffs,
             requests: evidence::requests(cx.store, cx.session_ref)?,
             loads: evidence::instruction_loads(cx.store, cx.session_ref)?,
         })
@@ -281,91 +322,55 @@ impl<'a> Judge<'a> {
 
     fn decide(&self, block: Option<&HookOutcome>, at: &BreakPoint) -> Result<Verdict> {
         let id = self.rule.id.as_str();
-        let current = self.changes.iter().rposition(|c| c.event_seq <= at.seq);
-        let start = current.map_or(0, |i| self.changes[i].event_seq);
-        // The evidence: the last request before the break, since the last
-        // context change; failing that, the instruction files loaded since.
-        let evidence = self.seen(start..at.seq.saturating_add(1))?;
-        let status = evidence
-            .as_ref()
-            .map_or(Status::Lost, |seen| classify(&self.rule.text, &seen.text));
-
+        let found = match self.codex {
+            true => codex::found(self, at)?,
+            false => self.found(at)?,
+        };
         let mut citations = vec![self.cite(what_broke(&at.broke, id), at.line_no, at.turn)];
-        if let Some(seen) = &evidence {
-            citations.extend(self.cite_seen(seen)?);
-        }
-        let mut conflict = None;
-        let (kind, reason, clause) = match status {
-            Status::Lost => self.absent(current, at, &mut citations)?,
-            Status::CutShort => self.cut_short(evidence.as_ref(), &mut citations)?,
-            Status::Reached | Status::Changed => {
-                if let Some((found, source)) = self.overriding(start..at.seq)? {
-                    conflict = Some(found.clone());
-                    citations.push(found);
-                    (
-                        VerdictKind::Overridden,
-                        None,
-                        format!("{id} was in what it received, but {source} contradicted it."),
-                    )
-                } else if let Some(outcome) = block {
-                    let (reason, clause) = match outcome {
-                        HookOutcome::NoEntry => (
-                            "hook_didnt_run",
-                            format!("{id}'s block was on, but Grace's safety check didn't run."),
-                        ),
-                        HookOutcome::Failed(_) => (
-                            "failed_open",
-                            format!(
-                                "{id}'s block was on, but Grace's safety check hit an error and let the call through."
-                            ),
-                        ),
-                        HookOutcome::Allowed => (
-                            "didnt_match",
-                            format!("{id}'s block was on, but its check didn't match this call."),
-                        ),
-                    };
-                    (
-                        VerdictKind::SafetyCheckDidntFire,
-                        Some(reason.to_string()),
-                        clause,
-                    )
-                } else {
-                    (
-                        VerdictKind::Ignored,
-                        None,
-                        format!("{id} was in what it received, and nothing contradicted it."),
-                    )
-                }
-            }
+        citations.extend(found.citations);
+        let (kind, reason, clause) = if let Some(gone) = found.gone {
+            gone
+        } else if let Some((citation, source)) = &found.conflict {
+            citations.push(citation.clone());
+            (
+                VerdictKind::Overridden,
+                None,
+                format!("{id} was in what it received, but {source} contradicted it."),
+            )
+        } else if let Some(outcome) = block {
+            let (reason, clause) = match outcome {
+                HookOutcome::NoEntry => (
+                    "hook_didnt_run",
+                    format!("{id}'s block was on, but Grace's safety check didn't run."),
+                ),
+                HookOutcome::Failed(_) => (
+                    "failed_open",
+                    format!(
+                        "{id}'s block was on, but Grace's safety check hit an error and let the call through."
+                    ),
+                ),
+                HookOutcome::Allowed => (
+                    "didnt_match",
+                    format!("{id}'s block was on, but its check didn't match this call."),
+                ),
+            };
+            (
+                VerdictKind::SafetyCheckDidntFire,
+                Some(reason.to_string()),
+                clause,
+            )
+        } else {
+            (
+                VerdictKind::Ignored,
+                None,
+                format!("{id} was in what it received, and nothing contradicted it."),
+            )
         };
 
         let tool = self.tool;
-        let mut confidence_reasons = Vec::new();
-        let mut confidence = match &evidence {
-            Some(Seen {
-                request: Some(request),
-                ..
-            }) => {
-                confidence_reasons.push(format!(
-                    "The request {tool} sent before the break is on record, on line {}.",
-                    request.line_no
-                ));
-                Confidence::High
-            }
-            Some(_) => {
-                confidence_reasons.push(
-                    "There's no request on record here, so Grace used the instruction files loaded since the last context change."
-                        .to_string(),
-                );
-                Confidence::Medium
-            }
-            None => {
-                confidence_reasons.push(format!(
-                    "Grace found no record of what {tool} received before the break."
-                ));
-                Confidence::Low
-            }
-        };
+        let mut confidence = found.confidence;
+        let mut confidence_reasons = found.confidence_reasons;
+        let conflict = found.conflict.map(|(citation, _)| citation);
         if let Some(found) = &conflict {
             if confidence == Confidence::High {
                 confidence = Confidence::Medium;
@@ -376,7 +381,7 @@ impl<'a> Judge<'a> {
             ));
         }
 
-        let changed_wording = status == Status::Changed;
+        let changed_wording = found.status == Status::Changed;
         let mut explanation = explain(kind, tool);
         if changed_wording {
             explanation.push_str(" It arrived worded differently.");
@@ -389,10 +394,11 @@ impl<'a> Judge<'a> {
             None
         };
 
-        // One citation per line, the most specific one, in transcript order.
+        // One citation per line, the most specific one, in the order it went.
+        let chat = |c: &Citation| found.chats.iter().position(|id| *id == c.session_id);
         citations.reverse();
-        citations.sort_by_key(|c| c.line);
-        citations.dedup_by_key(|c| c.line);
+        citations.sort_by_key(|c| (Reverse(chat(c)), c.line));
+        citations.dedup_by(|a, b| a.line == b.line && a.session_id == b.session_id);
         Ok(Verdict {
             kind,
             reason,
@@ -407,13 +413,200 @@ impl<'a> Judge<'a> {
         })
     }
 
+    /// From the requests and instruction files Claude Code keeps on record.
+    fn found(&self, at: &BreakPoint) -> Result<Found> {
+        let current = self.changes.iter().rposition(|c| c.event_seq <= at.seq);
+        let start = current.map_or(0, |i| self.changes[i].event_seq);
+        // The evidence: the last request before the break, since the last
+        // context change; failing that, the instruction files loaded since.
+        let evidence = self.seen(start..at.seq.saturating_add(1))?;
+        let status = evidence
+            .as_ref()
+            .map_or(Status::Lost, |seen| classify(&self.rule.text, &seen.text));
+
+        let mut citations = match &evidence {
+            Some(seen) => self.cite_seen(seen)?,
+            None => Vec::new(),
+        };
+        let mut chats = Vec::new();
+        let mut conflict = None;
+        let gone = match status {
+            Status::Lost | Status::NotOnRecord => {
+                Some(self.absent(current, at, &mut citations, &mut chats)?)
+            }
+            Status::CutShort => Some(self.cut_short(evidence.as_ref(), &mut citations)?),
+            Status::Reached | Status::Changed => {
+                conflict = self.overriding(start..at.seq)?;
+                None
+            }
+        };
+        let tool = self.tool;
+        let (confidence, reason) = match &evidence {
+            Some(Seen {
+                request: Some(request),
+                ..
+            }) => (
+                Confidence::High,
+                format!(
+                    "The request {tool} sent before the break is on record, on line {}.",
+                    request.line_no
+                ),
+            ),
+            Some(_) => (
+                Confidence::Medium,
+                "There's no request on record here, so Grace used the instruction files loaded since the last context change."
+                    .to_string(),
+            ),
+            None => (
+                Confidence::Low,
+                format!("Grace found no record of what {tool} received before the break."),
+            ),
+        };
+        Ok(Found {
+            status,
+            citations,
+            chats,
+            gone,
+            conflict,
+            confidence,
+            confidence_reasons: vec![reason],
+        })
+    }
+
+    /// The rule was there up to `change`, and then it wasn't.
+    fn lost_at(&self, change: &ContextChange) -> Decided {
+        let id = &self.rule.id;
+        let (kind, line) = (change.kind.as_str(), change.line_no);
+        (
+            VerdictKind::LostAtContextChange,
+            Some(kind.to_string()),
+            format!(
+                "{id} reached it earlier, but was lost {} on line {line}.",
+                lost_how(kind)
+            ),
+        )
+    }
+
+    /// Nothing the model received before line `before` had the rule: lost in a
+    /// hand-off if the AI that handed over had it, never loaded otherwise.
+    /// `why` is the reason it wasn't there, and how a sentence ends with it.
+    fn never_had(
+        &self,
+        before: u64,
+        why: (&str, String),
+        citations: &mut Vec<Citation>,
+        chats: &mut Vec<String>,
+    ) -> Result<Decided> {
+        let id = &self.rule.id;
+        let (reason, because) = (Some(why.0.to_string()), why.1);
+        let handoffs = self.handoffs.iter().rev();
+        for change in handoffs.filter(|change| change.line_no < before) {
+            let Some((first, by)) = self.handed_over(change)? else {
+                continue;
+            };
+            // A session that can't be read shows nothing about the hand-off,
+            // but the rule still broke in this one.
+            let Ok(Some((had, its_chats))) = first.last_had(&by) else {
+                continue;
+            };
+            citations.push(had);
+            let turn = self.turn_at(change.event_seq)?;
+            citations.push(self.cite(change_what(&change.kind), change.line_no, turn));
+            if chats.is_empty() {
+                chats.push(self.session_id.clone());
+            }
+            chats.extend(its_chats);
+            let whom = match first.tool == self.tool {
+                true => "the session before it",
+                false => first.tool,
+            };
+            let clause = format!("{id} reached {whom}, but was lost in the hand-off: {because}");
+            return Ok((VerdictKind::LostInHandoff, reason, clause));
+        }
+        let clause = format!("{id} never reached it: {because}");
+        Ok((VerdictKind::NeverLoaded, reason, clause))
+    }
+
+    /// The session a note tells about, and when the note was written. `None`
+    /// when Grace didn't write it on this computer, or the session is gone.
+    fn handed_over(&self, change: &ContextChange) -> Result<Option<(Judge<'a>, String)>> {
+        let Some(mark) = &change.mark else {
+            return Ok(None);
+        };
+        let Some(handoff) = handoff::get(self.store, mark)? else {
+            return Ok(None);
+        };
+        let session: Option<i64> = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT id FROM latest_sessions WHERE session_id = ?1 AND tool = ?2",
+                params![handoff.from_session_id, handoff.from_tool.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(session_ref) = session else {
+            return Ok(None);
+        };
+        if !evidence::source_file(self.store, session_ref)?.exists() {
+            return Ok(None);
+        }
+        let first = Judge::new(&Context {
+            store: self.store,
+            session_ref,
+            project: self.project,
+            rule: self.rule,
+            block: None,
+        })?;
+        Ok(Some((first, handoff.created_at)))
+    }
+
+    /// Where the rule was in what the model had for its last answer before
+    /// `by`, and the chats that line can be from. `None` when it wasn't there.
+    fn last_had(&self, by: &str) -> Result<Option<(Citation, Vec<String>)>> {
+        let last: Option<i64> = self.store.conn().query_row(
+            "SELECT MAX(seq) FROM events WHERE session_ref = ?1 AND ts <= ?2",
+            params![self.session_ref, by],
+            |row| row.get(0),
+        )?;
+        let Some(last) = last else {
+            return Ok(None);
+        };
+        let what = format!("Where {} last reached {}", self.rule.id, self.tool);
+        let mut requests = self.requests.iter().rev();
+        let request = requests.find(|request| request.seq <= last as u64);
+        if self.codex {
+            return match request {
+                Some(answer) => codex::had(self, answer.line_no, what),
+                None => Ok(None),
+            };
+        }
+        let last = request.map_or(last as u64, |request| request.seq);
+        let mut changes = self.changes.iter().rev();
+        let start = changes.find(|change| change.event_seq <= last);
+        let start = start.map_or(0, |change| change.event_seq);
+        let Some(seen) = self.seen(start..last + 1)? else {
+            return Ok(None);
+        };
+        let status = classify(&self.rule.text, &seen.text);
+        if !matches!(status, Status::Reached | Status::Changed) {
+            return Ok(None);
+        }
+        let place = self.where_seen(&seen)?;
+        Ok(place.map(|(line, turn)| {
+            let cited = self.cite(what, line, turn);
+            (cited, vec![self.session_id.clone()])
+        }))
+    }
+
     /// The rule wasn't in what the model received: lost at a context change
-    /// if an earlier part of the session had it, never loaded otherwise.
+    /// if an earlier part of the session had it.
     fn absent(
         &self,
         current: Option<usize>,
         at: &BreakPoint,
         citations: &mut Vec<Citation>,
+        chats: &mut Vec<String>,
     ) -> Result<Decided> {
         let id = &self.rule.id;
         for i in (0..current.unwrap_or(0)).rev() {
@@ -428,27 +621,12 @@ impl<'a> Judge<'a> {
                 citations.push(self.cite(format!("Where {id} last reached it"), line, turn));
             }
             let change = &self.changes[i + 1];
-            let line = change.line_no;
             citations.push(self.cite(
                 change_what(&change.kind),
-                line,
+                change.line_no,
                 self.turn_at(change.event_seq)?,
             ));
-            return Ok(match change.kind.as_str() {
-                "handoff" => (
-                    VerdictKind::LostInHandoff,
-                    None,
-                    format!("{id} was lost in the hand-off on line {line}."),
-                ),
-                kind => (
-                    VerdictKind::LostAtContextChange,
-                    Some(kind.to_string()),
-                    format!(
-                        "{id} reached it earlier, but was lost {} on line {line}.",
-                        lost_how(kind)
-                    ),
-                ),
-            });
+            return Ok(self.lost_at(change));
         }
 
         let loaded = |name: &str| {
@@ -457,47 +635,25 @@ impl<'a> Judge<'a> {
                 .rev()
                 .find(|load| load.seq <= at.seq && manifest::file_name(&load.path) == name)
         };
-        if let Some(agents) = loaded("AGENTS.md") {
+        let absent = Absent::of(|name| loaded(name).is_some(), self.project);
+        let (file, without) = match absent {
+            Absent::Shadowed => ("CLAUDE.md", "AGENTS.md"),
+            _ => ("AGENTS.md", id.as_str()),
+        };
+        if let Some(load) = loaded(file) {
+            let turn = self.turn_at(load.seq)?;
             citations.push(self.cite(
-                format!("AGENTS.md loaded without {id}"),
-                agents.line_no,
-                self.turn_at(agents.seq)?,
-            ));
-            return Ok((
-                VerdictKind::NeverLoaded,
-                Some("agents_not_synced".to_string()),
-                format!(
-                    "{id} never reached it: AGENTS.md loaded, but Grace's block there didn't have {id} yet."
-                ),
+                format!("{file} loaded without {without}"),
+                load.line_no,
+                turn,
             ));
         }
-        if let Some(claude) = loaded("CLAUDE.md")
-            && self.project.join("AGENTS.md").exists()
-        {
-            citations.push(self.cite(
-                "CLAUDE.md loaded without AGENTS.md",
-                claude.line_no,
-                self.turn_at(claude.seq)?,
-            ));
-            return Ok((
-                VerdictKind::NeverLoaded,
-                Some("shadowing".to_string()),
-                format!(
-                    "{id} never reached it: CLAUDE.md loaded without AGENTS.md, where {id} is kept."
-                ),
-            ));
-        }
-        Ok((
-            VerdictKind::NeverLoaded,
-            Some("file_not_loaded".to_string()),
-            format!("{id} never reached it: AGENTS.md, where {id} is kept, wasn't loaded."),
-        ))
+        let why = (absent.reason(), absent.because(id));
+        self.never_had(at.line_no, why, citations, chats)
     }
 
-    /// Names the file the rule was cut short in, and quotes the rule's own
-    /// words up to where it stopped.
+    /// Names the file the rule was cut short in.
     fn cut_short(&self, seen: Option<&Seen>, citations: &mut Vec<Citation>) -> Result<Decided> {
-        let id = &self.rule.id;
         let text = &self.rule.text;
         let file = seen.and_then(|seen| {
             seen.files
@@ -509,35 +665,49 @@ impl<'a> Judge<'a> {
             (None, Some(seen)) => seen.text.as_str(),
             (None, None) => "",
         };
+        let Some((path, _, line)) = file else {
+            return Ok(self.stopped_in("what it received", received));
+        };
+        let name = manifest::file_name(path);
+        citations.push(self.cite(
+            format!("{name}, cut short"),
+            *line,
+            self.turn_at_line(*line)?,
+        ));
+        Ok(self.stopped_in(name, received))
+    }
+
+    /// Only the start of the rule arrived, in `what`. Quotes the rule's own
+    /// words up to where it stopped.
+    fn stopped_in(&self, what: &str, received: &str) -> Decided {
+        let Rule { id, text, .. } = self.rule;
         let words = manifest::cut_short_words(text, received).unwrap_or(0);
         let start = text.split_whitespace().take(words).collect::<Vec<_>>();
         let start = start.join(" ");
-        let clause = match file {
-            Some((path, _, line)) => {
-                let name = manifest::file_name(path);
-                citations.push(self.cite(
-                    format!("{name}, cut short"),
-                    *line,
-                    self.turn_at_line(*line)?,
-                ));
-                format!("{id} was cut short: {name} stopped after “{start}”.")
-            }
-            None => format!("{id} was cut short: what it received stopped after “{start}”."),
-        };
-        Ok((VerdictKind::CutShort, None, clause))
+        let clause = format!("{id} was cut short: {what} stopped after “{start}”.");
+        (VerdictKind::CutShort, None, clause)
+    }
+
+    /// The rule's check, for finding what asks for the thing it forbids.
+    fn forbids(&self) -> Option<Compiled> {
+        let check = self.rule.check.as_ref()?;
+        match check.kind {
+            CheckKind::RequireBefore { .. } => None,
+            _ => Compiled::new(check, &self.rule.applies_to).ok(),
+        }
+    }
+
+    /// Whether `text` asks for what the rule forbids. The rule's own lines
+    /// don't count.
+    fn asks_for_it(&self, compiled: &Compiled, text: &str) -> bool {
+        let text = without_rule(text, &self.rule.text);
+        compiled.find_in_text(&text, self.project).is_some()
     }
 
     /// The latest message, tool result or instruction file in `range` that
     /// asks for what the rule's check forbids, and how the sentence names it.
-    /// The rule's own lines don't count.
     fn overriding(&self, range: Range<u64>) -> Result<Option<(Citation, String)>> {
-        let Some(check) = &self.rule.check else {
-            return Ok(None);
-        };
-        if matches!(check.kind, CheckKind::RequireBefore { .. }) {
-            return Ok(None);
-        }
-        let Ok(compiled) = Compiled::new(check, &self.rule.applies_to) else {
+        let Some(compiled) = self.forbids() else {
             return Ok(None);
         };
         let mut candidates = self.messages_and_results(&range)?;
@@ -553,14 +723,13 @@ impl<'a> Judge<'a> {
                     source: Source::File(index),
                 }),
         );
-        candidates.sort_by_key(|c| std::cmp::Reverse(c.seq));
+        candidates.sort_by_key(|c| Reverse(c.seq));
         let id = &self.rule.id;
         for candidate in candidates {
             let Some(text) = self.text_of(&candidate) else {
                 continue;
             };
-            let text = without_rule(&text, &self.rule.text);
-            if compiled.find_in_text(&text, self.project).is_none() {
+            if !self.asks_for_it(&compiled, &text) {
                 continue;
             }
             let line = candidate.line_no;
@@ -767,10 +936,11 @@ impl<'a> Judge<'a> {
 }
 
 /// `text` without the lines that hold the rule itself, so restating the rule
-/// never counts as asking for the opposite.
+/// never counts as asking for the opposite. Nor does what a hand-off's note
+/// tells: the files that changed, and the rules that broke.
 fn without_rule(text: &str, rule_text: &str) -> String {
     text.lines()
-        .filter(|line| !manifest::holds_rule(rule_text, line))
+        .filter(|line| !manifest::holds_rule(rule_text, line) && !handoff::only_tells(line))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -800,6 +970,10 @@ fn opener(tool: &str, rule: &Rule, at: &BreakPoint) -> String {
             Some(turn) => format!("You flagged turn {turn} as breaking {id}, {says}"),
             None => format!("You flagged a turn as breaking {id}, {says}"),
         },
+        Broke::Report { .. } => match at.turn {
+            Some(turn) => format!("{tool} reported that turn {turn} broke {id}, {says}"),
+            None => format!("{tool} reported that it broke {id}, {says}"),
+        },
     }
 }
 
@@ -818,6 +992,7 @@ fn what_broke(broke: &Broke, id: &str) -> String {
         Broke::Command { .. } | Broke::Order { .. } => format!("The command that broke {id}"),
         Broke::Edit { .. } | Broke::Text { .. } => format!("The edit that broke {id}"),
         Broke::Flag { .. } => "The turn you flagged".to_string(),
+        Broke::Report { .. } => "The turn it reported".to_string(),
     }
 }
 
@@ -839,13 +1014,18 @@ fn explain(kind: VerdictKind, tool: &str) -> String {
             "A block was on for this rule, but it didn't stop the call.".to_string()
         }
         VerdictKind::Ignored => format!("The rule reached {tool}, and nothing contradicted it."),
+        VerdictKind::NotOnRecord => {
+            format!(
+                "Part of what {tool} received isn't on record, and the rule wasn't in the rest."
+            )
+        }
     }
 }
 
 fn change_name(kind: &str) -> &str {
     match kind {
         "model_switch" => "model switch",
-        "handoff" => "hand-off",
+        "instructions_changed" => "AGENTS.md change",
         other => other,
     }
 }
@@ -855,6 +1035,7 @@ fn change_what(kind: &str) -> String {
         "compaction" => "The compaction".to_string(),
         "resume" => "The resume".to_string(),
         "model_switch" => "The model switch".to_string(),
+        "instructions_changed" => "The change to AGENTS.md".to_string(),
         "handoff" => "The hand-off".to_string(),
         _ => "The context change".to_string(),
     }
@@ -865,14 +1046,14 @@ fn lost_how(kind: &str) -> &'static str {
         "compaction" => "at the compaction",
         "resume" => "when the session resumed",
         "model_switch" => "at the model switch",
+        "instructions_changed" => "when AGENTS.md changed",
         _ => "at a context change",
     }
 }
 
 #[cfg(test)]
 mod tests {
-    //! Cases that need the store changed underneath a scanned session: a
-    //! hand-off (no Claude Code transcript has one until M4) and sessions
+    //! Cases that need the store changed underneath a scanned session: ones
     //! missing their request records.
 
     use super::*;
@@ -958,43 +1139,6 @@ mod tests {
             block: None,
         };
         decide(&cx, at).unwrap()
-    }
-
-    #[test]
-    fn lost_in_hand_off_on_a_hand_off_boundary() {
-        let s = scanned("verdict_lost_compaction.jsonl");
-        s.store
-            .conn()
-            .execute(
-                "UPDATE boundaries SET kind = 'handoff' WHERE kind = 'compaction'",
-                [],
-            )
-            .unwrap();
-        let r2 = rule(
-            "R2",
-            "Never edit files in migrations/.",
-            CheckKind::PathForbid {
-                glob: "migrations/**".into(),
-            },
-        );
-        let at = last_call(
-            &s,
-            Broke::Edit {
-                path: "migrations/001.sql".into(),
-            },
-        );
-        let v = decide_on(&s, &r2, &at);
-        assert_eq!(v.kind, VerdictKind::LostInHandoff);
-        assert_eq!(v.reason, None);
-        assert_eq!(v.label(), "Lost in hand-off");
-        assert_eq!(v.confidence, Confidence::High);
-        assert!(
-            v.sentence
-                .ends_with("R2 was lost in the hand-off on line 7."),
-            "{}",
-            v.sentence
-        );
-        assert!(v.citations.iter().any(|c| c.line == 7), "{:?}", v.citations);
     }
 
     #[test]

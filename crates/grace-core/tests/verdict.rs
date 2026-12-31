@@ -98,7 +98,7 @@ fn first_break(s: &Setup, rule: &Rule) -> BreakPoint {
     let mut order = OrderState::default();
     for call in evidence::calls_after(&s.store, s.session, None).unwrap() {
         let entry = evidence::entry_at(&s.store, s.session, call.offset).unwrap();
-        let input = evidence::tool_input(&entry, &call.tool_use_id).unwrap();
+        let input = evidence::tool_input(&entry, &call).unwrap();
         let sent = Call {
             tool: &input.name,
             input: &input.input,
@@ -226,7 +226,7 @@ fn never_loaded_when_agents_md_lacked_the_rule() {
     assert_eq!(v.reason.as_deref(), Some("agents_not_synced"));
     assert!(
         v.sentence.ends_with(
-            "R5 never reached it: AGENTS.md loaded, but Grace's block there didn't have R5 yet."
+            "R5 never reached it: AGENTS.md loaded, but Grace's block there didn't have R5."
         ),
         "{}",
         v.sentence

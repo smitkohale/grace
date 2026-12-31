@@ -12,7 +12,22 @@ export interface ToolStatus {
   sessions: number | null;
   executable: string | null;
   readable_now: boolean;
+  /** Sessions the tool has compressed, which Grace can't read yet. */
+  compressed: number;
   notes: string[];
+}
+
+/** A tool whose sessions Grace can read, if the person lets her (M4). */
+export interface Reader {
+  tool: ToolId;
+  name: string;
+  found: boolean;
+  /** Where its sessions are. */
+  folder: string;
+  on: boolean;
+  /** It's here, and the person hasn't said yet whether Grace may. */
+  offer: boolean;
+  compressed: number;
 }
 
 export interface DoctorReport {
@@ -88,7 +103,13 @@ export type EventKind =
   | "hook_run"
   | "unknown";
 
-export type BoundaryKind = "session_start" | "compaction" | "resume" | "model_switch" | "handoff";
+export type BoundaryKind =
+  | "session_start"
+  | "compaction"
+  | "resume"
+  | "model_switch"
+  | "instructions_changed"
+  | "handoff";
 
 export interface EventRow {
   seq: number;
@@ -239,7 +260,8 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(edit),
     }),
-  projectManifest: (id: number) => request<SessionCheck>(`/api/projects/${id}/manifest`),
+  /** The last session with each AI, the latest first. */
+  projectManifest: (id: number) => request<SessionCheck[]>(`/api/projects/${id}/manifest`),
   connectPreview: (id: number) =>
     request<{ changes: PlannedChange[] }>(`/api/projects/${id}/connect`),
   connect: (id: number, files: string[]) =>
@@ -274,6 +296,23 @@ export const api = {
     }),
   blockPreview: (project: number, ruleId: string, on: boolean) =>
     request<SwitchPlan>(`/api/projects/${project}/rules/${ruleId}/block?on=${on}`),
+  hooks: (project: number) => request<ProjectHooks>(`/api/projects/${project}/hooks`),
+  /** Opens Codex's list of hooks. `app` is null when there's none to open. */
+  openCodexHooks: () =>
+    request<{ app: HandoffApp | null }>("/api/codex/hooks/open", { method: "POST" }),
+  tools: () => request<Reader[]>("/api/tools"),
+  handoffPlan: (project: number, to: ToolId, from?: ToolId) =>
+    request<HandoffPlan>(
+      `/api/projects/${project}/handoff?${new URLSearchParams(from ? { to, from } : { to })}`,
+    ),
+  startHandoff: (project: number, start: { to: ToolId; from?: ToolId; add_rules: boolean }) =>
+    request<{ handoff: Handoff; made: AppliedSwitch }>(`/api/projects/${project}/handoff`, {
+      method: "POST",
+      body: JSON.stringify(start),
+    }),
+  handoff: (mark: string) => request<HandoffView>(`/api/handoffs/${encodeURIComponent(mark)}`),
+  openHandoff: (mark: string) =>
+    request<OpenedApp>(`/api/handoffs/${encodeURIComponent(mark)}/open`, { method: "POST" }),
   home: (todayFrom: number) => request<HomeData>(`/api/home?today_from=${todayFrom}`),
   overview: (project: number) => request<Overview>(`/api/projects/${project}/overview`),
   tasks: (project: number) => request<TaskList>(`/api/projects/${project}/tasks`),
@@ -293,6 +332,11 @@ export const api = {
     request<UserTask>(`/api/projects/${project}/tasks/${task}/restore`, { method: "POST" }),
   uncommitted: (project: number) =>
     request<Uncommitted | null>(`/api/projects/${project}/uncommitted`),
+  askers: () => request<Asker[]>("/api/ask"),
+  askPreview: (tool: ToolId, on: boolean) =>
+    request<SwitchPlan>(`/api/ask/${tool}/preview?on=${on}`),
+  setAsk: (tool: ToolId, on: boolean) =>
+    request<AppliedSwitch>(`/api/ask/${tool}`, { method: "POST", body: JSON.stringify({ on }) }),
   brief: (project: number) => request<Brief>(`/api/projects/${project}/brief`),
   briefPreview: (project: number, on: boolean) =>
     request<SwitchPlan>(`/api/projects/${project}/brief/preview?on=${on}`),
@@ -318,6 +362,8 @@ export interface ProjectSummary {
   rules: number;
   sessions: number;
   last_active_at: string | null;
+  /** Which AI the latest session was with. */
+  last_tool: ToolId | null;
 }
 
 /** What counts as breaking a rule, when Grace can tell without AI (M2). */
@@ -365,7 +411,7 @@ export interface ProjectRules {
   suggested: { id: string | null; text: string }[];
 }
 
-export type DeliveryStatus = "reached" | "cut_short" | "changed" | "lost";
+export type DeliveryStatus = "reached" | "cut_short" | "changed" | "lost" | "not_on_record";
 
 export interface Delivery {
   rule_id: string;
@@ -381,6 +427,8 @@ export interface Check {
   request_line: number | null;
   files_loaded: string[];
   deliveries: Delivery[];
+  /** Why some of what the AI received isn't on record, when a rule wasn't in the rest. */
+  missing: string | null;
 }
 
 export interface Manifest {
@@ -390,7 +438,13 @@ export interface Manifest {
 }
 
 export interface SessionCheck {
-  session: { id: number; session_id: string; title: string | null; last_active_at: string | null };
+  session: {
+    id: number;
+    session_id: string;
+    tool: ToolId;
+    title: string | null;
+    last_active_at: string | null;
+  };
   manifest: Manifest;
 }
 
@@ -426,6 +480,7 @@ export interface ChangeGroup {
 
 export type VerdictKind =
   | "never_loaded"
+  | "not_on_record"
   | "lost_at_context_change"
   | "lost_in_handoff"
   | "cut_short"
@@ -458,6 +513,8 @@ export interface Verdict {
 
 export interface IncidentRow {
   id: number;
+  /** The one that broke the rule. */
+  tool: ToolId;
   project_name: string;
   project_path: string;
   rule_id: string;
@@ -471,7 +528,8 @@ export interface IncidentRow {
 
 export interface BreakRow {
   id: number;
-  found_by: "check" | "flag";
+  /** `report` when the AI said so itself. */
+  found_by: "check" | "flag" | "report";
   line_no: number;
   turn: number | null;
   ts: string | null;
@@ -545,6 +603,13 @@ export interface AppliedFix {
   self_test: SelfTestResult[] | null;
 }
 
+/** An AI on this computer, and whether it can ask Grace. */
+export interface Asker {
+  tool: ToolId;
+  name: string;
+  on: boolean;
+}
+
 /** What a switch that changes files would do: a rule's block or a project's brief. */
 export interface SwitchPlan {
   on: boolean;
@@ -560,7 +625,21 @@ export interface AppliedSwitch {
   problem?: string | null;
 }
 
-/** Where you left off, for new Claude Code sessions in a project (M3). */
+export type HookState = "off" | "switched_off" | "waiting" | "on";
+
+/** Whether an AI runs one of Grace's hooks. */
+export interface HookRun {
+  tool: ToolId;
+  state: HookState;
+}
+
+/** Every AI that Grace reads, for what's on in the project; empty for what's off. */
+export interface ProjectHooks {
+  blocks: HookRun[];
+  note: HookRun[];
+}
+
+/** Where you left off, for new sessions in a project (M3). */
 export interface Brief {
   on: boolean;
   /** What a session starting now would get; null before the first session. */
@@ -655,6 +734,15 @@ export type NeedsALook =
       project: string;
       change: BoundaryKind;
       at: Cite;
+    }
+  | {
+      /** The rules that the project's last hand-off lost. */
+      kind: "handoff";
+      mark: string;
+      tool: ToolId;
+      rules: { rule_id: string; rule_text: string }[];
+      project_id: number;
+      project: string;
     };
 
 export interface HomeData {
@@ -682,6 +770,19 @@ export type Happened =
       tool: ToolId;
       title: string | null;
       last_prompt: string | null;
+      duration_ms: number | null;
+      files_changed: number;
+    }
+  | {
+      /** A note that Grace wrote arrived in another chat, at `source`. */
+      kind: "handoff";
+      mark: string;
+      from: ToolId;
+      to: ToolId;
+      source: Cite;
+      note: NoteArrived;
+      /** `null` until the AI has answered. */
+      got: Got | null;
     }
   | { kind: "context_change"; change: BoundaryKind; source: Cite }
   | { kind: "problem"; incident_id: number; rule_id: string; rule_text: string }
@@ -697,4 +798,94 @@ export interface Overview {
   project: { id: number; name: string; path: string };
   from: string;
   items: OverviewItem[];
+}
+
+// ----- Carrying on in another AI (M4) -----
+
+/** A rule or a decision, and whether the other AI loads it by itself. */
+export interface Carried {
+  id: string;
+  text: string;
+  loads: boolean;
+}
+
+export type HandoffApp = "codex" | "vs_code" | "claude";
+
+/** What carrying on would do, before anything is written or opened. */
+export interface HandoffPlan {
+  from: ToolId;
+  to: ToolId;
+  app: HandoffApp | null;
+  rules: Carried[];
+  decisions: Carried[];
+  /** What Grace would change so that the ones that don't load do. */
+  changes: PlannedChange[];
+  /** What keeps some out, when only the person can change that. */
+  advice: string | null;
+}
+
+export interface Handoff {
+  mark: string;
+  project_path: string;
+  from_tool: ToolId;
+  from_session_id: string;
+  to_tool: ToolId;
+  created_at: string;
+  note: string;
+  rules: Carried[];
+  decisions: Carried[];
+  /** The changes that brought the rules along, if there were any. */
+  group_id: number | null;
+}
+
+export type NoteArrived = "whole" | "edited" | "part";
+
+export interface Count {
+  arrived: number;
+  /** Not in what's on record, and some of what arrived isn't. */
+  unsure: number;
+  of: number;
+}
+
+export interface Got {
+  rules: Count;
+  decisions: Count;
+}
+
+export interface Arrived extends Carried {
+  /** `null` until the AI has answered. */
+  status: DeliveryStatus | null;
+  /** Why it didn't arrive, in a sentence. */
+  why: string | null;
+}
+
+/** A chat that the note was sent in. */
+export interface Arrival {
+  session_ref: number;
+  tool: ToolId;
+  line_no: number;
+  at: string | null;
+  /** The chat's folder, when that isn't the project's. */
+  elsewhere: string | null;
+  note: NoteArrived;
+  /** The line that shows which rules arrived. */
+  request_line: number | null;
+  rules: Arrived[];
+  decisions: Arrived[];
+  /** `null` until the AI has answered. */
+  got: Got | null;
+}
+
+export interface HandoffView extends Handoff {
+  project: { id: number; name: string; path: string };
+  /** Grace reads the other AI's sessions, so she can check what arrives. */
+  reads: boolean;
+  /** The earliest first. */
+  arrivals: Arrival[];
+}
+
+/** The app that Grace opened, and whether the note went with it. */
+export interface OpenedApp {
+  app: HandoffApp | null;
+  filled: boolean;
 }

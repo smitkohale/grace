@@ -1,5 +1,7 @@
 import { t } from "../strings/en";
 
+export const DAY_MS = 86_400_000;
+
 /** "5 minutes ago", "yesterday", "3 days ago" … for an RFC 3339 timestamp. */
 export function relativeTime(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) return "";

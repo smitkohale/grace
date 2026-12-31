@@ -68,6 +68,7 @@ beforeEach(() => {
       rules: 1,
       sessions: 1,
       last_active_at: null,
+      last_tool: "claude_code",
     },
   ]);
   vi.mocked(api.projectRules).mockResolvedValue({
@@ -103,6 +104,7 @@ describe("Session detail", () => {
         rules: 0,
         sessions: 1,
         last_active_at: null,
+        last_tool: "claude_code",
       },
     ]);
     renderWithQuery(<SessionDetail id={4} />);
@@ -111,6 +113,29 @@ describe("Session detail", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByRole("button", { name: /broke a rule/ })).toBeNull();
     expect(api.projectRules).not.toHaveBeenCalled();
+  });
+
+  it("names the AI, and links a hand-off to what arrived", async () => {
+    vi.mocked(api.session).mockResolvedValue({
+      session: { ...session, tool: "codex", version: "0.180.0" },
+      boundaries: [
+        {
+          kind: "handoff",
+          event_seq: 1,
+          line_no: 9,
+          timestamp: null,
+          detail: { mark: "7K2F" },
+        },
+      ],
+      events: [event(1, "handoff", 1)],
+      next_after: null,
+    });
+    renderWithQuery(<SessionDetail id={4} />);
+    expect(await screen.findByText(/Codex 0\.180\.0/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See what arrived" })).toHaveAttribute(
+      "href",
+      "/handoffs/7K2F",
+    );
   });
 
   it("opens at the line a finding cites, and offers the start", async () => {

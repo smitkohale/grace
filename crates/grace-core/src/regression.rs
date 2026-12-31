@@ -3,9 +3,11 @@
 //! names the rule, the verdict and the fix, and what has to stay true so the
 //! problem can't come back silently.
 
+use crate::ToolId;
 use crate::claude_settings;
 use crate::fixes::FixPlan;
-use crate::hook;
+use crate::hook::{self, SelfTestResult};
+use crate::hooks::Hooks;
 use crate::incidents::IncidentDetail;
 use crate::keep::{self, BEGIN_PREFIX, BLOCK_END, Keep, Rule};
 use crate::report;
@@ -37,6 +39,8 @@ pub struct Expect {
     pub decision: Option<String>,
     /// The hook self-test still shows the rule's block refusing its sample.
     pub hook_self_test: bool,
+    /// The same with the hook in Codex, which has to trust it too.
+    pub codex_self_test: bool,
 }
 
 /// The part of a call that broke a rule: enough to make the call again.
@@ -78,6 +82,11 @@ impl Expect {
         if self.hook_self_test {
             clauses.push(format!(
                 "Grace's safety check still refuses {rule_id}'s sample call"
+            ));
+        }
+        if self.codex_self_test {
+            clauses.push(format!(
+                "Grace's safety check still refuses {rule_id}'s sample call in Codex"
             ));
         }
         clauses
@@ -161,17 +170,22 @@ pub fn render_test(incident: &IncidentDetail, fix: &FixPlan) -> String {
     if let Some(id) = &expect.decision {
         table["decision"] = value(id);
     }
-    if expect.hook_self_test {
-        table["hook_self_test"] = value(true);
+    for (key, on) in [
+        ("hook_self_test", expect.hook_self_test),
+        ("codex_self_test", expect.codex_self_test),
+    ] {
+        if on {
+            table[key] = value(true);
+        }
     }
     doc["expect"] = Item::Table(table);
     format!("{HEADER}{doc}")
 }
 
 /// Checks every test in the project's `.grace/tests/`, in file name order,
-/// against the project as it is now, with Grace's folder at `grace_home`. A
-/// test that can't be read fails, saying why; no tests folder means no tests.
-pub fn run(project: &Path, grace_home: &Path) -> Result<Vec<Outcome>> {
+/// against the project and the AIs' settings as they are now. A test that
+/// can't be read fails, saying why; no tests folder means no tests.
+pub fn run(project: &Path, hooks: &Hooks) -> Result<Vec<Outcome>> {
     let dir = tests_dir(project);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -185,7 +199,7 @@ pub fn run(project: &Path, grace_home: &Path) -> Result<Vec<Outcome>> {
     files.sort();
     Ok(files
         .iter()
-        .map(|path| outcome(project, grace_home, path))
+        .map(|path| outcome(project, hooks, path))
         .collect())
 }
 
@@ -195,7 +209,7 @@ struct Test {
     expect: Expect,
 }
 
-fn outcome(project: &Path, grace_home: &Path, path: &Path) -> Outcome {
+fn outcome(project: &Path, hooks: &Hooks, path: &Path) -> Outcome {
     let file = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -214,7 +228,7 @@ fn outcome(project: &Path, grace_home: &Path, path: &Path) -> Outcome {
             };
         }
     };
-    let failed = failures(project, grace_home, &test);
+    let failed = failures(project, hooks, &test);
     let message = if failed.is_empty() {
         sentence(&test.expect.describe(&test.rule_id))
     } else {
@@ -271,6 +285,7 @@ fn parse(text: &str) -> std::result::Result<Test, String> {
             "agents_has_rule" => expect.agents_has_rule = item.as_bool() == Some(true),
             "decision" => expect.decision = item.as_str().map(String::from),
             "hook_self_test" => expect.hook_self_test = item.as_bool() == Some(true),
+            "codex_self_test" => expect.codex_self_test = item.as_bool() == Some(true),
             other => {
                 return Err(format!(
                     "This test checks `{other}`, which this Grace doesn't know. Update Grace to run it."
@@ -285,7 +300,7 @@ fn parse(text: &str) -> std::result::Result<Test, String> {
 }
 
 /// What no longer holds, a sentence each; empty when the test passes.
-fn failures(project: &Path, grace_home: &Path, test: &Test) -> Vec<String> {
+fn failures(project: &Path, hooks: &Hooks, test: &Test) -> Vec<String> {
     let id = test.rule_id.as_str();
     let expect = &test.expect;
     let keep = match Keep::load(project) {
@@ -309,7 +324,8 @@ fn failures(project: &Path, grace_home: &Path, test: &Test) -> Vec<String> {
     let needs_rule = expect.blocks.is_some()
         || expect.pinned_and_resent
         || expect.agents_has_rule
-        || expect.hook_self_test;
+        || expect.hook_self_test
+        || expect.codex_self_test;
     if needs_rule && rule.is_none() {
         failed.push(format!("{id} isn't in keep.toml any more."));
     }
@@ -352,24 +368,40 @@ fn failures(project: &Path, grace_home: &Path, test: &Test) -> Vec<String> {
         }
     }
     if let (true, Some(_)) = (expect.hook_self_test, &rule) {
-        match claude_settings::self_test(project, grace_home) {
-            Ok(results) => match results.iter().find(|result| result.rule_id == id) {
-                Some(result) if result.refused => {}
-                Some(result) => failed.push(format!(
-                    "Grace's safety check let {id}'s sample call through: {}",
-                    result.message
-                )),
-                None => failed.push(format!(
-                    "{id}'s block is off, so Grace's safety check doesn't test it."
-                )),
-            },
-            Err(err) => failed.push(format!("{id}'s safety check can't be tested: {err:#}")),
-        }
+        failed.extend(let_through(
+            id,
+            hooks.self_test(ToolId::ClaudeCode, project),
+        ));
+    }
+    if let (true, Some(_)) = (expect.codex_self_test, &rule) {
+        failed.extend(match hooks.states_in_codex().check_problem() {
+            Some(problem) => Some(format!("{id}'s block doesn't stop Codex. {problem}")),
+            None => let_through(id, hooks.self_test(ToolId::Codex, project)),
+        });
     }
     failed
 }
 
-/// The call's input as Claude Code would send it, with the file in `project`.
+/// What the self-test says when the rule's block didn't refuse its sample.
+fn let_through(id: &str, tested: Result<Vec<SelfTestResult>>) -> Option<String> {
+    let results = match tested {
+        Ok(results) => results,
+        Err(err) => return Some(format!("{id}'s safety check can't be tested: {err:#}")),
+    };
+    match results.iter().find(|result| result.rule_id == id) {
+        Some(result) if result.refused => None,
+        Some(result) => Some(format!(
+            "Grace's safety check let {id}'s sample call through: {}",
+            result.message
+        )),
+        None => Some(format!(
+            "{id}'s block is off, so Grace's safety check doesn't test it."
+        )),
+    }
+}
+
+/// The call's input in the words of Claude Code's tools, with the file in
+/// `project`.
 pub(crate) fn call_input(project: &Path, call: &BlockedCall) -> Value {
     let file = call
         .path

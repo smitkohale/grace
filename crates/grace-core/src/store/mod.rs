@@ -3,8 +3,8 @@
 
 mod migrations;
 
-use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
-use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, timefmt};
+use crate::adapters::{Discovered, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
+use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, paths, timefmt};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
@@ -85,6 +85,7 @@ pub struct SessionQuery {
     pub q: Option<String>,
     /// Exact project path.
     pub project: Option<String>,
+    pub tool: Option<ToolId>,
     pub limit: u32,
 }
 
@@ -105,6 +106,8 @@ pub struct ProjectRow {
     pub name: String,
     pub sessions: i64,
     pub last_active_at: Option<String>,
+    /// Which AI the latest session was with.
+    pub last_tool: Option<ToolId>,
 }
 
 /// One task in a session's latest task list.
@@ -269,25 +272,28 @@ impl Store {
 
     /// Writes one session's new events in a single transaction. With `reset`,
     /// existing events are dropped first. `parse` receives a writer to push
-    /// items into and returns the parse outcome.
+    /// items into and where the last read stopped, and returns the outcome.
+    /// Another scan can have read on since this one looked, so only what's
+    /// stored now says where that is.
     pub fn write_session(
         &mut self,
         session: &SessionRef,
         head_hash: Option<&str>,
         reset: bool,
-        parse: impl FnOnce(&mut SessionWriter<'_>) -> Result<ParseOutcome>,
+        parse: impl FnOnce(&mut SessionWriter<'_>, Option<ParseState>) -> Result<ParseOutcome>,
     ) -> Result<WriteResult> {
         let source_file = session.path.to_string_lossy().into_owned();
         let tx = self.conn.transaction()?;
-        let existing: Option<i64> = tx
+        let existing: Option<(i64, Option<String>)> = tx
             .query_row(
-                "SELECT id FROM sessions WHERE source_file = ?1",
+                "SELECT id, parse_state FROM sessions WHERE source_file = ?1",
                 [&source_file],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
+        let mut state = None;
         let session_ref = match existing {
-            Some(id) => {
+            Some((id, stopped)) => {
                 if reset {
                     tx.execute("DELETE FROM events WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM boundaries WHERE session_ref = ?1", [id])?;
@@ -299,6 +305,8 @@ impl Store {
                         "UPDATE sessions SET event_count = 0, bad_lines = 0, parse_state = NULL WHERE id = ?1",
                         [id],
                     )?;
+                } else {
+                    state = stopped.and_then(|json| serde_json::from_str(&json).ok());
                 }
                 id
             }
@@ -322,7 +330,7 @@ impl Store {
             next_boundary,
             events_added: 0,
         };
-        let outcome = parse(&mut writer)?;
+        let outcome = parse(&mut writer, state)?;
         let events_added = writer.events_added;
 
         let info = &outcome.state.info;
@@ -423,6 +431,7 @@ impl Store {
              WHERE (?1 IS NULL OR s.title LIKE ?1 ESCAPE '\\' OR s.first_prompt LIKE ?1 ESCAPE '\\'
                     OR s.last_prompt LIKE ?1 ESCAPE '\\' OR p.name LIKE ?1 ESCAPE '\\')
                AND (?2 IS NULL OR p.path = ?2)
+               AND (?4 IS NULL OR s.tool = ?4)
                AND NOT EXISTS (
                    SELECT 1 FROM sessions newer
                    WHERE newer.session_id = s.session_id AND newer.id != s.id
@@ -432,9 +441,10 @@ impl Store {
              ORDER BY s.last_active_at DESC NULLS LAST, s.id DESC
              LIMIT ?3"
         );
+        let tool = query.tool.map(ToolId::as_str);
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![pattern, query.project, limit], session_row)?
+            .query_map(params![pattern, query.project, limit, tool], session_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -544,27 +554,80 @@ impl Store {
         Ok(seq.map(|seq| seq as u64))
     }
 
-    /// Drops sessions of `tool` whose files are no longer in `present`.
-    pub fn remove_missing(&mut self, tool: ToolId, present: &[String]) -> Result<u64> {
-        let present: HashSet<&str> = present.iter().map(String::as_str).collect();
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, source_file FROM sessions WHERE tool = ?1")?;
-        let gone: Vec<i64> = stmt
-            .query_map([tool.as_str()], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .filter_map(Result::ok)
-            .filter(|(_, file)| !present.contains(file.as_str()))
-            .map(|(id, _)| id)
-            .collect();
-        drop(stmt);
+    /// Takes over the new place of each session whose file moved, as when
+    /// Codex archives a chat, so it stays the same session here.
+    pub fn follow_moved(&mut self, tool: ToolId, present: &[SessionRef]) -> Result<()> {
+        let files = self.source_files(tool)?;
+        let mut known: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+        let place = |session: &SessionRef| session.path.to_string_lossy().into_owned();
+        let places: HashSet<String> = present.iter().map(place).collect();
         let tx = self.conn.transaction()?;
-        for id in &gone {
-            tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        for file in files.iter().filter(|file| !places.contains(&file.path)) {
+            let copies = present
+                .iter()
+                .filter(|session| session.session_id == file.session_id);
+            let Some(now) = copies.map(place).find(|place| !known.contains(place)) else {
+                continue;
+            };
+            for table in [
+                "sessions SET source_file = ?2 WHERE id",
+                "incidents SET source_file = ?2 WHERE session_ref",
+            ] {
+                tx.execute(
+                    &format!("UPDATE {table} = ?1"),
+                    params![file.session_ref, now],
+                )?;
+            }
+            known.insert(now);
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Drops sessions of `tool` whose files are gone: not in `found`, nor in
+    /// a folder that couldn't be listed, where they may still be. One the tool
+    /// compressed isn't gone either.
+    pub fn remove_missing(&mut self, tool: ToolId, found: &Discovered) -> Result<u64> {
+        let present: HashSet<_> = found
+            .sessions
+            .iter()
+            .map(|session| session.path.to_string_lossy())
+            .collect();
+        let mut gone = self.source_files(tool)?;
+        gone.retain(|file| {
+            !present.contains(file.path.as_str())
+                && !found.compressed.contains(&file.session_id)
+                && !found
+                    .unlisted
+                    .iter()
+                    .any(|unlisted| inside(&file.path, &unlisted.folder))
+        });
+        let tx = self.conn.transaction()?;
+        for file in &gone {
+            tx.execute("DELETE FROM sessions WHERE id = ?1", [file.session_ref])?;
         }
         tx.commit()?;
         Ok(gone.len() as u64)
+    }
+
+    /// Whether any session of `tool` was read from a file in `folder`.
+    pub fn has_sessions_in(&self, tool: ToolId, folder: &Path) -> Result<bool> {
+        let files = self.source_files(tool)?;
+        Ok(files.iter().any(|file| inside(&file.path, folder)))
+    }
+
+    /// The file each session of `tool` was read from.
+    fn source_files(&self, tool: ToolId) -> Result<Vec<SourceFile>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, session_id, source_file FROM sessions WHERE tool = ?1")?;
+        let files = stmt.query_map([tool.as_str()], |row| {
+            Ok(SourceFile {
+                session_ref: row.get(0)?,
+                session_id: row.get(1)?,
+                path: row.get(2)?,
+            })
+        })?;
+        Ok(files.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Drops projects without sessions: their transcripts are gone, or the
@@ -622,6 +685,12 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
+}
+
+struct SourceFile {
+    session_ref: i64,
+    session_id: String,
+    path: String,
 }
 
 /// Receives one session's parsed items inside [`Store::write_session`].
@@ -730,17 +799,21 @@ impl SessionWriter<'_> {
     }
 }
 
+/// With a single MAX, SQLite takes the other columns from that row, so the tool
+/// is the latest session's.
 const PROJECT_SELECT: &str =
-    "SELECT p.id, p.path, p.name, COUNT(DISTINCT s.session_id), MAX(s.last_active_at)
+    "SELECT p.id, p.path, p.name, COUNT(DISTINCT s.session_id), MAX(s.last_active_at), s.tool
      FROM projects p LEFT JOIN sessions s ON s.project_id = p.id";
 
 fn project_row(row: &Row<'_>) -> rusqlite::Result<ProjectRow> {
+    let tool: Option<String> = row.get(5)?;
     Ok(ProjectRow {
         id: row.get(0)?,
         path: row.get(1)?,
         name: row.get(2)?,
         sessions: row.get(3)?,
         last_active_at: row.get(4)?,
+        last_tool: tool.as_deref().and_then(ToolId::parse),
     })
 }
 
@@ -774,6 +847,11 @@ fn session_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
     })
 }
 
+/// Whether a stored file's path is `folder` or in it.
+fn inside(file: &str, folder: &Path) -> bool {
+    paths::relative_to(file, &folder.to_string_lossy()).is_some()
+}
+
 fn json_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Value> {
     let text: String = row.get(index)?;
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
@@ -797,7 +875,19 @@ pub fn project_name(path: &str) -> String {
         .to_string()
 }
 
+/// The project in this folder. Tools spell the same folder differently, so
+/// one Grace knows already keeps its first spelling.
 fn upsert_project(conn: &Connection, path: &str) -> Result<i64> {
+    let path = &paths::capital_drive(path);
+    let folder = paths::folder_key(path);
+    let mut stmt = conn.prepare_cached("SELECT id, path FROM projects ORDER BY id")?;
+    let known = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    for project in known {
+        let (id, path) = project?;
+        if paths::folder_key(&path) == folder {
+            return Ok(id);
+        }
+    }
     Ok(conn.query_row(
         "INSERT INTO projects (path, name) VALUES (?1, ?2)
          ON CONFLICT(path) DO UPDATE SET name = excluded.name RETURNING id",

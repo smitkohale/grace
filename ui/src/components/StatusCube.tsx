@@ -6,8 +6,8 @@ export type CubeStatus = DeliveryStatus | "not_checked";
 
 /**
  * The status cube (DESIGN §6): solid for reached, half-filled for cut short or
- * changed, hollow for lost, dashed when not checked yet. The shape is always
- * paired with its word, so colour is never the only signal.
+ * changed, hollow for lost, dashed when it isn't checked yet or couldn't be.
+ * The shape is always paired with its word, so colour is never the only signal.
  */
 export function StatusCube({
   status,
@@ -19,6 +19,7 @@ export function StatusCube({
   tool?: string;
   className?: string;
 }) {
+  const unknown = status === "not_checked" || status === "not_on_record";
   return (
     <span data-status={status} className={cn("inline-flex items-center gap-1.5", className)}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
@@ -61,7 +62,7 @@ export function StatusCube({
             strokeWidth="1.75"
           />
         )}
-        {status === "not_checked" && (
+        {unknown && (
           <rect
             x="2"
             y="2"
@@ -78,7 +79,7 @@ export function StatusCube({
       <span
         className={cn(
           "text-sm",
-          status === "lost" ? "text-coral" : status === "not_checked" ? "text-muted" : "text-ink",
+          status === "lost" ? "text-coral" : unknown ? "text-muted" : "text-ink",
         )}
       >
         {t.cube[status]}

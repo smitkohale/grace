@@ -52,37 +52,39 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | Fix it | | `fixes.rs` |
 | Block | | a check's `block`, `hook.rs` |
 | Your tasks, From your AI sessions | | `tasks.rs`, tables `user_tasks` and `session_tasks` |
+| Continue in… | Hand-off | `handoff.rs`, `open_in.rs`, table `handoffs` |
 
-DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index, Hand-off) belong to later milestones.
+DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index) belong to later milestones.
 
 ## 2. The repo
 
 | Folder | What's there |
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
-| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
+| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
 | `app/src-tauri/` | The desktop app: `src/main.rs`, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
-| `tests/fixtures/claude_code/` | Tiny synthetic transcripts. |
+| `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
 | `scripts/` | `check-licenses.mjs`, `check-sizes.mjs`, `prepare-sidecar.mjs`, and `licenses.mjs`, which collects the license text of everything that ships for the About page. Texts missing from a package are in `assets/licenses/`. |
 | `.github/workflows/` | `ci.yml` and `release.yml`. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
-Planned in the spec but not built yet: adapters for other tools (Codex comes with M4), `grace mcp`, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
+Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
 
 ## 3. The engine, module by module
 
 All paths are under `crates/grace-core/src/`. Each module starts with a comment saying what it does and why.
 
 **Reading sessions**
-- `adapters/`: the `Adapter` trait (spec §7.3) and `claude_code.rs`, the only adapter so far. It reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising `PARSER_VERSION` makes Grace read every session again once. Entry types it doesn't know are counted in the `drift` table, never fatal.
+- `adapters/`: the `Adapter` trait (spec §7.3), `claude_code.rs` and `codex/`. An adapter reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising its `PARSER_VERSION` makes Grace read that tool's sessions again once. Entry types it doesn't know are counted in the `drift` table, never fatal. What both adapters share is in `parser.rs`.
+- `adapters/codex/`: Codex has written commands and edits in several ways, and `mod.rs` turns them all into the same events. `calls.rs` knows each shape, `program.rs` reads the calls out of Codex's small JavaScript programs, `patch.rs` reads its patches, and `messages.rs` tells the person's words from the text Codex adds. `context.rs` rebuilds what the model had been given at any line, following a forked chat into the one it continues. `agents_md.rs` works out which rules Codex would load for a folder, and what keeps the others out.
 - `redact.rs`: removes secrets and personal data before anything is stored or shown. Replacements read `[redacted:<kind>]`.
-- `scan.rs`: finds every adapter's sessions, reads only what changed, and stores it. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
+- `scan.rs`: finds the sessions of every tool that's switched on, reads only what changed, and stores it. A session whose file moved, as when Codex archives a chat, stays the same session. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
 - `evidence.rs`: reads full text back from a transcript when it's needed, by line or byte offset: instruction files, a request's messages rebuilt from its blob hashes, and whole tool calls. The store keeps only short summaries and offsets, and nothing read here is stored.
 - `discover.rs`: which AI tools are installed, for `grace doctor` and "Find your tools". It reads only first lines and `--version`.
-- `paths.rs` and `config.rs`: where everything lives, with environment variables that keep tests away from real data (`GRACE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GRACE_DISCOVERY_HOME`), the credential files Grace never opens, and Grace's settings in `~/.grace/config.toml`.
+- `paths.rs` and `config.rs`: where everything lives, with environment variables that keep tests away from real data (`GRACE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GRACE_DISCOVERY_HOME`), the credential files Grace never opens, and Grace's settings in `~/.grace/config.toml`. In a test's home (`GRACE_DISCOVERY_HOME`) Grace never looks for this computer's own Codex or Claude app, so a test can't open one.
 
 **Rules**
 - `keep.rs`: `.grace/keep.toml` holds the rules, their pins and checks, and decisions. It imports bullet rules from AGENTS.md and CLAUDE.md, and writes Grace's block into AGENTS.md between `<!-- grace:begin … -->` and `<!-- grace:end -->`. Hand edits keep their comments and layout (`toml_edit`).
@@ -91,11 +93,11 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 **Proving delivery (M1)**
 - `manifest.rs`: the delivery check (4.2).
-- `live.rs`: the file watcher, the desktop app's live check, and alerts that fire once per lost pinned rule.
+- `live.rs`: the file watcher, the desktop app's live check, and alerts that fire once per lost pinned rule, and once per hand-off that lost rules.
 
 **Investigating breaks (M2)**
 - `incidents.rs`: finds breaks and records flags (4.3).
-- `verdict.rs`: decides why a rule broke.
+- `verdict.rs`: decides why a rule broke. How the evidence is found differs by tool: Claude Code's part is in the file itself, Codex's in `verdict/codex.rs`.
 - `fixes.rs`: one Fix it for each verdict (4.4).
 - `report.rs` and `regression.rs`: the report in `.grace/incidents/` and the test in `.grace/tests/` that each fix saves, and `grace test`.
 
@@ -104,6 +106,14 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `tasks.rs`: each session's task list, and the tasks people add themselves.
 - `overview.rs`: a project's last 7 days, as one timeline.
 - `briefs.rs`: the switch for the brief on start, and the files it keeps in `~/.grace/briefs`.
+
+**The hand-off (M4)**
+- `handoff.rs`: what it takes to carry on in another AI, the note's mark, and what arrived there (4.9). The note's words are in `resume.rs`.
+- `open_in.rs`: which app on this computer can start a chat with the other AI, and the link that opens it with the note typed in.
+
+**What the AIs can ask (M4)**
+- `mcp.rs`: the server behind `grace mcp`, one line of JSON-RPC per message. It works out which chat asks and in which folder, reads what's new in the sessions, and answers from the modules above. An AI can add a decision, a task or a report, and never changes or removes anything.
+- `ask.rs`: Grace's entry in each AI's own settings, `~/.claude.json` or Codex's `config.toml`. It holds Claude Code's own lock while it writes, shows only Grace's part, and keeps the copy of a private file out of Grace's folder.
 
 **Blocking (M2)**
 - `hook.rs`: what Claude Code runs (4.5): the check before a tool call, and what a new session is told. `hook/sample.rs` makes the self-test's sample calls.
@@ -119,6 +129,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `rules.rs`: projects, rules, checks, blocks, the delivery check, Connect, changes and undo, and the self-test.
 - `incidents.rs`: problems, their evidence, Fix it, reports and flags.
 - `left_off.rs`: Home, a project's Overview, its tasks, its uncommitted changes and the brief's switch.
+- `handoffs.rs`: which AIs Grace reads or could read, what a hand-off would take, starting one, opening the other app, and what arrived.
 
 **Helpers:** `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a), `panics.rs` (a crash becomes an error), `process.rs` (starting programs without a console window on Windows) and `window_theme.rs` (whether the desktop window was last light or dark, so the next one starts in that colour).
 
@@ -128,7 +139,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 A scan brings the database up to date with the transcripts.
 
-1. Something starts it: the desktop app (at start, then 2 s after session files change), the UI (`POST /api/scan`, then it polls `GET /api/scan`), or a CLI command that reads sessions (`sessions`, `resume`, `tasks`, `manifest`, `flag`, `why`, `incidents`).
+1. Something starts it: the desktop app (at start, then 2 s after session files change), the UI (`POST /api/scan`, then it polls `GET /api/scan`), or a CLI command that reads sessions (`sessions`, `resume`, `tasks`, `handoff`, `manifest`, `flag`, `why`, `incidents`).
 2. `scan::adapters_for` picks the adapters for the tools in Grace's settings, and each one finds its sessions.
 3. For each new or grown session, the adapter reads on from where it stopped, redacting as it goes. Each session's new events, context changes, tasks, edited files and blob index are written in one transaction.
 4. After a scan, the desktop app and the API re-run the delivery check (4.2), look for broken rules with `incidents::find_breaks` (4.3), and write the briefs (4.8). `grace why` and `grace incidents` do the last two.
@@ -139,7 +150,9 @@ A session that moved into a git worktree can leave an older copy of its transcri
 
 For each context change (a session's start, each compaction, a resume, a model switch), `manifest.rs` takes the first request sent afterwards, plus the instruction files loaded since. `evidence.rs` rebuilds that request's messages from the transcript. Each active rule is then **reached**, **cut short**, **changed** or **lost**, ignoring whitespace and markdown. The check also lists which instruction files loaded, and notices when CLAUDE.md shadows AGENTS.md.
 
-Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
+Codex doesn't write its requests down, but it writes everything it gives the model. So there the check takes the model's first answer after each change, and `adapters/codex/context.rs` rebuilds what it had by then. New AGENTS.md text in a chat is a context change too. In both tools a hand-off's note is a context change that takes nothing away (`ContextChange::starts_over`): what the AI loaded before it still counts. When a part isn't on record and a rule isn't in the rest, the rule is **not on record** ("Couldn't check"): Grace says why and raises no alert.
+
+Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which), and once per hand-off that lost rules (4.9). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
 
 ### 4.3 Finding breaks and deciding why
 
@@ -162,12 +175,13 @@ People can also flag a turn that no check caught (`POST /api/sessions/{id}/flags
 3. The hook finds the nearest folder with `.grace/keep.toml`, and checks the call against the rules with Block on. A match is refused in the rule's own words: "R1: Use pnpm, never npm." Every decision goes to the hook log. The hook never opens the database and always exits 0. When something of Grace's own goes wrong, the call goes ahead and the error goes to the log.
 4. After a compaction, `grace hook claude-code session-start` sends the pinned rules back. When a session starts, resumes or is cleared, it sends the project's brief, if that's on (4.8).
 5. `grace hook self-test` (and `POST /api/hooks/self-test`) sends a sample call for each block through the entry as Claude Code would run it, and checks that it's refused. It starts a sample session for the brief too, and checks that the note comes back. It runs the entry only if it starts Grace's own program.
+6. In Codex the same two hooks are entries in its own `hooks.json` (`codex_settings.rs`), once for all projects. `hooks.rs` decides which AIs' settings a block or the note needs, and takes Codex's entry out when no project needs it. `hook/codex.rs` answers Codex: shell commands and `apply_patch`, whose patch it reads file by file. Whether Codex runs an entry comes from the trust it keeps in `config.toml`, or from Grace's own log. `GET /api/projects/{id}/hooks` says it for each AI, `HookHelp.tsx` shows what's left to do, and `POST /api/codex/hooks/open` opens Codex's Hooks page.
 
 Grace's own time must stay within 30 ms at p95, and CI tests it. A refusal takes about 0.1 s end to end, mostly Claude Code starting the hook through Git Bash (spec §9). The Windows uninstaller runs `grace hook remove --all`, except when an installer is updating Grace.
 
 ### 4.6 Changes and undo
 
-Every file Grace writes outside `~/.grace` goes through `changes.rs`. Grace backs the file up in `~/.grace/backups/` and records the change, and Connections can undo it. Changes made together, such as one Fix it, form a group that's undone as a whole or not at all.
+Every file Grace writes outside `~/.grace` goes through `changes.rs`. Grace backs the file up in `~/.grace/backups/` (`~/.claude.json` and Codex's `config.toml` can hold keys, so their copies stay in `~/.claude/backups` and `~/.codex/grace-backups`) and records the change, and Connections can undo it. Changes made together, such as one Fix it, form a group that's undone as a whole or not at all.
 
 Undo puts back the exact bytes when the file is as Grace left it. If someone edited it since, undo takes out just Grace's part when the change says what that is: its block in AGENTS.md, a line it added, a rule's pin and check, a decision, or its hook entries, the brief's included. It keeps a copy of the file first. A file Grace created and someone has since changed is left alone, since it's theirs now. Otherwise undo refuses and names the file.
 
@@ -180,7 +194,7 @@ At start, the desktop app (`app/src-tauri/src/main.rs`):
 1. binds a random port on 127.0.0.1, makes a fresh token, and runs the local API in-process;
 2. opens the window, unless another Grace is running;
 3. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
-4. watches `~/.claude/projects`, and 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
+4. watches the session folders of the tools that are switched on, and follows a switch within a minute; 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
 5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
 
 The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms (`useScan`). After a scan that failed, each page that starts one shows `ScanProblem`, and doesn't call an empty list empty.
@@ -199,6 +213,17 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 4. After each scan, `briefs::refresh` writes the brief of each project that has it on, and removes the rest. A brief has at most 300 tokens, is redacted, and says when it was written.
 5. When a session starts, resumes or is cleared, the hook reads that file and hands it to Claude Code, which sends it to its AI with the chat. The hook never opens the database, so it stays as fast as the block check.
 
+### 4.9 The hand-off
+
+1. `handoff::plan` takes the project's last session, or the last one with a tool you name. It works out which rules and decisions the other AI would load by itself, what Grace would change so that the rest load too, and what keeps some out that only the person can change. Nothing is written yet.
+2. `handoff::start` makes that change if the person said yes, as one change group with Undo. It writes the note (`resume::handoff_note`) and saves it in `handoffs`, with each rule and decision and whether it loads. The note's last line is a mark that no other hand-off has, such as "Grace hand-off 7K2F".
+3. The note is copied, and then `handoff::opening` starts the other AI's app by a link that Grace builds herself. The two are separate steps because a page can only copy while its window has the focus. No link sends anything: the person presses Enter.
+4. When a scan reads a prompt that ends with a mark, the reader records a hand-off as a context change (`adapters/parser.rs`). The chat's title and "last asked" stay what the person really asked, not the note.
+5. `handoff::arrivals` finds the chats with the mark, wherever they are, and says what arrived in each: the note (whole, edited or in part), and every rule and decision.
+6. If a rule breaks in such a chat and was never there, `verdict.rs` looks at the first AI's session, as it was when the note was written. If the rule was there, it got lost in the hand-off, and the verdict cites a line in each session. `fixes.rs` then puts the rule where the second AI loads it.
+7. After each scan, `handoff::look_for_lost` looks at the hand-offs whose chats have grown, and saves which rules each one lost. `live.rs` notifies once for each, and Home lists them. Rules that weren't going to load when the person carried on don't count, nor do those they changed since.
+8. In the window, `useCarryOn` copies the note first and then asks the API to open the app. `HandoffPage` asks for a scan every 4 seconds for 5 minutes, then every 30, until there's an answer, and only while the page can be seen.
+
 ## 5. What Grace keeps, and where
 
 **Grace's folder**, `~/.grace` (or `$GRACE_HOME`):
@@ -216,7 +241,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 
 **Each project's `.grace/`**, safe to commit and share: `keep.toml`, reports in `incidents/` and tests in `tests/`.
 
-**Files Grace changes**, each shown first, backed up and undoable: Grace's block in `AGENTS.md`, the `@AGENTS.md` line in `CLAUDE.md`, and Grace's entries in `.claude/settings.local.json`.
+**Files Grace changes**, each shown first, backed up and undoable: Grace's block in `AGENTS.md`, the `@AGENTS.md` line in `CLAUDE.md`, Grace's entries in `.claude/settings.local.json` and in Codex's `hooks.json`, and her entry in `~/.claude.json` and Codex's `config.toml`, which lets that AI ask her.
 
 **The database** (`store/migrations.rs`). Never edit a released migration; add a new one.
 
@@ -230,6 +255,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 6 | M2 | `change_groups` | Changes undone together, and how to take out just Grace's part |
 | 7 | M2 | `check_periods`, `check_progress`, `incidents`, `breaks` | When each check was on, how far each session was judged, and the breaks |
 | 8 | M3 | `session_tasks`, `session_edits`, `user_tasks`; the views `latest_sessions` and `project_sessions`; `rule_deliveries.rule_text` | Each session's task list and the files it edited, your own tasks, each session once, and the words each rule was checked with |
+| 9 | M4 | `handoffs`; `incidents.tool` | Each note Grace wrote for another AI, with the rules and decisions it was to come with, the change that brought them along and those that got lost; and which AI broke a rule |
 
 Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 
@@ -245,9 +271,9 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 ## 7. Tests
 
 - **Engine and CLI:** unit tests sit in each module. Integration tests are in `crates/grace-core/tests/`, one file per area, and in `crates/grace-cli/tests/` (the commands, the hook's speed and the uninstaller step). Snapshots (`insta`) are in `crates/grace-core/tests/snapshots/`. The API's tests need the `server` feature: plain `cargo test` turns it on through the CLI, and on its own the engine needs `cargo test -p grace-core --all-features`.
-- **Fixtures:** `tests/fixtures/claude_code/` holds tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, and each verdict. Never commit real transcripts (R9).
+- **Fixtures:** `tests/fixtures/claude_code/` and `tests/fixtures/codex/` hold tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, each verdict, and each way Codex has written its sessions. Never commit real transcripts (R9).
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
-- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion).
+- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), the hand-off (M4), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion). They keep what a page copies inside the page, so they never touch the clipboard of the person at the computer.
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
 ## 8. Building and releasing

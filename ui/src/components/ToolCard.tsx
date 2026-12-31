@@ -12,8 +12,8 @@ export function ToolCard({
   onToggle,
 }: {
   status: ToolStatus;
-  enabled?: boolean;
-  onToggle?: (enabled: boolean) => void;
+  enabled: boolean;
+  onToggle: (enabled: boolean) => void;
 }) {
   const switchId = useId();
   const headingId = useId();
@@ -63,7 +63,7 @@ export function ToolCard({
           </div>
         )}
 
-        {canRead && onToggle && (
+        {canRead && (
           <div className="mt-auto flex items-center gap-3 pt-1">
             <Switch id={switchId} checked={enabled} onCheckedChange={onToggle} />
             <label htmlFor={switchId} className="cursor-pointer">

@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId } from "react";
+import { PreviewSwitch } from "../components/PreviewSwitch";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
-import { api, type Change, type ChangeGroup, errorMessage } from "../lib/api";
+import { Switch } from "../components/ui/switch";
+import { api, type Change, type ChangeGroup, errorMessage, type Reader } from "../lib/api";
 import { relativeTime } from "../lib/time";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useReaders, useReading } from "../lib/useReaders";
 import { t } from "../strings/en";
 
 type Entry = { kind: "change"; change: Change } | { kind: "group"; group: ChangeGroup };
@@ -24,13 +28,115 @@ function entries(changes: Change[], groups: ChangeGroup[]): Entry[] {
   return all.sort((a, b) => madeAt(b) - madeAt(a));
 }
 
-/**
- * Every change Grace made to the user's files, each with Undo (DESIGN §3,
- * Connections). A fix changes several files at once, so it shows as one entry
- * with one Undo.
- */
+/** Whose sessions Grace reads, and every change she made to files (DESIGN §3). */
 export function Connections() {
   usePageTitle(t.connections.pageTitle);
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
+      <h1 className="font-display text-3xl font-semibold tracking-tight">{t.connections.title}</h1>
+      <Readers />
+      <Askers />
+      <Changes />
+    </div>
+  );
+}
+
+/** A switch for each AI whose sessions Grace can read, with the folder they're in. */
+function Readers() {
+  const headingId = useId();
+  const { readers } = useReaders();
+  const reading = useReading(api.startScan);
+  const on = (reader: Reader) =>
+    reading.isPending && reading.variables.tool === reader.tool ? reading.variables.on : reader.on;
+  return (
+    <section className="mt-6" aria-labelledby={headingId}>
+      <h2 id={headingId} className="font-display text-lg font-semibold">
+        {t.readers.heading}
+      </h2>
+      <p className="text-muted">{t.readers.help}</p>
+      {reading.isError && (
+        <p role="alert" className="mt-2 text-coral">
+          {t.readers.error}
+        </p>
+      )}
+      <ul className="mt-3 grid gap-3 md:grid-cols-2">
+        {readers.map((reader) => (
+          <li key={reader.tool}>
+            <Card className="flex h-full items-start justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="font-medium">{reader.name}</h3>
+                {reader.found && (
+                  <p className="font-mono text-xs break-all text-muted">{reader.folder}</p>
+                )}
+                {reader.compressed > 0 && (
+                  <p className="mt-1 text-sm text-muted">
+                    {t.readers.compressed(reader.compressed)}
+                  </p>
+                )}
+              </div>
+              {reader.found ? (
+                <Switch
+                  checked={on(reader)}
+                  onCheckedChange={(next) => reading.mutate({ tool: reader.tool, on: next })}
+                  aria-label={t.tools.toggle(reader.name)}
+                />
+              ) : (
+                <span className="shrink-0 text-muted">{t.tools.notFound}</span>
+              )}
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** A switch for each AI that could ask Grace, with the change it makes shown first. */
+function Askers() {
+  const headingId = useId();
+  const queryClient = useQueryClient();
+  const askers = useQuery({ queryKey: ["askers"], queryFn: api.askers });
+  if (askers.data?.length === 0) return null;
+  return (
+    <section className="mt-8" aria-labelledby={headingId}>
+      <h2 id={headingId} className="font-display text-lg font-semibold">
+        {t.asking.heading}
+      </h2>
+      <p className="text-muted">{t.asking.help}</p>
+      {askers.isPending && <Skeleton className="mt-3 h-20" />}
+      {askers.isError && (
+        <p role="alert" className="mt-2 text-coral">
+          {t.asking.error}
+        </p>
+      )}
+      <ul className="mt-3 grid gap-3 md:grid-cols-2">
+        {askers.data?.map(({ tool, name, on }) => (
+          <li key={tool} className="min-w-0">
+            <Card className="h-full px-4 py-3">
+              <PreviewSwitch
+                on={on}
+                label={t.asking.label(name)}
+                help={t.asking.from}
+                previewKey={["ask-preview", tool]}
+                preview={(next) => api.askPreview(tool, next)}
+                apply={(next) => api.setAsk(tool, next)}
+                done={(next) => (next ? t.asking.on(name) : t.asking.off(name))}
+                onChanged={() => queryClient.invalidateQueries({ queryKey: ["askers"] })}
+              />
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Every change, each with Undo. A fix changes several files at once, so it
+ * shows as one entry with one Undo.
+ */
+function Changes() {
+  const headingId = useId();
   const queryClient = useQueryClient();
   const changes = useQuery({ queryKey: ["changes"], queryFn: api.changes });
   const groups = useQuery({ queryKey: ["change-groups"], queryFn: api.changeGroups });
@@ -39,6 +145,7 @@ export function Connections() {
       ["changes"],
       ["change-groups"],
       ["project"],
+      ["askers"],
       ["incidents"],
       ["incident"],
     ]) {
@@ -55,15 +162,17 @@ export function Connections() {
   const list = changes.data && groups.data ? entries(changes.data, groups.data) : null;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
-      <h1 className="font-display text-3xl font-semibold tracking-tight">{t.connections.title}</h1>
-      <p className="mt-1 text-muted">{t.connections.subtitle}</p>
+    <section className="mt-8" aria-labelledby={headingId}>
+      <h2 id={headingId} className="font-display text-lg font-semibold">
+        {t.connections.changes}
+      </h2>
+      <p className="text-muted">{t.connections.subtitle}</p>
       {undo.isError && (
-        <p role="alert" className="mt-4 text-coral">
+        <p role="alert" className="mt-2 text-coral">
           {errorMessage(undo.error, t.connections.undoError)}
         </p>
       )}
-      <section className="mt-6" aria-label={t.connections.title}>
+      <div className="mt-3">
         {!list && <Skeleton className="h-20" />}
         {list && list.length === 0 && <p className="text-muted">{t.connections.empty}</p>}
         {list && list.length > 0 && (
@@ -118,7 +227,7 @@ export function Connections() {
             })}
           </ul>
         )}
-      </section>
-    </div>
+      </div>
+    </section>
   );
 }

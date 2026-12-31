@@ -2,7 +2,7 @@
 // Motion stays subtle (DESIGN §5): a 2 px bob, a blink every few seconds,
 // slowly floating cubes.
 
-export type MascotState = "hello" | "thinking" | "idle" | "sleeping";
+export type MascotState = "hello" | "thinking" | "carrying" | "idle" | "sleeping";
 
 /** How far her head turns toward the pointer, in radians. */
 export const MAX_YAW = 0.35;
@@ -32,7 +32,7 @@ export interface Pose {
   headRoll: number;
   /** Extra tilt of the top strand (positive perks it up). */
   ahoge: number;
-  cubes: "float" | "orbit" | "rest";
+  cubes: "float" | "orbit" | "stream" | "rest";
   /** Bob height in model units (≈ 2 px at hero size) and its period in seconds. */
   bob: number;
   bobPeriod: number;
@@ -47,6 +47,16 @@ export function poseFor(state: MascotState): Pose {
         headRoll: 0.08,
         ahoge: 0.1,
         cubes: "orbit",
+        bob: 0.012,
+        bobPeriod: 3,
+      };
+    case "carrying":
+      return {
+        eyeOpen: 1,
+        headPitch: 0,
+        headRoll: 0.04,
+        ahoge: 0.1,
+        cubes: "stream",
         bob: 0.012,
         bobPeriod: 3,
       };
@@ -91,6 +101,17 @@ export function hopHeight(progress: number): number {
 export function burst(progress: number): number {
   if (progress <= 0 || progress >= 1) return 0;
   return Math.sin(Math.PI * progress) * (1 - progress * 0.5);
+}
+
+/**
+ * A cube in the stream that leaves her tail to one side while she carries: how
+ * far out it is (0 to 1), its height on a shallow wave, and its size. It grows
+ * in at the tail and shrinks away at the end, so none pops in or out. `way`
+ * goes on past 1 and starts over.
+ */
+export function streamed(way: number): { x: number; y: number; size: number } {
+  const x = way % 1;
+  return { x, y: Math.sin(Math.PI * x), size: Math.min(1, 4 * x, 4 * (1 - x)) };
 }
 
 function easeOut(x: number): number {

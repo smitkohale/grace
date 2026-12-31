@@ -16,6 +16,12 @@ pub fn home_dir() -> Option<PathBuf> {
     env_path("GRACE_DISCOVERY_HOME").or_else(dirs::home_dir)
 }
 
+/// Whether a test gave Grace a home folder of its own. This computer's apps
+/// aren't part of it, so she mustn't open them.
+pub fn is_test_home() -> bool {
+    env_path("GRACE_DISCOVERY_HOME").is_some()
+}
+
 /// Grace's own data folder: `$GRACE_HOME` or `~/.grace`.
 pub fn grace_home() -> PathBuf {
     env_path("GRACE_HOME")
@@ -82,6 +88,16 @@ pub fn relative_to(path: &str, folder: &str) -> Option<String> {
         Some(b'/') => Some(path[folder.len() + 1..].trim_end_matches('/').to_string()),
         Some(_) => None,
     }
+}
+
+/// `c:\Maple` as `C:\Maple`, the way Windows shows it. VS Code hands Codex
+/// the small letter.
+pub(crate) fn capital_drive(path: &str) -> String {
+    let mut path = path.to_string();
+    if path.as_bytes().get(1) == Some(&b':') {
+        path[..1].make_ascii_uppercase();
+    }
+    path
 }
 
 /// One folder's spelling for comparing: `/` between folders, no trailing `/`,

@@ -5,19 +5,18 @@
 //! claude-code`. Everything else in the file stays as it was, in its order
 //! and layout.
 
+use crate::ToolId;
 use crate::changes::Structural;
 use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
 use crate::hook::{self, SelfTestResult};
+use crate::hooks_file::{self, Style, command, group_hooks, read_text, runs_grace, split_command};
 use crate::keep::{self, Rule};
 use crate::process;
-use crate::sidecar;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::Result;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::ser::PrettyFormatter;
 use serde_json::{Map, Value, json};
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -28,11 +27,10 @@ const COMPACT: &str = "compact";
 const BRIEF: &str = "startup|resume|clear";
 /// How many seconds Claude Code waits for Grace's hook.
 const TIMEOUT: u64 = 5;
+/// What a self-test says of an entry that isn't really Grace's.
+const FOREIGN: &str = "Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.";
 /// What Grace adds to `.gitignore`.
 const IGNORE_LINE: &str = ".claude/settings.local.json";
-const INVALID: &str = "settings.local.json isn't valid JSON, so Grace changed nothing.";
-const LAYOUT: &str =
-    "settings.local.json isn't laid out the way Claude Code reads it, so Grace changed nothing.";
 
 /// Which of Grace's hooks a project needs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,14 +68,7 @@ pub fn hook_command(cli: &Path, event: &str) -> String {
     } else {
         path.into_owned()
     };
-    let mut quoted = String::from("\"");
-    for c in path.chars() {
-        if matches!(c, '"' | '$' | '`' | '\\') {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    format!("{quoted}\" {MARK} {event}")
+    format!("{} {MARK} {event}", hooks_file::quoted(&path))
 }
 
 /// The hooks the rules need: PreToolUse for the tools their blocks cover. The
@@ -331,32 +322,18 @@ pub fn planned(project: &Path, cli: &Path, plan: &HookPlan) -> Result<Vec<Planne
 /// it starts Grace's own: the copy in `grace_home`, or the one running now.
 pub fn self_test(project: &Path, grace_home: &Path) -> Result<Vec<SelfTestResult>> {
     let current = read_text(&settings_path(project))?;
-    let installed = current.as_deref().and_then(installed_hook);
-    let foreign = installed
+    let found = current.as_deref().and_then(installed_hook);
+    let own = found
         .as_ref()
-        .is_some_and(|hook| !runs_grace(&hook.command, grace_home));
-    let command = match &installed {
-        Some(hook) if !foreign => hook.command.clone(),
-        _ => Vec::new(),
-    };
-    let mut results = hook::self_test(project, &command)?;
-    for result in results
-        .iter_mut()
-        .filter(|result| !result.sample.is_empty())
-    {
-        let why = match &installed {
-            None => "Grace's hook isn't in Claude Code's settings for this project.".to_string(),
-            Some(_) if foreign => "Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.".to_string(),
-            Some(hook) if !covers(&hook.matcher, &result.tool) => format!(
-                "Claude Code doesn't run Grace's hook for {} calls in this project.",
-                result.tool
-            ),
-            Some(_) => continue,
-        };
-        result.refused = false;
-        result.message = why;
-    }
-    Ok(results)
+        .is_some_and(|hook| runs_grace(&hook.command, grace_home));
+    hook::self_test(ToolId::ClaudeCode, project, &|tool| match &found {
+        None => Err("Grace's hook isn't in Claude Code's settings for this project.".into()),
+        Some(_) if !own => Err(FOREIGN.into()),
+        Some(hook) if !covers(&hook.matcher, tool) => Err(format!(
+            "Claude Code doesn't run Grace's hook for {tool} calls in this project."
+        )),
+        Some(hook) => Ok(hook.command.clone()),
+    })
 }
 
 /// Whether a new session in `project` gets its brief, tried through the entry
@@ -376,29 +353,10 @@ fn try_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), Stri
     let entry = installed_entry(&current, "SessionStart", |matcher| matcher == BRIEF);
     Ok(Some(match entry {
         Some(hook) if runs_grace(&hook.command, grace_home) => {
-            hook::test_brief(project, &hook.command)?
+            hook::test_brief(ToolId::ClaudeCode, project, &hook.command)?
         }
-        _ => Err("Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.".into()),
+        _ => Err(FOREIGN.into()),
     }))
-}
-
-/// Whether `command` starts Grace's own program: the copy in `grace_home`,
-/// or the one running now.
-fn runs_grace(command: &[String], grace_home: &Path) -> bool {
-    let Some(program) = command
-        .first()
-        .and_then(|program| std::fs::canonicalize(program).ok())
-    else {
-        return false;
-    };
-    [
-        Some(sidecar::installed_cli(grace_home)),
-        std::env::current_exe().ok(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|own| std::fs::canonicalize(own).ok())
-    .any(|own| own == program)
 }
 
 fn summary(before: &HookPlan, plan: &HookPlan) -> String {
@@ -415,17 +373,7 @@ fn summary(before: &HookPlan, plan: &HookPlan) -> String {
     if purposes.is_empty() {
         return "Take Grace's hooks out of Claude Code".into();
     }
-    let hooks = if purposes.len() == 1 { "hook" } else { "hooks" };
-    let start = if *before == HookPlan::default() {
-        format!("Add Grace's {hooks} to")
-    } else {
-        format!("Update Grace's {hooks} in")
-    };
-    let purposes = match purposes.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => purposes.concat(),
-    };
-    format!("{start} Claude Code, to {purposes}")
+    hooks_file::summary("Claude Code", *before != HookPlan::default(), &purposes)
 }
 
 /// Whether a hook entry's matcher covers `tool`, as Claude Code reads it:
@@ -436,35 +384,12 @@ fn covers(matcher: &str, tool: &str) -> bool {
         || Regex::new(&format!("^(?:{matcher})$")).is_ok_and(|names| names.is_match(tool))
 }
 
-/// The settings as an object; `None` or a blank file is no settings yet.
 fn parse(current: Option<&str>) -> Result<Map<String, Value>> {
-    let text = current.unwrap_or_default();
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.trim().is_empty() {
-        return Ok(Map::new());
-    }
-    let value: Value = serde_json::from_str(text).map_err(|_| anyhow!(INVALID))?;
-    let Value::Object(root) = value else {
-        bail!(LAYOUT);
-    };
-    match root.get("hooks") {
-        None => {}
-        Some(Value::Object(events)) if events.values().all(Value::is_array) => {}
-        Some(_) => bail!(LAYOUT),
-    }
-    Ok(root)
-}
-
-fn command(hook: &Value) -> Option<&str> {
-    hook["command"].as_str()
+    hooks_file::parse(current, "settings.local.json", "Claude Code")
 }
 
 fn is_graces(hook: &Value) -> bool {
     command(hook).is_some_and(|command| command.contains(MARK))
-}
-
-fn group_hooks(group: &Value) -> impl Iterator<Item = &Value> {
-    group["hooks"].as_array().into_iter().flatten()
 }
 
 /// Every group holding one of Grace's hooks, with its event, in file order.
@@ -515,119 +440,4 @@ fn remove_graces(root: &mut Map<String, Value>) -> bool {
         root.retain(|key, _| key != "hooks");
     }
     removed
-}
-
-/// A command split into words as bash would, for the plain forms Grace
-/// writes: words between spaces, and double quotes in which `\` escapes
-/// `"`, `$`, `` ` `` and `\`. `None` for anything else, such as single
-/// quotes, variables or `&&`.
-fn split_command(command: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                in_word = true;
-                loop {
-                    match chars.next()? {
-                        '"' => break,
-                        '\\' => {
-                            let next = chars.next()?;
-                            if !matches!(next, '"' | '$' | '`' | '\\') {
-                                word.push('\\');
-                            }
-                            word.push(next);
-                        }
-                        '$' | '`' => return None,
-                        other => word.push(other),
-                    }
-                }
-            }
-            c if c.is_whitespace() => {
-                if in_word {
-                    words.push(std::mem::take(&mut word));
-                    in_word = false;
-                }
-            }
-            '\'' | '$' | '`' | '\\' | ';' | '&' | '|' | '<' | '>' | '(' | ')' => return None,
-            c => {
-                in_word = true;
-                word.push(c);
-            }
-        }
-    }
-    if in_word {
-        words.push(word);
-    }
-    (!words.is_empty()).then_some(words)
-}
-
-fn read_text(path: &Path) -> Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
-    }
-}
-
-/// How a settings file is laid out, so Grace writes it back the same way.
-struct Style {
-    /// One level of indent; `None` keeps it all on one line.
-    indent: Option<String>,
-    crlf: bool,
-    final_newline: bool,
-    bom: bool,
-}
-
-impl Style {
-    fn of(current: Option<&str>) -> Style {
-        let Some(text) = current.filter(|text| !text.trim().is_empty()) else {
-            // Claude Code's own layout.
-            return Style {
-                indent: Some("  ".into()),
-                crlf: false,
-                final_newline: true,
-                bom: false,
-            };
-        };
-        let indent = text.trim().contains('\n').then(|| {
-            text.lines()
-                .skip(1)
-                .map(|line| &line[..line.len() - line.trim_start().len()])
-                .find(|space| !space.is_empty())
-                .unwrap_or("  ")
-                .to_string()
-        });
-        Style {
-            indent,
-            crlf: text.contains("\r\n"),
-            final_newline: text.ends_with('\n'),
-            bom: text.starts_with('\u{feff}'),
-        }
-    }
-
-    fn write(&self, root: &Map<String, Value>) -> Result<String> {
-        let mut text = match &self.indent {
-            Some(indent) => {
-                let mut out = Vec::new();
-                let formatter = PrettyFormatter::with_indent(indent.as_bytes());
-                let mut writer = serde_json::Serializer::with_formatter(&mut out, formatter);
-                root.serialize(&mut writer)?;
-                String::from_utf8(out)?
-            }
-            None => serde_json::to_string(root)?,
-        };
-        if self.final_newline {
-            text.push('\n');
-        }
-        if self.crlf {
-            text = text.replace('\n', "\r\n");
-        }
-        if self.bom {
-            text.insert(0, '\u{feff}');
-        }
-        Ok(text)
-    }
 }

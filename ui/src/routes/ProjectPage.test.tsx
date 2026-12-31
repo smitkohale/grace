@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "../lib/api";
+import { api, type ProjectSummary, type Reader, type SessionCheck } from "../lib/api";
 import { renderWithQuery } from "../test/render";
 import { ProjectPage } from "./ProjectPage";
 
@@ -13,7 +13,11 @@ vi.mock("../lib/api", async (importOriginal) => {
       projects: vi.fn(),
       projectRules: vi.fn(),
       projectManifest: vi.fn(),
+      tools: vi.fn(),
       connectPreview: vi.fn(),
+      hooks: vi.fn(),
+      blockPreview: vi.fn(),
+      setBlock: vi.fn(),
       updateRule: vi.fn(async () => ({
         id: "R1",
         text: "Use pnpm, never npm.",
@@ -36,19 +40,59 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
+const maple: ProjectSummary = {
+  id: 1,
+  name: "Maple & Moss",
+  path: "C:/p",
+  exists: true,
+  has_rules: true,
+  rules: 2,
+  sessions: 1,
+  last_active_at: null,
+  last_tool: "claude_code",
+};
+const claude: Reader = {
+  tool: "claude_code",
+  name: "Claude Code",
+  found: true,
+  folder: "C:/Users/Test User/.claude/projects",
+  on: true,
+  offer: false,
+  compressed: 0,
+};
+/** Codex's last session, where one rule can't be checked. */
+const inCodex: SessionCheck = {
+  session: {
+    id: 9,
+    session_id: "4444",
+    tool: "codex",
+    title: "Price the teas",
+    last_active_at: null,
+  },
+  manifest: {
+    session_ref: 9,
+    shadowing: "AGENTS.override.md hides AGENTS.md.",
+    checks: [
+      {
+        boundary_idx: 0,
+        kind: "session_start",
+        line_no: 2,
+        request_line: 9,
+        files_loaded: [],
+        deliveries: [
+          { rule_id: "R1", pinned: false, status: "lost", line_no: 9 },
+          { rule_id: "R2", pinned: true, status: "not_on_record", line_no: 9 },
+        ],
+        missing: "The chat it continues isn't on this computer.",
+      },
+    ],
+  },
+};
+
 beforeEach(() => {
-  vi.mocked(api.projects).mockResolvedValue([
-    {
-      id: 1,
-      name: "Maple & Moss",
-      path: "C:/p",
-      exists: true,
-      has_rules: true,
-      rules: 2,
-      sessions: 1,
-      last_active_at: null,
-    },
-  ]);
+  vi.mocked(api.hooks).mockResolvedValue({ blocks: [], note: [] });
+  vi.mocked(api.projects).mockResolvedValue([maple]);
+  vi.mocked(api.tools).mockResolvedValue([claude, { ...claude, tool: "codex", name: "Codex" }]);
   vi.mocked(api.projectRules).mockResolvedValue({
     has_rules: true,
     keep_path: "C:/p/.grace/keep.toml",
@@ -59,37 +103,47 @@ beforeEach(() => {
     decisions: [],
     suggested: [],
   });
-  vi.mocked(api.projectManifest).mockResolvedValue({
-    session: { id: 7, session_id: "3333", title: "Wire up the build", last_active_at: null },
-    manifest: {
-      session_ref: 7,
-      shadowing: null,
-      checks: [
-        {
-          boundary_idx: 0,
-          kind: "session_start",
-          line_no: 1,
-          request_line: 5,
-          files_loaded: ["AGENTS.md"],
-          deliveries: [
-            { rule_id: "R1", pinned: false, status: "reached", line_no: 5 },
-            { rule_id: "R2", pinned: true, status: "reached", line_no: 5 },
-          ],
-        },
-        {
-          boundary_idx: 1,
-          kind: "compaction",
-          line_no: 11,
-          request_line: 17,
-          files_loaded: ["AGENTS.md"],
-          deliveries: [
-            { rule_id: "R1", pinned: false, status: "reached", line_no: 17 },
-            { rule_id: "R2", pinned: true, status: "lost", line_no: 17 },
-          ],
-        },
-      ],
+  vi.mocked(api.projectManifest).mockResolvedValue([
+    {
+      session: {
+        id: 7,
+        session_id: "3333",
+        tool: "claude_code",
+        title: "Wire up the build",
+        last_active_at: null,
+      },
+      manifest: {
+        session_ref: 7,
+        shadowing: null,
+        checks: [
+          {
+            boundary_idx: 0,
+            kind: "session_start",
+            line_no: 1,
+            request_line: 5,
+            files_loaded: ["AGENTS.md"],
+            deliveries: [
+              { rule_id: "R1", pinned: false, status: "reached", line_no: 5 },
+              { rule_id: "R2", pinned: true, status: "reached", line_no: 5 },
+            ],
+            missing: null,
+          },
+          {
+            boundary_idx: 1,
+            kind: "compaction",
+            line_no: 11,
+            request_line: 17,
+            files_loaded: ["AGENTS.md"],
+            deliveries: [
+              { rule_id: "R1", pinned: false, status: "reached", line_no: 17 },
+              { rule_id: "R2", pinned: true, status: "lost", line_no: 17 },
+            ],
+            missing: null,
+          },
+        ],
+      },
     },
-  });
+  ]);
   vi.mocked(api.connectPreview).mockResolvedValue({ changes: [] });
 });
 
@@ -107,6 +161,32 @@ describe("Project page, Rules tab", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("has a cube for each AI with a session here, and says which is which", async () => {
+    const both = await vi.mocked(api.projectManifest)(1);
+    vi.mocked(api.projectManifest).mockResolvedValue([inCodex, ...both]);
+    renderWithQuery(<ProjectPage id={1} />);
+    const r2 = within(await screen.findByRole("listitem", { name: /R2/ }));
+    expect(await r2.findByText("Couldn't check")).toBeInTheDocument();
+    const cubes = r2.getAllByRole("listitem").map((cube) => cube.textContent);
+    expect(cubes).toEqual(["Codex:Couldn't checkCodex", "Claude Code:LostClaude Code"]);
+    const evidence = r2.getByText("Show evidence").closest("details");
+    expect(evidence).toHaveTextContent(
+      "Codex: Session started at line 2. First answer after it: line 9.",
+    );
+    expect(evidence).toHaveTextContent("The chat it continues isn't on this computer.");
+    expect(evidence).toHaveTextContent(
+      "Claude Code: Context compacted at line 11. First request after it: line 17.",
+    );
+    expect(screen.getByRole("link", { name: "Checked Codex in “Price the teas”" })).toHaveAttribute(
+      "href",
+      "/sessions/9",
+    );
+    expect(
+      screen.getByRole("link", { name: "Checked Claude Code in “Wire up the build”" }),
+    ).toHaveAttribute("href", "/sessions/7");
+    expect(screen.getByText("AGENTS.override.md hides AGENTS.md.")).toBeInTheDocument();
+  });
+
   it("pins a rule", async () => {
     renderWithQuery(<ProjectPage id={1} />);
     fireEvent.click(await screen.findByRole("switch", { name: "Notify me if R1 is lost" }));
@@ -114,14 +194,22 @@ describe("Project page, Rules tab", () => {
   });
 
   it("explains CLAUDE.md shadowing and offers the changes", async () => {
-    vi.mocked(api.projectManifest).mockResolvedValueOnce({
-      session: { id: 7, session_id: "3333", title: "Wire up the build", last_active_at: null },
-      manifest: {
-        session_ref: 7,
-        checks: [],
-        shadowing: "Claude Code loaded CLAUDE.md, so it skipped AGENTS.md.",
+    vi.mocked(api.projectManifest).mockResolvedValueOnce([
+      {
+        session: {
+          id: 7,
+          session_id: "3333",
+          tool: "claude_code",
+          title: "Wire up the build",
+          last_active_at: null,
+        },
+        manifest: {
+          session_ref: 7,
+          checks: [],
+          shadowing: "Claude Code loaded CLAUDE.md, so it skipped AGENTS.md.",
+        },
       },
-    });
+    ]);
     vi.mocked(api.connectPreview).mockResolvedValueOnce({
       changes: [
         {
@@ -196,6 +284,45 @@ describe("Project page, Rules tab", () => {
     expect(within(r2).queryByRole("link", { name: /broke/ })).toBeNull();
   });
 
+  it("says that a block doesn't work in Codex yet, and leads to what's left to do", async () => {
+    const check = { type: "bash_forbid" as const, pattern: String.raw`\bnpm\b`, block: true };
+    vi.mocked(api.projectRules).mockResolvedValue({
+      has_rules: true,
+      keep_path: "C:/p/.grace/keep.toml",
+      rules: [
+        { id: "R1", text: "Use pnpm, never npm.", pinned: false, applies_to: [], check },
+        { id: "R2", text: "Never edit files in migrations/.", pinned: true, applies_to: [] },
+      ],
+      decisions: [],
+      suggested: [],
+    });
+    vi.mocked(api.hooks).mockResolvedValue({
+      blocks: [
+        { tool: "claude_code", state: "on" },
+        { tool: "codex", state: "off" },
+      ],
+      note: [],
+    });
+    vi.mocked(api.blockPreview).mockResolvedValue({ on: true, summary: "", changes: [] });
+    vi.mocked(api.setBlock).mockResolvedValue({ group_id: 5, changes: [] });
+    renderWithQuery(<ProjectPage id={1} />);
+    const left = await screen.findByRole("region", { name: "Left to do" });
+    expect(within(left).getByText("Blocks don't work in Codex yet")).toBeInTheDocument();
+    const r1 = within(screen.getByRole("listitem", { name: /R1/ }));
+    fireEvent.click(r1.getByText("Advanced"));
+    expect(r1.getByText("It doesn't work in Codex yet.")).toBeInTheDocument();
+    fireEvent.click(r1.getByRole("button", { name: "See what's left to do" }));
+    expect(left).toHaveFocus();
+    const r2 = within(screen.getByRole("listitem", { name: /R2/ }));
+    expect(r2.queryByText("It doesn't work in Codex yet.")).toBeNull();
+    // Turning R1's block on again adds only what's missing.
+    expect(api.blockPreview).toHaveBeenCalledWith(1, "R1", true);
+    const add = within(left).getByRole("button", { name: "Add them to Codex" });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await waitFor(() => expect(api.setBlock).toHaveBeenCalledWith(1, "R1", true, []));
+  });
+
   it("keeps each rule's check under Advanced", async () => {
     renderWithQuery(<ProjectPage id={1} />);
     const r1 = await screen.findByRole("listitem", { name: /R1/ });
@@ -217,14 +344,32 @@ describe("Project page, Rules tab", () => {
   });
 
   it("says not checked yet when no session was checked", async () => {
-    vi.mocked(api.projectManifest).mockRejectedValueOnce(new ApiError(404, "{}"));
+    vi.mocked(api.projectManifest).mockResolvedValueOnce([]);
     renderWithQuery(<ProjectPage id={1} />);
     const r1 = await screen.findByRole("listitem", { name: /R1/ });
     expect(within(r1).getByText("Not checked yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "I haven't checked a session for this project yet. Start a chat in Claude Code or Codex here and I'll check it.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 
 describe("Project page, tabs", () => {
+  it("carries on in your other AI, unless the folder is gone", async () => {
+    const { unmount } = renderWithQuery(<ProjectPage id={1} />);
+    expect(
+      await screen.findByRole("button", { name: "Continue in Codex: Maple & Moss" }),
+    ).toBeEnabled();
+    unmount();
+    vi.mocked(api.projects).mockResolvedValue([{ ...maple, exists: false }]);
+    renderWithQuery(<ProjectPage id={1} />);
+    expect(await screen.findByRole("heading", { name: "Maple & Moss" })).toBeInTheDocument();
+    await waitFor(() => expect(api.tools).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+  });
+
   it("links the tabs and marks the open one", async () => {
     renderWithQuery(<ProjectPage id={1} />);
     const tabs = within(await screen.findByRole("navigation", { name: "Project" }));

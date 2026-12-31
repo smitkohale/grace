@@ -99,13 +99,15 @@ str_enum! {
         Compaction => "compaction",
         Resume => "resume",
         ModelSwitch => "model_switch",
+        /// The project's AGENTS.md changed in the middle of a session.
+        InstructionsChanged => "instructions_changed",
         Handoff => "handoff",
     }
 }
 
 /// One normalized event. `line_no` and `turn` let any finding point at its
 /// evidence (R11); the source file lives on the session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     /// Position within the session, starting at 0.
     pub seq: u64,

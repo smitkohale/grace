@@ -1,127 +1,35 @@
 //! Claude Code adapter v0 against synthetic fixtures shaped like 2.1.330 transcripts.
 
-use grace_core::adapters::{
-    Adapter, ClaudeCode, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, TaskItem,
-};
+mod reading;
+
+use grace_core::adapters::{Adapter, ClaudeCode, ParseState, Parsed, SessionRef, TaskItem};
 use grace_core::paths::is_credential_file;
-use grace_core::{Boundary, BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
-use serde_json::json;
+use grace_core::{BoundaryKind, Event, EventKind, Redactor, TaskStatus, ToolId};
+use reading::{Run, render, write_temp};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/claude_code")
-        .join(name)
+    reading::fixture("claude_code", name)
 }
 
 fn session_ref(path: &Path) -> SessionRef {
-    let meta = fs::metadata(path).unwrap();
-    SessionRef {
-        tool: ToolId::ClaudeCode,
-        session_id: path.file_stem().unwrap().to_string_lossy().into_owned(),
-        path: path.to_path_buf(),
-        size: meta.len(),
-        mtime_ms: None,
-    }
+    reading::session_ref(&reader(path), path)
 }
 
-struct Run {
-    events: Vec<Event>,
-    boundaries: Vec<Boundary>,
-    /// The session's task list after each update.
-    tasks: Vec<Vec<TaskItem>>,
-    edits: Vec<EditRef>,
-    outcome: ParseOutcome,
+fn reader(path: &Path) -> ClaudeCode {
+    ClaudeCode::new(path.parent().unwrap().to_path_buf())
 }
 
 fn parse_with(path: &Path, state: Option<ParseState>) -> Run {
-    let adapter = ClaudeCode::new(path.parent().unwrap().to_path_buf());
-    let (mut events, mut boundaries) = (Vec::new(), Vec::new());
-    let (mut tasks, mut edits) = (Vec::new(), Vec::new());
-    let mut sink = |item: Parsed| -> anyhow::Result<()> {
-        match item {
-            Parsed::Event(event) => events.push(event),
-            Parsed::Boundary(boundary) => boundaries.push(boundary),
-            Parsed::Blob(_) => {}
-            Parsed::Tasks(list) => tasks.push(list),
-            Parsed::Edit(edit) => edits.push(edit),
-        }
-        Ok(())
-    };
-    let outcome = adapter
-        .parse(&session_ref(path), state, &Redactor::default(), &mut sink)
-        .unwrap();
-    Run {
-        events,
-        boundaries,
-        tasks,
-        edits,
-        outcome,
-    }
+    reading::read(&reader(path), path, state)
 }
 
 fn parse(path: &Path) -> Run {
     parse_with(path, None)
-}
-
-fn write_temp(dir: &Path, name: &str, lines: &[&str]) -> PathBuf {
-    let path = dir.join(name);
-    let mut text = lines.join("\n");
-    text.push('\n');
-    fs::write(&path, text).unwrap();
-    path
-}
-
-/// A readable dump for snapshots: context changes, events, then session info.
-fn render(run: &Run) -> String {
-    let mut out = String::new();
-    for b in &run.boundaries {
-        out += &format!(
-            "boundary {:<13} seq {:>2} line {:>2} {}\n",
-            b.kind.as_str(),
-            b.event_seq,
-            b.line_no,
-            b.detail
-        );
-    }
-    for e in &run.events {
-        let turn = e.turn.map_or_else(|| "-".to_string(), |t| t.to_string());
-        out += &format!(
-            "{:>2} L{:<2} t{:<2} {:<17} {:<34} {}\n",
-            e.seq,
-            e.line_no,
-            turn,
-            e.kind.as_str(),
-            e.label,
-            e.summary
-        );
-    }
-    let info = &run.outcome.state.info;
-    out += &format!(
-        "info: title={:?} turns={} compactions={} models={:?}\n",
-        info.title, info.turns, info.compactions, info.models
-    );
-    out += &format!(
-        "info: version={:?} entrypoint={:?} branch={:?} project={:?}\n",
-        info.version, info.entrypoint, info.git_branch, info.project_path
-    );
-    out += &format!(
-        "info: started={:?} last={:?}\n",
-        info.started_at, info.last_active_at
-    );
-    out += &format!(
-        "info: first_prompt={:?} last_prompt={:?}\n",
-        info.first_prompt, info.last_prompt
-    );
-    let stats = &run.outcome.stats;
-    out += &format!(
-        "stats: lines={} bad={} ignored={} unknown={:?}\n",
-        stats.lines, stats.bad_lines, stats.ignored, stats.unknown
-    );
-    out
 }
 
 #[test]
@@ -693,6 +601,85 @@ fn a_prompt_is_the_persons_words_without_the_apps_notices() {
     assert_eq!(info.turns, 2);
 }
 
+/// Grace's note on where the person left off in another AI (spec §8.5). It's
+/// longer than what Grace keeps of a prompt.
+fn note() -> String {
+    format!(
+        "Please carry on with my work in Maple & Moss, from where I left off. Grace wrote this note on 2026-12-17 12:00 UTC.\n\
+         Last asked: “Add a price to every item”\n\
+         In progress: “{}”.\n\
+         Next step: carry on with what I last asked.\n\
+         Grace hand-off 7K2F",
+        "Price the teas. ".repeat(80)
+    )
+}
+
+#[test]
+fn a_prompt_with_graces_note_is_a_hand_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = |kind: &str, content: Value| {
+        json!({
+            "type": kind,
+            "message": { "role": kind, "content": content },
+            "timestamp": "2026-12-17T12:00:00.000Z",
+        })
+    };
+    let quoted = json!([{ "type": "text", "text": note() }]);
+    let mut added = said("user", json!(note()));
+    added["isMeta"] = true.into();
+    let short: String = note().replace('\n', " ").chars().take(200).collect();
+    let last = json!({ "type": "last-prompt", "lastPrompt": format!("{short}…") });
+    let pasted = format!(
+        "<pasted_content id=\"a1\">\n{}\n</pasted_content>\nUse whole rupees.",
+        note().replace("7K2F", "3B4C")
+    );
+    let lines = [
+        said("user", json!(note())),
+        last,
+        // Only the person can hand work over.
+        said("assistant", quoted.clone()),
+        added,
+        said(
+            "user",
+            json!([{ "type": "tool_result", "tool_use_id": "t", "content": quoted }]),
+        ),
+        said("user", json!(pasted)),
+    ]
+    .map(|line| line.to_string());
+    let lines = lines.each_ref().map(String::as_str);
+    let run = parse(&write_temp(dir.path(), "note.jsonl", &lines));
+
+    let changes = run.boundaries.iter();
+    let changes: Vec<_> = changes
+        .map(|change| (change.kind, change.line_no, change.detail["mark"].as_str()))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (BoundaryKind::SessionStart, 1, None),
+            (BoundaryKind::Handoff, 1, Some("7K2F")),
+            (BoundaryKind::Handoff, 6, Some("3B4C")),
+        ]
+    );
+    let first: Vec<_> = run.events[..2]
+        .iter()
+        .map(|event| (event.kind, event.turn, event.summary.as_str()))
+        .collect();
+    assert_eq!(
+        first,
+        [
+            (EventKind::Handoff, Some(1), "Grace's note, hand-off 7K2F"),
+            (EventKind::UserMessage, Some(1), "Add a price to every item"),
+        ]
+    );
+    assert_eq!(run.boundaries[1].event_seq, run.events[0].seq);
+    // The chat is about what the note says the person asked, or adds to it.
+    let info = &run.outcome.state.info;
+    assert_eq!(info.title.as_deref(), Some("Add a price to every item"));
+    assert_eq!(info.last_prompt.as_deref(), Some("Use whole rupees."));
+    assert_eq!(info.turns, 2);
+}
+
 #[test]
 fn a_prompt_after_a_very_long_notice_still_counts() {
     let dir = tempfile::tempdir().unwrap();
@@ -796,7 +783,9 @@ fn discovers_top_level_sessions_newest_first() {
         .set_modified(SystemTime::now() - Duration::from_secs(3600))
         .unwrap();
 
-    let found = ClaudeCode::new(root.to_path_buf()).discover().unwrap();
+    let found = ClaudeCode::new(root.to_path_buf()).discover();
+    assert!(found.unlisted.is_empty(), "{:?}", found.unlisted);
+    let found = found.sessions;
     let ids: Vec<_> = found.iter().map(|s| s.session_id.as_str()).collect();
     assert_eq!(ids, ["bbb", "aaa"]);
     assert!(
@@ -808,10 +797,9 @@ fn discovers_top_level_sessions_newest_first() {
 
 #[test]
 fn missing_folder_means_no_sessions() {
-    let found = ClaudeCode::new(PathBuf::from("definitely/not/here"))
-        .discover()
-        .unwrap();
-    assert!(found.is_empty());
+    let found = ClaudeCode::new(PathBuf::from("definitely/not/here")).discover();
+    assert!(found.sessions.is_empty());
+    assert!(found.unlisted[0].missing, "{:?}", found.unlisted);
 }
 
 #[test]

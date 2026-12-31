@@ -1,17 +1,22 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { notRunBy, useHooks } from "../lib/useHooks";
+import { useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
+import { HookHelp } from "./HookHelp";
 import { PreviewSwitch } from "./PreviewSwitch";
 import { Card } from "./ui/card";
 import { Skeleton } from "./ui/skeleton";
 
 /**
- * Whether new Claude Code sessions in a project start with where you left off
+ * Whether new sessions in a project start with where you left off
  * (spec §8.4). Off until the person turns it on, and the note is shown first.
  */
 export function BriefSwitch({ projectId }: { projectId: number }) {
   const queryClient = useQueryClient();
   const queryKey = ["project", projectId, "brief"];
+  const { names } = useReaders();
+  const notIn = notRunBy(useHooks(projectId).data?.note);
   const brief = useQuery({ queryKey, queryFn: () => api.brief(projectId) });
 
   return (
@@ -26,13 +31,26 @@ export function BriefSwitch({ projectId }: { projectId: number }) {
         <PreviewSwitch
           on={brief.data.on}
           label={t.brief.label}
-          help={t.brief.help}
+          help={t.brief.help(names.length > 0 ? names : [t.toolNames.claude_code])}
           previewKey={["brief-preview", projectId]}
           preview={(on) => api.briefPreview(projectId, on)}
           apply={(on, files) => api.setBrief(projectId, on, files)}
-          done={(on) => (on ? t.brief.on : t.brief.off)}
+          done={(on) => {
+            if (!on) return t.brief.off;
+            return notIn.length > 0 ? t.hooks.almost(notIn) : t.brief.on;
+          }}
           problem={t.brief.problem}
-          onChanged={() => queryClient.invalidateQueries({ queryKey })}
+          onChanged={() => queryClient.invalidateQueries({ queryKey: ["project", projectId] })}
+        />
+      )}
+      {brief.data?.on && (
+        <HookHelp
+          projectId={projectId}
+          use="note"
+          repair={{
+            preview: () => api.briefPreview(projectId, true),
+            apply: (files) => api.setBrief(projectId, true, files),
+          }}
         />
       )}
       {brief.data?.text && (

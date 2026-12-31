@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   ClipboardList,
+  Forward,
   ListChecks,
   ListPlus,
   type LucideIcon,
@@ -16,21 +17,41 @@ import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { api, type OverviewItem } from "../lib/api";
 import { lineHref } from "../lib/links";
-import { clock, dayName, dayOf } from "../lib/time";
+import { clock, DAY_MS, dayName, dayOf, duration } from "../lib/time";
 import { useScan } from "../lib/useScan";
 import { t } from "../strings/en";
 
+interface Line {
+  icon: LucideIcon;
+  text: string;
+  more?: string;
+  href?: string;
+}
+
 /** What a line says, and what it opens. A decision or a task of yours opens nothing. */
-function line(item: OverviewItem): { icon: LucideIcon; text: string; href?: string } {
+function line(item: OverviewItem): Line {
   switch (item.kind) {
     case "session": {
       const title = item.title ?? item.last_prompt ?? t.sessions.untitled;
+      const { duration_ms: ms, files_changed: files } = item;
+      // One that was left open for days didn't take days.
+      const length = ms !== null && ms < DAY_MS ? duration(ms) : null;
       return {
         icon: MessageSquare,
         text: t.overview.session(title, t.toolNames[item.tool]),
+        more: [length, files > 0 && t.overview.filesChanged(files)].filter(Boolean).join(" · "),
         href: `/sessions/${item.session_ref}`,
       };
     }
+    case "handoff":
+      return {
+        icon: Forward,
+        text: t.overview.handoff(
+          t.toolNames[item.to],
+          item.got && t.handoff.what(item.got, item.note),
+        ),
+        href: `/handoffs/${item.mark}`,
+      };
     case "context_change":
       return {
         icon: BOUNDARY_ICON[item.change],
@@ -81,7 +102,7 @@ function Day({ day, items }: { day: string; items: OverviewItem[] }) {
       <Card className="mt-2 overflow-hidden">
         <ol className="divide-y divide-line">
           {[...timed, ...untimed].map((item, index) => {
-            const { icon: Icon, text, href } = line(item);
+            const { icon: Icon, text, more, href } = line(item);
             return (
               <li
                 // biome-ignore lint/suspicious/noArrayIndexKey: the list is only ever replaced whole
@@ -89,15 +110,18 @@ function Day({ day, items }: { day: string; items: OverviewItem[] }) {
                 className="flex items-start gap-3 px-4 py-2.5"
               >
                 <Icon className="mt-0.5 size-4 shrink-0 text-teal-strong" aria-hidden="true" />
-                <span className="min-w-0 flex-1 break-words" data-what>
-                  {href ? (
-                    <Link href={href} className="underline-offset-4 hover:underline">
-                      {text}
-                    </Link>
-                  ) : (
-                    text
-                  )}
-                </span>
+                <div className="min-w-0 flex-1 break-words">
+                  <span data-what>
+                    {href ? (
+                      <Link href={href} className="underline-offset-4 hover:underline">
+                        {text}
+                      </Link>
+                    ) : (
+                      text
+                    )}
+                  </span>
+                  {more && <p className="text-sm text-muted">{more}</p>}
+                </div>
                 {item.at !== day && (
                   <time dateTime={item.at} className="shrink-0 font-mono text-xs text-muted">
                     {clock(item.at)}

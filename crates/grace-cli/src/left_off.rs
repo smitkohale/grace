@@ -5,6 +5,8 @@ use crate::output;
 use crate::problems::checked_store;
 use crate::rules::{canonical, comparable, open_store};
 use anyhow::{Context, Result, bail};
+use grace_core::config::Config;
+use grace_core::discover::{self, DiscoveryEnv};
 use grace_core::store::ProjectRow;
 use grace_core::timefmt;
 use grace_core::{resume, tasks};
@@ -61,7 +63,7 @@ pub fn finish_task(id: i64, undo: bool, no_scan: bool) -> Result<()> {
     Ok(())
 }
 
-fn store(no_scan: bool) -> Result<grace_core::store::Store> {
+pub fn store(no_scan: bool) -> Result<grace_core::store::Store> {
     Ok(match no_scan {
         true => open_store()?.0,
         false => checked_store()?,
@@ -69,7 +71,10 @@ fn store(no_scan: bool) -> Result<grace_core::store::Store> {
 }
 
 /// The project named, the one this folder is in, or the latest.
-fn project_for(store: &grace_core::store::Store, project: Option<String>) -> Result<ProjectRow> {
+pub fn project_for(
+    store: &grace_core::store::Store,
+    project: Option<String>,
+) -> Result<ProjectRow> {
     let projects = store.list_projects()?;
     let here = std::env::current_dir()?;
     match pick(&projects, project.as_deref(), &here) {
@@ -78,11 +83,31 @@ fn project_for(store: &grace_core::store::Store, project: Option<String>) -> Res
             Some(name) => bail!(
                 "Grace hasn't seen an AI session in a project called “{name}”. `grace sessions` lists the sessions it has."
             ),
-            None => bail!(
-                "Grace hasn't seen any AI sessions yet. Start a chat in Claude Code and Grace will pick it up."
-            ),
+            None => bail!("Grace hasn't seen any AI sessions yet. {}", how_to_start()?),
         },
     }
+}
+
+/// What to do when there's nothing to show yet, naming the AIs that Grace
+/// reads: the ones on this computer, if there are any.
+pub fn how_to_start() -> Result<String> {
+    let env = DiscoveryEnv::from_system();
+    let readers = discover::readers(&env, &Config::load(&env.grace_home)?);
+    let on: Vec<_> = readers.iter().filter(|reader| reader.on).collect();
+    let anywhere = !on.iter().any(|reader| reader.found);
+    let names: Vec<&str> = on
+        .iter()
+        .filter(|reader| reader.found || anywhere)
+        .map(|reader| reader.name.as_str())
+        .collect();
+    Ok(match names.is_empty() {
+        true => "Grace isn't reading any AI's sessions. Turn one on in the app, under Connections."
+            .to_string(),
+        false => format!(
+            "Start a chat in {} and Grace will pick it up.",
+            names.join(" or ")
+        ),
+    })
 }
 
 /// The project to show: the one named, by name or folder; otherwise the one

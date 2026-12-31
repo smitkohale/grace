@@ -2,12 +2,12 @@
 //! the incident's report and test, undone byte for byte. Synthetic "Maple &
 //! Moss" sessions, moved into a real temp project.
 
-use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::changes;
 use grace_core::checks::{Check, CheckKind};
 use grace_core::claude_settings::{self, HookPlan};
 use grace_core::fixes::{self, FixChoice, FixKind};
+use grace_core::hooks::Hooks;
 use grace_core::incidents::{self, IncidentState};
 use grace_core::keep::{self, Keep};
 use grace_core::regression;
@@ -15,6 +15,7 @@ use grace_core::report;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
+use grace_core::{Redactor, ToolId};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,8 +30,8 @@ struct Setup {
     root: PathBuf,
     project: PathBuf,
     grace_home: PathBuf,
-    /// A stand-in for the CLI the desktop app carries, for hook fixes to copy.
-    cli: PathBuf,
+    /// With a stand-in for the CLI the desktop app carries.
+    hooks: Hooks,
     store: Store,
 }
 
@@ -101,10 +102,15 @@ fn setup_from(fixture: &str, rules: &[(&str, &str, Option<Check>)]) -> Setup {
     keep.save().unwrap();
 
     let cli = dir.path().join("grace-cli");
-    fs::write(&cli, "a stand-in CLI").unwrap();
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
     let mut s = Setup {
         grace_home: dir.path().join("grace home"),
-        cli,
+        hooks: Hooks {
+            grace_home: dir.path().join("grace home"),
+            cli: Some(cli),
+            ais: vec![ToolId::ClaudeCode],
+            codex_home: dir.path().join(".codex"),
+        },
         store: Store::open(&dir.path().join("grace.db")).unwrap(),
         _dir: dir,
         root,
@@ -152,8 +158,7 @@ fn apply_then_undo(s: &mut Setup, id: i64) -> fixes::AppliedFix {
     let before = files(&s.project);
     let applied = fixes::apply(
         &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
+        &s.hooks,
         id,
         &FixChoice {
             files: vec!["CLAUDE.md".into()],
@@ -170,7 +175,7 @@ fn apply_then_undo(s: &mut Setup, id: i64) -> fixes::AppliedFix {
 #[test]
 fn ignored_gets_a_block() {
     let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::Block);
     assert_eq!(
         planned_files(&plan),
@@ -192,7 +197,7 @@ fn never_loaded_gets_connected() {
     );
     fs::write(s.project.join("AGENTS.md"), "# Agents\n").unwrap();
     fs::write(s.project.join("CLAUDE.md"), "# Notes\n").unwrap();
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::Connect);
     assert_eq!(
         planned_files(&plan),
@@ -212,7 +217,7 @@ fn lost_at_a_context_change_gets_pinned_and_resent() {
         "verdict_lost_compaction.jsonl",
         &[("R2", R2, Some(migrations()))],
     );
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::PinAndResend);
     let names = planned_files(&plan);
     assert!(names.contains(&"keep.toml".into()), "{names:?}");
@@ -223,22 +228,15 @@ fn lost_at_a_context_change_gets_pinned_and_resent() {
 #[test]
 fn cut_short_gets_advice_and_a_report() {
     let (mut s, id) = incident_from("verdict_cut_short.jsonl", &[("R1", R1, Some(npm(false)))]);
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::Advice);
     assert!(plan.changes.is_empty());
     assert!(plan.advice.is_some());
     assert!(
-        fixes::apply(
-            &mut s.store,
-            &s.grace_home,
-            Some(&s.cli),
-            id,
-            &FixChoice::default()
-        )
-        .is_err(),
+        fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).is_err(),
         "advice changes nothing"
     );
-    let saved = fixes::save_report(&mut s.store, &s.grace_home, id).unwrap();
+    let saved = fixes::save_report(&mut s.store, &s.hooks, id).unwrap();
     assert!(saved.path.ends_with("2026-11-30-R1.md"), "{}", saved.path);
     assert!(Path::new(&saved.path).exists());
 }
@@ -246,7 +244,7 @@ fn cut_short_gets_advice_and_a_report() {
 #[test]
 fn overridden_records_a_decision() {
     let (mut s, id) = incident_from("verdict_overridden.jsonl", &[("R1", R1, Some(npm(false)))]);
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::Decision);
     assert_eq!(
         plan.decision_text.as_deref(),
@@ -262,8 +260,7 @@ fn overridden_records_a_decision() {
     // In the person's own words.
     fixes::apply(
         &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
+        &s.hooks,
         id,
         &FixChoice {
             files: vec![],
@@ -285,7 +282,7 @@ fn overridden_records_a_decision() {
 #[test]
 fn a_safety_check_that_didnt_fire_gets_its_hook_repaired() {
     let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(true)))]);
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::RepairHook);
     assert!(planned_files(&plan).contains(&"settings.local.json".into()));
     let applied = apply_then_undo(&mut s, id);
@@ -297,22 +294,9 @@ fn fix_reopens_when_undone() {
     let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
     let state = |s: &Setup| incidents::detail(&s.store, id).unwrap().unwrap().row.state;
     assert_eq!(state(&s), IncidentState::Open);
-    let applied = fixes::apply(
-        &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
-        id,
-        &FixChoice::default(),
-    )
-    .unwrap();
+    let applied = fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
     assert_eq!(state(&s), IncidentState::Fixed);
-    let again = fixes::apply(
-        &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
-        id,
-        &FixChoice::default(),
-    );
+    let again = fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default());
     assert!(again.unwrap_err().to_string().contains("already fixed"));
     changes::undo_group(&mut s.store, &s.grace_home, applied.group_id).unwrap();
     assert_eq!(state(&s), IncidentState::Open);
@@ -330,12 +314,12 @@ fn a_flagged_turn_gets_advice() {
         Some("it ran npm install"),
     )
     .unwrap();
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     assert_eq!(plan.kind, FixKind::Advice);
     assert!(plan.advice.unwrap().contains("Advanced"));
 
     // The report quotes the person's note.
-    let saved = fixes::save_report(&mut s.store, &s.grace_home, id).unwrap();
+    let saved = fixes::save_report(&mut s.store, &s.hooks, id).unwrap();
     let text = fs::read_to_string(&saved.path).unwrap();
     assert!(text.contains("“it ran npm install”"), "{text}");
 }
@@ -343,7 +327,11 @@ fn a_flagged_turn_gets_advice() {
 #[test]
 fn a_hook_fix_needs_grace_on_this_computer() {
     let (s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
-    let err = fixes::plan(&s.store, &s.grace_home, None, id).unwrap_err();
+    let hooks = Hooks {
+        cli: None,
+        ..s.hooks.clone()
+    };
+    let err = fixes::plan(&s.store, &hooks, id).unwrap_err();
     assert!(err.to_string().contains("Open the Grace app once"), "{err}");
 }
 
@@ -351,7 +339,7 @@ fn a_hook_fix_needs_grace_on_this_computer() {
 fn report_cites_without_quoting() {
     let (s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
     let detail = incidents::detail(&s.store, id).unwrap().unwrap();
-    let plan = fixes::plan(&s.store, &s.grace_home, Some(&s.cli), id).unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
     let text = report::render_report(&detail, &plan);
     // The prompt and the tool's output stay in the transcript.
     assert!(!text.contains("left-pad to the app"), "{text}");
@@ -374,22 +362,15 @@ fn report_cites_without_quoting() {
 #[test]
 fn grace_test_passes_then_fails() {
     let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
-    fixes::apply(
-        &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
-        id,
-        &FixChoice::default(),
-    )
-    .unwrap();
-    let outcomes = regression::run(&s.project, &s.grace_home).unwrap();
+    fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
+    let outcomes = regression::run(&s.project, &s.hooks).unwrap();
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].passed, "{:?}", outcomes[0]);
 
     let mut keep = Keep::load(&s.project).unwrap().unwrap();
     keep.set_check("R1", Some(&npm(false))).unwrap();
     keep.save().unwrap();
-    let outcomes = regression::run(&s.project, &s.grace_home).unwrap();
+    let outcomes = regression::run(&s.project, &s.hooks).unwrap();
     assert!(!outcomes[0].passed);
     assert_eq!(outcomes[0].rule_id, "R1");
     assert!(
@@ -415,7 +396,13 @@ teleports = true
     .unwrap();
     fs::write(tests.join("b.toml"), "not toml at all = = =").unwrap();
     fs::write(tests.join("notes.txt"), "not a test").unwrap();
-    let outcomes = regression::run(dir.path(), &dir.path().join("grace home")).unwrap();
+    let hooks = Hooks {
+        grace_home: dir.path().join("grace home"),
+        cli: None,
+        ais: vec![ToolId::ClaudeCode],
+        codex_home: dir.path().join(".codex"),
+    };
+    let outcomes = regression::run(dir.path(), &hooks).unwrap();
     assert_eq!(outcomes.len(), 2);
     assert!(outcomes.iter().all(|outcome| !outcome.passed));
     assert!(
@@ -437,18 +424,10 @@ fn undoing_one_block_keeps_the_others() {
         &[("R1", R1, Some(npm(false))), ("R2", R2, Some(migrations()))],
     );
     let block = |s: &mut Setup, id: &str| {
-        fixes::apply_block(
-            &mut s.store,
-            &s.grace_home,
-            Some(&s.cli),
-            &s.project,
-            id,
-            true,
-            &[],
-        )
-        .unwrap()
-        .group_id
-        .expect("a change group")
+        fixes::apply_block(&mut s.store, &s.hooks, &s.project, id, true, &[])
+            .unwrap()
+            .group_id
+            .expect("a change group")
     };
     let r1 = block(&mut s, "R1");
     let r2 = block(&mut s, "R2");
@@ -483,18 +462,48 @@ fn undoing_one_block_keeps_the_others() {
     assert_eq!(hooks(), HookPlan::default());
 }
 
+/// Both blocks watch commands, so the second one found Grace's hook there
+/// already, and changed no settings.
+#[test]
+fn undoing_a_block_keeps_the_hook_another_one_shares() {
+    let yarn = Check {
+        kind: CheckKind::BashForbid {
+            pattern: r"\byarn\b".into(),
+        },
+        block: false,
+    };
+    let mut s = setup_from(
+        "verdict_ignored.jsonl",
+        &[
+            ("R1", R1, Some(npm(false))),
+            ("R2", "Never use yarn.", Some(yarn)),
+        ],
+    );
+    let before = files(&s.project);
+    let settings = claude_settings::settings_path(&s.project);
+    let block = |s: &mut Setup, id: &str| {
+        fixes::apply_block(&mut s.store, &s.hooks, &s.project, id, true, &[])
+            .unwrap()
+            .group_id
+            .expect("a change group")
+    };
+    let r1 = block(&mut s, "R1");
+    let hook = fs::read(&settings).unwrap();
+    let r2 = block(&mut s, "R2");
+    assert_eq!(fs::read(&settings).unwrap(), hook);
+
+    changes::undo_group(&mut s.store, &s.grace_home, r1).unwrap();
+    assert_eq!(fs::read(&settings).unwrap(), hook, "R2's block needs it");
+    // Nothing needs it any more, and Grace made the file.
+    changes::undo_group(&mut s.store, &s.grace_home, r2).unwrap();
+    assert_eq!(files(&s.project), before);
+}
+
 #[test]
 fn undo_leaves_files_someone_changed_after_a_fix() {
     let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
     let before = files(&s.project);
-    let applied = fixes::apply(
-        &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
-        id,
-        &FixChoice::default(),
-    )
-    .unwrap();
+    let applied = fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
     let made = |name: &str| {
         applied
             .changes
@@ -530,8 +539,7 @@ fn undo_keeps_what_someone_wrote_in_agents_md() {
     fs::write(s.project.join("CLAUDE.md"), "# Notes\n").unwrap();
     let applied = fixes::apply(
         &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
+        &s.hooks,
         id,
         &FixChoice {
             files: vec!["CLAUDE.md".into()],
@@ -564,14 +572,7 @@ fn undo_takes_the_decision_out_of_agents_md_and_keeps_the_rest() {
     let rules = Keep::load(&s.project).unwrap().unwrap().rules().unwrap();
     let connected = keep::apply_block(Some("# Agents\n"), &rules, &[]).unwrap();
     fs::write(&agents, &connected).unwrap();
-    let applied = fixes::apply(
-        &mut s.store,
-        &s.grace_home,
-        Some(&s.cli),
-        id,
-        &FixChoice::default(),
-    )
-    .unwrap();
+    let applied = fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
     assert!(
         fs::read_to_string(&agents)
             .unwrap()

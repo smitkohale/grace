@@ -8,6 +8,7 @@ import {
   MAX_YAW,
   nextBlinkDelay,
   poseFor,
+  streamed,
   waveAngle,
 } from "./motion";
 
@@ -37,9 +38,25 @@ describe("Grace's motion", () => {
   });
 
   it("keeps the bob subtle", () => {
-    for (const state of ["hello", "thinking", "idle", "sleeping"] as const) {
+    for (const state of ["hello", "thinking", "carrying", "idle", "sleeping"] as const) {
       expect(poseFor(state).bob).toBeLessThanOrEqual(0.015);
     }
+  });
+
+  it("streams her cubes to one side while she carries", () => {
+    expect(poseFor("carrying").cubes).toBe("stream");
+    expect(poseFor("carrying").eyeOpen).toBe(1);
+    // Along the stream they only move away from her, and no cube pops in or out.
+    const along = [0, 0.25, 0.5, 0.75, 0.999].map((way) => streamed(way));
+    for (const [n, here] of along.entries()) {
+      const next = along[n + 1];
+      if (next) expect(next.x).toBeGreaterThan(here.x);
+    }
+    expect(streamed(0).size).toBe(0);
+    expect(streamed(0.5).size).toBe(1);
+    expect(streamed(0.999).size).toBeCloseTo(0);
+    // One after another, evenly, however many she has.
+    expect(streamed(1.25)).toEqual(streamed(0.25));
   });
 
   it("waves, hops and bursts only while running", () => {

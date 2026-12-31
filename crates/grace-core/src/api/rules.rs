@@ -3,6 +3,7 @@
 //! block, and undoing a group of changes.
 
 use super::{ApiError, ApiResult, Shared, blocking, blocking_api};
+use crate::ToolId;
 use crate::briefs;
 use crate::changes::{self, Change};
 use crate::checks::{self, Check, CheckKind};
@@ -11,6 +12,7 @@ use crate::connect::{self, PlannedChange};
 use crate::fixes::{self, AppliedSwitch, SwitchPlan};
 use crate::hook::SelfTestResult;
 use crate::hooklog;
+use crate::hooks::Runs;
 use crate::incidents::{self, IncidentState};
 use crate::keep::{self, Decision, ImportedRule, Keep, Rule};
 use crate::manifest::{self, Manifest};
@@ -34,6 +36,7 @@ pub(super) struct ProjectSummary {
     rules: usize,
     sessions: i64,
     last_active_at: Option<String>,
+    last_tool: Option<ToolId>,
 }
 
 fn summary(row: ProjectRow) -> ProjectSummary {
@@ -51,10 +54,11 @@ fn summary(row: ProjectRow) -> ProjectSummary {
         path: row.path,
         sessions: row.sessions,
         last_active_at: row.last_active_at,
+        last_tool: row.last_tool,
     }
 }
 
-fn project(store: &Store, id: i64) -> Result<ProjectRow, ApiError> {
+pub(super) fn project(store: &Store, id: i64) -> Result<ProjectRow, ApiError> {
     store.project(id)?.ok_or(ApiError::NotFound)
 }
 
@@ -66,6 +70,28 @@ fn existing_keep(folder: &FsPath) -> Result<Keep, ApiError> {
 /// Rule edits fail on bad input (no words, unknown ID): that's the caller's to fix.
 pub(super) fn bad_input(err: anyhow::Error) -> ApiError {
     ApiError::BadRequest(format!("{err:#}"))
+}
+
+/// Whether each AI runs what the project has switched on.
+#[derive(Debug, Serialize)]
+pub(super) struct ProjectHooks {
+    blocks: Vec<Runs>,
+    note: Vec<Runs>,
+}
+
+pub(super) async fn project_hooks(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+) -> ApiResult<ProjectHooks> {
+    blocking_api(move || {
+        let project = project(&Store::open(&state.db_path())?, id)?;
+        let (hooks, folder) = (state.hooks()?, FsPath::new(&project.path));
+        Ok(Json(ProjectHooks {
+            blocks: hooks.blocks(folder)?,
+            note: hooks.notes(folder)?,
+        }))
+    })
+    .await
 }
 
 pub(super) async fn list_projects(State(state): State<Shared>) -> ApiResult<Vec<ProjectSummary>> {
@@ -253,6 +279,7 @@ pub(super) struct SessionCheck {
 struct CheckedSession {
     id: i64,
     session_id: String,
+    tool: ToolId,
     title: Option<String>,
     last_active_at: Option<String>,
 }
@@ -271,6 +298,7 @@ fn check(store: &Store, session: SessionRow) -> Result<SessionCheck, ApiError> {
         session: CheckedSession {
             id: session.id,
             session_id: session.session_id,
+            tool: session.tool,
             title: session.title,
             last_active_at: session.last_active_at,
         },
@@ -278,25 +306,38 @@ fn check(store: &Store, session: SessionRow) -> Result<SessionCheck, ApiError> {
     })
 }
 
-/// The delivery check for the project's most recent session.
+/// The delivery check for the project's last session with each AI, the latest
+/// one first. One that can't be checked doesn't hide the other.
 pub(super) async fn project_manifest(
     State(state): State<Shared>,
     Path(id): Path<i64>,
-) -> ApiResult<SessionCheck> {
+) -> ApiResult<Vec<SessionCheck>> {
     let db = state.db_path();
     blocking_api(move || {
         let store = Store::open(&db)?;
         let row = project(&store, id)?;
-        let latest = store
-            .list_sessions(&SessionQuery {
+        let mut sessions = Vec::new();
+        for tool in [ToolId::ClaudeCode, ToolId::Codex] {
+            sessions.extend(store.list_sessions(&SessionQuery {
                 project: Some(row.path.clone()),
+                tool: Some(tool),
                 limit: 1,
                 ..SessionQuery::default()
-            })?
-            .into_iter()
-            .next()
-            .ok_or(ApiError::NotFound)?;
-        check(&store, latest).map(Json)
+            })?);
+        }
+        sessions.sort_by(|a, b| b.last_active_at.cmp(&a.last_active_at));
+        let mut checks = Vec::new();
+        let mut failed = None;
+        for session in sessions {
+            match check(&store, session) {
+                Ok(found) => checks.push(found),
+                Err(err) => failed = failed.or(Some(err)),
+            }
+        }
+        match failed {
+            Some(err) if checks.is_empty() => Err(err),
+            _ => Ok(Json(checks)),
+        }
     })
     .await
 }
@@ -464,20 +505,13 @@ pub(super) async fn block_preview(
     Path((id, rule_id)): Path<(i64, String)>,
     Query(query): Query<SwitchQuery>,
 ) -> ApiResult<SwitchPlan> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let row = project(&Store::open(&db)?, id)?;
-        fixes::plan_block(
-            &grace_home,
-            cli.as_deref(),
-            FsPath::new(&row.path),
-            &rule_id,
-            query.on,
-        )
-        .map(Json)
-        .map_err(bad_input)
+        let store = Store::open(&state.db_path())?;
+        let row = project(&store, id)?;
+        let folder = FsPath::new(&row.path);
+        fixes::plan_block(&store, &state.hooks()?, folder, &rule_id, query.on)
+            .map(Json)
+            .map_err(bad_input)
     })
     .await
 }
@@ -496,16 +530,12 @@ pub(super) async fn block_apply(
     Path((id, rule_id)): Path<(i64, String)>,
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<AppliedSwitch> {
-    let db = state.db_path();
-    let grace_home = state.opts.grace_home.clone();
-    let cli = state.opts.cli.clone();
     blocking_api(move || {
-        let mut store = Store::open(&db)?;
+        let mut store = Store::open(&state.db_path())?;
         let row = project(&store, id)?;
         fixes::apply_block(
             &mut store,
-            &grace_home,
-            cli.as_deref(),
+            &state.hooks()?,
             FsPath::new(&row.path),
             &rule_id,
             request.on,
@@ -552,7 +582,7 @@ pub(super) struct SelfTestRequest {
     project_id: i64,
 }
 
-/// Runs each block's sample call through Grace's hook as Claude Code would.
+/// Runs each block's sample call through Grace's hook as the AI would.
 pub(super) async fn self_test(
     State(state): State<Shared>,
     Json(request): Json<SelfTestRequest>,

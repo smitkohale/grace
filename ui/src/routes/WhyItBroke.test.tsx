@@ -18,6 +18,7 @@ vi.mock("../lib/api", async (importOriginal) => {
       applyFix: vi.fn(),
       saveReport: vi.fn(),
       undoGroup: vi.fn(),
+      hooks: vi.fn(),
     },
   };
 });
@@ -39,6 +40,7 @@ function incident(changes: Partial<Incident> = {}): Incident {
   return {
     row: {
       id: 2,
+      tool: "claude_code",
       project_name: "Maple & Moss",
       project_path: "C:/p",
       rule_id: "R1",
@@ -110,6 +112,7 @@ let current: Incident;
 
 beforeEach(() => {
   current = incident();
+  vi.mocked(api.hooks).mockResolvedValue({ blocks: [], note: [] });
   vi.mocked(api.incident).mockImplementation(async () => current);
   vi.mocked(api.fixPreview).mockResolvedValue(blockPlan);
   vi.mocked(api.applyFix).mockImplementation(async () => {
@@ -250,6 +253,61 @@ describe("Why it broke", () => {
     ).toBeInTheDocument();
   });
 
+  describe("when Codex broke it", () => {
+    const inCodex = (changes: Partial<Incident> = {}) =>
+      incident({ ...changes, row: { ...incident().row, ...changes.row, tool: "codex" } });
+    const didntFire = (reason: string) =>
+      inCodex({
+        breaks: incident().breaks.map((one) => ({
+          ...one,
+          verdict: { ...verdict, kind: "safety_check_didnt_fire", reason },
+        })),
+      });
+    const waits = () =>
+      vi.mocked(api.hooks).mockResolvedValue({
+        blocks: [{ tool: "codex", state: "waiting" }],
+        note: [],
+      });
+    const advises = (advice: string) =>
+      vi.mocked(api.fixPreview).mockResolvedValue({
+        kind: "advice",
+        summary: "Save a report on why R1 broke, in .grace/incidents",
+        changes: [],
+        advice,
+        decision_text: null,
+      });
+
+    it("says to press Trust once the block is there", async () => {
+      current = inCodex({ fix_group: 7, row: { ...incident().row, state: "fixed" } });
+      waits();
+      show();
+      expect(await screen.findByText("Fixed.")).toBeInTheDocument();
+      expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+    });
+
+    it("shows the steps in place of the same advice", async () => {
+      current = didntFire("hook_didnt_run");
+      waits();
+      advises("Grace's safety check is waiting in Codex for your Trust.");
+      show();
+      expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+      expect(screen.queryByText(/is waiting in Codex for your Trust/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Save report" })).toBeInTheDocument();
+    });
+
+    it("keeps advice about something else", async () => {
+      current = didntFire("didnt_match");
+      waits();
+      advises("Change R1's check, so it matches this call.");
+      show();
+      expect(
+        await screen.findByText("Change R1's check, so it matches this call."),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(api.hooks).toHaveBeenCalled());
+      expect(screen.queryByText("Now press Trust in Codex")).toBeNull();
+    });
+  });
+
   it("shows the safety check's test after repairing the hook", async () => {
     vi.mocked(api.fixPreview).mockResolvedValue({ ...blockPlan, kind: "repair_hook" });
     vi.mocked(api.applyFix).mockImplementation(async () => {
@@ -334,6 +392,15 @@ describe("Why it broke", () => {
     expect(await screen.findByText("R1 broke 2 times in this session.")).toBeInTheDocument();
     expect(screen.getByText("Your note: it ran npm again")).toBeInTheDocument();
     expect(screen.getByText("Line 9, turn 3")).toBeInTheDocument();
+  });
+
+  it("labels what the AI says about it as its opinion", async () => {
+    const one = { ...incident().breaks[0], found_by: "report" as const, matched: null };
+    current = incident({ breaks: [{ ...one, note: "I ran npm." }] as typeof current.breaks });
+    show();
+    expect(
+      await screen.findByText("Claude Code's note (model opinion): I ran npm."),
+    ).toBeInTheDocument();
   });
 
   it("says when the problem isn't there", async () => {

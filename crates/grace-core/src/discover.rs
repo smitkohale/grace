@@ -2,9 +2,10 @@
 //! "Find your tools" step). It reads session files' first lines and runs
 //! `--version` on known executables. It never opens credential files (R8).
 
-use crate::adapters::{Adapter, ClaudeCode};
+use crate::adapters::{Adapter, ClaudeCode, Codex};
+use crate::config::Config;
 use crate::process;
-use crate::{ToolId, paths, timefmt};
+use crate::{ToolId, open_in, paths};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -28,8 +29,27 @@ pub struct ToolStatus {
     pub executable: Option<String>,
     /// Whether this version of Grace can read the tool's sessions.
     pub readable_now: bool,
+    /// Sessions that the tool has compressed, which Grace can't read yet.
+    pub compressed: usize,
     /// Short plain-language facts for the CLI.
     pub notes: Vec<String>,
+}
+
+/// A tool whose sessions Grace can read, if the person lets her.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reader {
+    pub tool: ToolId,
+    pub name: String,
+    /// It's on this computer.
+    pub found: bool,
+    /// Where its sessions are.
+    pub folder: String,
+    /// Grace reads them.
+    pub on: bool,
+    /// It's here, and the person hasn't said yet whether Grace may.
+    pub offer: bool,
+    /// Sessions that the tool has compressed, which Grace can't read yet.
+    pub compressed: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,6 +70,9 @@ pub struct DiscoveryEnv {
     pub codex_home: PathBuf,
     pub gemini_home: PathBuf,
     pub ollama_addr: SocketAddr,
+    /// Whether an app opens links that start with this. In tests, only those
+    /// they name, so no test opens an app.
+    pub opens_links: fn(&str) -> bool,
 }
 
 impl DiscoveryEnv {
@@ -71,6 +94,7 @@ impl DiscoveryEnv {
                 .ok()
                 .and_then(|addr| addr.parse().ok())
                 .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 11434))),
+            opens_links: open_in::handles,
             home,
         }
     }
@@ -80,7 +104,12 @@ impl DiscoveryEnv {
         ClaudeCode::new(self.claude_home.join("projects"))
     }
 
-    fn find_executable(&self, name: &str) -> Option<PathBuf> {
+    /// The Codex adapter for this environment.
+    pub fn codex(&self) -> Codex {
+        Codex::new(self.codex_home.clone())
+    }
+
+    pub(crate) fn find_executable(&self, name: &str) -> Option<PathBuf> {
         let names: Vec<String> = if cfg!(windows) {
             vec![format!("{name}.exe"), format!("{name}.cmd")]
         } else {
@@ -93,7 +122,7 @@ impl DiscoveryEnv {
     }
 
     /// A path under `%LOCALAPPDATA%` (Windows), if it exists.
-    fn local(&self, parts: &[&str]) -> Option<PathBuf> {
+    pub(crate) fn local(&self, parts: &[&str]) -> Option<PathBuf> {
         let mut path = self.local_app_data.clone()?;
         for part in parts {
             path.push(part);
@@ -117,6 +146,52 @@ pub fn doctor(env: &DiscoveryEnv) -> DoctorReport {
     }
 }
 
+/// The tools whose sessions Grace reads on this computer.
+pub fn reads(env: &DiscoveryEnv, config: &Config) -> Vec<ToolId> {
+    let mut tools = vec![ToolId::ClaudeCode, ToolId::Codex];
+    tools.retain(|tool| config.tool_enabled(*tool) && is_here(*tool, env));
+    tools
+}
+
+/// The tools whose sessions Grace can read. Quicker than [`doctor`]: it runs
+/// nothing and opens no session.
+pub fn readers(env: &DiscoveryEnv, config: &Config) -> Vec<Reader> {
+    let reader = |tool: ToolId, folder: &Path, compressed: usize| {
+        let (found, on) = (is_here(tool, env), config.tool_enabled(tool));
+        let decided = config.tools.contains_key(tool.as_str());
+        Reader {
+            tool,
+            name: tool.display_name().to_string(),
+            found,
+            folder: folder.display().to_string(),
+            on,
+            offer: found && !on && !decided,
+            compressed,
+        }
+    };
+    let compressed = env.codex().discover().compressed.len();
+    vec![
+        reader(ToolId::ClaudeCode, env.claude_code().root(), 0),
+        reader(ToolId::Codex, &env.codex_home.join("sessions"), compressed),
+    ]
+}
+
+/// Whether a tool that Grace can read is on this computer: its sessions, its
+/// command, or its extension for VS Code.
+fn is_here(tool: ToolId, env: &DiscoveryEnv) -> bool {
+    match tool {
+        ToolId::ClaudeCode => {
+            env.claude_code().root().is_dir() || env.find_executable("claude").is_some()
+        }
+        ToolId::Codex => {
+            env.codex_home.join("sessions").is_dir()
+                || env.find_executable("codex").is_some()
+                || vscode_extension(env, "openai.chatgpt-").is_some()
+        }
+        _ => false,
+    }
+}
+
 fn status(tool: ToolId) -> ToolStatus {
     ToolStatus {
         tool,
@@ -126,7 +201,8 @@ fn status(tool: ToolId) -> ToolStatus {
         data_dir: None,
         sessions: None,
         executable: None,
-        readable_now: tool == ToolId::ClaudeCode,
+        readable_now: matches!(tool, ToolId::ClaudeCode | ToolId::Codex),
+        compressed: 0,
         notes: Vec::new(),
     }
 }
@@ -138,8 +214,8 @@ fn claude_code(env: &DiscoveryEnv) -> ToolStatus {
     s.data_dir = Some(dir.display().to_string());
     let exe = env.find_executable("claude");
     s.executable = exe.as_ref().map(|p| p.display().to_string());
-    let sessions = adapter.discover().unwrap_or_default();
-    s.found = dir.is_dir() || exe.is_some();
+    let sessions = adapter.discover().sessions;
+    s.found = is_here(ToolId::ClaudeCode, env);
     if s.found {
         s.sessions = Some(sessions.len() as u64);
     }
@@ -170,24 +246,33 @@ fn codex(env: &DiscoveryEnv) -> ToolStatus {
     let exe = env.find_executable("codex");
     s.executable = exe.as_ref().map(|p| p.display().to_string());
     let extension = vscode_extension(env, "openai.chatgpt-");
-    let mut rollouts = Vec::new();
-    collect_rollouts(&dir, 0, &mut rollouts);
-    s.found = dir.is_dir() || exe.is_some() || extension.is_some();
+    let adapter = env.codex();
+    let mut chats = adapter.discover();
+    chats
+        .sessions
+        .retain(|session| adapter.wanted(session).unwrap_or(false));
+    s.found = is_here(ToolId::Codex, env);
     if s.found {
-        s.sessions = Some(rollouts.len() as u64);
+        s.sessions = Some(chats.sessions.len() as u64);
     }
-    rollouts.sort_by_key(|(_, mtime)| std::cmp::Reverse(*mtime));
-    if let Some((newest, _)) = rollouts.first() {
-        s.version = first_json_lines(newest, 64 * 1024)
-            .first()
-            .and_then(|meta| meta["payload"]["cli_version"].as_str().map(String::from));
-    }
+    s.version = chats
+        .sessions
+        .first()
+        .and_then(|newest| adapter.version(newest));
     if extension.is_some() {
         s.notes
             .push("Found the Codex extension for VS Code.".into());
     }
-    s.notes
-        .push("Grace reads Codex sessions from a later update.".into());
+    s.compressed = chats.compressed.len();
+    match s.compressed {
+        0 => {}
+        1 => s
+            .notes
+            .push("1 chat is compressed, and Grace can't read that yet.".into()),
+        n => s.notes.push(format!(
+            "{n} chats are compressed, and Grace can't read those yet."
+        )),
+    }
     s
 }
 
@@ -248,36 +333,7 @@ fn cursor(env: &DiscoveryEnv) -> ToolStatus {
     s
 }
 
-/// `rollout-*.jsonl` and `rollout-*.jsonl.zst` under `sessions/YYYY/MM/DD`.
-fn collect_rollouts(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, i64)>) {
-    if depth > 4 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.is_dir() {
-            collect_rollouts(&path, depth + 1, out);
-        } else {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("rollout-")
-                && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
-            {
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(timefmt::system_time_ms)
-                    .unwrap_or(0);
-                out.push((path, mtime));
-            }
-        }
-    }
-}
-
-fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
+pub(crate) fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
     let dir = env.home.join(".vscode").join("extensions");
     std::fs::read_dir(dir)
         .ok()?
@@ -288,7 +344,7 @@ fn vscode_extension(env: &DiscoveryEnv, prefix: &str) -> Option<PathBuf> {
 
 /// Parses the complete JSON lines within the first `max_bytes` of a file.
 fn first_json_lines(path: &Path, max_bytes: u64) -> Vec<Value> {
-    if paths::is_credential_file(path) || path.extension().is_some_and(|e| e == "zst") {
+    if paths::is_credential_file(path) {
         return Vec::new();
     }
     let Ok(file) = std::fs::File::open(path) else {

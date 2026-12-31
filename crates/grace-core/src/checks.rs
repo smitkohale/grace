@@ -12,6 +12,7 @@
 //! paths relative to the project, with `/` between folders, and ignore case on
 //! Windows.
 
+use crate::adapters::codex::calls::APPLY_PATCH;
 use anyhow::{Result, anyhow, bail};
 use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use regex::Regex;
@@ -20,10 +21,13 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Claude Code's tools that run commands.
+/// Claude Code's tools that run commands. Codex's commands go by the same
+/// names, for the shell that runs them.
 pub const COMMAND_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 /// Claude Code's tools that change files.
 pub const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+/// Those, and Codex's.
+const ALL_EDIT_TOOLS: [&str; 5] = ["Edit", "Write", "MultiEdit", "NotebookEdit", APPLY_PATCH];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -164,7 +168,7 @@ impl Compiled {
     pub fn tools(&self) -> &'static [&'static str] {
         match self.kind {
             Kind::Command(_) | Kind::Order { .. } => &COMMAND_TOOLS,
-            Kind::Path(_) | Kind::Text(_) => &EDIT_TOOLS,
+            Kind::Path(_) | Kind::Text(_) => &ALL_EDIT_TOOLS,
         }
     }
 
@@ -255,6 +259,11 @@ fn new_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
             .filter_map(|edit| edit["new_string"].as_str())
             .collect(),
         "NotebookEdit" => input["new_source"].as_str().into_iter().collect(),
+        // Grace hands over one file of a patch at a time, new or changed.
+        APPLY_PATCH => [&input["content"], &input["new_string"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .collect(),
         _ => Vec::new(),
     }
 }

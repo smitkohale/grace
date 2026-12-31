@@ -1,22 +1,28 @@
 //! The delivery check ("Manifest", spec §8.2). With no AI, it checks that every
 //! rule reached the model after each context change: at session start, after
-//! every compaction, on resume and on a model switch. For each change it takes
-//! the first request sent afterwards (plus the instruction files loaded since)
-//! and classifies each rule:
+//! every compaction, on resume, on a model switch and when AGENTS.md changed.
+//! For each change it takes the first request sent afterwards (plus the
+//! instruction files loaded since), or for Codex everything the model had been
+//! given before its first answer, and classifies each rule:
 //! - `reached`: the rule's text is there (whitespace and markdown ignored);
 //! - `cut_short`: only its beginning is there;
 //! - `changed`: something close but different is there;
-//! - `lost`: it isn't there.
+//! - `lost`: it isn't there;
+//! - `not_on_record`: it isn't there, but some of what the model was given
+//!   isn't on record.
 
+use crate::adapters::codex::agents_md::{self, AgentsMd};
+use crate::adapters::codex::context::{self, Missing};
 use crate::evidence::{self, InstructionLoad, RequestRef};
 use crate::keep::{Keep, Rule};
 use crate::store::{ProjectRow, SessionQuery, Store};
-use crate::timefmt;
+use crate::{BoundaryKind, ToolId, timefmt};
 use anyhow::{Result, bail};
 use regex::Regex;
 use rusqlite::params;
 use serde::Serialize;
 use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -33,6 +39,9 @@ pub enum Status {
     CutShort,
     Changed,
     Lost,
+    /// Part of what the model received isn't on record, and the rule wasn't
+    /// in the rest.
+    NotOnRecord,
 }
 
 impl Status {
@@ -42,6 +51,7 @@ impl Status {
             Status::CutShort => "cut_short",
             Status::Changed => "changed",
             Status::Lost => "lost",
+            Status::NotOnRecord => "not_on_record",
         }
     }
 
@@ -51,9 +61,53 @@ impl Status {
             Status::CutShort,
             Status::Changed,
             Status::Lost,
+            Status::NotOnRecord,
         ]
         .into_iter()
         .find(|status| status.as_str() == text)
+    }
+}
+
+/// Why a rule never was in what an AI had, by the files it loaded. Codex can
+/// have reasons of its own (`agents_md::Why`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Absent {
+    /// AGENTS.md loaded, and Grace's block there doesn't have it.
+    NotSynced,
+    /// Claude Code loads AGENTS.md only without a CLAUDE.md, or when that one
+    /// imports it.
+    Shadowed,
+    NotLoaded,
+}
+
+impl Absent {
+    /// `loaded` says whether the AI loaded a file with this name.
+    pub fn of(loaded: impl Fn(&str) -> bool, project: &Path) -> Absent {
+        if loaded("AGENTS.md") {
+            Absent::NotSynced
+        } else if loaded("CLAUDE.md") && project.join("AGENTS.md").exists() {
+            Absent::Shadowed
+        } else {
+            Absent::NotLoaded
+        }
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Absent::NotSynced => "agents_not_synced",
+            Absent::Shadowed => "shadowing",
+            Absent::NotLoaded => "file_not_loaded",
+        }
+    }
+
+    pub fn because(self, id: &str) -> String {
+        match self {
+            Absent::NotSynced => {
+                format!("AGENTS.md loaded, but Grace's block there didn't have {id}.")
+            }
+            Absent::Shadowed => format!("CLAUDE.md loaded without AGENTS.md, where {id} is kept."),
+            Absent::NotLoaded => format!("AGENTS.md, where {id} is kept, wasn't loaded."),
+        }
     }
 }
 
@@ -73,22 +127,27 @@ pub struct Delivery {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Check {
     pub boundary_idx: i64,
-    /// `session_start`, `compaction`, `resume`, `model_switch`, `handoff`.
+    /// A `BoundaryKind`, such as `session_start` or `compaction`.
     pub kind: String,
     pub line_no: u64,
-    /// The first request after the change; `None` when none was sent yet.
+    /// The first request after the change; `None` when none was sent yet. For
+    /// Codex, the model's first answer.
     pub request_line: Option<u64>,
     /// Instruction files loaded after the change, by file name.
     pub files_loaded: Vec<String>,
     pub deliveries: Vec<Delivery>,
+    /// Why part of what the model received isn't on record, when a rule
+    /// wasn't in the rest.
+    pub missing: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Manifest {
     pub session_ref: i64,
     pub checks: Vec<Check>,
-    /// Set when CLAUDE.md was loaded and AGENTS.md wasn't, although the
-    /// project has one: Claude Code reads AGENTS.md only without a CLAUDE.md.
+    /// What keeps AGENTS.md, or a rule in it, from loading, and what to do
+    /// about it. Claude Code reads AGENTS.md only without a CLAUDE.md; Codex
+    /// has reasons of its own (`agents_md::Why`).
     pub shadowing: Option<String>,
 }
 
@@ -133,7 +192,7 @@ pub fn classify(rule_text: &str, received: &str) -> Status {
 }
 
 /// What the model received, cleaned up once to look for many rules.
-struct Cleaned<'a> {
+pub(crate) struct Cleaned<'a> {
     received: &'a str,
     whole: String,
     /// Its lines, for the rules that aren't there word for word.
@@ -141,7 +200,7 @@ struct Cleaned<'a> {
 }
 
 impl<'a> Cleaned<'a> {
-    fn new(received: &'a str) -> Self {
+    pub fn new(received: &'a str) -> Self {
         Cleaned {
             received,
             whole: normalize(received),
@@ -149,7 +208,7 @@ impl<'a> Cleaned<'a> {
         }
     }
 
-    fn classify(&self, rule_text: &str) -> Status {
+    pub fn classify(&self, rule_text: &str) -> Status {
         let rule = normalize_line(rule_text);
         if rule.is_empty() {
             return Status::Lost;
@@ -232,17 +291,28 @@ pub(crate) fn file_name(path: &str) -> &str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextChange {
     pub idx: i64,
-    /// `session_start`, `compaction`, `resume`, `model_switch`, `handoff`.
+    /// A `BoundaryKind`, such as `session_start` or `compaction`.
     pub kind: String,
     pub event_seq: u64,
     pub line_no: u64,
     /// When it happened, as the transcript has it.
     pub at: Option<String>,
+    /// A hand-off's own.
+    pub mark: Option<String>,
+}
+
+impl ContextChange {
+    /// Whether what the AI had before is gone, or sent again. A hand-off only
+    /// adds a note to it.
+    pub fn starts_over(&self) -> bool {
+        self.kind != BoundaryKind::Handoff.as_str()
+    }
 }
 
 pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<ContextChange>> {
     let mut statement = store.conn().prepare(
-        "SELECT idx, kind, event_seq, line_no, ts FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
+        "SELECT idx, kind, event_seq, line_no, ts, json_extract(detail, '$.mark')
+         FROM boundaries WHERE session_ref = ?1 ORDER BY idx",
     )?;
     let rows = statement.query_map([session_ref], |row| {
         Ok(ContextChange {
@@ -251,6 +321,7 @@ pub(crate) fn context_changes(store: &Store, session_ref: i64) -> Result<Vec<Con
             event_seq: row.get::<_, i64>(2)? as u64,
             line_no: row.get::<_, i64>(3)? as u64,
             at: row.get(4)?,
+            mark: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -274,7 +345,7 @@ pub fn received(store: &Store, session_ref: i64, request: &RequestRef) -> Result
     let start = context_changes(store, session_ref)?
         .iter()
         .rev()
-        .find(|change| change.event_seq <= request.seq)
+        .find(|change| change.event_seq <= request.seq && change.starts_over())
         .map_or(0, |change| change.event_seq);
     let loads = evidence::instruction_loads(store, session_ref)?;
     let window: Vec<&InstructionLoad> = loads
@@ -311,88 +382,58 @@ fn received_with(
     })
 }
 
+/// What became of each rule, and why some of what the model was given isn't on
+/// record. Then a rule counts only when it's there: nobody knows about the
+/// others.
+type Outcome = (Vec<Status>, Option<Missing>);
+
+/// The rules in what Codex's model had been given before each of these lines.
+fn given_statuses(
+    store: &Store,
+    session_ref: i64,
+    rules: &[Rule],
+    lines: &BTreeSet<u64>,
+) -> Result<HashMap<u64, Outcome>> {
+    let mut found = HashMap::new();
+    context::given_before(store, session_ref, lines, &mut |line_no, given| {
+        let text = given.text();
+        let received = Cleaned::new(&text);
+        let status = |rule: &Rule| match (received.classify(&rule.text), given.missing) {
+            (Status::Reached, _) => Status::Reached,
+            (_, Some(_)) => Status::NotOnRecord,
+            (status, None) => status,
+        };
+        found.insert(line_no, (rules.iter().map(status).collect(), given.missing));
+    })?;
+    Ok(found)
+}
+
 /// Checks a session's context changes against the project's rules.
 /// `project` is the project folder, used to notice a shadowed AGENTS.md.
 ///
 /// Transcripts only grow, so a result already saved is used again: a rule that
 /// arrived has arrived. One that didn't is looked up again until the check
 /// was made after the next context change, because Claude Code can write a
-/// message's copy after the request that used it.
+/// message's copy after the request that used it. Codex writes everything
+/// down before the model answers, so there only what isn't on record is looked
+/// up again: the chat it continues can turn up.
 pub fn check_session(
     store: &Store,
     session_ref: i64,
     rules: &[Rule],
     project: Option<&Path>,
 ) -> Result<Manifest> {
-    let changes = context_changes(store, session_ref)?;
-    let requests = evidence::requests(store, session_ref)?;
+    let codex = evidence::is_codex(store, session_ref)?;
     let loads = evidence::instruction_loads(store, session_ref)?;
-    let saved = saved(store, session_ref)?;
-
-    let mut checks = Vec::new();
-    for (i, change) in changes.iter().enumerate() {
-        let next = changes.get(i + 1).map_or(u64::MAX, |c| c.event_seq);
-        let request = requests
-            .iter()
-            .find(|r| r.seq > change.event_seq && r.seq < next);
-        let until = request.map_or(next, |r| r.seq);
-        let window: Vec<&InstructionLoad> = loads
-            .iter()
-            .filter(|load| load.seq >= change.event_seq && load.seq < until)
-            .collect();
-        let mut files_loaded: Vec<String> = Vec::new();
-        for load in &window {
-            let name = file_name(&load.path).to_string();
-            if !files_loaded.contains(&name) {
-                files_loaded.push(name);
-            }
-        }
-        let mut deliveries = Vec::new();
-        if let Some(request) = request {
-            let next_at = changes.get(i + 1).and_then(|change| change.at.as_deref());
-            let known = |rule: &Rule| {
-                saved
-                    .iter()
-                    .find(|saved| {
-                        saved.boundary_idx == change.idx
-                            && saved.delivery.line_no == request.line_no
-                            && saved.delivery.rule_id == rule.id
-                            && saved.delivery.rule_text == rule.text
-                    })
-                    .filter(|saved| {
-                        saved.delivery.status == Status::Reached
-                            || next_at.is_some_and(|next| saved.checked_at.as_str() > next)
-                    })
-                    .map(|saved| saved.delivery.status)
-            };
-            let known: Vec<Option<Status>> = rules.iter().map(known).collect();
-            let received = match known.contains(&None) {
-                true => received_with(store, session_ref, request, &window)?.text,
-                false => String::new(),
-            };
-            let received = Cleaned::new(&received);
-            for (rule, known) in rules.iter().zip(known) {
-                deliveries.push(Delivery {
-                    rule_id: rule.id.clone(),
-                    rule_text: rule.text.clone(),
-                    pinned: rule.pinned,
-                    status: known.unwrap_or_else(|| received.classify(&rule.text)),
-                    line_no: request.line_no,
-                });
-            }
-        }
-        checks.push(Check {
-            boundary_idx: change.idx,
-            kind: change.kind.clone(),
-            line_no: change.line_no,
-            request_line: request.map(|r| r.line_no),
-            files_loaded,
-            deliveries,
-        });
-    }
+    let checks = check_changes(store, session_ref, rules, codex, &loads, None)?;
 
     let loaded: Vec<&str> = loads.iter().map(|load| file_name(&load.path)).collect();
     let shadowing = match project {
+        Some(project) if codex => {
+            let file = evidence::source_file(store, session_ref)?;
+            let loaded = loads.last().is_some_and(|load| !load.removed);
+            kept_out(&checks, agents_md::home_of(&file), project, loaded)
+        }
         Some(project)
             if loaded.contains(&"CLAUDE.md")
                 && !loaded.contains(&"AGENTS.md")
@@ -412,10 +453,158 @@ pub fn check_session(
     })
 }
 
+/// One of a session's context changes, checked as [`check_session`] does.
+pub(crate) fn check_change(
+    store: &Store,
+    session_ref: i64,
+    rules: &[Rule],
+    boundary_idx: i64,
+) -> Result<Option<Check>> {
+    let codex = evidence::is_codex(store, session_ref)?;
+    let loads = evidence::instruction_loads(store, session_ref)?;
+    let only = Some(boundary_idx);
+    Ok(check_changes(store, session_ref, rules, codex, &loads, only)?.pop())
+}
+
+/// The session's context changes, or only this one.
+fn check_changes(
+    store: &Store,
+    session_ref: i64,
+    rules: &[Rule],
+    codex: bool,
+    loads: &[InstructionLoad],
+    only: Option<i64>,
+) -> Result<Vec<Check>> {
+    let changes = context_changes(store, session_ref)?;
+    let requests = evidence::requests(store, session_ref)?;
+    let saved = saved(store, session_ref)?;
+
+    // The first request after each change, and the rules settled for it.
+    let mut firsts = Vec::new();
+    for (i, change) in changes.iter().enumerate() {
+        if only.is_some_and(|only| only != change.idx) {
+            continue;
+        }
+        let next = changes.get(i + 1);
+        let until = next.map_or(u64::MAX, |next| next.line_no);
+        let request = requests
+            .iter()
+            .find(|r| r.line_no > change.line_no && r.line_no < until);
+        let known = |rule: &Rule| {
+            let line_no = request?.line_no;
+            let next_at = next.and_then(|next| next.at.as_deref());
+            saved
+                .iter()
+                .find(|saved| {
+                    saved.boundary_idx == change.idx
+                        && saved.delivery.line_no == line_no
+                        && saved.delivery.rule_id == rule.id
+                        && saved.delivery.rule_text == rule.text
+                })
+                .filter(|saved| match saved.delivery.status {
+                    Status::Reached => true,
+                    Status::NotOnRecord => false,
+                    _ => codex || next_at.is_some_and(|next| saved.checked_at.as_str() > next),
+                })
+                .map(|saved| saved.delivery.status)
+        };
+        let known: Vec<Option<Status>> = rules.iter().map(known).collect();
+        // What was loaded since the AI last started over is still there.
+        let mut before = changes[..=i].iter();
+        let since = before.rfind(|change| change.starts_over());
+        let since = since.map_or(0, |change| change.line_no);
+        firsts.push((change, since, request, until, known));
+    }
+    let unsettled = firsts.iter().filter(|(.., known)| known.contains(&None));
+    let unsettled: BTreeSet<u64> = unsettled
+        .filter_map(|(_, _, request, ..)| request.map(|r| r.line_no))
+        .collect();
+    let mut given = match codex {
+        true => given_statuses(store, session_ref, rules, &unsettled)?,
+        false => HashMap::new(),
+    };
+
+    let mut checks = Vec::new();
+    for (change, since, request, until, known) in firsts {
+        let until = request.map_or(until, |r| r.line_no);
+        let window: Vec<&InstructionLoad> = loads
+            .iter()
+            .filter(|load| load.line_no >= since && load.line_no < until)
+            .collect();
+        let mut files_loaded: Vec<String> = Vec::new();
+        for load in window.iter().filter(|load| !load.removed) {
+            let name = file_name(&load.path).to_string();
+            if !files_loaded.contains(&name) {
+                files_loaded.push(name);
+            }
+        }
+        let mut deliveries = Vec::new();
+        let mut missing = None;
+        if let Some(request) = request {
+            let found = match given.remove(&request.line_no) {
+                Some((found, why)) => {
+                    missing = why;
+                    found
+                }
+                None if known.contains(&None) => {
+                    let received = received_with(store, session_ref, request, &window)?.text;
+                    let received = Cleaned::new(&received);
+                    let status = |rule: &Rule| received.classify(&rule.text);
+                    rules.iter().map(status).collect()
+                }
+                None => Vec::new(),
+            };
+            for (i, (rule, known)) in rules.iter().zip(known).enumerate() {
+                deliveries.push(Delivery {
+                    rule_id: rule.id.clone(),
+                    rule_text: rule.text.clone(),
+                    pinned: rule.pinned,
+                    status: known.unwrap_or_else(|| found[i]),
+                    line_no: request.line_no,
+                });
+            }
+        }
+        let unknown = deliveries.iter().any(|d| d.status == Status::NotOnRecord);
+        checks.push(Check {
+            boundary_idx: change.idx,
+            kind: change.kind.clone(),
+            line_no: change.line_no,
+            request_line: request.map(|r| r.line_no),
+            files_loaded,
+            deliveries,
+            missing: missing.filter(|_| unknown).map(|m| m.why().to_string()),
+        });
+    }
+    Ok(checks)
+}
+
+/// What keeps a rule in the project's files from reaching Codex, when one
+/// didn't arrive last time, and what to do about it.
+fn kept_out(
+    checks: &[Check],
+    codex_home: Option<&Path>,
+    project: &Path,
+    loaded: bool,
+) -> Option<String> {
+    let last = checks.iter().rfind(|check| check.request_line.is_some())?;
+    let mut absent = last
+        .deliveries
+        .iter()
+        .filter(|d| !matches!(d.status, Status::Reached | Status::NotOnRecord))
+        .peekable();
+    absent.peek()?;
+    let files = AgentsMd::find(codex_home, project, None);
+    absent.find_map(|delivery| {
+        let why = files.why_not(&delivery.rule_text, loaded)?;
+        why.advice(&delivery.rule_id)
+    })
+}
+
 /// A project's latest session, checked against its rules.
 #[derive(Debug, Clone)]
 pub struct LatestCheck {
     pub project: ProjectRow,
+    pub tool: ToolId,
     pub rules: Vec<Rule>,
     pub manifest: Manifest,
 }
@@ -451,6 +640,7 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
         save(store, &manifest)?;
         checks.push(LatestCheck {
             project,
+            tool: session.tool,
             rules,
             manifest,
         });

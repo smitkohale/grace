@@ -80,7 +80,7 @@ fn alerts_once_for_a_lost_pinned_rule() {
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     let alert = &alerts[0];
     assert_eq!(
-        (alert.rule_id.as_str(), alert.project.as_str()),
+        (alert.rules[0].id.as_str(), alert.project.as_str()),
         ("R2", "Maple & Moss")
     );
     assert_eq!(alert.title(), "R2 was lost after a compaction");
@@ -132,6 +132,7 @@ fn environment(s: &Setup) -> DiscoveryEnv {
         codex_home: home.join("codex"),
         gemini_home: home.join("gemini"),
         ollama_addr: ([127, 0, 0, 1], 9).into(),
+        opens_links: |_| false,
         home,
     }
 }
@@ -211,7 +212,7 @@ fn an_alert_that_cannot_be_saved_loses_no_other() {
 
     db.execute_batch("DROP TRIGGER disk_full").unwrap();
     let alerts = live::new_alerts(&s.store).unwrap();
-    let rules: Vec<&str> = alerts.iter().map(|alert| alert.rule_id.as_str()).collect();
+    let rules: Vec<&str> = alerts.iter().map(|one| one.rules[0].id.as_str()).collect();
     assert_eq!(rules, ["R2", "R3"]);
 }
 
@@ -263,6 +264,35 @@ fn the_watcher_reports_changes_after_a_quiet_moment() {
         .expect("a burst of writes should be reported");
     // The burst is reported once, not once per write.
     assert!(receiver.recv_timeout(Duration::from_millis(800)).is_err());
+}
+
+#[test]
+fn the_watcher_follows_a_change_of_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let [claude, codex] = ["projects", "sessions"].map(|name| dir.path().join(name));
+    fs::create_dir_all(&claude).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let both = [claude.clone(), codex.clone()];
+    let mut watcher = live::watch(&both, Duration::from_millis(200), move || {
+        let _ = sender.send(());
+    })
+    .unwrap();
+    let changed = |folder: &Path, wait: u64| {
+        fs::write(folder.join("session.jsonl"), "x\n").unwrap();
+        receiver.recv_timeout(Duration::from_millis(wait)).is_ok()
+    };
+    assert!(changed(&claude, 10_000));
+
+    // Codex was used for the first time after Grace started.
+    fs::create_dir_all(&codex).unwrap();
+    assert!(!changed(&codex, 800));
+    watcher.follow(&both).unwrap();
+    assert!(changed(&codex, 10_000));
+
+    // Switched off again.
+    watcher.follow(&both[..1]).unwrap();
+    assert!(!changed(&codex, 800));
+    assert!(changed(&claude, 10_000));
 }
 
 #[test]

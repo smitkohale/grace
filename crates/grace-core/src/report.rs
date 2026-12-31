@@ -108,7 +108,8 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
         .iter()
         .flat_map(|one| &one.verdict.citations)
     {
-        if !seen.insert((citation.line, citation.what.clone())) {
+        let line = (&citation.session_id, citation.line);
+        if !seen.insert((line, citation.what.clone())) {
             continue;
         }
         let turn = citation
@@ -200,6 +201,15 @@ fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
                 Some(note) => format!("you flagged this turn as breaking {id}: “{note}”"),
                 None => format!("you flagged this turn as breaking {id}"),
             },
+            Some(one) if one.found_by == "report" => {
+                let ai = incident.row.tool.display_name();
+                match &one.note {
+                    Some(note) => {
+                        format!("{ai} reported that this turn broke {id} (model opinion): “{note}”")
+                    }
+                    None => format!("{ai} reported that this turn broke {id}"),
+                }
+            }
             Some(one) => match &one.matched {
                 Some(part) => format!("{id} broke: `{part}`"),
                 None => format!("{id} broke"),
@@ -213,6 +223,7 @@ fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
         "compaction" => "Compaction",
         "resume" => "Resume",
         "model_switch" => "Model switch",
+        "instructions_changed" => "AGENTS.md change",
         "handoff" => "Hand-off",
         other => other,
     };
@@ -221,6 +232,7 @@ fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
         Some(Status::CutShort) => format!(" {id} arrived cut short."),
         Some(Status::Changed) => format!(" {id} arrived worded differently."),
         Some(Status::Lost) => format!(" {id} didn't arrive."),
+        Some(Status::NotOnRecord) => format!(" It isn't on record whether {id} arrived."),
         None => String::new(),
     };
     format!("{at}: {change}.{delivery}")

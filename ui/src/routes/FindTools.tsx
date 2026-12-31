@@ -5,7 +5,7 @@ import { OnboardingLayout } from "../components/OnboardingLayout";
 import { ToolCard } from "../components/ToolCard";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { api } from "../lib/api";
+import { api, type ToolId, type ToolStatus } from "../lib/api";
 import { usePageTitle } from "../lib/usePageTitle";
 import { GraceMascot } from "../mascot/GraceMascot";
 import { t } from "../strings/en";
@@ -16,17 +16,29 @@ export function FindTools() {
   const queryClient = useQueryClient();
   const doctor = useQuery({ queryKey: ["doctor"], queryFn: api.doctor });
   const config = useQuery({ queryKey: ["config"], queryFn: api.config });
-  const [claudeChoice, setClaudeChoice] = useState<boolean | null>(null);
-  const claudeEnabled = claudeChoice ?? config.data?.tools.claude_code?.enabled ?? true;
+  const [choices, setChoices] = useState<Partial<Record<ToolId, boolean>>>({});
+  const enabled = ({ tool }: ToolStatus) =>
+    choices[tool] ?? config.data?.tools[tool]?.enabled ?? true;
   usePageTitle(t.tools.pageTitle);
 
   const finish = useMutation({
     mutationFn: async () => {
+      // One that isn't here yet is asked about once it is. Claude Code is read
+      // either way: that's what Grace does until she's told otherwise.
+      const readable = (doctor.data?.tools ?? []).filter(
+        (status) => status.readable_now && (status.found || status.tool === "claude_code"),
+      );
+      const tools = Object.fromEntries(
+        readable.map((status) => [status.tool, { enabled: enabled(status) }]),
+      );
       // Setup finishes at step 4 (or Skip); this saves the tool choice.
-      await api.saveConfig({ tools: { claude_code: { enabled: claudeEnabled } } });
-      if (claudeEnabled) await api.startScan();
+      await api.saveConfig({ tools });
+      if (readable.some(enabled)) await api.startScan();
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["config"] }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["config"] });
+      await queryClient.invalidateQueries({ queryKey: ["tools"] });
+    },
   });
   // Given to `mutate`, this only runs while this page is still open: someone
   // who pressed Skip setup in the meantime stays on Home.
@@ -79,8 +91,8 @@ export function FindTools() {
               <ToolCard
                 key={tool.tool}
                 status={tool}
-                enabled={tool.tool === "claude_code" ? claudeEnabled : undefined}
-                onToggle={tool.tool === "claude_code" ? setClaudeChoice : undefined}
+                enabled={enabled(tool)}
+                onToggle={(on) => setChoices((before) => ({ ...before, [tool.tool]: on }))}
               />
             ))}
           </div>

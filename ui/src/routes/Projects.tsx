@@ -6,6 +6,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { api } from "../lib/api";
 import { relativeTime } from "../lib/time";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useReaders } from "../lib/useReaders";
 import { useScan } from "../lib/useScan";
 import { t } from "../strings/en";
 
@@ -13,6 +14,7 @@ import { t } from "../strings/en";
 export function Projects() {
   usePageTitle(t.projects.pageTitle);
   const scan = useScan();
+  const { names } = useReaders();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   // After a failed scan, no projects doesn't mean there are none.
   const unsure = scan.failed && projects.data?.length === 0;
@@ -27,7 +29,7 @@ export function Projects() {
       <section className="mt-6" aria-label={t.projects.title}>
         {projects.isPending && <Skeleton className="h-24" />}
         {projects.data && projects.data.length === 0 && !unsure && (
-          <p className="text-muted">{t.projects.empty}</p>
+          <p className="text-muted">{t.projects.empty(names)}</p>
         )}
         {projects.data && projects.data.length > 0 && (
           <ul className="grid gap-3 md:grid-cols-2">

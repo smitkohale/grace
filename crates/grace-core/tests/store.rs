@@ -1,7 +1,7 @@
 //! The SQLite store: migrations, writes, queries and drift records.
 
 use grace_core::adapters::{
-    EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
+    Discovered, EditRef, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef, TaskItem,
 };
 use grace_core::store::{SessionQuery, Store};
 use grace_core::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId};
@@ -56,7 +56,7 @@ fn outcome(session: &SessionRef, title: &str, next_seq: u64) -> ParseOutcome {
 fn write(store: &mut Store, path: &str, events: u64) -> u64 {
     let session = session(path);
     store
-        .write_session(&session, Some("4:abcd"), false, |writer| {
+        .write_session(&session, Some("4:abcd"), false, |writer, _| {
             writer.push(Parsed::Boundary(Boundary {
                 kind: BoundaryKind::SessionStart,
                 event_seq: 0,
@@ -79,10 +79,10 @@ fn migrations_are_idempotent() {
     let path = dir.path().join("new folder").join("grace.db");
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 8);
+        assert_eq!(store.schema_version().unwrap(), 9);
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 8);
+    assert_eq!(store.schema_version().unwrap(), 9);
 }
 
 /// On a first run, a scan and a screen open the new database at the same
@@ -109,7 +109,7 @@ fn a_new_database_opened_twice_at_once_is_migrated_once() {
                 .join()
                 .unwrap()
                 .unwrap_or_else(|err| panic!("round {round}: {err:#}"));
-            assert_eq!(version, 8);
+            assert_eq!(version, 9);
         }
     }
 }
@@ -132,7 +132,7 @@ fn two_scans_writing_at_once_both_finish() {
                 start.wait();
                 for n in 0..50 {
                     let session = session(&format!("{name}{n}.jsonl"));
-                    store.write_session(&session, Some("4:abcd"), false, |writer| {
+                    store.write_session(&session, Some("4:abcd"), false, |writer, _| {
                         for seq in 0..20 {
                             writer.push(Parsed::Event(event(seq)))?;
                         }
@@ -228,12 +228,11 @@ fn detail_pages_events() {
 fn removing_missing_sessions_cascades() {
     let mut store = Store::open_in_memory().unwrap();
     write(&mut store, "/tmp/a.jsonl", 3);
-    assert_eq!(
-        store
-            .remove_missing(ToolId::ClaudeCode, &["/tmp/b.jsonl".into()])
-            .unwrap(),
-        1
-    );
+    let found = Discovered {
+        sessions: vec![session("/tmp/b.jsonl")],
+        ..Discovered::default()
+    };
+    assert_eq!(store.remove_missing(ToolId::ClaudeCode, &found).unwrap(), 1);
     assert!(
         store
             .list_sessions(&SessionQuery::default())
@@ -303,7 +302,7 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
     };
     let session = session("a.jsonl");
     store
-        .write_session(&session, None, false, |writer| {
+        .write_session(&session, None, false, |writer, _| {
             writer.push(Parsed::Tasks(vec![task("Plan", TaskStatus::InProgress, 2)]))?;
             writer.push(Parsed::Edit(edit("/p/a.rs", 3)))?;
             writer.push(Parsed::Tasks(vec![
@@ -343,7 +342,9 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
     );
 
     store
-        .write_session(&session, None, true, |_| Ok(outcome(&session, "Tasks", 0)))
+        .write_session(&session, None, true, |_, _| {
+            Ok(outcome(&session, "Tasks", 0))
+        })
         .unwrap();
     assert!(store.session_tasks(id).unwrap().is_empty());
     assert!(store.session_edits(id).unwrap().is_empty());

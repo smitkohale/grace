@@ -2,18 +2,34 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
-## Unreleased
+## Not released yet: Hand-off
+
+Start in Claude Code, carry on in Codex, and see that your rules came along. Grace now reads Codex too, and shows where a rule got lost between the two. None of this uses AI.
 
 ### Added
 
+- **Codex.** Grace reads the sessions Codex keeps on your computer, and does for them what she does for Claude Code: which rules arrived, why one broke, your tasks and where you left off. If you already use Grace, it's off until you say yes: Home offers it in one line, and it names the folder she'd read.
+- **Continue in Codex, or in Claude Code,** on Home and on a project's page. Grace opens the other app with a short note about where you left off, and you press Enter there. She copies the note too, in case it isn't filled in. If your rules wouldn't arrive, she offers to add them first and shows the change.
+- **What arrived.** Once the new chat has started, Grace says so: "Codex received 5 of 5 rules, and your note". The Overview shows both sessions with the hand-off between them.
+- **Lost in hand-off.** When a rule reached the first AI but not the second, and the second one broke it, Grace shows the line in each chat. Fix it adds the rule to AGENTS.md, and you can undo it.
+- **Why a rule never reached Codex:** it's only in CLAUDE.md, an AGENTS.override.md hides it, AGENTS.md is too long, or Codex doesn't trust the folder.
+- **Blocks, pinned rules and the note at the start** work in Codex too. Grace shows you her entry in Codex's settings first. Then you press Trust in Codex once.
+- **Who can ask me,** on Connections: let Claude Code or Codex look up your rules and where you left off, save a decision or a task, and report a broken rule. It's off until you turn it on, and you can undo it.
+- **"Not on record":** when a chat's file doesn't say whether a rule arrived, Grace tells you so and doesn't guess.
 - **About Grace**, at the bottom of the sidebar: which version you have, and the license of every font, library and other part Grace is built with. Earlier versions didn't carry these texts.
+- **CLI:** `grace handoff --to codex` hands off from the terminal, and `grace mcp` is what the AIs ask through.
 
 ### Changed
 
+- Grace reads every Claude Code session again once after this update.
+- After this update, an older Grace can't open her data any more.
 - **Crash reports stay on your computer (Windows).** If the part of Windows that draws Grace's window crashed, its report could go to Microsoft with some of what was open, when Windows was allowed to send optional diagnostic data. Grace now turns that off. The README's Privacy section says where the reports are.
 
 ### Fixed
 
+- When two checks ran at the same moment, a session could be saved twice, and its problems counted double. The first check after this update puts that right.
+- When Claude Code's sessions folder, or part of it, couldn't be read for a while, those sessions left Grace's list and nothing said so. Now they stay, and Grace names the folder.
+- With two blocks on in one project, undoing the first one could switch the second one off too.
 - Pressing Skip setup right after Continue could still take you to the next setup step. Now you stay on Home.
 
 ### Removed

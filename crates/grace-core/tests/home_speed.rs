@@ -122,6 +122,7 @@ fn home_loads_a_month_of_20_projects_well_under_a_second() {
                     line_no: 2 + 400 * change as u64,
                 })
                 .collect(),
+            missing: None,
         });
         let manifest = Manifest {
             session_ref: latest,

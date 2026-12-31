@@ -3,17 +3,21 @@
 //! with the incident's report and test, `keep.toml` included, so one undo
 //! takes all of it back and reopens the problem (R4).
 
+use crate::ToolId;
+use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::changes::{self, Change, Structural};
 use crate::checks::{self, Call, Check, CheckKind, Compiled, OrderState};
 use crate::claude_settings::{self, HookPlan};
+use crate::codex_settings::{self, CodexHooks};
 use crate::connect::{self, PlannedChange};
 use crate::evidence;
 use crate::hook::SelfTestResult;
+use crate::hooks::Hooks;
+use crate::hooks_file::read_text;
 use crate::incidents::{self, BreakRow, IncidentDetail, IncidentState};
 use crate::keep::{self, Keep, Rule};
 use crate::regression::{self, BlockedCall, Expect};
 use crate::report;
-use crate::sidecar;
 use crate::store::Store;
 use crate::timefmt;
 use crate::verdict::VerdictKind;
@@ -21,19 +25,19 @@ use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FixKind {
-    /// Grace's block in AGENTS.md, and `@AGENTS.md` in CLAUDE.md.
+    /// Grace's block in AGENTS.md, and for Claude Code `@AGENTS.md` in
+    /// CLAUDE.md.
     Connect,
     /// Pin the rule, and re-send it after each compaction.
     PinAndResend,
     /// Record which rule wins.
     Decision,
-    /// Put Grace's hook back in Claude Code's settings, then test it.
+    /// Put Grace's hook back in the AI's settings, then test it.
     RepairHook,
     /// Turn on the rule's block.
     Block,
@@ -98,18 +102,14 @@ pub struct AppliedFix {
     pub self_test: Option<Vec<SelfTestResult>>,
 }
 
-/// The fix for an incident, from its first break's verdict. `cli` is the CLI
-/// that applying a hook fix copies into Grace's folder; without it, those
-/// fixes need the copy that's already there.
-pub fn plan(
-    store: &Store,
-    grace_home: &Path,
-    cli: Option<&Path>,
-    incident_id: i64,
-) -> Result<FixPlan> {
+/// The fix for an incident, from its first break's verdict. A fix with a hook
+/// is refused when Grace's hook couldn't run.
+pub fn plan(store: &Store, hooks: &Hooks, incident_id: i64) -> Result<FixPlan> {
     let detail = load(store, incident_id)?;
-    let plan = build(store, grace_home, &detail, None)?;
-    check_cli(&plan, grace_home, cli)?;
+    let plan = build(store, hooks, &detail, None)?;
+    if plan.kind.uses_hook() {
+        hooks.ready()?;
+    }
     Ok(plan)
 }
 
@@ -118,8 +118,7 @@ pub fn plan(
 /// group stands, the incident counts as fixed; undoing it reopens it.
 pub fn apply(
     store: &mut Store,
-    grace_home: &Path,
-    cli: Option<&Path>,
+    hooks: &Hooks,
     incident_id: i64,
     choice: &FixChoice,
 ) -> Result<AppliedFix> {
@@ -127,21 +126,19 @@ pub fn apply(
     if detail.row.state == IncidentState::Fixed {
         bail!("This problem is already fixed. Undo that fix first to try another.");
     }
-    let plan = build(store, grace_home, &detail, Some(choice))?;
+    let plan = build(store, hooks, &detail, Some(choice))?;
     if plan.kind == FixKind::Advice {
         bail!(
             "There's nothing for Grace to change for this problem. You can save its report instead."
         );
     }
-    check_cli(&plan, grace_home, cli)?;
-    if plan.kind.uses_hook()
-        && let Some(cli) = cli
-    {
-        sidecar::install(cli, grace_home)?;
+    if plan.kind.uses_hook() {
+        hooks.ready()?;
+        hooks.install_program()?;
     }
     let (group, written) = write_group(
         store,
-        grace_home,
+        &hooks.grace_home,
         &detail.row.project_path,
         &plan.summary,
         &plan.changes,
@@ -149,7 +146,8 @@ pub fn apply(
     incidents::set_fix_group(store, incident_id, Some(group))?;
     let self_test = (plan.kind == FixKind::RepairHook).then(|| {
         let project = PathBuf::from(&detail.row.project_path);
-        claude_settings::self_test(&project, grace_home).unwrap_or_else(|err| {
+        let tested = hooks.self_test(detail.row.tool, &project);
+        tested.unwrap_or_else(|err| {
             vec![SelfTestResult {
                 rule_id: detail.row.rule_id.clone(),
                 tool: String::new(),
@@ -168,9 +166,9 @@ pub fn apply(
 
 /// Saves the report for an incident that only gets advice. Other fixes save
 /// it, with a test, when they're applied.
-pub fn save_report(store: &mut Store, grace_home: &Path, incident_id: i64) -> Result<Change> {
+pub fn save_report(store: &mut Store, hooks: &Hooks, incident_id: i64) -> Result<Change> {
     let detail = load(store, incident_id)?;
-    let plan = build(store, grace_home, &detail, None)?;
+    let plan = build(store, hooks, &detail, None)?;
     if plan.kind != FixKind::Advice {
         bail!("Fix it saves this problem's report, with a test, when it applies the fix.");
     }
@@ -180,7 +178,7 @@ pub fn save_report(store: &mut Store, grace_home: &Path, incident_id: i64) -> Re
     let summary = format!("Saved a report on why {} broke", detail.row.rule_id);
     changes::write(
         store,
-        grace_home,
+        &hooks.grace_home,
         &changes::Write {
             path: &path,
             contents: &text,
@@ -197,30 +195,11 @@ fn load(store: &Store, incident_id: i64) -> Result<IncidentDetail> {
         .ok_or_else(|| anyhow!("There's no problem {incident_id}."))
 }
 
-/// A hook fix needs Grace's CLI on this computer, or one to copy there.
-fn check_cli(plan: &FixPlan, grace_home: &Path, cli: Option<&Path>) -> Result<()> {
-    if plan.kind.uses_hook() {
-        hook_ready(grace_home, cli)?;
-    }
-    Ok(())
-}
-
-/// Grace's hook runs the CLI in Grace's folder: it has to be there, or `cli`
-/// has to be there to copy.
-pub(crate) fn hook_ready(grace_home: &Path, cli: Option<&Path>) -> Result<()> {
-    if cli.is_none() && !sidecar::installed_cli(grace_home).is_file() {
-        bail!(
-            "Grace's safety check program isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
-        );
-    }
-    Ok(())
-}
-
 /// Writes `planned` for the project at `project_path` as one change group,
 /// undone together. If a file can't be written, what was already written is
 /// undone, so half a change never stays. A check or block it changed counts
 /// from now.
-fn write_group(
+pub(crate) fn write_group(
     store: &mut Store,
     grace_home: &Path,
     project_path: &str,
@@ -284,19 +263,9 @@ fn keep_change(keep: &Keep, before: String, rule: &Rule, summary: String) -> Opt
     })
 }
 
-/// Claude Code's settings with Grace's hooks as `plan`, run from the CLI in
-/// Grace's folder.
-pub(crate) fn hook_settings(
-    project: &Path,
-    grace_home: &Path,
-    plan: &HookPlan,
-) -> Result<Vec<PlannedChange>> {
-    claude_settings::planned(project, &sidecar::installed_cli(grace_home), plan)
-}
-
-/// Turning something of Grace's in Claude Code on or off, as shown before
-/// anything is written: a rule's block (keep.toml and Grace's hooks) or a
-/// project's brief (its hook).
+/// Turning something of Grace's on or off, as shown before anything is
+/// written: a rule's block (keep.toml and Grace's hooks) or a project's brief
+/// (its hook).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SwitchPlan {
     pub on: bool,
@@ -315,10 +284,10 @@ pub struct AppliedSwitch {
 
 /// What turning `rule_id`'s block on or off would change. Turning it on gives
 /// a rule without a check Grace's suggestion, and is refused when there's
-/// none, or when Grace's hook couldn't run (see `cli` in [`plan`]).
+/// none, or when Grace's hook couldn't run.
 pub fn plan_block(
-    grace_home: &Path,
-    cli: Option<&Path>,
+    store: &Store,
+    hooks: &Hooks,
     project: &Path,
     rule_id: &str,
     on: bool,
@@ -346,7 +315,7 @@ pub fn plan_block(
         }),
     };
     if on {
-        hook_ready(grace_home, cli)?;
+        hooks.ready()?;
     }
     if check != rule.check {
         keep.set_check(rule_id, check.as_ref())?;
@@ -361,14 +330,14 @@ pub fn plan_block(
     let mut changes: Vec<PlannedChange> = keep_change(&keep, before, &rule, what)
         .into_iter()
         .collect();
-    let hooks = claude_settings::plan_for(&keep.rules()?, &claude_settings::installed_in(project)?);
-    changes.extend(hook_settings(project, grace_home, &hooks)?);
+    changes.extend(hooks.for_blocks(store, project, &keep, on)?);
+    let ais = hooks.names("or");
     let summary = match (on, &rule.check) {
         (true, None) => format!(
-            "Give {rule_id} Grace's suggested check, and refuse calls that break it before Claude Code runs them."
+            "Give {rule_id} Grace's suggested check, and refuse calls that break it before {ais} runs them."
         ),
         (true, Some(_)) => {
-            format!("Refuse calls that break {rule_id} before Claude Code runs them.")
+            format!("Refuse calls that break {rule_id} before {ais} runs them.")
         }
         (false, _) => {
             format!("Stop refusing calls that break {rule_id}. Grace still notices when it breaks.")
@@ -381,30 +350,29 @@ pub fn plan_block(
     })
 }
 
-/// Turns `rule_id`'s block on or off as one change group, copying `cli` into
-/// Grace's folder when it's turned on. Optional changes are made only when
-/// `files` names them.
+/// Turns `rule_id`'s block on or off as one change group. Optional changes are
+/// made only when `files` names them.
 pub fn apply_block(
     store: &mut Store,
-    grace_home: &Path,
-    cli: Option<&Path>,
+    hooks: &Hooks,
     project: &Path,
     rule_id: &str,
     on: bool,
     files: &[String],
 ) -> Result<AppliedSwitch> {
-    let plan = plan_block(grace_home, cli, project, rule_id, on)?;
+    let plan = plan_block(store, hooks, project, rule_id, on)?;
+    if plan.on && !plan.changes.is_empty() {
+        hooks.install_program()?;
+    }
     let path = project.to_string_lossy();
-    apply_switch(store, grace_home, cli, &path, plan, files)
+    apply_switch(store, &hooks.grace_home, &path, plan, files)
 }
 
-/// Makes a switch's changes as one change group, copying `cli` into Grace's
-/// folder when it's turned on. Optional changes are made only when `files`
-/// names them.
+/// Makes a switch's changes as one change group. Optional changes are made
+/// only when `files` names them.
 pub(crate) fn apply_switch(
     store: &mut Store,
     grace_home: &Path,
-    cli: Option<&Path>,
     project_path: &str,
     mut plan: SwitchPlan,
     files: &[String],
@@ -416,11 +384,6 @@ pub(crate) fn apply_switch(
             group_id: None,
             changes: Vec::new(),
         });
-    }
-    if plan.on
-        && let Some(cli) = cli
-    {
-        sidecar::install(cli, grace_home)?;
     }
     let (group, changes) = write_group(
         store,
@@ -440,7 +403,7 @@ pub(crate) fn apply_switch(
 /// the optional changes they didn't pick, so the report lists what was made.
 fn build(
     store: &Store,
-    grace_home: &Path,
+    hooks: &Hooks,
     detail: &IncidentDetail,
     choice: Option<&FixChoice>,
 ) -> Result<FixPlan> {
@@ -462,9 +425,12 @@ fn build(
             "{id} isn't in keep.toml any more, so there's nothing for Grace to change."
         )));
     };
+    let codex = detail.row.tool == ToolId::Codex;
     let fix = Fixer {
         store,
-        grace_home,
+        hooks: hooks.also(detail.row.tool),
+        tool: detail.row.tool,
+        codex_home: agents_md::home_of(Path::new(&detail.source_file)),
         project: &project,
         keep_path: keep.path().to_path_buf(),
         rules,
@@ -472,11 +438,18 @@ fn build(
         first,
     };
     let mut plan = match first.verdict.kind {
-        VerdictKind::NeverLoaded => fix.connect()?,
+        VerdictKind::NeverLoaded
+        | VerdictKind::NotOnRecord
+        | VerdictKind::LostAtContextChange
+        | VerdictKind::LostInHandoff
+            if codex =>
+        {
+            fix.connect_codex()?
+        }
+        VerdictKind::NeverLoaded | VerdictKind::NotOnRecord | VerdictKind::LostInHandoff => {
+            fix.connect()?
+        }
         VerdictKind::LostAtContextChange => fix.pin_and_resend()?,
-        VerdictKind::LostInHandoff => advice(format!(
-            "{id} didn't make it into the session the work continued in. Until Grace carries rules across hand-offs, check that {id} is in the new session's first message."
-        )),
         VerdictKind::CutShort => fix.cut_short(),
         VerdictKind::Overridden => fix.decision(decision_text)?,
         VerdictKind::SafetyCheckDidntFire
@@ -486,6 +459,7 @@ fn build(
                 "Grace's safety check ran, but {id}'s check didn't match this call. Widen the check under Advanced on the Rules tab, so it catches calls like this one."
             ))
         }
+        VerdictKind::SafetyCheckDidntFire if codex => fix.repair_in_codex()?,
         VerdictKind::SafetyCheckDidntFire => fix.repair_hook()?,
         VerdictKind::Ignored => fix.block()?,
     };
@@ -540,20 +514,14 @@ fn new_file(path: &Path, contents: String, summary: String) -> PlannedChange {
     }
 }
 
-/// The file's text, `None` when it isn't there. Other errors stop the fix, so
-/// a file Grace can't read is never replaced.
-fn read_optional(path: &Path) -> Result<Option<String>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
-    }
-}
-
 /// What the fixes for one incident work from.
 struct Fixer<'a> {
     store: &'a Store,
-    grace_home: &'a Path,
+    hooks: Hooks,
+    /// The one that broke the rule.
+    tool: ToolId,
+    /// Codex's own folder, if it was Codex.
+    codex_home: Option<&'a Path>,
     project: &'a Path,
     keep_path: PathBuf,
     /// The project's rules as they are now.
@@ -577,7 +545,7 @@ impl Fixer<'_> {
     }
 
     fn settings(&self, plan: &HookPlan) -> Result<Vec<PlannedChange>> {
-        hook_settings(self.project, self.grace_home, plan)
+        self.hooks.in_claude_code(self.project, plan)
     }
 
     /// Grace's hooks as `rules` need them; the SessionStart ones stay as they are.
@@ -620,6 +588,42 @@ impl Fixer<'_> {
             expect: Expect {
                 agents_has_rule: true,
                 claude_imports_agents: self.project.join("CLAUDE.md").is_file(),
+                ..Expect::default()
+            },
+        })
+    }
+
+    /// The rule wasn't in what Codex had. AGENTS.md is the one place that puts
+    /// it in every new chat and keeps it there, so it goes in Grace's block,
+    /// unless Codex still wouldn't load it from there.
+    fn connect_codex(&self) -> Result<FixPlan> {
+        let id = self.id();
+        let mut changes = connect::planned(self.project)?;
+        changes.retain(|change| change.file == "AGENTS.md");
+        for change in &mut changes {
+            change.optional = false;
+        }
+        let planned = changes.first().map(|change| change.after.as_str());
+        let files = AgentsMd::find(self.codex_home, self.project, planned);
+        let kept_out = files.why_not(&self.rule.text, false);
+        if let Some(text) = kept_out.and_then(|why| why.advice(id)) {
+            return Ok(advice(text));
+        }
+        if changes.is_empty() {
+            return Ok(advice(format!(
+                "AGENTS.md has {id} now, and Codex reads it when a chat starts. Start a new chat to carry on."
+            )));
+        }
+        Ok(FixPlan {
+            kind: FixKind::Connect,
+            summary: format!(
+                "Add {id} to Grace's block in AGENTS.md. Codex reads it when a chat starts, so start a new one afterwards."
+            ),
+            changes,
+            advice: None,
+            decision_text: None,
+            expect: Expect {
+                agents_has_rule: true,
                 ..Expect::default()
             },
         })
@@ -677,7 +681,8 @@ impl Fixer<'_> {
                 ))
             }
             None => advice(format!(
-                "What Claude Code received stopped partway through {id}. Move {id} nearer the top of its file, or shorten what comes before it."
+                "What {} received stopped partway through {id}. Move {id} nearer the top of its file, or shorten what comes before it.",
+                self.tool.display_name()
             )),
         }
     }
@@ -705,7 +710,7 @@ impl Fixer<'_> {
             structural: Some(Structural::RemoveDecision(decision.clone())),
         }];
         let agents = self.project.join("AGENTS.md");
-        let current = read_optional(&agents)?;
+        let current = read_text(&agents)?;
         let after = keep::apply_block(current.as_deref(), &self.rules, &decisions)?;
         if current.as_deref() != Some(after.as_str()) {
             let structural = connect::agents_undo(current.as_deref());
@@ -719,10 +724,16 @@ impl Fixer<'_> {
                 structural: Some(structural),
             });
         }
+        let tool = self.tool.display_name();
+        // Codex reads AGENTS.md once, when a chat starts.
+        let from = match self.tool {
+            ToolId::Codex => "in every new chat",
+            _ => "from now on",
+        };
         Ok(FixPlan {
             kind: FixKind::Decision,
             summary: format!(
-                "Record which one wins as decision {decision}, in keep.toml and Grace's block in AGENTS.md, so Claude Code has it from now on."
+                "Record which one wins as decision {decision}, in keep.toml and Grace's block in AGENTS.md, so {tool} has it {from}."
             ),
             changes,
             advice: None,
@@ -738,10 +749,8 @@ impl Fixer<'_> {
     /// self-test after applying.
     fn repair_hook(&self) -> Result<FixPlan> {
         let id = self.id();
-        if !self.rule.check.as_ref().is_some_and(|check| check.block) {
-            return Ok(advice(format!(
-                "{id}'s block is off now, so there's no safety check to repair. To turn it back on, use Advanced on the Rules tab."
-            )));
+        if let Some(off) = self.block_is_off() {
+            return Ok(off);
         }
         let changes = self.settings(&self.hooks_for(&self.rules)?)?;
         let summary = if changes.is_empty() {
@@ -763,6 +772,63 @@ impl Fixer<'_> {
                 hook_self_test: true,
                 ..Expect::default()
             },
+        })
+    }
+
+    /// The same in Codex, which runs a hook once the person has trusted it, in
+    /// the chats that start after that.
+    fn repair_in_codex(&self) -> Result<FixPlan> {
+        let id = self.id();
+        if let Some(off) = self.block_is_off() {
+            return Ok(off);
+        }
+        let now = codex_settings::installed_in(&self.hooks.codex_home)?;
+        let change = self.hooks.in_codex(CodexHooks {
+            pre_tool_use: true,
+            ..now
+        })?;
+        let summary = match (&change, self.hooks.states_in_codex().check_problem()) {
+            (Some(_), _) => format!(
+                "Put Grace's safety check in Codex's settings, then test that it refuses {id}'s sample call. Codex runs it once you've pressed Trust for it there."
+            ),
+            (None, Some(problem)) => {
+                return Ok(advice(format!(
+                    "{problem} Then start a new chat: one that's open already goes on without it."
+                )));
+            }
+            (None, None) => {
+                // When it ran and hit an error, the chat had it.
+                let ran = self.first.verdict.reason.as_deref() == Some("failed_open");
+                let new_chat = if ran {
+                    ""
+                } else {
+                    " A chat that was open before goes on without it, so start a new one."
+                };
+                format!(
+                    "Grace's safety check is on in Codex now.{new_chat} Grace will test that it refuses {id}'s sample call."
+                )
+            }
+        };
+        Ok(FixPlan {
+            kind: FixKind::RepairHook,
+            summary,
+            changes: change.into_iter().collect(),
+            advice: None,
+            decision_text: None,
+            expect: Expect {
+                codex_self_test: true,
+                ..Expect::default()
+            },
+        })
+    }
+
+    fn block_is_off(&self) -> Option<FixPlan> {
+        let id = self.id();
+        let on = self.rule.check.as_ref().is_some_and(|check| check.block);
+        (!on).then(|| {
+            advice(format!(
+                "{id}'s block is off now, so there's no safety check to repair. To turn it back on, use Advanced on the Rules tab."
+            ))
         })
     }
 
@@ -802,12 +868,14 @@ impl Fixer<'_> {
         };
         let mut changes: Vec<PlannedChange> =
             self.keep_change(&keep, before, what).into_iter().collect();
-        changes.extend(self.settings(&self.hooks_for(&keep.rules()?)?)?);
+        let hooks = &self.hooks;
+        changes.extend(hooks.for_blocks(self.store, self.project, &keep, true)?);
         Ok(FixPlan {
             kind: FixKind::Block,
             summary: format!(
-                "Turn on {id}'s block, so Grace stops {} before Claude Code runs it.",
-                call.describe()
+                "Turn on {id}'s block, so Grace stops {} from now on, in {}.",
+                call.describe(),
+                hooks.names("and")
             ),
             changes,
             advice: None,
@@ -879,11 +947,9 @@ impl Fixer<'_> {
             return Ok(None);
         };
         let entry = evidence::entry_at(self.store, session_ref, call.offset)?;
-        Ok(
-            evidence::tool_input(&entry, &call.tool_use_id).and_then(|input| {
-                checks::edited_file(&input.input)
-                    .and_then(|file| checks::relative_path(self.project, file))
-            }),
-        )
+        Ok(evidence::tool_input(&entry, &call).and_then(|input| {
+            checks::edited_file(&input.input)
+                .and_then(|file| checks::relative_path(self.project, file))
+        }))
     }
 }

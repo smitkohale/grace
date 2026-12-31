@@ -52,9 +52,6 @@ pub fn doctor(report: &DoctorReport) -> String {
 }
 
 pub fn sessions(rows: &[SessionRow], now_ms: i64) -> String {
-    if rows.is_empty() {
-        return "No sessions yet. Start a chat in Claude Code and Grace will pick it up.\n".into();
-    }
     let mut out = format!(
         "{} (most recent first)\n\n",
         count(u32::try_from(rows.len()).unwrap_or(u32::MAX), "session")

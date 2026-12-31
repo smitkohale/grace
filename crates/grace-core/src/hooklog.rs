@@ -3,8 +3,7 @@
 //! days. Scans read it to tell a call the hook refused from a break, and to
 //! see whether a block was on when a rule broke. Only the hook writes it.
 
-use crate::paths;
-use crate::timefmt;
+use crate::{ToolId, paths, timefmt};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +21,9 @@ const DAY_MS: i64 = 86_400_000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub ts: String,
+    /// Which AI ran the hook. Before M4 it was always Claude Code.
+    #[serde(default = "claude_code")]
+    pub ai: ToolId,
     pub project: Option<String>,
     pub session_id: String,
     pub tool_use_id: Option<String>,
@@ -33,6 +35,10 @@ pub struct Entry {
     /// Grace's own time for the call, in milliseconds.
     pub ms: f64,
     pub error: Option<String>,
+}
+
+fn claude_code() -> ToolId {
+    ToolId::ClaudeCode
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,7 +277,8 @@ fn prune(grace_home: &Path, now_ms: i64) {
                 .metadata()
                 .and_then(|meta| meta.modified())
                 .is_ok_and(|modified| modified < cutoff);
-            if name.starts_with("claude-code-") && old {
+            let own = ["claude-code-", "codex-"];
+            if own.iter().any(|ai| name.starts_with(ai)) && old {
                 let _ = fs::remove_file(file.path());
             }
         }

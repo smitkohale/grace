@@ -69,23 +69,34 @@ Grace's engine is sophisticated. Users should never feel that.
 - Grace greets the user with today's status: "All rules reached your AIs today." or "1 thing needs a look.", with each thing named and linked to where to look. She promises only what was checked: with no rules checked today she says "Nothing needs a look today."
 - One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". Uncommitted changes appear a moment after the card, since git can be slow.
 - Each card ends with one **Next step**, and a link to act on it: "Look at why R1 broke", "Carry on with “Add the tea list”.", "Review the 3 uncommitted files, then commit them.", or "Pick up from what you last asked".
-- Buttons: **Open project**, and from M4 **Continue in…** (Claude Code, Codex, ChatGPT, Claude, Gemini).
-- Empty state, with Grace: "No sessions in the last 30 days. Start a chat in Claude Code and I'll pick it up." During the first scan she says she's still reading.
+- Buttons: **Open project**, and from M4 **Continue in…**: the other AI on this computer that Grace can read (Codex after Claude Code, and the other way round; ChatGPT, Claude and Gemini join in M6). It's the project page's main button too.
+- A hand-off that lost rules is one of the things that need a look: "R1 didn't make it to Codex after the hand-off in Maple & Moss."
+- When there's an AI on this computer that Grace doesn't read yet, one line offers it: "I found Codex on this computer. Shall I read its sessions too?", with the folder she'd read, **Read its sessions** and **Not now**. She asks once.
+- Empty state, with Grace: "No sessions in the last 30 days. Start a chat in Claude Code or Codex and I'll pick it up." It names the AIs she reads. During the first scan she says she's still reading.
+
+### Continue in… (M4)
+- **Before:** a page only when there's something to decide. "Codex wouldn't get R1 and R2.", the rules in full, the exact change that puts it right, then **Add them and continue** or **Continue without them**. When all of them would arrive, the button on that page is just **Continue in Codex**.
+- **After:** the hand-off's own page. Its headline says what to do now: "Press Enter in Codex", or "Paste your note in Codex" when the app couldn't be opened or can't fill the note in, with the steps in order. Continue has copied the note either way, and **Copy the note** copies it again.
+- She watches for the note while the page is open, and then the headline says what arrived: "Codex received 5 of 5 rules and your note." Below it, each rule and decision with its status cube and why, and the line she checked.
+- If rules got lost: why, and one button that puts it right, usually **Continue again in Codex**, because a chat keeps the rules it started with.
+- **What I changed** lists the change to AGENTS.md, with Undo. **Show the note** has the note's exact words.
+- An edited note, half a note, a note in another folder or one that never arrives is said plainly, and is never a problem.
 
 ### Project
 - Tabs: **Overview**, **Rules**, **Tasks**, **Problems**, **Sessions**. (M3 has the first three. Problems and Sessions are screens of their own, in the sidebar.)
 
 ### Overview tab
 - **Tell new sessions where you left off:** a switch, off until the person turns it on. It shows the exact note and the change to Claude Code's settings first, then waits for a yes. Once it's on, "What the note says now" shows the current one.
-- The last 7 days as a timeline, by day, newest first: sessions, context changes, problems, decisions and tasks. A line opens the session at the line it came from. The small context graph joins it after the public beta.
+- The last 7 days as a timeline, by day, newest first: sessions, hand-offs, context changes, problems, decisions and tasks. A session's line says which AI, how long and how many files changed. A hand-off's says how many rules arrived, and opens its page. The others open the session at the line they came from. The small context graph joins it after the public beta.
 
 ### Tasks tab
 - **Your tasks** first: add, tick and delete, with Undo. They stay on this computer, and the tab says so.
 - **From your AI sessions:** each session's task list as the AI last left it, with done tasks folded away.
 
 ### Rules tab
-- Each rule is a row with one status cube per connected tool: reached, cut short, lost, not checked yet (section 6).
+- Each rule is a row with one status cube per AI used in the project, each checked in its latest session there: reached, cut short, lost, not checked yet (section 6). With only one AI there's one cube, and its name is left out.
 - Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands that run “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
+- **What's left to do** (M4): when a block is on but an AI doesn't run it, a card above the rules says so. If the AI's settings don't have it, the card shows the change and a button that adds it. If Codex waits for the person, it says "Now press Trust in Codex" with three steps and a button that opens that page. It goes away by itself once it's done, and says so. The rule's Block switch says "It doesn't work in Codex yet." and leads to the card. The note's switch on the Overview tab and Why it broke use the same card.
 - Each rule says how often its block refused a call this week, and links to Why it broke while a problem is open. The project's decisions are listed at the end.
 
 ### Problems
@@ -94,7 +105,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - Empty state, with Grace: "No problems found. When an AI breaks one of your rules, I'll show you why here."
 
 ### Why it broke
-- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." With hand-offs (M4): "Codex used npm even though R1 says pnpm. R1 never reached Codex: the hand-off pack was cut short."
+- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." After a hand-off (M4): "Codex ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Claude Code, but was lost in the hand-off: it's in CLAUDE.md, which Codex doesn't read."
 - A verdict chip (e.g. "Ignored") with a one-line explanation, and how sure Grace is, with its reasons.
 - A timeline of the session's context changes, with the rule's status cube at each one and the break marked.
 - **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Overridden, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
@@ -110,6 +121,9 @@ Grace's engine is sophisticated. Users should never feel that.
 - Ranked cards, each with a "Why" section, a "From your projects" section and a "Last checked" date.
 
 ### Connections (Settings)
+- **What I read:** a switch for each AI whose sessions Grace can read, with the folder. Turning one off keeps what she has already read. When Codex has compressed some of its sessions, she says how many she can't read.
+- **Who can ask me:** a switch for each AI on this computer, off at first. Turning one on shows Grace's entry first, and it counts from the next chat. While it works, that AI can then look up the rules and where you left off, and save a decision, a task or a rule it broke.
+- **Changes to your files:** every change Grace made, with Undo.
 - Every tool, Connected or Not connected, with what Grace changed and an Undo button.
 - Ollama status, browser extension pairing, AI providers and keys (kept in the OS keychain), privacy, and "Remove Grace completely".
 
@@ -130,15 +144,16 @@ Grace's engine is sophisticated. Users should never feel that.
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
 - In M1 a click doesn't open anything yet: the notification plugin has no click event on desktop. The tray's status line names the problem instead.
 - From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
+- From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 
 ### Browser extension popup (M6)
 - "Insert context" and "Save this chat", with Grace's small avatar.
 
 ### Empty states
-- Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code and I'll pick it up."
+- Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code or Codex and I'll pick it up."
 
 ### When a check fails
-- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When none of a tool's sessions can be read, it names the tool: "I couldn't read Claude Code's session files, so what you see here may be out of date. Your data is safe."
+- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When a folder with a tool's sessions can't be read, it names the tool: "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe." What was read from that folder before stays.
 - **Try again** checks again. **Show details** has the reason, as the computer gave it.
 - What Grace already knew stays on the page. She never says there's nothing, or that all is well, when she couldn't look.
 
@@ -161,7 +176,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | Context change | Boundary | `boundary` |
 | Continue in… | Hand-off | `handoff` |
 
-**Verdict labels:** Never loaded · Lost at a context change (say which: compaction, resume, model switch) · Lost in hand-off · Cut short · Overridden · Safety check didn't fire · Ignored.
+**Verdict labels:** Never loaded · Not on record · Lost at a context change (say which: compaction, resume, model switch, AGENTS.md change) · Lost in hand-off · Cut short · Overridden · Safety check didn't fire · Ignored.
 
 ### Writing rules
 - Short sentences, everyday words, active voice.
@@ -201,7 +216,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | All clear | Home with no problems | Relaxed, eyes softly curved |
 | Found something | Problem alerts | Top strand up, amber eyes brighter |
 | Investigating | Why it broke | Holding a small clipboard |
-| Carrying | Hand-off in progress | Tail cubes streaming to one side |
+| Carrying | Hand-off in progress | Tail cubes streaming away along her tail, with a few more joining in |
 | Sleeping | Paused, or nothing yet | Eyes closed, cubes resting |
 
 **Where she appears:** onboarding, empty states, the Home greeting, problem alerts, the chat drawer avatar, the tray menu header, the extension popup and the website. Data screens (Rules, Sessions) stay clean.
@@ -280,6 +295,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | Changed | Half-filled cube | `--amber` fill, `--amber-strong` outline | "Changed" (something close, but different, arrived) |
 | Lost | Hollow cube | `--coral` outline | "Lost" |
 | Not checked | Dashed cube | `--muted` outline | "Not checked yet" |
+| Not on record | Dashed cube | `--muted` outline | "Couldn't check" (the rule isn't in what's on record, and some of what arrived isn't) |
 
 Always pair shape and colour with the label or a tooltip.
 

@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { CircleDot } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { Link } from "wouter";
+import { ContinueButton } from "../components/ContinueButton";
+import { ReaderOffer } from "../components/ReaderOffer";
 import { ScanProblem } from "../components/ScanProblem";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -14,13 +16,13 @@ import {
   type Uncommitted,
 } from "../lib/api";
 import { lineHref } from "../lib/links";
-import { duration, relativeTime } from "../lib/time";
+import { DAY_MS, duration, relativeTime } from "../lib/time";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useReaders } from "../lib/useReaders";
 import { useScan } from "../lib/useScan";
 import { GraceMascot } from "../mascot/GraceMascot";
 import { t } from "../strings/en";
 
-const DAY_MS = 86_400_000;
 /** How many of each list a card shows. */
 const SHOWN = 5;
 
@@ -208,6 +210,9 @@ function ProjectCard({ card }: { card: ResumeCard }) {
         )}
         {changed > 0 && <p className="mt-3 text-muted">{t.home.uncommitted(changed)}</p>}
         <NextStepBox step={stepWith(card.next_step, uncommitted.data)} />
+        <div className="mt-4 empty:hidden">
+          <ContinueButton project={card.project.id} name={card.project.name} last={session.tool} />
+        </div>
       </section>
     </Card>
   );
@@ -232,17 +237,35 @@ function look(item: NeedsALook): { key: string; href: string; text: string } {
           item.project,
         ),
       };
+    case "handoff":
+      return {
+        key: `handoff-${item.mark}`,
+        href: `/handoffs/${item.mark}`,
+        text: t.home.look.handoff(
+          item.rules.map((rule) => rule.rule_id),
+          t.toolNames[item.tool],
+          item.project,
+        ),
+      };
   }
 }
 
 /** Grace, with today's status and what needs a look. */
-function Greeting({ data, reading }: { data: HomeData | undefined; reading: boolean }) {
+function Greeting({
+  data,
+  reading,
+  tools,
+}: {
+  data: HomeData | undefined;
+  reading: boolean;
+  tools: string[];
+}) {
   const needsALook = data?.needs_a_look.map(look) ?? [];
   const nothingYet = data?.cards.length === 0 && needsALook.length === 0;
   const status = (() => {
     if (!data) return "";
     if (needsALook.length > 0) return t.home.needsALook(needsALook.length);
-    if (nothingYet) return reading ? t.sessions.reading : t.home.empty;
+    if (nothingYet) return reading ? t.sessions.reading : t.home.empty(tools);
     return data.all_reached_today ? t.home.allReached : t.home.nothingToday;
   })();
   const pose = nothingYet ? (reading ? "thinking" : "sleeping") : "idle";
@@ -273,6 +296,7 @@ function Greeting({ data, reading }: { data: HomeData | undefined; reading: bool
 export function Home() {
   usePageTitle(t.home.pageTitle);
   const scan = useScan();
+  const { readers, names } = useReaders();
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.home(todayFrom()) });
   const data = home.data;
   // After a failed scan she still names what needs a look, but can't say that
@@ -289,7 +313,12 @@ export function Home() {
             {t.home.loadError}
           </p>
         )}
-        {greets && <Greeting data={data} reading={scan.scanning} />}
+        {greets && <Greeting data={data} reading={scan.scanning} tools={names} />}
+        {readers
+          .filter((reader) => reader.offer)
+          .map((reader) => (
+            <ReaderOffer key={reader.tool} reader={reader} rescan={scan.rescan} />
+          ))}
         {home.isPending && <Skeleton className="h-48" />}
         {data && data.cards.length > 0 && (
           <ul className="space-y-4">

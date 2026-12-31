@@ -34,7 +34,7 @@ test("a failed check says so, and clears once trying again works", async ({ page
   try {
     await open(page, "#/problems");
     await expect(alert).toHaveText(
-      "I couldn't read Claude Code's session files, so what you see here may be out of date. Your data is safe.",
+      "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe.",
       { timeout: 20_000 },
     );
     await expect(allClear).toBeHidden();

@@ -1,16 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  CircleDot,
-  Flag,
-  Layers,
-  type LucideIcon,
-  RotateCcw,
-  Shuffle,
-} from "lucide-react";
+import { ArrowLeft, CircleDot } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { ChangesPreview, chosenOptional } from "../components/ChangesPreview";
+import { HookHelp } from "../components/HookHelp";
 import { StatusCube } from "../components/StatusCube";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -20,7 +14,6 @@ import {
   ApiError,
   type AppliedFix,
   api,
-  type BoundaryKind,
   type Change,
   errorMessage,
   type FixPlan,
@@ -28,16 +21,9 @@ import {
   type TimelineItem,
 } from "../lib/api";
 import { relativeTime } from "../lib/time";
+import { isUpToCodex, useHooks } from "../lib/useHooks";
 import { usePageTitle } from "../lib/usePageTitle";
 import { t } from "../strings/en";
-
-const BOUNDARY_ICON: Record<BoundaryKind, LucideIcon> = {
-  session_start: Flag,
-  compaction: Layers,
-  resume: RotateCcw,
-  model_switch: Shuffle,
-  handoff: RotateCcw,
-};
 
 /** Verdict sentences put commands in backticks; show those as code. */
 function withCode(text: string): ReactNode {
@@ -96,7 +82,12 @@ function Report({ incident }: { incident: Incident }) {
   const timelineId = useId();
   const fixId = useId();
   const { row } = incident;
-  const flagNote = incident.breaks.length === 1 ? incident.breaks[0]?.note : null;
+  const only = incident.breaks.length === 1 ? incident.breaks[0] : null;
+  const noteOf = (item: Incident["breaks"][number]) =>
+    item.note &&
+    (item.found_by === "report"
+      ? t.why.itsNote(t.toolNames[row.tool], item.note)
+      : t.why.note(item.note));
 
   return (
     <>
@@ -113,7 +104,7 @@ function Report({ incident }: { incident: Incident }) {
         {incident.confidence_reasons.length > 0 && (
           <p className="mt-1 text-sm text-muted">{incident.confidence_reasons.join(" ")}</p>
         )}
-        {flagNote && <p className="mt-2 break-words">{t.why.note(flagNote)}</p>}
+        {only?.note && <p className="mt-2 break-words">{noteOf(only)}</p>}
         {incident.breaks.length > 1 && (
           <div className="mt-3">
             <p>{t.why.breaks(row.rule_id, incident.breaks.length)}</p>
@@ -124,7 +115,7 @@ function Report({ incident }: { incident: Incident }) {
                     {t.why.breakAt(item.line_no, item.turn)}
                   </span>
                   {item.matched && <code className="font-mono text-sm">{item.matched}</code>}
-                  {item.note && <span className="break-words">{t.why.note(item.note)}</span>}
+                  {item.note && <span className="break-words">{noteOf(item)}</span>}
                 </li>
               ))}
             </ul>
@@ -144,7 +135,7 @@ function Report({ incident }: { incident: Incident }) {
         <h2 id={timelineId} className="font-display text-lg font-semibold">
           {t.why.timeline}
         </h2>
-        <p className="text-muted">{t.why.timelineHelp(row.rule_id)}</p>
+        <p className="text-muted">{t.why.timelineHelp(row.rule_id, t.toolNames[row.tool])}</p>
         <ol className="mt-3 space-y-2" aria-labelledby={timelineId}>
           {incident.timeline.map((item) => (
             <TimelineRow key={`${item.kind}-${item.line_no}`} item={item} ruleId={row.rule_id} />
@@ -210,6 +201,14 @@ function FixPanel({ incident }: { incident: Incident }) {
   const [applied, setApplied] = useState<AppliedFix | null>(null);
   const [undone, setUndone] = useState(false);
   const [report, setReport] = useState<Change | null>(null);
+  // A block that Codex broke may wait for the person to do something there.
+  const project = incident.row.tool === "codex" ? incident.project_id : null;
+  const hooks = useHooks(project);
+  const verdict = incident.breaks[0]?.verdict;
+  const upToCodex =
+    verdict?.kind === "safety_check_didnt_fire" &&
+    verdict.reason !== "didnt_match" &&
+    (hooks.data?.blocks ?? []).some((run) => run.tool === "codex" && isUpToCodex(run));
   const preview = useQuery({
     queryKey: ["incident", id, "fix"],
     queryFn: () => api.fixPreview(id),
@@ -260,30 +259,33 @@ function FixPanel({ incident }: { incident: Incident }) {
 
   if (group !== null) {
     return (
-      <Card className="mt-3 space-y-2 px-4 py-3">
-        <p className="font-medium">{t.why.fixed}</p>
-        <p>{t.why.testSaved}</p>
-        {applied?.self_test && (
-          <div>
-            <p>{t.why.selfTest}</p>
-            <ul className="mt-1 list-disc pl-5">
-              {applied.self_test.map((result) => (
-                <li key={`${result.rule_id} ${result.tool} ${result.sample}`}>
-                  {t.why.selfTestResult(result.rule_id, result.refused, result.message)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <Button variant="secondary" onClick={() => undo.mutate(group)} disabled={undo.isPending}>
-          {t.why.undo}
-        </Button>
-        {undo.isError && (
-          <p role="alert" className="text-coral">
-            {errorMessage(undo.error, t.why.undoError)}
-          </p>
-        )}
-      </Card>
+      <>
+        <Card className="mt-3 space-y-2 px-4 py-3">
+          <p className="font-medium">{t.why.fixed}</p>
+          <p>{t.why.testSaved}</p>
+          {applied?.self_test && (
+            <div>
+              <p>{t.why.selfTest}</p>
+              <ul className="mt-1 list-disc pl-5">
+                {applied.self_test.map((result) => (
+                  <li key={`${result.rule_id} ${result.tool} ${result.sample}`}>
+                    {t.why.selfTestResult(result.rule_id, result.refused, result.message)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <Button variant="secondary" onClick={() => undo.mutate(group)} disabled={undo.isPending}>
+            {t.why.undo}
+          </Button>
+          {undo.isError && (
+            <p role="alert" className="text-coral">
+              {errorMessage(undo.error, t.why.undoError)}
+            </p>
+          )}
+        </Card>
+        {project !== null && <HookHelp projectId={project} use="blocks" />}
+      </>
     );
   }
 
@@ -298,14 +300,23 @@ function FixPanel({ incident }: { incident: Incident }) {
       )}
       {preview.data?.kind === "advice" && (
         <>
-          {preview.data.advice && <p className="break-words">{preview.data.advice}</p>}
+          {upToCodex && project !== null ? (
+            <HookHelp projectId={project} use="blocks" />
+          ) : (
+            preview.data.advice && <p className="break-words">{preview.data.advice}</p>
+          )}
           {report ? (
             <p role="status" className="break-all">
               {t.why.reportSaved(report.path)}
             </p>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <Button size="lg" onClick={() => save.mutate()} disabled={save.isPending}>
+              <Button
+                size="lg"
+                variant={upToCodex ? "secondary" : undefined}
+                onClick={() => save.mutate()}
+                disabled={save.isPending}
+              >
                 {t.why.saveReport}
               </Button>
               <Button variant="ghost" size="lg" onClick={() => navigate("/problems")}>

@@ -51,14 +51,15 @@ beforeEach(() => {
 });
 
 // Every page that checks your sessions, and what it says when there's nothing.
+const claude = [t.toolNames.claude_code];
 const pages: [string, ReactElement, string][] = [
-  ["Home", <Home key="home" />, t.home.empty],
-  ["Sessions", <Sessions key="sessions" />, t.sessions.empty],
-  ["Projects", <Projects key="projects" />, t.projects.empty],
+  ["Home", <Home key="home" />, t.home.empty(claude)],
+  ["Sessions", <Sessions key="sessions" />, t.sessions.empty(claude)],
+  ["Projects", <Projects key="projects" />, t.projects.empty(claude)],
   ["Problems", <Problems key="problems" />, t.problems.empty],
   ["Overview", <ProjectOverview key="overview" id={7} />, t.overview.empty],
   ["Tasks", <ProjectTasks key="tasks" id={7} />, t.tasks.noLists],
-  ["Your rules", <YourRules key="rules" />, t.rules.noProjects],
+  ["Your rules", <YourRules key="rules" />, t.rules.noProjects(claude)],
 ];
 
 describe.each(pages)("%s", (_name, page, nothing) => {
@@ -119,15 +120,18 @@ describe("a failed check", () => {
       events_added: 0,
       unknown: {},
       errors: ["maple/session.jsonl: Access is denied."],
-      unread: [{ tool: "claude_code" as const, why: "couldn't list C:\\x: Access is denied." }],
+      unread: [
+        { tool: "claude_code" as const, why: "couldn't list C:\\x: Access is denied." },
+        { tool: "claude_code" as const, why: "couldn't list C:\\y: Not ready." },
+      ],
       duration_ms: 1,
     };
     vi.mocked(api.scanStatus).mockResolvedValue({ ...worked, last: report });
     renderWithQuery(<Sessions />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "I couldn't read Claude Code's session files, so what you see here may be out of date. Your data is safe.",
+      "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe.",
     );
-    expect(screen.getByText(/Access is denied/)).toBeInTheDocument();
+    expect(screen.getByText(/Access is denied.*Not ready/)).toBeInTheDocument();
     expect(screen.queryByText(/The rest are up to date/)).toBeNull();
   });
 

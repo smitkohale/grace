@@ -1,0 +1,21 @@
+---
+source: crates/grace-core/tests/codex.rs
+expression: "render(&sample(\"programs.jsonl\"))"
+---
+boundary session_start seq  0 line  6 {}
+ 0 L6  t1  user_message      item/UserMessage                   Add the prices.
+ 1 L7  t1  tool_call         custom_tool_call/exec              PowerShell: Get-Content menu.md
+ 2 L7  t1  tool_call         custom_tool_call/exec              PowerShell: git status --short
+ 3 L8  t1  tool_result       custom_tool_call_output            PowerShell result: - Masala chai - Lemon cake
+ 4 L9  t1  tool_call         custom_tool_call/exec              apply_patch: c:\Users\Test User\Projects\Maple & Moss\menu.md
+ 5 L10 t1  tool_result       custom_tool_call_output            apply_patch result: {}
+ 6 L11 t1  tool_call         custom_tool_call/exec              update_plan
+ 7 L11 t1  task_update       custom_tool_call/task_update       Task list: 2 items, 1 done, 1 in progress
+ 8 L13 t1  tool_call         custom_tool_call/exec              exec: text(ALL_TOOLS.filter(x => /["'`]|plan/.test(x.name)).length);
+ 9 L14 t1  tool_result       custom_tool_call_output            exec result: 2
+10 L15 t1  assistant_message message/assistant                  Every item has a price.
+info: title=Some("Add the prices.") turns=1 compactions=0 models=["gpt-6-luna"]
+info: version=Some("0.176.0-alpha.10") entrypoint=Some("codex_vscode") branch=None project=Some("c:\\Users\\Test User\\Projects\\Maple & Moss")
+info: started=Some("2026-12-25T09:00:00.000Z") last=Some("2026-12-25T09:00:15.000Z")
+info: first_prompt=Some("Add the prices.") last_prompt=Some("Add the prices.")
+stats: lines=16 bad=0 ignored=9 unknown={}

@@ -1,14 +1,23 @@
 // Every string the UI shows, in one place (spec §11: i18n-ready).
 // Voice and wording follow docs/DESIGN.md §4 and §5.
 
-import type { BoundaryKind, ToolId } from "../lib/api";
+import type { BoundaryKind, Count, Got, HandoffApp, NoteArrived, ToolId } from "../lib/api";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-/** "R1", "R1 and R2", "R1, R2 and R3". */
-const and = (words: string[]) =>
+const list = (words: string[], last: string) =>
   words.length < 2
     ? words.join("")
-    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+    : `${words.slice(0, -1).join(", ")} ${last} ${words[words.length - 1]}`;
+/** "R1", "R1 and R2", "R1, R2 and R3". */
+const and = (words: string[]) => list(words, "and");
+/** For a page with nothing on it yet: where to start a chat, if Grace reads any AI at all. */
+const startIn = (tools: string[], sentence: (tools: string) => string) =>
+  tools.length > 0
+    ? sentence(list(tools, "or"))
+    : "I'm not reading any AI's sessions yet. You can turn that on in Connections.";
+/** Rules and decisions by their IDs, as long as that says more than how many there are. */
+const named = (ids: string[]) =>
+  ids.length > 5 ? `${ids.length} of your rules and decisions` : and(ids);
 
 export const en = {
   appName: "Grace",
@@ -95,13 +104,22 @@ export const en = {
           compaction: `${was} lost after a compaction`,
           resume: `${was} lost when the session resumed`,
           model_switch: `${was} lost after a model switch`,
+          instructions_changed: `${was} lost when AGENTS.md changed`,
           handoff: `${was} lost in a hand-off`,
         }[change];
         return `${who} ${how} in ${project}.`;
       },
+      handoff: (rules: string[], tool: string, project: string) => {
+        const who = rules.length > 3 ? `${rules.length} rules` : and(rules);
+        return `${who} didn't make it to ${tool} after the hand-off in ${project}.`;
+      },
     },
     loadError: "I couldn't load where you left off. Your data is safe. Try again in a moment.",
-    empty: "No sessions in the last 30 days. Start a chat in Claude Code and I'll pick it up.",
+    empty: (tools: string[]) =>
+      startIn(
+        tools,
+        (one) => `No sessions in the last 30 days. Start a chat in ${one} and I'll pick it up.`,
+      ),
     lastSession: (parts: string[]) => parts.join(" · "),
     turns: (n: number) => plural(n, "turn", "turns"),
     started: (when: string) => `started ${when}`,
@@ -134,8 +152,8 @@ export const en = {
   scan: {
     unfinished:
       "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe.",
-    unread: (tools: string) =>
-      `I couldn't read ${tools}'s session files, so what you see here may be out of date. Your data is safe.`,
+    unread: (tools: string[]) =>
+      `I couldn't read all of ${tools.map((tool) => `${tool}'s`).join(" and ")} session files, so what you see here may be out of date. Your data is safe.`,
     details: "Show details",
     retry: "Try again",
   },
@@ -144,9 +162,10 @@ export const en = {
     count: (n: number) => plural(n, "session", "sessions"),
     search: "Search sessions",
     searchPlaceholder: "Search by title, prompt or project",
-    empty: "No sessions yet. Start a chat in Claude Code and I'll pick it up.",
+    empty: (tools: string[]) =>
+      startIn(tools, (one) => `No sessions yet. Start a chat in ${one} and I'll pick it up.`),
     noMatch: (q: string) => `No sessions match "${q}".`,
-    reading: "Reading your Claude Code sessions…",
+    reading: "Reading your sessions…",
     progress: (done: number, total: number) => `${done} of ${total}`,
     refresh: "Check for new sessions",
     untitled: "Untitled session",
@@ -157,7 +176,7 @@ export const en = {
       `I couldn't read ${plural(n, "session", "sessions")}. The rest are up to date.`,
     columns: {
       session: "Session",
-      project: "Project",
+      project: "Project and AI",
       lastActive: "Last active",
       length: "Length",
     },
@@ -167,6 +186,7 @@ export const en = {
       title: string;
       lastPrompt: string | null;
       project: string | null;
+      tool: string;
       lastActive: string;
       length: string;
     }) =>
@@ -174,6 +194,7 @@ export const en = {
         row.title,
         row.lastPrompt && `Last prompt: ${row.lastPrompt}`,
         row.project && `Project: ${row.project}`,
+        row.tool,
         `Last active ${row.lastActive}`,
         row.length,
       ]
@@ -184,14 +205,15 @@ export const en = {
     back: "All sessions",
     contextChanges: "Context changes",
     contextChangesHelp:
-      "Moments the AI's context changed: when the session started, compactions, model switches and resumes.",
+      "Moments the AI's context changed: when the session started, compactions, model switches, resumes and hand-offs.",
     events: "What happened",
     turn: (n: number) => `Turn ${n}`,
     line: (n: number) => `line ${n}`,
     more: "Show more",
     source: "Source file",
     models: "Model",
-    version: (v: string) => `Claude Code ${v}`,
+    version: (tool: string, v: string) => `${tool} ${v}`,
+    seeHandoff: "See what arrived",
     started: "Started",
     lastActive: "Last active",
     notFound: "I couldn't find this session. It may have been deleted.",
@@ -202,6 +224,7 @@ export const en = {
       compaction: "Context compacted",
       resume: "Continued from an earlier session",
       model_switch: "Model changed",
+      instructions_changed: "AGENTS.md changed",
       handoff: "Handed off",
     },
     compaction: (trigger: string, before?: number, after?: number) =>
@@ -217,13 +240,16 @@ export const en = {
     changed: "Changed",
     lost: "Lost",
     not_checked: "Not checked yet",
+    not_on_record: "Couldn't check",
   },
   rules: {
     pageTitle: "Your rules",
     title: "Which project should I watch?",
     subtitle: "Pick a project, then tick the rules that matter. You can change them any time.",
-    noProjects:
-      "I haven't seen a project folder yet. Start a chat in Claude Code in your project, then come back.",
+    noProjects: (tools: string[]) =>
+      tools.length > 0
+        ? `I haven't seen a project folder yet. Start a chat in ${list(tools, "or")} in your project, then come back.`
+        : "I'm not reading any AI's sessions, so I don't know your projects yet. Go back and turn one on.",
     projectMeta: (sessions: number, rules: number) =>
       `${plural(sessions, "session", "sessions")} · ${rules === 0 ? "no rules yet" : plural(rules, "rule", "rules")}`,
     missingFolder: "This folder isn't on this computer any more.",
@@ -247,7 +273,7 @@ export const en = {
   },
   connect: {
     pageTitle: "Connect",
-    title: "Let me give Claude Code your rules.",
+    title: "Let me give Claude Code and Codex your rules.",
     subtitle: "Nothing changes on your computer until you say yes, and you can undo it later.",
     showChanges: "Show exact changes",
     newFile: "New file",
@@ -262,7 +288,11 @@ export const en = {
     pageTitle: "Projects",
     title: "Projects",
     count: (n: number) => plural(n, "project", "projects"),
-    empty: "No projects yet. Start a chat in Claude Code in a project folder and I'll pick it up.",
+    empty: (tools: string[]) =>
+      startIn(
+        tools,
+        (one) => `No projects yet. Start a chat in ${one} in a project folder and I'll pick it up.`,
+      ),
     open: (name: string) => `Open ${name}`,
   },
   project: {
@@ -270,29 +300,39 @@ export const en = {
     tab: { overview: "Overview", rules: "Rules", tasks: "Tasks" },
     pageTitle: (name: string, tab: string) => `${name}: ${tab}`,
     rulesHeading: "Rules",
-    rulesHelp: "One cube per tool: did each rule reach it after the latest context change?",
+    rulesHelp: "One cube per AI: did each rule reach it after the latest context change?",
     noRules: "No rules yet for this project.",
-    checkedIn: (title: string) => `Checked in “${title}”`,
-    notChecked:
-      "I haven't checked a session for this project yet. Start a chat in Claude Code here and I'll check it.",
+    /** `tool` when several AIs were checked. */
+    checkedIn: (title: string, tool: string | null) =>
+      tool ? `Checked ${tool} in “${title}”` : `Checked in “${title}”`,
+    notChecked: (tools: string[]) =>
+      startIn(
+        tools,
+        (one) =>
+          `I haven't checked a session for this project yet. Start a chat in ${one} here and I'll check it.`,
+      ),
     evidence: "Show evidence",
-    evidenceLine: (change: string, line: number, request: number | null) =>
-      request === null
-        ? `${change} at line ${line}. No request sent after it yet.`
-        : `${change} at line ${line}. First request after it: line ${request}.`,
+    /** Codex keeps no copy of what it asks its model, so its first answer is the proof. */
+    evidenceLine: (change: string, line: number, tool: ToolId, proof: number) =>
+      `${change} at line ${line}. First ${tool === "codex" ? "answer" : "request"} after it: line ${proof}.`,
     agentsOutdated: "AGENTS.md doesn't have your latest rules yet.",
     claudeImportMissing: "AGENTS.md has your latest rules, but CLAUDE.md doesn't load it yet.",
     review: "Review changes",
     agentsUpToDate: "AGENTS.md has your latest rules.",
-    tool: "Claude Code",
     loadError: "I couldn't load this project's rules. Your files are safe. Try again.",
   },
   overview: {
     heading: "The last 7 days",
-    help: "Sessions, context changes, problems, decisions and tasks, newest first.",
+    help: "Sessions, hand-offs, context changes, problems, decisions and tasks, newest first.",
     empty: "Nothing happened here in the last 7 days.",
     loadError: "I couldn't load this project's last 7 days. Your data is safe. Try again.",
     session: (title: string, tool: string) => `Worked on “${title}” in ${tool}`,
+    filesChanged: (n: number) => `${plural(n, "file", "files")} changed`,
+    /** `what` is what arrived, once the other AI has answered. */
+    handoff: (tool: string, what: string | null) =>
+      what === null
+        ? `Handed off to ${tool}. It hasn't answered yet.`
+        : `Handed off to ${tool} with ${what}`,
     problem: (rule: string, text: string) => `${rule} was broken: “${text}”`,
     decision: (id: string, text: string) => `Decided: ${text} (${id})`,
     taskAdded: (text: string) => `You added the task “${text}”`,
@@ -301,7 +341,8 @@ export const en = {
   },
   brief: {
     label: "Tell new sessions where you left off",
-    help: "When you start or resume a Claude Code session in this project, it gets a short note: what you last asked, what's left to do, the files changed and any open problems. Claude Code sends the note to its AI along with your chat.",
+    help: (tools: string[]) =>
+      `When you start or resume a ${list(tools, "or")} session in this project, it gets a short note: what you last asked, what's left to do, the files changed and any open problems. ${and(tools)} ${tools.length === 1 ? "sends the note to its" : "send the note to their"} AI along with your chat.`,
     now: "What the note says now",
     on: "Done. The next session in this project starts with the note.",
     off: "Done. New sessions here start without the note.",
@@ -326,9 +367,120 @@ export const en = {
     loadError: "I couldn't load this project's tasks. Your data is safe. Try again.",
     saveError: "I couldn't save that. Your tasks are as they were. Try again.",
   },
+  // The AIs whose sessions Grace reads, and asking for one more.
+  readers: {
+    heading: "What I read",
+    help: "Your AIs' own session files. I never change them, and nothing leaves this computer. Turn one off and I keep what I've already read.",
+    compressed: (n: number) =>
+      n === 1
+        ? "1 older chat is compressed, so I can't read it yet."
+        : `${n} older chats are compressed, so I can't read them yet.`,
+    offer: (tool: string) => `I found ${tool} on this computer. Shall I read its sessions too?`,
+    needed: (tool: string) =>
+      `I'm not reading ${tool}'s sessions, so I can't check what arrives. Shall I?`,
+    promise: "I only read these files, and nothing leaves this computer:",
+    yes: "Read its sessions",
+    notNow: "Not now",
+    error: "I couldn't save that. Your data is safe. Try again.",
+  },
+  asking: {
+    heading: "Who can ask me",
+    help: "While you work, an AI can look up your rules and where you left off, and save a decision, a task or a rule it broke. It can't change or remove anything.",
+    label: (tool: string) => `Let ${tool} ask me`,
+    from: "Starts with your next chat.",
+    on: (tool: string) => `${tool} can ask me from your next chat on.`,
+    off: (tool: string) => `${tool} won't ask me any more, from your next chat on.`,
+    error: "I couldn't check who can ask me. Your data is safe.",
+  },
+  // Carrying on in another AI (DESIGN §5: "Continue in…").
+  handoff: {
+    continueIn: (tool: string) => `Continue in ${tool}`,
+    continueLabel: (tool: string, project: string) => `Continue in ${tool}: ${project}`,
+    error: "I couldn't get that ready. Your files are safe. Try again.",
+    title: (tool: string) => `Hand-off to ${tool}`,
+    pageTitle: (tool: string, project: string) => `Hand-off to ${tool}: ${project}`,
+    loadError: "I couldn't load this hand-off. Your data is safe. Try again in a moment.",
+    notFound: "I don't know this hand-off. Its note may come from Grace on another computer.",
+    // Before: what the other AI wouldn't get.
+    wouldMiss: (tool: string, ids: string[]) => `${tool} wouldn't get ${named(ids)}.`,
+    missing: (tool: string) => `What ${tool} wouldn't get`,
+    change: "I can put that right first. This is what I'd change:",
+    add: (n: number) => (n === 1 ? "Add it and continue" : "Add them and continue"),
+    addSome: "Add what I can and continue",
+    without: (n: number) => (n === 1 ? "Continue without it" : "Continue without them"),
+    checkAgain: "Check again",
+    allLoad: (tool: string) =>
+      `${tool} loads all your rules by itself. The note tells it where you left off.`,
+    noRules: (tool: string) => `This project has no rules yet, so ${tool} only gets your note.`,
+    // While the note is on its way: Grace never presses Enter for you.
+    opening: (tool: string) => `Opening ${tool}…`,
+    pressEnter: (tool: string) => `Press Enter in ${tool}`,
+    paste: (tool: string) => `Paste your note in ${tool}`,
+    apps: {
+      codex: "the Codex app",
+      vs_code: "VS Code",
+      claude: "the Claude app",
+    } satisfies Record<HandoffApp, string>,
+    opened: (app: string, filled: boolean) =>
+      filled ? `I opened ${app} with your note in it.` : `I opened ${app}.`,
+    isCopied: "Your note is copied.",
+    /** What an app asks before it takes the note. */
+    asks: {
+      vs_code: "If VS Code asks whether Codex may open a link, choose Open.",
+      claude: "If the Claude app asks about the folder, confirm it.",
+    } as Partial<Record<HandoffApp, string>>,
+    next: "What to do now",
+    steps: {
+      newChat: (tool: string) => `Start a new ${tool} chat in this project's folder.`,
+      pasteIfEmpty: (keys: string) => `If the message box is empty, paste the note with ${keys}.`,
+      copyIfEmpty: "If the message box is empty, copy the note here and paste it there.",
+      paste: (keys: string) => `Paste the note with ${keys}.`,
+      copy: "Copy the note here and paste it there.",
+      send: "Press Enter.",
+    },
+    watching: "I'm watching for your note, and I'll show here what arrived.",
+    open: (name: string) => `Open ${name}`,
+    openAgain: (app: string) => `Open ${app} again`,
+    copy: "Copy the note",
+    copied: "Copied.",
+    copyFailed: "I couldn't copy it. Select the note below and copy it yourself.",
+    show: "Show the note",
+    // Once it's there.
+    noteIsIn: (tool: string) => `Your note is in ${tool}. I'll check your rules once it answers.`,
+    /** "5 of 5 rules, 1 of 1 decision and your note". What nobody can check isn't counted. */
+    what: (got: Got, note: NoteArrived) => {
+      const count = ({ arrived, unsure, of }: Count, one: string, many: string) =>
+        of === 0 || (arrived === 0 && unsure > 0)
+          ? []
+          : [`${unsure > 0 ? "at least " : ""}${arrived} of ${plural(of, one, many)}`];
+      const notes: Record<NoteArrived, string> = {
+        whole: "your note",
+        edited: "your note, as you edited it",
+        part: "part of your note",
+      };
+      return and([
+        ...count(got.rules, "rule", "rules"),
+        ...count(got.decisions, "decision", "decisions"),
+        notes[note],
+      ]);
+    },
+    received: (tool: string, what: string) => `${tool} received ${what}.`,
+    lost: (tool: string, ids: string[]) => `${named(ids)} didn't make it to ${tool}.`,
+    newChat: "A chat keeps the rules it started with, so continue again in a new one.",
+    onPurpose: (ids: string[]) => `You went on without ${named(ids)}.`,
+    elsewhere: (tool: string) =>
+      `You sent it in another folder, so ${tool} has the rules of that folder:`,
+    again: (tool: string) => `Continue again in ${tool}`,
+    rules: "Your rules and decisions",
+    checkedLine: "Show the line I checked",
+    noteLine: "Show your note in the chat",
+    others: "You also sent it here",
+    changed: "What I changed",
+  },
   connections: {
     pageTitle: "Connections",
     title: "Connections",
+    changes: "Changes to your files",
     subtitle: "Every change I've made to your files. Undo puts a file back exactly as it was.",
     empty: "I haven't changed any of your files.",
     undo: "Undo",
@@ -340,6 +492,7 @@ export const en = {
   // DESIGN §4: the verdict labels, exactly.
   verdict: {
     never_loaded: "Never loaded",
+    not_on_record: "Not on record",
     lost_at_context_change: "Lost at a context change",
     lost_in_handoff: "Lost in hand-off",
     cut_short: "Cut short",
@@ -381,12 +534,14 @@ export const en = {
       low: "Low confidence",
     },
     note: (note: string) => `Your note: ${note}`,
+    // What an AI says is its opinion, not evidence (spec §4).
+    itsNote: (tool: string, note: string) => `${tool}'s note (model opinion): ${note}`,
     breaks: (rule: string, n: number) => `${rule} broke ${n} times in this session.`,
     breakAt: (line: number, turn: number | null) =>
       turn === null ? `Line ${line}` : `Line ${line}, turn ${turn}`,
     timeline: "Timeline",
-    timelineHelp: (rule: string) =>
-      `Each context change in the session, whether ${rule} reached Claude Code there, and where it broke.`,
+    timelineHelp: (rule: string, tool: string) =>
+      `Each context change in the session, whether ${rule} reached ${tool} there, and where it broke.`,
     brokeHere: (rule: string) => `${rule} broke here`,
     at: (line: number, turn: number | null) =>
       turn === null ? `line ${line}` : `line ${line}, turn ${turn}`,
@@ -456,11 +611,62 @@ export const en = {
     saveError: "I couldn't save that check. Your rules are safe. Try again.",
     block: "Block",
     blockLabel: (id: string) => `Refuse calls that break ${id}`,
-    blockHelp: "Grace refuses the call before Claude Code runs it, in the rule's own words.",
+    blockHelp: "Grace refuses the call before your AI runs it, in the rule's own words.",
+    notYet: (tools: string[]) => `It doesn't work in ${list(tools, "or")} yet.`,
+    whatsLeft: "See what's left to do",
     blockOn: (id: string) => `Done. I'll refuse calls that break ${id}.`,
     blockOff: (id: string) => `Done. I'll still notice when ${id} breaks.`,
     blocked: (n: number) => (n === 1 ? "Blocked 1 time this week" : `Blocked ${n} times this week`),
     openIncident: (id: string) => `Why ${id} broke`,
+  },
+  /** What's left to do before an AI runs a block or the note. */
+  hooks: {
+    label: "Left to do",
+    trust: "Now press Trust in Codex",
+    trustMeans: {
+      blocks: "Codex runs your blocks once you trust Grace there. Once is enough for all projects.",
+      note: "New Codex chats get the note once you trust Grace there. Once is enough for all projects.",
+    },
+    switchedOff: {
+      blocks: "Blocks are switched off in Codex",
+      note: "The note is switched off in Codex",
+    },
+    offMeans: {
+      blocks: "So Codex doesn't check your rules before it runs something.",
+      note: "So new Codex chats start without it.",
+    },
+    /** What Codex calls Grace's hooks on that page (codex_settings.rs). */
+    entry: { blocks: "Checking your rules with Grace", note: "Getting your notes from Grace" },
+    openPage: "In Codex, open Settings, then Hooks, then User config.",
+    press: (entry: string) => `Press Trust beside “${entry}”.`,
+    switchOn: (entry: string) => `Switch on “${entry}”.`,
+    newChat: "Start a new chat. One that's open already goes on without it.",
+    open: "Open Hooks in Codex",
+    opened: (app: HandoffApp | null): string => {
+      if (app === "vs_code")
+        return "I opened VS Code. If VS Code asks whether Codex may open a link, choose Open.";
+      return app
+        ? "I opened the Codex app's settings. Choose Hooks there."
+        : "I didn't find an app to open. Open Codex yourself.";
+    },
+    openError: "I couldn't open Codex. Open it yourself.",
+    command: "If you use the codex command, type /hooks there instead.",
+    missing: {
+      blocks: (tool: string) => `Blocks don't work in ${tool} yet`,
+      note: (tool: string) => `New ${tool} sessions don't get the note yet`,
+    },
+    change: "I can put that right. This is what I'd change:",
+    add: {
+      blocks: (tool: string) => `Add them to ${tool}`,
+      note: (tool: string) => `Add it to ${tool}`,
+    },
+    added: "Added.",
+    /** In place of "Done", while an AI doesn't run it yet. */
+    almost: (tools: string[]) => `It's on. One thing is left to do in ${and(tools)}.`,
+    done: {
+      blocks: "Codex runs your blocks now, in every new chat.",
+      note: "New Codex chats get the note now.",
+    },
   },
   changeSwitch: {
     turnOn: "Turn on",
@@ -495,6 +701,7 @@ export const en = {
   mascot: {
     hello: "Grace, a small robot, waving hello",
     thinking: "Grace, thinking, with cubes circling her",
+    carrying: "Grace, carrying your rules, with cubes streaming to one side",
     idle: "Grace, a small robot with white hair and teal accents",
     sleeping: "Grace, resting with her eyes closed",
     press: "Press to say hi",

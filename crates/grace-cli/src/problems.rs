@@ -6,7 +6,10 @@ use crate::output;
 use crate::rules::{canonical, comparable, find_session, scanned_store};
 use anyhow::{Context, Result};
 use grace_core::briefs;
+use grace_core::config::Config;
+use grace_core::discover::DiscoveryEnv;
 use grace_core::hook::find_project;
+use grace_core::hooks::Hooks;
 use grace_core::incidents;
 use grace_core::regression;
 use grace_core::store::Store;
@@ -97,7 +100,9 @@ pub fn list(project: Option<PathBuf>, json: bool) -> Result<()> {
 /// `.grace/tests`, and prints each result. `Ok(false)` when one failed.
 pub fn test(folder: &Path) -> Result<bool> {
     let project = find_project(folder).unwrap_or_else(|| folder.to_path_buf());
-    let outcomes = regression::run(&project, &grace_core::paths::grace_home())?;
+    let env = DiscoveryEnv::from_system();
+    let hooks = Hooks::new(&env, &Config::load(&env.grace_home)?, None);
+    let outcomes = regression::run(&project, &hooks)?;
     if outcomes.is_empty() {
         println!("No tests yet. Grace saves one each time it fixes a problem.");
         return Ok(true);

@@ -253,4 +253,32 @@ pub const MIGRATIONS: &[&str] = &[
     -- checked once for them.
     ALTER TABLE rule_deliveries ADD COLUMN rule_text TEXT NOT NULL DEFAULT '';
     ",
+    // v9 (M4): a second tool. A problem says which one broke the rule, also
+    // when its session is gone.
+    r"
+    ALTER TABLE incidents ADD COLUMN tool TEXT NOT NULL DEFAULT 'claude_code';
+
+    -- The notes Grace wrote for carrying on in another AI. The mark ties the
+    -- chat that starts with one to the session it goes on from.
+    CREATE TABLE handoffs (
+        mark TEXT PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        from_tool TEXT NOT NULL,
+        from_session_id TEXT NOT NULL,
+        to_tool TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        note TEXT NOT NULL,
+        -- keep.toml's, at that time: JSON lists of {id, text, loads}.
+        rules TEXT NOT NULL,
+        decisions TEXT NOT NULL,
+        -- The changes that brought the rules along, if there were any.
+        group_id INTEGER,
+        -- How much its chats held when Grace last looked for lost rules, and
+        -- the ones she found: a list like `rules`.
+        checked_size INTEGER,
+        lost TEXT NOT NULL DEFAULT '[]',
+        -- When the person was told that a rule didn't arrive.
+        alerted_at TEXT
+    );
+    ",
 ];

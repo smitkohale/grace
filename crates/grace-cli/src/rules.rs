@@ -240,6 +240,7 @@ pub(crate) fn open_store() -> Result<(Store, PathBuf)> {
 /// Checks a session against the project's rules (spec §8.2). Returns whether a
 /// pinned rule was lost after the latest context change, for the exit code.
 pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<bool> {
+    use grace_core::ToolId;
     use grace_core::manifest::{self as check, Status};
 
     let keep = existing(project)?;
@@ -273,18 +274,24 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
     if let Some(note) = &found.shadowing {
         println!("{note}");
     }
+    // Codex keeps no requests. What its model had shows in its answers.
+    let sent = match row.tool {
+        ToolId::Codex => "answer",
+        _ => "request",
+    };
     for c in &found.checks {
         let label = match c.kind.as_str() {
             "session_start" => "Session started",
             "compaction" => "Context compacted",
             "resume" => "Continued from an earlier session",
             "model_switch" => "Model changed",
+            "instructions_changed" => "AGENTS.md changed",
             "handoff" => "Handed off",
             other => other,
         };
         match c.request_line {
             None => println!(
-                "\n{label} (line {}): not checked yet, no request after it",
+                "\n{label} (line {}): not checked yet, no {sent} after it",
                 c.line_no
             ),
             Some(request) => {
@@ -294,10 +301,13 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
                     format!("; loaded {}", c.files_loaded.join(", "))
                 };
                 println!(
-                    "\n{label} (line {}): first request at line {request}{loaded}",
+                    "\n{label} (line {}): first {sent} at line {request}{loaded}",
                     c.line_no
                 );
             }
+        }
+        if let Some(why) = &c.missing {
+            println!("  {why}");
         }
         for d in &c.deliveries {
             let status = match d.status {
@@ -305,6 +315,7 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
                 Status::CutShort => "cut short",
                 Status::Changed => "changed",
                 Status::Lost => "lost",
+                Status::NotOnRecord => "couldn't check",
             };
             let pin = if d.pinned { " (pinned)" } else { "" };
             println!("  {}  {status}{pin}", d.rule_id);
@@ -385,7 +396,7 @@ pub(crate) fn find_session(
     };
     row.ok_or_else(|| {
         anyhow!(
-            "No Claude Code session found{}. Pass --session with an ID from `grace sessions`.",
+            "No session found{}. Pass --session with an ID from `grace sessions`.",
             if session.is_some() {
                 " with that ID"
             } else {

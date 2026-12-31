@@ -2,14 +2,17 @@
 //! Everyday use happens in the desktop app; nothing here is needed to use Grace.
 
 mod assets;
+mod handoff;
 mod hook;
 mod left_off;
+mod mcp;
 mod output;
 mod problems;
 mod rules;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use grace_core::ToolId;
 use grace_core::api::{self, ApiOptions};
 use grace_core::discover::{self, DiscoveryEnv};
 use grace_core::store::{SessionQuery, Store};
@@ -108,10 +111,17 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
-    /// Grace's hook for Claude Code, and a test that each block works.
+    /// Grace's hook for Claude Code and Codex, and a test that each block
+    /// works.
     Hook {
         #[command(subcommand)]
         action: HookAction,
+    },
+    /// What an AI can ask Grace while it works. Claude Code and Codex start
+    /// this themselves, once you let them on Connections in the app.
+    Mcp {
+        /// claude-code or codex.
+        ai: String,
     },
     /// Why a rule broke in a session: the sentence, the verdict, its
     /// confidence and the transcript lines it rests on.
@@ -163,6 +173,11 @@ enum Command {
         #[arg(long)]
         no_scan: bool,
     },
+    /// Carry on in another AI from where you left off. Grace writes a note,
+    /// copies it, and opens the other AI with the note typed in; you press
+    /// Enter. Exits with 1 when some rules wouldn't arrive and you haven't
+    /// said what to do about them.
+    Handoff(handoff::Options),
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -201,6 +216,9 @@ enum HookAction {
     /// What Claude Code runs: pre-tool-use or session-start. Reads Claude
     /// Code's input, answers on stdout, and always exits 0.
     ClaudeCode { event: String },
+    /// What Codex runs: pre-tool-use or session-start. Reads Codex's input,
+    /// answers on stdout, and always exits 0.
+    Codex { event: String },
     /// Send a sample call for each rule with Block on through the hook, and
     /// check that it's refused; and check that a new session gets where you
     /// left off, when that's on. Exits with 1 when one doesn't work.
@@ -208,14 +226,14 @@ enum HookAction {
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
-        /// The hook command to test (default: the one in Claude Code's settings).
+        /// One hook command to test (default: the ones in the AIs' settings).
         #[arg(last = true, value_name = "COMMAND")]
         command: Vec<String>,
     },
-    /// Take Grace's hooks out of Claude Code's settings. Shows what would
-    /// change; --yes changes it, and you can undo it later.
+    /// Take Grace's hooks out of the project's Claude Code settings. Shows
+    /// what would change; --yes changes it, and you can undo it later.
     Remove {
-        /// Every project Grace added its hooks to.
+        /// Every project Grace added its hooks to, and Codex's settings.
         #[arg(long, conflicts_with = "project")]
         all: bool,
         /// The project folder (default: this folder).
@@ -266,15 +284,17 @@ enum KeepAction {
 }
 
 fn main() -> ExitCode {
-    // Claude Code runs `grace hook claude-code EVENT` before tool calls. It
-    // skips the argument parser, whose errors exit with 2: Claude Code takes
-    // that as a refusal, and a broken Grace must never stop someone's work.
+    // Claude Code and Codex run `grace hook AI EVENT` before tool calls. It
+    // skips the argument parser, whose errors exit with 2: both take that as
+    // a refusal, and a broken Grace must never stop someone's work.
     let args: Vec<OsString> = std::env::args_os().collect();
-    if let [_, first, second, event] = args.as_slice() {
-        if first == "hook" && second == "claude-code" && !event.to_string_lossy().starts_with('-') {
-            hook::claude_code(event);
-            return ExitCode::SUCCESS;
-        }
+    if let [_, first, ai, event] = args.as_slice()
+        && first == "hook"
+        && let Some(ai) = hook::ai(ai)
+        && !event.to_string_lossy().starts_with('-')
+    {
+        hook::answer(ai, event);
+        return ExitCode::SUCCESS;
     }
     let cli = Cli::parse_from(args);
     if let Command::Hook {
@@ -317,16 +337,33 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Handoff(options) = cli.command {
+        return match handoff::hand_off(options) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(err) => {
+                eprintln!("Grace couldn't finish: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let result = match cli.command {
-        Command::Manifest { .. } | Command::Test { .. } => unreachable!("handled above"),
+        Command::Manifest { .. } | Command::Test { .. } | Command::Handoff(_) => {
+            unreachable!("handled above")
+        }
         Command::Hook { action } => match action {
             HookAction::ClaudeCode { event } => {
-                hook::claude_code(event.as_ref());
+                hook::answer(ToolId::ClaudeCode, event.as_ref());
+                Ok(())
+            }
+            HookAction::Codex { event } => {
+                hook::answer(ToolId::Codex, event.as_ref());
                 Ok(())
             }
             HookAction::SelfTest { .. } => unreachable!("handled above"),
             HookAction::Remove { all, project, yes } => hook::remove(all, project, yes),
         },
+        Command::Mcp { ai } => mcp::serve(&ai),
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
             project,
@@ -427,13 +464,19 @@ fn sessions(
     } else {
         rules::scanned_store()?.0
     };
+    let filtered = search.is_some() || project.is_some();
     let rows = store.list_sessions(&SessionQuery {
         q: search,
         project,
         limit,
+        ..SessionQuery::default()
     })?;
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else if rows.is_empty() && filtered {
+        println!("No sessions match.");
+    } else if rows.is_empty() {
+        println!("No sessions yet. {}", left_off::how_to_start()?);
     } else {
         print!("{}", output::sessions(&rows, grace_core::timefmt::now_ms()));
     }

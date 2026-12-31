@@ -26,8 +26,9 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{incidents, live, panics, paths, resume, sidecar, timefmt, window_theme};
+use grace_core::{incidents, live, panics, paths, resume, scan, sidecar, timefmt, window_theme};
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -137,9 +138,10 @@ impl Latest {
     }
 }
 
-/// Keeps the watcher alive for as long as the app runs.
-struct Live {
-    _watcher: Option<live::Watcher>,
+/// Where the sessions of the tools that are switched on are.
+fn session_folders(discovery: &DiscoveryEnv) -> anyhow::Result<Vec<PathBuf>> {
+    let config = Config::load(&discovery.grace_home)?;
+    Ok(scan::folders_for(&config, discovery))
 }
 
 /// The page background (`--paper` in `ui/src/styles.css`), painted behind the
@@ -205,9 +207,10 @@ fn open_window(app: &AppHandle) {
 }
 
 /// Reads new session data, re-checks rules and looks for broken ones. Notifies
-/// once per lost pinned rule, and once for all the rules found broken, even
-/// when a later step fails. The tray says when a check failed; a crash counts
-/// as one, and the next change is checked again.
+/// once per lost pinned rule, once per hand-off that lost rules, and once for
+/// all the rules found broken, even when a later step fails. The tray says
+/// when a check failed; a crash counts as one, and the next change is checked
+/// again.
 fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) {
     let mut found = live::Found::default();
     let latest = panics::caught(|| {
@@ -340,7 +343,10 @@ fn main() {
             tray.build(app)?;
 
             // Live checks: once at start, then whenever session files change.
-            let folders = vec![discovery.claude_home.join("projects")];
+            let folders = session_folders(&discovery).unwrap_or_else(|err| {
+                eprintln!("Grace couldn't read her settings: {err:#}");
+                Vec::new()
+            });
             let handle = app.handle().clone();
             let watch_status = status.clone();
             let watch_discovery = discovery.clone();
@@ -349,19 +355,26 @@ fn main() {
                     check_and_notify(&handle, &watch_discovery, &watch_status);
                 }
             });
-            let watcher = match watcher {
+            let mut watcher = match watcher {
                 Ok(watcher) => Some(watcher),
                 Err(err) => {
                     eprintln!("Grace can't watch for new sessions: {err:#}");
                     None
                 }
             };
-            app.manage(Live { _watcher: watcher });
             let (line, db) = (status.clone(), discovery.grace_home.join("grace.db"));
             let (retry_handle, retry_discovery) = (app.handle().clone(), discovery.clone());
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(STATUS_EVERY);
+                    // A tool can be switched on or off, or used for the first
+                    // time, while Grace runs.
+                    if let Some(watcher) = &mut watcher
+                        && let Err(err) = session_folders(&retry_discovery)
+                            .and_then(|folders| watcher.follow(&folders))
+                    {
+                        eprintln!("Grace can't watch for new sessions: {err:#}");
+                    }
                     if line.paused.load(Ordering::SeqCst) {
                         continue;
                     }

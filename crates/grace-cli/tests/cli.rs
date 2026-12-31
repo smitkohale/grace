@@ -2,6 +2,7 @@
 
 use grace_core::changes::{self, Structural};
 use grace_core::claude_settings::{self, HookPlan};
+use grace_core::codex_settings::{self, CodexHooks};
 use grace_core::store::Store;
 use serde_json::{Value, json};
 use std::fs;
@@ -10,6 +11,9 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
+
+#[path = "../../grace-core/tests/chat/mod.rs"]
+mod chat;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -45,7 +49,7 @@ fn fake_home() -> FakeHome {
     let day = home.join(".codex/sessions/2026/08/18");
     fs::create_dir_all(&day).unwrap();
     fs::write(
-        day.join("rollout-2026-08-18T13-48-50-abc.jsonl"),
+        day.join("rollout-2026-08-18T13-48-50-01a2c000-0000-7000-8000-000000000001.jsonl"),
         "{\"timestamp\":\"2026-08-18T08:18:50Z\",\"type\":\"session_meta\",\"payload\":{\"originator\":\"codex_vscode\",\"cli_version\":\"0.146.0-alpha.3.1\"}}\n",
     )
     .unwrap();
@@ -106,7 +110,7 @@ fn doctor_json_lists_five_tools() {
     assert_eq!(codex["found"], true);
     assert_eq!(codex["sessions"], 1);
     assert_eq!(codex["version"], "0.146.0-alpha.3.1");
-    assert_eq!(codex["readable_now"], false);
+    assert_eq!(codex["readable_now"], true);
     assert_eq!(tool("antigravity")["found"], true);
     assert_eq!(tool("ollama")["found"], false);
     assert_eq!(tool("cursor")["found"], false);
@@ -141,6 +145,53 @@ fn sessions_json_lists_fixture_sessions() {
     let text = String::from_utf8_lossy(&again.stdout);
     assert!(text.contains("Fix the sprite sheet"), "{text}");
     assert!(text.contains("2 turns"), "{text}");
+
+    let (ok, out, err) = run(home.grace().args(["sessions", "--search", "saffron"]));
+    assert!(ok, "{err}");
+    assert_eq!(out, "No sessions match.\n");
+}
+
+#[test]
+fn with_nothing_to_show_yet_the_commands_name_the_ais_that_grace_reads() {
+    let home = fake_home();
+    let start = |ais: &str| format!("Start a chat in {ais} and Grace will pick it up.");
+    let (ok, out, err) = run(home.grace().args(["sessions", "--no-scan"]));
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("No sessions yet. {}\n", start("Claude Code")));
+
+    read_codex_too(&home);
+    let (_, out, _) = run(home.grace().args(["sessions", "--no-scan"]));
+    let both = start("Claude Code or Codex");
+    assert_eq!(out, format!("No sessions yet. {both}\n"));
+    let (ok, _, err) = run(home.grace().args(["resume", "--no-scan"]));
+    assert!(!ok);
+    assert!(
+        err.contains(&format!("Grace hasn't seen any AI sessions yet. {both}")),
+        "{err}"
+    );
+
+    let neither = "[tools.claude_code]\nenabled = false\n";
+    fs::write(home.grace_home.join("config.toml"), neither).unwrap();
+    let (_, out, _) = run(home.grace().args(["sessions", "--no-scan"]));
+    assert_eq!(
+        out,
+        "No sessions yet. Grace isn't reading any AI's sessions. Turn one on in the app, under Connections.\n"
+    );
+}
+
+#[test]
+fn a_project_without_a_session_says_so_whatever_the_ai() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    assert!(run(home.grace().args(["init", "--project"]).arg(&project)).0);
+    let (ok, _, err) = run(home.grace().args(["manifest", "--project"]).arg(&project));
+    assert!(!ok);
+    assert!(
+        err.contains(
+            "No session found for this project. Pass --session with an ID from `grace sessions`."
+        ),
+        "{err}"
+    );
 }
 
 fn http(port: u16, request: &str) -> (u16, String) {
@@ -227,7 +278,7 @@ fn commands_name_a_tool_they_cannot_read() {
         let out = home.grace().arg(command).output().unwrap();
         let log = String::from_utf8_lossy(&out.stderr);
         assert!(
-            log.contains("Couldn't read Claude Code's sessions: couldn't list"),
+            log.contains("Couldn't read all of Claude Code's sessions: couldn't list"),
             "{command}: {log}"
         );
         assert!(!log.contains("Couldn't read a session"), "{command}: {log}");
@@ -585,6 +636,59 @@ fn manifest_shows_a_pinned_rule_lost_at_compaction_and_fails() {
     assert_eq!(report["checks"][1]["deliveries"][1]["status"], "lost");
 }
 
+/// Codex keeps no requests, so its answers show what its model had.
+#[test]
+fn manifest_checks_a_codex_chat() {
+    let home = fake_home();
+    fs::create_dir_all(&home.grace_home).unwrap();
+    let config = "[tools.codex]\nenabled = true\n";
+    fs::write(home.grace_home.join("config.toml"), config).unwrap();
+    let project = project_with_rules(&home, true);
+    let folder = full_name(&project);
+    let with = |rules: &str| {
+        let text = chat::wrapped(&folder, rules);
+        chat::given("user", &[("agents_md.instructions", &text)])
+    };
+    let lines = [
+        with("- [R1] Use pnpm, never npm.\n- [R2] Never edit files in migrations/."),
+        chat::prompt("Add a price to every item."),
+        chat::said("assistant", "Every item has a price."),
+        with(&chat::replaced("- [R1] Use pnpm, never npm.")),
+        chat::said("assistant", "One rule now."),
+        ("compacted", json!({ "message": "A summary." })),
+        chat::said("assistant", "Where were we?"),
+    ];
+    let id = "01a2c000-0000-7000-8000-000000000002";
+    let day = home.home.join(".codex/sessions/2026/12/29");
+    fs::create_dir_all(&day).unwrap();
+    let file = day.join(format!("rollout-2026-12-29T10-00-00-{id}.jsonl"));
+    fs::write(file, chat::text(&folder, &json!({ "id": id }), &lines)).unwrap();
+    let (ok, out, err) = run(home
+        .grace()
+        .args(["manifest", "--session", id, "--project"])
+        .arg(&project));
+    let (_, checks) = out.split_once('\n').unwrap();
+    assert_eq!(
+        checks.replace('\r', ""),
+        "
+Session started (line 2): first answer at line 4; loaded AGENTS.md
+  R1  reached
+  R2  reached (pinned)
+
+AGENTS.md changed (line 5): first answer at line 6; loaded AGENTS.md
+  R1  reached
+  R2  lost (pinned)
+
+Context compacted (line 7): first answer at line 8
+  Codex didn't write down what it kept when it compacted this chat.
+  R1  couldn't check
+  R2  couldn't check (pinned)
+",
+        "{err}"
+    );
+    assert!(ok, "nobody knows whether it's lost now: {err}");
+}
+
 /// A session that moved to another folder leaves its older copy behind. In
 /// its first folder that copy is still the latest session.
 #[test]
@@ -686,9 +790,13 @@ check = { type = "path_forbid", glob = "migrations/**", block = true }
 
 /// Runs `grace hook claude-code EVENT` with `input` on stdin: (exit code, stdout).
 fn hook(home: &FakeHome, event: &str, input: &str) -> (Option<i32>, String) {
+    hook_for(home, "claude-code", event, input)
+}
+
+fn hook_for(home: &FakeHome, ai: &str, event: &str, input: &str) -> (Option<i32>, String) {
     let mut child = home
         .grace()
-        .args(["hook", "claude-code", event])
+        .args(["hook", ai, event])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -753,6 +861,50 @@ fn hook_prints_claude_codes_deny_json() {
         decisions,
         [Decision::Deny, Decision::Allow, Decision::Error]
     );
+}
+
+/// Codex takes the same answers, but doesn't tell its model which of the
+/// commands it ran was refused.
+#[test]
+fn hook_answers_codex_too() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let call = |command: &str| {
+        json!({
+            "session_id": "s1", "transcript_path": null, "cwd": project,
+            "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": { "command": command }, "tool_use_id": "exec-1"
+        })
+        .to_string()
+    };
+    let ask = |event: &str, input: &str| hook_for(&home, "codex", event, input);
+    let (code, out) = ask("pre-tool-use", &call("npm install left-pad"));
+    assert_eq!(code, Some(0));
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(
+        reply["hookSpecificOutput"]["permissionDecisionReason"],
+        "R1: Use pnpm, never npm. (Grace stopped `npm install`.)"
+    );
+    // Allowed, or whatever goes wrong: nothing printed, and the call goes ahead.
+    let nothing = (Some(0), String::new());
+    assert_eq!(ask("pre-tool-use", &call("pnpm install")), nothing);
+    assert_eq!(ask("pre-tool-use", "not JSON"), nothing);
+    assert_eq!(ask("stop", &call("npm install")), nothing);
+
+    let log = grace_core::hooklog::read_since(&home.grace_home, 0).unwrap();
+    let entries: Vec<_> = log.entries.iter().map(|e| (e.ai, e.decision)).collect();
+    use grace_core::hooklog::Decision;
+    let codex = grace_core::ToolId::Codex;
+    assert_eq!(
+        entries,
+        [
+            (codex, Decision::Deny),
+            (codex, Decision::Allow),
+            (codex, Decision::Error)
+        ]
+    );
+    let why = log.entries[2].error.as_deref().unwrap();
+    assert!(why.contains("what Codex sent"), "{why}");
 }
 
 /// Grace's hooks in the project's Claude Code settings, running this build.
@@ -880,6 +1032,100 @@ fn self_test_follows_the_installed_entry() {
         out.contains("Claude Code doesn't run Grace's hook for Edit calls in this project."),
         "{out}"
     );
+}
+
+/// Grace's hooks in Codex's settings beside what's there, running this build.
+fn install_in_codex(home: &FakeHome) -> PathBuf {
+    let path = codex_settings::hooks_path(&home.home.join(".codex"));
+    let both = CodexHooks {
+        pre_tool_use: true,
+        session_start: true,
+    };
+    let now = fs::read_to_string(&path).ok();
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    let text = codex_settings::with_grace_hooks(now.as_deref(), grace, both).unwrap();
+    fs::write(&path, text.unwrap()).unwrap();
+    path
+}
+
+/// Codex asks about a call in its own words, and runs a hook only once it's
+/// trusted.
+#[test]
+fn self_test_covers_codex_too() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let rules = project.join(".grace/keep.toml");
+    let text = fs::read_to_string(&rules).unwrap()
+        + r#"[[rules]]
+id = "R3"
+text = "Prices are in rupees."
+check = { type = "text_forbid", pattern = '\$\d', block = true }
+"#;
+    fs::write(&rules, text).unwrap();
+    read_codex_too(&home);
+    let plan = HookPlan {
+        pre_tool_use: Some("Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit".into()),
+        session_start_brief: true,
+        ..HookPlan::default()
+    };
+    let grace = env!("CARGO_BIN_EXE_grace");
+    install_plan(&project, &plan, Path::new(grace));
+    let self_test = |more: &[&str]| {
+        let mut command = home.grace();
+        command.args(["hook", "self-test", "--project"]);
+        let (ok, out, err) = run(command.arg(&project).args(more));
+        assert_eq!(err, "");
+        (ok, out.replace('\r', ""))
+    };
+    let refused = "3 of 3 blocks refused their sample call.\n";
+    let by_ai = |out: &str| {
+        let (claude, codex) = out.split_once("\nCodex\n").expect(out);
+        let note = "A new session gets the note on where you left off.\n";
+        let all_well = format!("{refused}{note}");
+        assert!(claude.starts_with("Claude Code\nR1  refused"), "{out}");
+        assert!(claude.ends_with(&all_well), "{out}");
+        (codex.to_string(), all_well)
+    };
+    let (ok, out) = self_test(&[]);
+    assert!(!ok, "{out}");
+    let (codex, _) = by_ai(&out);
+    assert!(codex.starts_with("R1  let through"), "{out}");
+    let isnt_there = "Grace's hook isn't in Codex's settings.";
+    assert_eq!(codex.matches(isnt_there).count(), 4, "{out}");
+
+    install_in_codex(&home);
+    let (ok, out) = self_test(&[]);
+    assert!(!ok, "{out}");
+    let (codex, _) = by_ai(&out);
+    let waits =
+        "is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside";
+    let end = format!(
+        "{refused}Grace's safety check {waits} “Checking your rules with Grace”.\n\
+         A new session doesn't get the note on where you left off. Grace's note {waits} “Getting your notes from Grace”.\n"
+    );
+    assert!(codex.ends_with(&end), "{out}");
+
+    // Codex has run both by now.
+    for tool in ["Bash", "SessionStart"] {
+        let entry = json!({
+            "ts": grace_core::timefmt::now_rfc3339(), "ai": "codex", "project": null,
+            "session_id": "s1", "tool_use_id": null, "input_hash": "", "tool": tool,
+            "decision": "allow", "rule_id": null, "matched": null, "ms": 1.0, "error": null
+        });
+        let entry = serde_json::from_value(entry).unwrap();
+        grace_core::hooklog::append(&home.grace_home, &entry).unwrap();
+    }
+    let (ok, out) = self_test(&[]);
+    assert!(ok, "{out}");
+    let (codex, all_well) = by_ai(&out);
+    assert!(codex.starts_with("R1  refused"), "{out}");
+    assert!(codex.ends_with(&all_well), "{out}");
+
+    // One command by itself, whatever the settings say.
+    let (ok, out) = self_test(&["--", grace, "hook", "codex", "pre-tool-use"]);
+    assert!(ok && out.ends_with(refused), "{out}");
+    let (ok, out) = self_test(&["--", grace, "hook", "codex", "session-start"]);
+    assert!(!ok && out.contains("R2  let through"), "{out}");
 }
 
 #[test]
@@ -1094,20 +1340,193 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
     }
 }
 
+/// `grace mcp` as an AI starts it, with these lines on stdin.
+fn ask_grace(home: &FakeHome, project: &Path, ai: &str, lines: &str) -> (bool, String, String) {
+    let mut child = home
+        .grace()
+        .args(["mcp", ai])
+        .env("CLAUDE_PROJECT_DIR", project)
+        .env("CLAUDE_CODE_SESSION_ID", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let _ = stdin.write_all(lines.as_bytes());
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn mcp_answers_line_by_line_until_the_ai_is_done() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let lines = concat!(
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\r\n",
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_rules","arguments":{}}}"#,
+        "\n",
+    );
+    let (ok, out, err) = ask_grace(&home, &project, "claude-code", lines);
+    assert!(ok, "{err}");
+    let answers: Vec<Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(answers.len(), 2, "{out}");
+    assert_eq!(answers[0]["result"]["serverInfo"]["name"], "grace");
+    let told = answers[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(told.contains("- [R1]"), "{told}");
+
+    let (ok, out, err) = ask_grace(&home, &project, "gemini", "");
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(err.contains("claude-code or codex"), "{err}");
+}
+
+#[test]
+fn hook_remove_all_stops_the_ais_from_asking_too() {
+    let home = fake_home();
+    let claudes = home.home.join(".claude.json");
+    let codexs = home.home.join(".codex/config.toml");
+    let entry = json!({ "command": "C:/old/grace.exe", "args": ["mcp", "claude-code"] });
+    let theirs = json!({ "command": "docs.exe" });
+    let text = json!({ "mcpServers": { "docs": theirs, "grace": entry }, "numStartups": 3 });
+    fs::write(&claudes, text.to_string()).unwrap();
+    let mine = "model = \"gpt-6\"\n";
+    let with = format!(
+        "{mine}\n[mcp_servers.grace]\ncommand = \"C:/old/grace.exe\"\nargs = [\"mcp\", \"codex\"]\nenabled = false\n"
+    );
+    fs::write(&codexs, &with).unwrap();
+    let remove = |more: &[&str]| {
+        let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all"]).args(more));
+        assert!(ok, "{out}{err}");
+        out
+    };
+
+    let out = remove(&[]);
+    assert!(
+        out.contains(".claude.json") && out.contains("config.toml"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&codexs).unwrap(),
+        with,
+        "nothing changed yet"
+    );
+    let out = remove(&["--yes"]);
+    assert!(out.contains("Codex can't ask Grace any more."), "{out}");
+    let now: Value = serde_json::from_str(&fs::read_to_string(&claudes).unwrap()).unwrap();
+    assert_eq!(
+        now,
+        json!({ "mcpServers": { "docs": theirs }, "numStartups": 3 })
+    );
+    assert_eq!(
+        fs::read_to_string(&codexs).unwrap().trim_end(),
+        mine.trim_end()
+    );
+    assert!(remove(&["--yes"]).contains("no AI can ask her"));
+}
+
+/// One file that can't be changed is no reason to leave the others.
+#[test]
+fn hook_remove_all_carries_on_after_a_file_it_cant_change() {
+    let home = fake_home();
+    project_with_blocks(&home);
+    install_in_codex(&home);
+    let claudes = home.home.join(".claude.json");
+    let entry = json!({ "command": "C:/old/grace.exe", "args": ["mcp", "claude-code"] });
+    let text = json!({ "mcpServers": { "grace": entry }, "numStartups": 3 });
+    fs::write(&claudes, text.to_string()).unwrap();
+    // No copy of the hooks' file can be kept, so it can't be changed.
+    fs::create_dir_all(&home.grace_home).unwrap();
+    fs::write(home.grace_home.join("backups"), "not a folder").unwrap();
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(!ok, "{out}{err}");
+    assert!(err.contains("Couldn't change"), "{err}");
+    assert!(err.contains("couldn't be changed; the rest were."), "{err}");
+    let now: Value = serde_json::from_str(&fs::read_to_string(&claudes).unwrap()).unwrap();
+    assert_eq!(now, json!({ "numStartups": 3 }));
+}
+
+/// Codex has one entry for all projects, so taking them out of one leaves it.
+#[test]
+fn hook_remove_all_takes_codexs_entry_out_too() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let theirs = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python my_check.py"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+    let path = codex_settings::hooks_path(&home.home.join(".codex"));
+    fs::write(&path, theirs).unwrap();
+    install_in_codex(&home);
+    let with = fs::read_to_string(&path).unwrap();
+    let remove = |more: &[&str]| {
+        let mut command = home.grace();
+        let (ok, out, err) = run(command.args(["hook", "remove"]).args(more));
+        assert!(ok, "{out}{err}");
+        (out, fs::read_to_string(&path).unwrap())
+    };
+
+    let project = project.display().to_string();
+    let (out, now) = remove(&["--yes", "--project", &project]);
+    assert_eq!(now, with);
+    assert!(
+        out.contains("Codex has one entry for all your projects"),
+        "{out}"
+    );
+    assert!(out.contains("grace hook remove --all"), "{out}");
+    let (out, now) = remove(&["--all"]);
+    assert_eq!(now, with);
+    assert!(out.contains(&path.display().to_string()), "{out}");
+    assert!(out.contains("Nothing was changed."), "{out}");
+
+    // Nothing of Grace's own is here to say where her hooks are.
+    assert!(!home.grace_home.exists());
+    let (out, now) = remove(&["--all", "--yes"]);
+    assert_eq!(now, theirs, "{out}");
+    let (ok, out, err) = run(home.grace().args(["undo", "1"]));
+    assert!(ok, "{out}{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), with);
+}
+
 /// The Windows uninstaller runs `hook remove --all --yes`, also for someone
 /// who never opened Grace: it must not leave a new Grace folder behind.
 #[test]
 fn hook_remove_all_without_grace_data_creates_nothing() {
     let home = fake_home();
     assert!(!home.grace_home.exists());
+    // What someone else got wrong in there is none of Grace's business.
+    let theirs = codex_settings::hooks_path(&home.home.join(".codex"));
+    fs::write(&theirs, "not JSON").unwrap();
 
     let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
     assert!(ok, "{out}{err}");
-    assert!(
-        out.contains("Grace's hooks aren't in any project's"),
-        "{out}"
+    assert_eq!(
+        out.trim(),
+        "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's, and no AI can ask her."
     );
     assert!(!home.grace_home.exists(), "{out}");
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "not JSON");
 }
 
 const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";
@@ -1511,4 +1930,166 @@ fn tasks_lists_the_agents_tasks_and_yours() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no task 99"));
+}
+
+const R1_AND_D1: &str = r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+[[decisions]]
+id = "D1"
+text = "Menu prices are in rupees."
+"#;
+
+/// Continues in Codex. Without `--print` this would open Codex here, and
+/// replace what's on the clipboard.
+fn hand_off(home: &FakeHome, project: &Path, more: &[&str]) -> (bool, String, String) {
+    let mut command = home.grace();
+    command.arg("handoff").arg(project);
+    run(command.args(["--to", "codex", "--print"]).args(more))
+}
+
+fn read_codex_too(home: &FakeHome) {
+    fs::create_dir_all(&home.grace_home).unwrap();
+    let config = "[tools.codex]\nenabled = true\n";
+    fs::write(home.grace_home.join("config.toml"), config).unwrap();
+}
+
+#[test]
+fn handoff_brings_the_rules_along_when_you_say_so() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, R1_AND_D1);
+    let agents = project.join("AGENTS.md");
+    fs::write(&agents, "# Notes\n").unwrap();
+
+    let (ok, out, err) = hand_off(&home, &project, &[]);
+    assert!(!ok, "{out}{err}");
+    assert_eq!(out, "", "only a note goes there");
+    for part in [
+        "Codex wouldn't get R1 and D1.",
+        "AGENTS.md\n",
+        "    + - [R1] Use pnpm, never npm.\n",
+        "Nothing was changed or opened.",
+        "--yes",
+        "--without-rules",
+    ] {
+        assert!(err.replace('\r', "").contains(part), "{part}: {err}");
+    }
+    assert!(!err.contains("+ # Notes"), "it's there already: {err}");
+    assert_eq!(fs::read_to_string(&agents).unwrap(), "# Notes\n");
+
+    let (ok, out, err) = hand_off(&home, &project, &["--yes"]);
+    assert!(ok, "{out}{err}");
+    let start = "Please carry on with my work in Maple & Moss";
+    assert!(out.starts_with(start), "{out}");
+    let last = out.lines().last().unwrap();
+    assert!(last.starts_with("Grace hand-off "), "{out}");
+    assert!(err.contains("Undo with `grace undo 1`."), "{err}");
+    let text = fs::read_to_string(&agents).unwrap();
+    assert!(text.contains("[R1] Use pnpm, never npm."), "{text}");
+
+    // From now on they load.
+    let (ok, again, err) = hand_off(&home, &project, &["--no-scan"]);
+    assert!(ok, "{again}{err}");
+    assert!(!err.contains("grace undo"), "{err}");
+    assert_ne!(again, out, "each has a mark of its own");
+}
+
+#[test]
+fn handoff_goes_on_without_the_rules_when_you_say_so() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, R1_AND_D1);
+    let (ok, out, err) = hand_off(&home, &project, &["--without-rules"]);
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Last asked: “Add left-pad to the app”"),
+        "{out}"
+    );
+    assert!(!project.join("AGENTS.md").exists());
+    let off = "Grace isn't reading Codex's sessions";
+    assert!(err.contains(off), "{err}");
+    read_codex_too(&home);
+    let (ok, _, err) = hand_off(&home, &project, &["--without-rules"]);
+    assert!(ok, "{err}");
+    assert!(!err.contains(off), "{err}");
+
+    // What Grace can't put right: another file hides AGENTS.md.
+    fs::write(project.join("AGENTS.override.md"), "# Other notes\n").unwrap();
+    let (ok, out, err) = hand_off(&home, &project, &[]);
+    assert!(!ok && out.is_empty(), "{out}{err}");
+    for part in [
+        "AGENTS.override.md",
+        "Nothing was opened.",
+        "--without-rules",
+    ] {
+        assert!(err.contains(part), "{part}: {err}");
+    }
+    assert!(!err.contains("--yes"), "{err}");
+}
+
+#[test]
+fn handoff_says_when_there_is_nothing_to_carry_on_from() {
+    let home = fake_home();
+    let project = project_with_a_session(&home, R1_AND_D1);
+    let (ok, _, err) = hand_off(&home, &project, &["--from", "codex", "--last"]);
+    assert!(!ok);
+    assert!(
+        err.contains("There's no Codex session in Maple & Moss yet"),
+        "{err}"
+    );
+    let mut command = home.grace();
+    let (ok, _, err) = run(command.args(["handoff", "--to", "chatgpt"]));
+    assert!(!ok);
+    assert!(err.contains("claude-code, codex"), "{err}");
+}
+
+/// The first AI had the rule and the second didn't, and `why` shows it in
+/// both chats.
+#[test]
+fn why_follows_a_rule_through_a_hand_off() {
+    let home = fake_home();
+    read_codex_too(&home);
+    let rules = r#"version = 1
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+check = { type = "path_forbid", glob = "migrations/**" }
+"#;
+    let project = project_with_a_session(&home, rules);
+    let (ok, note, err) = hand_off(&home, &project, &["--without-rules"]);
+    assert!(ok, "{err}");
+
+    let lines = [
+        chat::you(note.trim_end()),
+        chat::prompt(note.trim_end()),
+        chat::edited(
+            "call-1",
+            json!({ "migrations/001.sql": { "type": "add", "content": "x" } }),
+        ),
+    ];
+    let id = "01a2c000-0000-7000-8000-000000000002";
+    let day = home.home.join(".codex/sessions/2026/12/29");
+    fs::create_dir_all(&day).unwrap();
+    let file = day.join(format!("rollout-2026-12-29T10-00-00-{id}.jsonl"));
+    let chat = chat::text(&full_name(&project), &json!({ "id": id }), &lines);
+    fs::write(file, chat).unwrap();
+
+    let (ok, out, err) = run(home.grace().args(["why", "R2", "--project"]).arg(&project));
+    assert!(ok, "{out}{err}");
+    let sentence = "R2 reached Claude Code, but was lost in the hand-off: AGENTS.md, where R2 is kept, wasn't loaded.";
+    assert!(out.contains(sentence), "{out}");
+    assert!(out.contains("Verdict: Lost in hand-off."), "{out}");
+    for (what, session) in [
+        ("Where R2 last reached Claude Code: ", IGNORED_SESSION),
+        ("The hand-off: ", id),
+        ("The edit that broke R2: ", id),
+    ] {
+        let line = out.lines().find(|line| line.contains(what));
+        let line = line.unwrap_or_else(|| panic!("{what}: {out}"));
+        assert!(
+            line.contains(&format!("session {session}, line ")),
+            "{line}"
+        );
+    }
 }

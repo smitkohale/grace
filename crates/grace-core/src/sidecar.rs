@@ -1,5 +1,5 @@
 //! Grace's CLI on disk, at `~/.grace/bin`, where Grace's hook entries in
-//! Claude Code's settings run it. The desktop app carries the CLI and copies
+//! the AIs' settings run it. The desktop app carries the CLI and copies
 //! it there, so the hooks keep working wherever the app is installed and
 //! after it updates.
 

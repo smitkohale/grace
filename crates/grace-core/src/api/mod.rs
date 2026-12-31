@@ -5,6 +5,7 @@
 use crate::Redactor;
 use crate::config::{Config, ToolConfig};
 use crate::discover::{self, DiscoveryEnv};
+use crate::hooks::Hooks;
 use crate::scan::{self, ScanReport};
 use crate::store::{SessionQuery, Store};
 use axum::extract::{Path, Query, Request, State};
@@ -21,6 +22,8 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod ask;
+mod handoffs;
 mod incidents;
 mod left_off;
 mod rules;
@@ -43,7 +46,7 @@ pub struct ApiOptions {
     /// The web UI to serve at `/`, if any.
     pub ui: Option<UiAssets>,
     /// Grace's CLI, which fixes and blocks copy into Grace's folder for
-    /// Claude Code's hooks to run; `None` uses the copy already there.
+    /// the AIs' hooks to run; `None` uses the copy already there.
     pub cli: Option<PathBuf>,
 }
 
@@ -85,6 +88,13 @@ impl AppState {
     fn db_path(&self) -> PathBuf {
         self.opts.grace_home.join("grace.db")
     }
+
+    /// Where Grace's hooks go, by her settings as they are now.
+    fn hooks(&self) -> anyhow::Result<Hooks> {
+        let config = Config::load(&self.opts.grace_home)?;
+        let (env, cli) = (&self.opts.discovery, self.opts.cli.clone());
+        Ok(Hooks::new(env, &config, cli))
+    }
 }
 
 type Shared = Arc<AppState>;
@@ -104,6 +114,10 @@ pub fn router(opts: ApiOptions) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/doctor", get(doctor))
+        .route("/api/tools", get(handoffs::tools))
+        .route("/api/ask", get(ask::list))
+        .route("/api/ask/{tool}", post(ask::apply))
+        .route("/api/ask/{tool}/preview", get(ask::preview))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
@@ -133,7 +147,15 @@ pub fn router(opts: ApiOptions) -> Router {
             "/api/projects/{id}/brief/preview",
             get(left_off::brief_preview),
         )
+        .route(
+            "/api/projects/{id}/handoff",
+            get(handoffs::preview).post(handoffs::start),
+        )
+        .route("/api/handoffs/{mark}", get(handoffs::detail))
+        .route("/api/handoffs/{mark}/open", post(handoffs::open))
+        .route("/api/codex/hooks/open", post(handoffs::open_codex_hooks))
         .route("/api/projects", get(rules::list_projects))
+        .route("/api/projects/{id}/hooks", get(rules::project_hooks))
         .route(
             "/api/projects/{id}/rules",
             get(rules::project_rules).post(rules::add_rule),
@@ -397,8 +419,8 @@ async fn start_scan(State(state): State<Shared>) -> Response {
 }
 
 /// Reads new session data, checks whether the rules reached each project's
-/// latest session, looks for rules it broke, then writes the briefs for new
-/// sessions. A crash ends the job with an error, so the next scan can start.
+/// latest session and came along in its hand-offs, looks for rules it broke,
+/// then writes the briefs for new sessions. A crash ends the job with an error, so the next scan can start.
 /// What went wrong is logged as well as shown.
 fn run_scan(state: &AppState) {
     let result = crate::panics::caught(|| -> anyhow::Result<(ScanReport, anyhow::Result<_>)> {
@@ -413,6 +435,7 @@ fn run_scan(state: &AppState) {
             job.current = progress.current.clone();
         })?;
         crate::manifest::check_latest(&store)?;
+        crate::handoff::look_for_lost(&store)?;
         let found = crate::panics::caught(|| {
             crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
         });
@@ -459,6 +482,7 @@ async fn list_sessions(
             q: params.q,
             project: params.project,
             limit: params.limit.unwrap_or(200).min(1_000),
+            ..SessionQuery::default()
         })
     })
     .await?;

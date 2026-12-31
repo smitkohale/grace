@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0`, with M3 in it, is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-31. On Windows, crash reports now stay on the computer ("Before the public beta"); it goes out with the next release. So does "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. Before that, on 2026-12-29: M3 is on `main`, and so is Queue item 6: a check that fails now says so, in the window and in the tray. `0.3.0` is public as an early preview, installed on this machine first, and Mac installers now carry a valid signature (M3 progress). GitHub now keeps the account's email private (item 7). Next: M4, Hand-off. The maintainer wants Grace built to the end before more work on releases. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M4, Hand-off, on the branch `m4-hand-off` since 2026-12-29, from the plan the maintainer approved that day (`docs/plans/m4.md`; its checkboxes show where it stands). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2026-12-31. M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -31,6 +31,8 @@
 - **M2's merge commits keep their email address** (maintainer, 2026-12-11). GitHub made the merge commits for pull requests #1 and #2 with the account's personal address. Changing them would mean rewriting `main`, and GitHub would still show them on the pull requests. Queue item 7 keeps later merges on the no-reply address.
 - **No Linux AppImage** (maintainer, 2027-01-01). It carries GPL and LGPL system libraries, which R16 doesn't allow. Linux gets the `.deb`; systems that can't install one have no download for now. Details under "Other people's licenses" in the Queue.
 - **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` went public as a GitHub pre-release, and the first five-person test runs on it. The maintainer asked for it to be published before their own install check, so the release CLI's first scan was checked on real sessions instead, and the maintainer installs the Windows build before sending the link to anyone. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
+
+- **Build first, then production** (maintainer, 2026-12-29). Grace gets built to the end, M4 to M9, before any more work on releases, Windows signing, the website, auto-update, testers, the public beta or the launch. It replaces "publish as soon as possible" from 2026-12-17. `0.3.0`, which was nearly out, still gets finished. Spec §5 and §14 updated.
 
 ## Discovery findings (2026-11-27)
 
@@ -376,6 +378,23 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **Left over:** `C:\dev\grace-install-check\backup` holds the maintainer's Grace data from before the update, because `0.2.1` can't open the updated data. Delete it once they're happy with `0.3.0`.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
 
+## M4 progress (started 2026-12-29, last worked on 2026-12-31)
+
+Built test-first on `m4-hand-off`, at least one commit per task; `docs/plans/m4.md`'s checkboxes and "Decided on the way" notes have the details. Not pushed yet.
+
+- **Done:** Tasks 0 to 9. Left: the maintainer's clicks in the Queue (item 9), and the OK to push and open a pull request.
+- **The story, for real, on 2026-12-31:** one Claude Code session and three Codex chats in a throwaway project. Codex broke R1 after a hand-off without the rules, Grace said "Lost in hand-off" and cited a line in each chat, Fix it added the rules, and the next Codex chat had 4 of 4 and used `pnpm`.
+- **Speed, in a release build** (limits in spec §11):
+  - Home's data: 68 ms for 20 projects and 1,200 made-up sessions, slowest 95 ms (limit 250). On this machine's 26 real sessions from both tools: 19 ms, slowest 41 ms. Their first scan took 9.4 s, and the slowest page 84 ms.
+  - A hook's own time: 10.3 ms at p95 (limit 30). The note at a session's start: 1.5 ms.
+  - 100 MB of sessions: Claude Code's in 1.5 s, Codex's in 3.4 s (limit 10).
+  - The CLI: 12.4 MB (limit 15). Memory with the window open: 145 MB (limit 250).
+- **Found while measuring, and fixed:** 60 broken rules in a 60 MB Codex chat took 14 s to judge, because each one looked for the rule at every earlier compaction. Now it only looks there when the rule is gone, and all 60 take 5 s.
+- **The fresh review** found nothing critical, three important problems and seven small ones. Nine are fixed (`docs/plans/m4.md`, Task 9).
+- **Checked on 2026-12-31, after those fixes and with `main` merged in:** 623 Rust tests, 209 UI tests, 37 end-to-end tests, lint, licenses, the desktop app's lint, and the security checklist's searches.
+- **`serde_json` has one more feature on**, `float_roundtrip`: numbers in Claude Code's own settings come back exactly as they were. No new dependency in M4.
+- **Not tried for real:** the Codex desktop app, macOS and Linux (tests only).
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
@@ -397,8 +416,11 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - **Checked:** 349 Rust tests, 130 UI tests, 32 end-to-end tests, lint, licenses, and the desktop app's lint. One end-to-end test puts a file where Claude Code keeps its sessions, then puts them back and presses Try again. The desktop app was tried on made-up data by breaking its settings file: the tray said so within 3 s of the next change to a session, tried again within a minute, and went back to normal by itself once the file was mended.
 7. Done 2026-12-29, with the maintainer: "Keep my email addresses private" and "Block command line pushes that expose my email" are on in GitHub's email settings. So the merge commits GitHub makes use the no-reply address from now on, and its Merge button is safe to use. The three made before (M2's two and pull request 5's) stay as they are.
 8. Maintainer: find five people who didn't build Grace. `0.3.0` is public, so send them the README's download link and watch them set it up (spec §14). On Windows, check first whether Smart App Control is on: it can block Grace there, and there's no Run anyway. The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
+9. Maintainer: a few clicks that finish M4. They use your own Codex in VS Code, and nothing is sent until you press Enter. `0.3.0` doesn't have these buttons, so do it together with an agent and a test build, or with the next version.
+   - Press **Continue in Codex** in Grace, then **Open** if VS Code asks. Is the note in the message box? Does the right folder open when VS Code already has another one open?
+   - Press **Trust** on Codex's Hooks page after turning a block on.
 
-**Before the public beta (after M3)**
+**Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
 - An in-app "Send feedback" button that opens a prefilled GitHub issue. Until then, the README's "Report a problem" link opens the issue form in `.github/ISSUE_TEMPLATE/problem.yml`.
@@ -442,14 +464,14 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Running the same version's installer and choosing "Uninstall" keeps Grace's hook entries.
 - Undoing a block that created `settings.local.json` leaves an empty `.claude` folder, or a `{}` file after undos in another order.
 - The CLI's own AGENTS.md write still can't be undone once AGENTS.md is edited, unlike Connect's.
-- Found on 2026-12-29: when Claude Code's sessions folder is missing, or one project's folder in it can't be listed, those sessions leave Grace's list until it's back, and nothing says so. Tried on made-up data: with one folder, its problems stayed and weren't counted twice afterwards. `Adapter::discover` should report such folders, and a scan should keep their sessions. Best done before M4 adds a second adapter.
+- Found on 2026-12-29: when Claude Code's sessions folder is missing, or one project's folder in it can't be listed, those sessions leave Grace's list until it's back, and nothing says so. Tried on made-up data: with one folder, its problems stayed and weren't counted twice afterwards. Fixed the same day (M4 Task 2): `Adapter::discover` reports folders it couldn't list, and a scan keeps their sessions and names the folder.
 
 **Milestones** (each starts with a plan and the maintainer's OK, R2)
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
 - M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
-- M3 Where you left off. Then the public beta.
-- M4 Hand-off (Codex, "Continue in…"). Then the launch.
-- M5–M9 as in the spec.
+- M3 Where you left off: built (`docs/plans/m3.md`).
+- M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
+- M5–M9 as in the spec. Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
 

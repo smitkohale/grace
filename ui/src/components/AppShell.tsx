@@ -19,14 +19,19 @@ import { TrayNote } from "./TrayNote";
 
 function NavLink({
   href,
+  also = href,
   icon: Icon,
   children,
 }: {
   href: string;
+  /** Where else its pages are. */
+  also?: string;
   icon: typeof List;
   children: ReactNode;
 }) {
-  const [active] = useRoute(`${href}/*?`);
+  const [here] = useRoute(`${href}/*?`);
+  const [there] = useRoute(`${also}/*?`);
+  const active = here || there;
   return (
     <Link
       href={href}
@@ -110,7 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </NavLink>
             </li>
             <li>
-              <NavLink href="/projects" icon={FolderOpen}>
+              <NavLink href="/projects" also="/handoffs" icon={FolderOpen}>
                 {t.nav.projects}
               </NavLink>
             </li>
