@@ -351,6 +351,8 @@ export const api = {
       body: JSON.stringify({ done }),
     }),
   clearChat: () => request<{ messages: ChatMessage[] }>("/api/chat", { method: "DELETE" }),
+  suggest: (wanted: { job: string; free: boolean; local: boolean }) =>
+    request<Suggestions>("/api/suggest", { method: "POST", body: JSON.stringify(wanted) }),
   ais: () => request<Ais>("/api/ai"),
   pickAi: (id: string | null) =>
     request<Ais>("/api/ai/use", { method: "PUT", body: JSON.stringify({ id }) }),
@@ -1012,4 +1014,61 @@ export interface FilledAi {
   address?: string;
   key?: string;
   model?: string;
+}
+
+export type GoodAt =
+  | "coding"
+  | "hard_problems"
+  | "long_jobs"
+  | "everyday"
+  | "quick_jobs"
+  | "writing"
+  | "images";
+
+/** So many out of a total. */
+export interface Of {
+  count: number;
+  total: number;
+}
+
+/** An AI, with its catalog's facts and how its tool did for this person. */
+export interface Suggestion {
+  facts: {
+    id: string;
+    name: string;
+    provider: string;
+    good_at: GoodAt[];
+    why: string;
+    free: string | null;
+    /** US dollars for a million tokens. */
+    input: number | null;
+    output: number | null;
+    context: number;
+    ollama: string | null;
+    download_gb: number | null;
+    source: string;
+    last_verified: string;
+  };
+  /** The facts were read more than 60 days ago. */
+  old: boolean;
+  needs_gb: number | null;
+  /** The memory it needs is Grace's estimate, not its maker's number. */
+  estimated: boolean;
+  matches: GoodAt[];
+  reads_long_text: boolean;
+  yours: {
+    tool: ToolId;
+    name: string;
+    sessions: number;
+    enough: boolean;
+    arrived: Of;
+    broke: Of;
+    lost: Of;
+  } | null;
+}
+
+export interface Suggestions {
+  computer: { memory_gb: number | null; graphics: string | null; graphics_gb: number | null };
+  picks: Suggestion[];
+  too_big: number;
 }

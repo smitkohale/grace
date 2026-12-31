@@ -30,6 +30,7 @@ mod incidents;
 mod left_off;
 mod providers;
 mod rules;
+mod suggest;
 
 /// One file of the web UI, for `grace serve`.
 pub struct UiFile {
@@ -141,6 +142,7 @@ pub fn router(opts: ApiOptions) -> Router {
             "/api/ai/{id}",
             put(providers::save).delete(providers::remove),
         )
+        .route("/api/suggest", post(suggest::suggest))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))

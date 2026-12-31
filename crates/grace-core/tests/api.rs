@@ -1523,3 +1523,31 @@ fn a_key_is_never_in_a_file_a_log_or_an_answer() {
     let (_, ais) = server.call("DELETE", "/api/ai/other", None);
     assert_eq!(ais["set_up"], json!([]));
 }
+
+#[test]
+fn suggests_an_ai_with_both_parts() {
+    let server = start();
+    server.scanned();
+    let asked = json!({ "job": "Fix a bug in my shop" });
+    let found = server.ok("POST", "/api/suggest", Some(asked));
+    assert_eq!(found["job"]["good_at"], json!(["coding"]));
+    let picks = found["picks"].as_array().unwrap();
+    assert!(!picks.is_empty());
+    for pick in picks {
+        assert!(
+            pick["facts"]["source"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://")
+        );
+        assert!(pick["facts"]["last_verified"].is_string());
+        assert!(pick.as_object().unwrap().contains_key("yours"));
+    }
+    // Claude Code has a session here, so what it runs comes first.
+    assert_eq!(picks[0]["yours"]["name"], "Claude Code");
+    assert_eq!(picks[0]["yours"]["enough"], false);
+    let free = json!({ "job": "Fix a bug in my shop", "free": true });
+    let free = server.ok("POST", "/api/suggest", Some(free));
+    let free = free["picks"].as_array().unwrap();
+    assert!(free.iter().all(|pick| pick["facts"]["free"].is_string()));
+}

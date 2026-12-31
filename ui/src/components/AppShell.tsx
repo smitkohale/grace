@@ -8,6 +8,7 @@ import {
   Monitor,
   Moon,
   Plug,
+  Sparkles,
   Sun,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -159,6 +160,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             <li>
               <NavLink href="/sessions" icon={List}>
                 {t.nav.sessions}
+              </NavLink>
+            </li>
+            <li>
+              <NavLink href="/suggest" icon={Sparkles}>
+                {t.nav.suggest}
               </NavLink>
             </li>
             <li>

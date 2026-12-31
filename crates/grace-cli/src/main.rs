@@ -10,6 +10,7 @@ mod mcp;
 mod output;
 mod problems;
 mod rules;
+mod suggest;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -194,6 +195,23 @@ enum Command {
     /// Enter. Exits with 1 when some rules wouldn't arrive and you haven't
     /// said what to do about them.
     Handoff(handoff::Options),
+    /// Which AI suits a job, with the facts and how it did in your projects.
+    Suggest {
+        /// What you want to do, in your own words.
+        job: String,
+        /// Only ones that can be used for free.
+        #[arg(long)]
+        free: bool,
+        /// Only ones that run on this computer.
+        #[arg(long)]
+        local: bool,
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
+        /// Don't read new session data first.
+        #[arg(long)]
+        no_scan: bool,
+    },
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -394,6 +412,13 @@ fn main() -> ExitCode {
             all,
             no_scan,
         } => chat::run(question, project, all, no_scan),
+        Command::Suggest {
+            job,
+            free,
+            local,
+            json,
+            no_scan,
+        } => suggest::run(&job, free, local, json, no_scan),
         Command::Serve {
             port,
             open,

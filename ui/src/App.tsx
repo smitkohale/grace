@@ -17,6 +17,7 @@ import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
+import { Suggest } from "./routes/Suggest";
 import { Welcome } from "./routes/Welcome";
 import { WhyItBroke } from "./routes/WhyItBroke";
 import { YourRules } from "./routes/YourRules";
@@ -147,6 +148,11 @@ export function App() {
                 <WhyItBroke id={Number(params.id)} />
               </AppShell>
             )}
+          </Route>
+          <Route path="/suggest">
+            <AppShell>
+              <Suggest />
+            </AppShell>
           </Route>
           <Route path="/connections">
             <AppShell>
