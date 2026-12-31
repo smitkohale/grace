@@ -163,3 +163,21 @@ fn reason(block: &Block, matched: &str, input: &Value, project: &Path) -> String
     let rule = &block.rule;
     format!("{}: {} (Grace stopped {what}.)", rule.id, rule.text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A self-test's sample has to hold what the rule forbids, or it would
+    /// say that a block doesn't work.
+    #[test]
+    fn a_sample_of_a_new_file_holds_its_text() {
+        let sample = json!({ "file_path": "menu.md", "content": "Chai\n$4\n" });
+        let (tool, input) = as_codex_asks("Write", &sample);
+        assert_eq!(tool, "apply_patch");
+        assert_eq!(
+            input["command"],
+            "*** Begin Patch\n*** Add File: menu.md\n+Chai\n+$4\n*** End Patch"
+        );
+    }
+}

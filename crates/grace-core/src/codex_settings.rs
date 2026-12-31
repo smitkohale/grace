@@ -571,3 +571,26 @@ fn clear(group: &mut Value) {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Grace runs the command in a self-test, so she passes over one that a
+    /// shell would read something else into.
+    #[test]
+    fn splits_only_plain_commands() {
+        let words = split(r#""C:\Maple & Moss\grace.exe" hook codex"#).unwrap();
+        assert_eq!(words, [r"C:\Maple & Moss\grace.exe", "hook", "codex"]);
+        for other in [
+            "\"%TEMP%\\grace.exe\" hook",
+            "\"$HOME/grace.exe\" hook",
+            "\"`x`\" hook",
+            "grace.exe hook & del x",
+            "\"grace.exe hook",
+            "",
+        ] {
+            assert_eq!(split(other), None, "{other}");
+        }
+    }
+}

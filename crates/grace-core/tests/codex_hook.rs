@@ -234,6 +234,23 @@ fn the_chats_own_rules_count_wherever_a_command_runs() {
     assert!(here(Path::new("")));
     // So does a chat in a folder without rules, such as the one above.
     assert!(here(&s.chat(s.dir.path())));
+    // Another project's rules don't stand in for the chat's own.
+    fs::create_dir_all(elsewhere.join(".grace")).unwrap();
+    let theirs = format!("version = 1\n{MIGRATIONS}");
+    fs::write(elsewhere.join(".grace/keep.toml"), theirs).unwrap();
+    assert!(ask(&s.chat(&s.project)));
+}
+
+/// Codex's model reads the reason, so a long command doesn't fill it.
+#[test]
+fn a_long_match_is_cut_in_the_reason() {
+    let s = setup(&NPM.replace("install", "install.*"));
+    let command = format!("npm install {}", "left-pad ".repeat(500));
+    let Reply::Deny { reason, .. } = s.ask("Bash", &command) else {
+        panic!("let through");
+    };
+    assert!(reason.starts_with("R1: Use pnpm, never npm. (Grace stopped `npm install left-pad"));
+    assert!(reason.chars().count() < 300, "{}", reason.len());
 }
 
 #[test]
