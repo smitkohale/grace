@@ -19,6 +19,9 @@
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod web_view;
+
 use grace_core::api::{self, ApiOptions};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
@@ -174,6 +177,14 @@ fn open_window(app: &AppHandle) {
     };
     let dark = window_theme::was_dark(&paths::grace_home());
     let window = WebviewWindowBuilder::from_config(app, config).and_then(|builder| {
+        // If this fails there's no window, as when wry can't make its own:
+        // Grace never opens one that could send crash reports.
+        #[cfg(windows)]
+        let builder = {
+            let data_folder = app.path().app_local_data_dir()?;
+            builder
+                .with_environment(web_view::environment(&data_folder).map_err(anyhow::Error::from)?)
+        };
         match dark {
             Some(dark) => builder.background_color(paper(dark)),
             None => builder.visible(false),

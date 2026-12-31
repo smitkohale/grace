@@ -2,6 +2,12 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
+## Unreleased
+
+### Changed
+
+- **Crash reports stay on your computer (Windows).** If the part of Windows that draws Grace's window crashed, its report could go to Microsoft with some of what was open, when Windows was allowed to send optional diagnostic data. Grace now turns that off. The README's Privacy section says where the reports are.
+
 ## 0.3.0: Where you left off (2026-12-29, early preview)
 
 Open Grace, and Home says where you were in every project: what you last asked, what's left to do, and what to do next. None of this uses AI.
