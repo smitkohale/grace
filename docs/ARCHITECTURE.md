@@ -61,7 +61,7 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 | Folder | What's there |
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
-| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
+| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
 | `app/src-tauri/` | The desktop app, all in `src/main.rs`, with `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
@@ -70,7 +70,7 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 | `.github/workflows/` | `ci.yml` and `release.yml`. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
-Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, `grace mcp`, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
+Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
 
 ## 3. The engine, module by module
 
@@ -110,6 +110,10 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 **The hand-off (M4)**
 - `handoff.rs`: what it takes to carry on in another AI, the note's mark, and what arrived there (4.9). The note's words are in `resume.rs`.
 - `open_in.rs`: which app on this computer can start a chat with the other AI, and the link that opens it with the note typed in.
+
+**What the AIs can ask (M4)**
+- `mcp.rs`: the server behind `grace mcp`, one line of JSON-RPC per message. It works out which chat asks and in which folder, reads what's new in the sessions, and answers from the modules above. An AI can add a decision, a task or a report, and never changes or removes anything.
+- `ask.rs`: Grace's entry in each AI's own settings, `~/.claude.json` or Codex's `config.toml`. It holds Claude Code's own lock while it writes, shows only Grace's part, and keeps the copy of a private file out of Grace's folder.
 
 **Blocking (M2)**
 - `hook.rs`: what Claude Code runs (4.5): the check before a tool call, and what a new session is told. `hook/sample.rs` makes the self-test's sample calls.
@@ -237,7 +241,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 
 **Each project's `.grace/`**, safe to commit and share: `keep.toml`, reports in `incidents/` and tests in `tests/`.
 
-**Files Grace changes**, each shown first, backed up and undoable: Grace's block in `AGENTS.md`, the `@AGENTS.md` line in `CLAUDE.md`, and Grace's entries in `.claude/settings.local.json`.
+**Files Grace changes**, each shown first, backed up and undoable: Grace's block in `AGENTS.md`, the `@AGENTS.md` line in `CLAUDE.md`, Grace's entries in `.claude/settings.local.json` and in Codex's `hooks.json`, and her entry in `~/.claude.json` and Codex's `config.toml`, which lets that AI ask her.
 
 **The database** (`store/migrations.rs`). Never edit a released migration; add a new one.
 

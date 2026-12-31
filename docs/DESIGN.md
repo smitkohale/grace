@@ -120,6 +120,7 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Connections (Settings)
 - **What I read:** a switch for each AI whose sessions Grace can read, with the folder. Turning one off keeps what she has already read. When Codex has compressed some of its sessions, she says how many she can't read.
+- **Who can ask me:** a switch for each AI on this computer, off at first. Turning one on shows Grace's entry first, and it counts from the next chat. While it works, that AI can then look up the rules and where you left off, and save a decision, a task or a rule it broke.
 - **Changes to your files:** every change Grace made, with Undo.
 - Every tool, Connected or Not connected, with what Grace changed and an Undo button.
 - Ollama status, browser extension pairing, AI providers and keys (kept in the OS keychain), privacy, and "Remove Grace completely".

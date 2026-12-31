@@ -48,9 +48,10 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
   ```
 - [ ] `cargo test -p grace-core --test connect --test fixes` passes: writing with backups, and undo.
 
-## 7. Grace's hook can't be turned against you (M2)
+## 7. Grace's hook and server can't be turned against you (M2, M4)
 
 - [ ] `cargo test -p grace-core --test claude_settings --test hook` passes. Claude Code runs only Grace's own CLI, from Grace's folder, quoted so a path with a space or `&` stays one path (`command_quotes_a_path_with_spaces`). The hook only answers allow or refuse; it never runs the call itself.
+- [ ] `cargo test -p grace-core --test ask --test mcp` passes. An AI can ask Grace only after a yes, for each AI. It can add a decision (which has Undo), a task or a report, but not change a rule or remove anything, and secrets are taken out of what it saves. Claude Code's private settings are never shown, and never copied into Grace's folder.
 
 ## 8. Dependencies stay free and known (R16, R6)
 

@@ -139,7 +139,7 @@ Integration policy: interoperate through files, CLIs, plugins and MCP, with no h
 | UI | **React + TypeScript + Vite + Tailwind CSS + shadcn/ui (Radix) + React Flow** | Accessible components out of the box. One UI serves the desktop window and `grace serve`. |
 | Storage | **SQLite** (rusqlite, bundled, with FTS5) | One local file with full-text search. No server. |
 | Rules file | **TOML** via `toml_edit` | Easy to read and edit. Comments and formatting survive Grace's edits. |
-| MCP | **rmcp** (official Rust SDK) | The same `grace` binary serves MCP over stdio. |
+| MCP | Grace's own small server (`mcp.rs`), no SDK | The same `grace` binary serves MCP over stdio. It needs five methods and one line of JSON each way, so the official SDK (rmcp) would only add size. |
 | Local API and proxy | **axum + tokio** | Serves the UI, the browser extension and the Ollama proxy. |
 | Secrets | **keyring** crate | OS keychain on Windows, macOS and Linux. |
 | Browser extension | **WXT + TypeScript** (Manifest V3) | One codebase for Chromium browsers; Firefox later. |
@@ -180,7 +180,7 @@ grace/
 - **`grace` binary (grace-cli):**
   - CLI commands for power users and automation.
   - `grace hook <tool> <event>`: the fast path that agent hooks call.
-  - `grace mcp`: MCP server over stdio.
+  - `grace mcp claude-code|codex`: MCP server over stdio, which those AIs start with each chat.
   - `grace serve`: local API plus the embedded UI (`ui/dist` via `rust-embed`), for headless or remote machines.
   - `grace proxy ollama` (M6).
 - **Desktop app (Tauri):**
@@ -436,6 +436,9 @@ Shows what you worked on and where you left off, across tools.
 - A rule that reached the first tool but not the second gets the verdict **Lost in hand-off** when it breaks (§8.3). Before that, Grace sends one notification for each hand-off that lost rules. It leaves out rules that the person knew wouldn't load, and those they changed or removed since.
 - One project timeline across Claude Code and Codex sessions.
 - **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop` (a stub until M7). Connected through each tool's settings, off at first.
+  - `get_context` leaves out the chat that asks: that one isn't where you left off.
+  - An AI can add, never change or remove. Every decision it saves is on Connections with Undo, and goes into AGENTS.md only if Grace's block is there already.
+  - What an AI reports about itself is a break found by `report`. It gets a verdict like a flag does, and no notification. The AI's own words are labelled "model opinion" (R10).
 - **User sees:** "Continue in Codex" on the project card and the project page; a page for each hand-off that says what to do next, and then what arrived; the hand-off on the timeline; and one status cube per AI beside each rule. Codex's sessions have a switch on Connections. People who already use Grace are asked once, on Home.
 - CLI: `grace handoff [project] --to codex [--from claude-code] [--last]`. It prints the note, copies it and opens the other tool. When some rules wouldn't arrive, it says which, shows the change and stops (exit code 1): `--yes` makes the change and carries on, `--without-rules` goes on as it is. `--print` only prints the note.
 - **Demo to record:** Claude Code follows R1 → "Continue in Codex" → Codex breaks R1 → Grace shows the exact step and turn where R1 got lost, and fixes it.
@@ -516,6 +519,12 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
   - PreToolUse input includes `tool_use_id`, `cwd`, `permission_mode` and `transcript_path`. The Windows shell tool is named `PowerShell`. After a compaction, SessionStart runs with `source: "compact"`, and its `additionalContext` reaches the model.
   - A refusal takes about 0.1 s end to end on a Windows 11 laptop with 8 GB of RAM (p50 107 ms, p95 175 ms), though Grace's own share is under 2 ms (§11's budget is 30 ms). The rest is Claude Code starting the hook through Git Bash (about 40 ms) and handling its reply.
 - **Connect Codex (M4):** through its settings files, not a plugin; the plugin comes with the launch. Blocks need one entry in `~/.codex/hooks.json`, which covers every project. It's shown first, backed up and undoable, and Grace leaves the rest of the file alone.
+- **Letting an AI ask Grace (M4):** one entry called `grace` among the servers the AI starts, in its own settings for all projects. It's switched on Connections, off at first. The preview shows Grace's entry only, because the rest of the file can be private. What Grace saw, with both real programs and a pretend model (2026-12-31):
+  - Claude Code 2.1.358 reads `mcpServers` in `~/.claude.json` (inside `CLAUDE_CONFIG_DIR` when that's set), without the `claude` command being installed. It rewrites that file every few seconds and locks it with a folder, `.claude.json.lock`, so Grace takes the same lock. The file holds account details, so its backup stays with Claude Code's own, in `~/.claude/backups`.
+  - Claude Code gives the server `CLAUDE_PROJECT_DIR` and `CLAUDE_CODE_SESSION_ID`, and each call its `claudecode/toolUseId`. It loads the tools when it wants one, so the server's `instructions` have to say what they're for.
+  - In a chat that a program started (`claude -p`), `promptIndex` stays 0, so the session counts no turns though its events have one.
+  - Codex reads `[mcp_servers.grace]` in `config.toml`. It passes on few environment variables, so the entry names Grace's and Codex's folders when they aren't the usual ones. Each call says which chat asks (`threadId`) and in which folder.
+  - A call took 0.07 to 0.27 s in Codex.
 - **Codex hooks, as observed** (0.180.0-alpha.5.1 on Windows, 2026-12-29, in a test copy with its own settings folder and a pretend model):
   - A hook does nothing until the person presses Trust on Codex's Hooks page. Until then the command goes ahead, and `codex exec` says nothing about it. Grace never presses Trust.
   - Trust belongs to the entry's exact words and its place in the file. So Grace's entry goes last, and changing it means trusting it again. `hooks.state` in `config.toml` shows whether it's trusted or switched off.
