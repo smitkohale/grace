@@ -8,6 +8,10 @@ What changed in each version of Grace, newest first. Versions before 0.2.0 were 
 
 - **About Grace**, at the bottom of the sidebar: which version you have, and the license of every font, library and other part Grace is built with. Earlier versions didn't carry these texts.
 
+### Changed
+
+- **Crash reports stay on your computer (Windows).** If the part of Windows that draws Grace's window crashed, its report could go to Microsoft with some of what was open, when Windows was allowed to send optional diagnostic data. Grace now turns that off. The README's Privacy section says where the reports are.
+
 ### Fixed
 
 - Pressing Skip setup right after Continue could still take you to the next setup step. Now you stay on Home.
