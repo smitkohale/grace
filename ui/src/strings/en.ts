@@ -1,7 +1,15 @@
 // Every string the UI shows, in one place (spec §11: i18n-ready).
 // Voice and wording follow docs/DESIGN.md §4 and §5.
 
-import type { BoundaryKind, Count, Got, HandoffApp, NoteArrived, ToolId } from "../lib/api";
+import type {
+  BoundaryKind,
+  Count,
+  FoundKind,
+  Got,
+  HandoffApp,
+  NoteArrived,
+  ToolId,
+} from "../lib/api";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const list = (words: string[], last: string) =>
@@ -43,6 +51,7 @@ export const en = {
     problems: "Problems",
     sessions: "Sessions",
     connections: "Connections",
+    ask: "Ask Grace",
     about: "About Grace",
     theme: {
       system: "Theme: match system",
@@ -58,6 +67,7 @@ export const en = {
     dismiss: "Got it",
   },
   onboarding: {
+    optional: "One last thing, if you like",
     step: (n: number, total: number) => `Step ${n} of ${total}`,
     steps: 4,
     skip: "Skip setup",
@@ -393,6 +403,131 @@ export const en = {
     error: "I couldn't check who can ask me. Your data is safe.",
   },
   // Carrying on in another AI (DESIGN §5: "Continue in…").
+  ais: {
+    heading: "Who writes my answers",
+    help: "Ask Grace works without an AI: I show what I find. With one, I put it into words. Before a question leaves this computer, I show you exactly what goes out.",
+    none: "No AI writes my answers now. You see what I find.",
+    addOllama: "Use one on this computer",
+    addKey: "Use an API key",
+    answering: "Answers now",
+    use: "Use this one",
+    stopUsing: "Stop using it",
+    change: "Change",
+    changeName: (name: string) => `Change ${name}`,
+    remove: "Remove",
+    removeName: (name: string) => `Remove ${name}`,
+    removeSure: (name: string) => `Remove ${name}, and its key from this computer?`,
+    removeOllama: "Stop using Ollama? Ollama itself and its models stay.",
+    removeYes: "Remove it",
+    keep: "Keep it",
+    notNow: "Not now",
+    which: "Whose AI",
+    other: "Another one, by its address",
+    address: "Its address for OpenAI-compatible apps",
+    key: "API key",
+    keyIfNeeded: "API key, if it needs one",
+    keepKey: "Leave empty to keep the saved one",
+    keyKept:
+      "I keep the key in this computer's own keychain, never in a file, and send it only to this AI.",
+    getKey: "Get one at",
+    copy: "Copy",
+    copied: "Copied",
+    check: "Check it",
+    works: "That works.",
+    model: "Model",
+    pickModel: "Pick a model",
+    cloudModel: " (cloud)",
+    save: "Save and use it",
+    noOllama:
+      "Ollama isn't running. It's a free app that runs AIs on your computer. Install and open it, then look again.",
+    noModels: "Ollama has no models yet. Get one in the Ollama app, then look again.",
+    lookAgain: "Look again",
+    error: "I couldn't do that. Nothing was changed. Try again.",
+    loadError: "I couldn't check your AIs. Your data is safe. Try again.",
+  },
+  brain: {
+    pageTitle: "Pick a brain",
+    title: "Want me to answer questions?",
+    subtitle:
+      "You can ask me about your work on every screen. This is optional, and you can change it later in Connections.",
+    pick: "Pick a brain",
+    options: {
+      none: { name: "No AI", help: "I show you what I find. Nothing leaves this computer." },
+      ollama: { name: "On this computer (Ollama)", help: "Free and private, but slower." },
+      key: {
+        name: "Use an API key (free or paid)",
+        help: "Quicker. I show you what goes out each time.",
+      },
+    },
+    done: "Done",
+  },
+  chat: {
+    heading: "Ask Grace",
+    close: "Close Ask Grace",
+    empty:
+      "Ask me what you decided, what broke, or where you left off. I look in your own sessions, tasks and rules.",
+    examples: ["Where did I leave off?", "What did we decide?", "Add a task: "],
+    about: "Look in",
+    everywhere: "All projects",
+    model: "Who answers",
+    noAi: "No AI: just what I find",
+    here: (model: string) => `${model} (on this computer)`,
+    cloud: (name: string, model: string) => `${name}: ${model} (cloud)`,
+    setUp: "Set up an AI",
+    question: "Your question",
+    placeholder: "Ask about your work…",
+    ask: "Ask",
+    you: "You",
+    grace: "Grace",
+    opinion: "Model opinion",
+    from: (model: string) => `from ${model}`,
+    waiting: (model: string) => `${model} is reading my notes. The first words can take a while.`,
+    writing: "The answer is coming.",
+    ready: "The answer is here.",
+    stop: "Stop",
+    cut: "The answer was cut off.",
+    noSource: "It names no source, so check it against what I found.",
+    found: "What I found",
+    nothing: "I found nothing about that in your sessions, tasks, rules or decisions.",
+    source: (n: number) => `Source ${n}`,
+    open: "Open",
+    kind: {
+      asked: (tool: string) => `You asked ${tool}`,
+      answered: (tool: string) => `${tool} answered`,
+      did: (tool: string) => `${tool} did`,
+      rule: () => "Rule",
+      decision: () => "Decision",
+      task: () => "Task",
+      problem: () => "Problem",
+      left_off: () => "Where you left off",
+    } satisfies Record<FoundKind, (tool: string) => string>,
+    anAi: "An AI",
+    going: (to: string) => `Going to ${to} (cloud)`,
+    what: (notes: number, hidden: number) =>
+      `Your question and ${plural(notes, "note", "notes")}. ${
+        hidden === 0
+          ? "I found no secrets to hide."
+          : `${plural(hidden, "secret or address", "secrets or addresses")} hidden.`
+      }`,
+    seeAll: "See it all",
+    exactly: (address: string) => `Exactly this goes to ${address}:`,
+    send: "Send",
+    cancel: "Cancel",
+    change: {
+      add: (text: string, project: string) => `Add a task to ${project}: “${text}”`,
+      finish: (text: string, project: string) => `Mark as done in ${project}: “${text}”`,
+      reword: (text: string, from: string) => `Change “${from}” to “${text}”`,
+    },
+    changed: { add: "Added", finish: "Done", reword: "Changed" },
+    undo: "Undo",
+    clear: "Clear this chat",
+    clearSure: "Clear it for good?",
+    clearYes: "Clear it",
+    clearNo: "Keep it",
+    kept: "Chats stay on this computer.",
+    error: "I couldn't do that. Your data is safe. Try again.",
+    loadError: "I couldn't open the chat. Your data is safe. Try again.",
+  },
   handoff: {
     continueIn: (tool: string) => `Continue in ${tool}`,
     continueLabel: (tool: string, project: string) => `Continue in ${tool}: ${project}`,

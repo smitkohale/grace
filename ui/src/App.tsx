@@ -11,6 +11,7 @@ import { ContinueIn } from "./routes/ContinueIn";
 import { FindTools } from "./routes/FindTools";
 import { HandoffPage } from "./routes/HandoffPage";
 import { Home } from "./routes/Home";
+import { PickBrain } from "./routes/PickBrain";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
@@ -68,6 +69,9 @@ export function App() {
           </Route>
           <Route path="/welcome/connect/:id">
             {(params) => <ConnectStep projectId={Number(params.id)} />}
+          </Route>
+          <Route path="/welcome/brain">
+            <PickBrain />
           </Route>
           <Route path="/home">
             <AppShell>
