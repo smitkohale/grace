@@ -1,6 +1,6 @@
 //! OpenAI's chat requests, which many free and paid services take.
 
-use super::{Answer, Model, Prepared, Provider, Question, Role, Trouble, http, proposal};
+use super::{Answer, Model, Prepared, Provider, Question, Trouble, http, proposal};
 use crate::keys::Key;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -56,17 +56,12 @@ pub(super) fn models(provider: &Provider, key: Option<&Key>) -> Result<Vec<Model
 }
 
 pub(super) fn body(provider: &Provider, question: &Question) -> Value {
-    let mut messages = vec![json!({ "role": "system", "content": question.system })];
-    messages.extend(question.turns.iter().map(|turn| {
-        let role = match turn.role {
-            Role::User => "user",
-            Role::Assistant => "assistant",
-        };
-        json!({ "role": role, "content": turn.text })
-    }));
     let mut body = json!({
         "model": provider.model,
-        "messages": messages,
+        "messages": [
+            { "role": "system", "content": question.system },
+            { "role": "user", "content": question.text },
+        ],
         "stream": true,
     });
     if question.proposals {

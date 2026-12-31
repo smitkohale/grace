@@ -7,7 +7,7 @@ import { t } from "../strings/en";
 import { BusyButton } from "./ui/busy-button";
 import { Button } from "./ui/button";
 
-const FIELD = "mt-1 block w-full rounded-control border border-line bg-surface px-3 py-2 text-ink";
+const FIELD = "mt-1 block w-full rounded-control border border-muted bg-surface px-3 py-2 text-ink";
 
 /** An address to open in a browser, with a button that copies it. */
 export function Address({ url }: { url: string }) {

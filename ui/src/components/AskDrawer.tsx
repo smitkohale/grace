@@ -28,7 +28,7 @@ import { BusyButton } from "./ui/busy-button";
 import { Button } from "./ui/button";
 
 const CHAT = ["chat"];
-const FIELD = "min-w-0 rounded-control border border-line bg-surface px-2 py-1.5 text-ink";
+const FIELD = "min-w-0 rounded-control border border-muted bg-surface px-2 py-1.5 text-ink";
 
 /** Ask Grace, on the right of every screen (DESIGN §3). */
 export function AskDrawer() {
@@ -348,6 +348,7 @@ function Exchange({
           </div>
         )}
         {message.state === "answered" &&
+          message.answer &&
           !message.by_grace &&
           (message.cut || !message.cited.length) && (
             <p className="text-sm text-muted">{message.cut ? t.chat.cut : t.chat.noSource}</p>
@@ -493,7 +494,7 @@ function Preview({
           readOnly
           rows={12}
           aria-label={t.chat.seeAll}
-          className="mt-1 w-full resize-y rounded-control border border-line bg-paper p-2 font-mono text-xs"
+          className="mt-1 w-full resize-y rounded-control border border-muted bg-paper p-2 font-mono text-xs"
           value={preview.body}
         />
       </details>

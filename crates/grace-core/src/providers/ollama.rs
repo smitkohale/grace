@@ -2,7 +2,7 @@
 //! request: by default Ollama uses 4,096 tokens on a small computer and cuts
 //! what doesn't fit from the front, without a word.
 
-use super::{Answer, Model, Prepared, Provider, Question, Role, Trouble, http, proposal};
+use super::{Answer, Model, Prepared, Provider, Question, Trouble, http, proposal};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
@@ -77,17 +77,12 @@ pub(super) fn about(provider: &Provider) -> Result<About, Trouble> {
 }
 
 pub(super) fn body(provider: &Provider, question: &Question, about: &About) -> Value {
-    let mut messages = vec![json!({ "role": "system", "content": question.system })];
-    messages.extend(question.turns.iter().map(|turn| {
-        let role = match turn.role {
-            Role::User => "user",
-            Role::Assistant => "assistant",
-        };
-        json!({ "role": role, "content": turn.text })
-    }));
     let mut body = json!({
         "model": provider.model,
-        "messages": messages,
+        "messages": [
+            { "role": "system", "content": question.system },
+            { "role": "user", "content": question.text },
+        ],
         "stream": true,
         "options": { "num_ctx": WINDOW, "num_predict": ANSWER, "temperature": 0.2 },
     });

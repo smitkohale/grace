@@ -294,7 +294,14 @@ fn a_follow_up_takes_the_question_before_it_along() {
     let next = ask(&fixture, &config, &project, "And when was that?");
     assert_eq!(next.notes, first.notes, "still about npm");
     let body = next.preview.unwrap().body;
-    assert!(body.contains("Why no npm?") && body.contains("Installs were slow."));
+    assert!(body.contains("Asked before: Why no npm?"));
+    // A small model would copy its style, without the numbers.
+    assert!(!body.contains("Installs were slow."), "{body}");
+    let another = StandIn::new(|_| Reply::error(404, "{}"));
+    let bigger = with(Some(cloud(&another)));
+    let next = ask(&fixture, &bigger, &project, "And when was that?");
+    let body = next.preview.unwrap().body;
+    assert!(body.contains("Installs were slow.") && !body.contains("slow [1]"));
 
     let elsewhere = chat::ask(&fixture.store, &config, Path::new(""), None, "And npm?");
     let body = elsewhere.unwrap().preview.unwrap().body;

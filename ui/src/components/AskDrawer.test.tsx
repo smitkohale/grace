@@ -166,13 +166,14 @@ describe("Ask Grace", () => {
     const answered: ChatMessage = {
       ...message,
       state: "answered",
-      answer: "Sure.",
+      answer: null,
       changes: [change],
     };
     open([answered]);
     const button = await screen.findByRole("button", {
       name: "Add a task to Maple & Moss: “Order tiles”",
     });
+    expect(screen.queryByText(/names no source/)).toBeNull();
     expect(api.setChatChange).not.toHaveBeenCalled();
     vi.mocked(api.setChatChange).mockResolvedValue({
       ...answered,

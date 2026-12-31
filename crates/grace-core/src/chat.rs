@@ -8,7 +8,7 @@
 
 use crate::config::Config;
 use crate::keys::Keys;
-use crate::providers::{self, Prepared, Proposal, Provider, Question, Role, Trouble, Turn};
+use crate::providers::{self, Prepared, Proposal, Provider, Question, Trouble};
 use crate::search::{self, Found, FoundKind};
 use crate::store::Store;
 use crate::{Redactor, resume, tasks, timefmt, truncate_chars};
@@ -46,6 +46,9 @@ struct Fit {
     notes: usize,
     note_chars: usize,
     earlier: usize,
+    /// How much of each earlier answer. A small model copies its style, and
+    /// stops naming its sources, so it gets only the earlier question.
+    answer_chars: usize,
 }
 
 fn fit(provider: Option<&Provider>) -> Fit {
@@ -54,11 +57,13 @@ fn fit(provider: Option<&Provider>) -> Fit {
             notes: 5,
             note_chars: 300,
             earlier: 1,
+            answer_chars: 0,
         },
         _ => Fit {
             notes: 8,
             note_chars: search::TEXT_CHARS,
             earlier: 2,
+            answer_chars: 400,
         },
     }
 }
@@ -204,7 +209,7 @@ pub fn ask(
     }
 
     let prepared = provider.map(|provider| {
-        let question = in_words(&question, &notes, &earlier);
+        let question = in_words(&question, &notes, &earlier, fit.answer_chars);
         providers::prepare(provider, &question).map_err(|trouble| trouble.sentence(provider))
     });
     let (state, request, trouble) = match prepared {
@@ -241,22 +246,21 @@ fn kept(store: &Store) -> Result<Message> {
 }
 
 /// The question the way an AI gets it.
-fn in_words(question: &str, notes: &[Found], earlier: &[Message]) -> Question {
-    let mut turns = Vec::new();
-    for message in earlier {
-        turns.push(Turn {
-            role: Role::User,
-            text: message.question.clone(),
-        });
-        turns.push(Turn {
-            role: Role::Assistant,
-            // Its numbers were for other notes.
-            text: truncate_chars(
-                &CITED.replace_all(message.answer.as_deref().unwrap_or_default(), ""),
-                400,
-            ),
-        });
-    }
+fn in_words(question: &str, notes: &[Found], earlier: &[Message], answer_chars: usize) -> Question {
+    // As background, not as the model's own words. The numbers in an earlier
+    // answer were for other notes, so they go.
+    let before: String = earlier
+        .iter()
+        .map(|message| {
+            let answer = message.answer.as_deref().unwrap_or_default();
+            let answer = truncate_chars(&CITED.replace_all(answer, ""), answer_chars);
+            let answered = match answer_chars {
+                0 => String::new(),
+                _ => format!("Answered: {answer}\n"),
+            };
+            format!("Asked before: {}\n{answered}\n", message.question)
+        })
+        .collect();
     let listed: Vec<String> = notes
         .iter()
         .enumerate()
@@ -266,10 +270,13 @@ fn in_words(question: &str, notes: &[Found], earlier: &[Message]) -> Question {
         true => "(nothing found)".to_string(),
         false => listed.join("\n"),
     };
-    turns.push(Turn {
-        role: Role::User,
-        text: format!("Notes:\n{listed}\n\nQuestion: {question}"),
-    });
+    // Small models forget the numbers unless it's the last thing they read.
+    let text = match notes.is_empty() {
+        true => format!("{before}Notes:\n{listed}\n\nQuestion: {question}"),
+        false => format!(
+            "{before}Notes:\n{listed}\n\nQuestion: {question}\n\n(End each sentence with its note's number, like [1].)"
+        ),
+    };
     // Small models reach for tools whenever they have any.
     let proposals = ABOUT_TASKS.is_match(question);
     Question {
@@ -277,7 +284,7 @@ fn in_words(question: &str, notes: &[Found], earlier: &[Message]) -> Question {
             true => format!("{INSTRUCTIONS}{WITH_TOOLS}"),
             false => INSTRUCTIONS.to_string(),
         },
-        turns,
+        text,
         proposals,
     }
 }

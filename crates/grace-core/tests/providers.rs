@@ -4,7 +4,7 @@ mod standin;
 
 use grace_core::keys::Key;
 use grace_core::providers::{
-    self, Answer, Kind, Proposal, Provider, Question, Role, Trouble, Turn, prepare, send,
+    self, Answer, Kind, Proposal, Provider, Question, Trouble, prepare, send,
 };
 use serde_json::Value;
 use standin::{Reply, StandIn, ollama, ollama_says};
@@ -14,10 +14,7 @@ const KEY: &str = "gsk_planted-key-0123456789";
 fn question() -> Question {
     Question {
         system: "Answer from the notes.".into(),
-        turns: vec![Turn {
-            role: Role::User,
-            text: "Why pnpm?".into(),
-        }],
+        text: "Why pnpm?".into(),
         proposals: true,
     }
 }

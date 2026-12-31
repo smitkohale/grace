@@ -1,7 +1,7 @@
 //! Anthropic's own API. Its OpenAI-compatible address is mainly meant for
 //! trying things out, so Grace doesn't use it.
 
-use super::{Answer, Model, Prepared, Provider, Question, Role, Trouble, http, proposal};
+use super::{Answer, Model, Prepared, Provider, Question, Trouble, http, proposal};
 use crate::keys::Key;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -52,23 +52,12 @@ fn takes_effort(model: &str) -> bool {
 }
 
 pub(super) fn body(provider: &Provider, question: &Question) -> Value {
-    let messages: Vec<Value> = question
-        .turns
-        .iter()
-        .map(|turn| {
-            let role = match turn.role {
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            };
-            json!({ "role": role, "content": turn.text })
-        })
-        .collect();
     let mut body = json!({
         "model": provider.model,
         "max_tokens": LONGEST,
         "stream": true,
         "system": question.system,
-        "messages": messages,
+        "messages": [{ "role": "user", "content": question.text }],
     });
     if takes_effort(&provider.model) {
         body["output_config"] = json!({ "effort": "low" });

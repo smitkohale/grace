@@ -86,6 +86,8 @@ it("shows both parts on every suggestion, with where the facts are from", async 
     expect(within(card).getByText("maker.example/models")).toBeInTheDocument();
   }
   const [first, second] = cards as [HTMLElement, HTMLElement];
+  const price = "$4.00 in and $20.00 out for a million tokens, with an API key";
+  expect(within(first).getByText(price)).toBeInTheDocument();
   expect(within(first).getByText("212 of 220")).toBeInTheDocument();
   expect(within(first).getByText("3 of 40")).toBeInTheDocument();
   expect(within(first).getByText("no hand-offs yet")).toBeInTheDocument();

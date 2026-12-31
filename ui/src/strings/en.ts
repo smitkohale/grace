@@ -435,7 +435,7 @@ export const en = {
     freeUse: "Free",
     price: "Price",
     dollars: (input: number, output: number) =>
-      `${input.toFixed(2)} in and ${output.toFixed(2)} out for a million tokens, with an API key`,
+      `$${input.toFixed(2)} in and $${output.toFixed(2)} out for a million tokens, with an API key`,
     reads: "Reads at once",
     tokens: (n: number) => `up to ${n.toLocaleString("en")} tokens`,
     needs: "Needs",

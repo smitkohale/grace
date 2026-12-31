@@ -203,25 +203,11 @@ pub fn checked_address(typed: &str) -> Result<String> {
     bail!("{bad}");
 }
 
-/// Who a message is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    User,
-    Assistant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Turn {
-    pub role: Role,
-    pub text: String,
-}
-
 /// What to ask, before it's put the way a provider wants it.
 #[derive(Debug, Clone)]
 pub struct Question {
     pub system: String,
-    pub turns: Vec<Turn>,
+    pub text: String,
     /// Whether the model may propose changes to tasks.
     pub proposals: bool,
 }
