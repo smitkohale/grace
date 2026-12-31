@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
@@ -343,6 +343,65 @@ function codexAsks(command: string): string {
     },
   });
 }
+
+/** Calls a tool as Codex would, through the entry in its settings. */
+function codexCalls(settings: string, name: string, args: object): string {
+  const text = readFileSync(settings, "utf8");
+  // JSON reads TOML's double-quoted strings; Windows paths come in single quotes.
+  const value = (key: string) => {
+    const found = text.match(new RegExp(`${key} = ("[^"]*"|'[^']*')`))?.[1] ?? "";
+    return found.startsWith("'") ? found.slice(1, -1) : JSON.parse(found);
+  };
+  const params = { name, arguments: args };
+  const { stdout } = spawnSync(value("command"), ["mcp", "codex"], {
+    cwd: project.path,
+    encoding: "utf8",
+    input: `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params })}\n`,
+    env: {
+      ...process.env,
+      CLAUDE_PROJECT_DIR: "",
+      GRACE_HOME: value("GRACE_HOME"),
+      GRACE_DISCOVERY_HOME: resolve(settings, "../.."),
+    },
+  });
+  return JSON.parse(stdout).result.content[0].text;
+}
+
+test("Codex can ask Grace once I let it, and what it saves can be undone", async ({ page }) => {
+  const before = snapshot(project.path);
+  const settings = resolve(chats, "../config.toml");
+  expect(existsSync(settings)).toBe(false);
+  await start(page);
+  await open(page, "#/connections");
+  const asking = page.getByRole("region", { name: "Who can ask me" });
+  const codex = asking.getByRole("switch", { name: "Let Codex ask me" });
+  await expect(codex).not.toBeChecked({ timeout: 20_000 });
+  await codex.click();
+  await asking.getByText("Show exact changes").click();
+  await expect(asking.getByText("[mcp_servers.grace]")).toBeVisible({ timeout: 20_000 });
+  expect(existsSync(settings), "nothing is written before the yes").toBe(false);
+  await expectReadable(page);
+  await asking.getByRole("button", { name: "Turn on" }).click();
+  await expect(asking.getByText("Codex can ask me from your next chat on.")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(codex).toBeChecked();
+
+  expect(codexCalls(settings, "list_rules", {})).toContain(`[R1] ${R1}`);
+  const decision = "Sell figs by weight.";
+  expect(codexCalls(settings, "add_decision", { decision })).toContain("Recorded as D");
+  await page.reload();
+  const saved = page.getByRole("listitem").filter({ hasText: `Codex recorded decision` });
+  await saved.getByRole("button", { name: /^Undo/ }).click({ timeout: 20_000 });
+  await expect(saved.getByText("Undone")).toBeVisible({ timeout: 20_000 });
+  expectSameFiles(before, snapshot(project.path));
+
+  const again = page.getByRole("region", { name: "Who can ask me" });
+  await again.getByRole("switch", { name: "Let Codex ask me" }).click();
+  await again.getByRole("button", { name: "Turn off" }).click();
+  await expect(again.getByText(/^Codex won't ask me any more/)).toBeVisible({ timeout: 20_000 });
+  expect(readFileSync(settings, "utf8")).not.toContain("grace");
+});
 
 test("a block waits for Trust in Codex, works there, and goes again", async ({ page }) => {
   const before = snapshot(project.path);

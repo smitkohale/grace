@@ -394,6 +394,15 @@ describe("Why it broke", () => {
     expect(screen.getByText("Line 9, turn 3")).toBeInTheDocument();
   });
 
+  it("labels what the AI says about it as its opinion", async () => {
+    const one = { ...incident().breaks[0], found_by: "report" as const, matched: null };
+    current = incident({ breaks: [{ ...one, note: "I ran npm." }] as typeof current.breaks });
+    show();
+    expect(
+      await screen.findByText("Claude Code's note (model opinion): I ran npm."),
+    ).toBeInTheDocument();
+  });
+
   it("says when the problem isn't there", async () => {
     vi.mocked(api.incident).mockRejectedValue(new ApiError(404, '{"error":"Not found."}'));
     show();

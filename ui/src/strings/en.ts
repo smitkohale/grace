@@ -382,6 +382,15 @@ export const en = {
     notNow: "Not now",
     error: "I couldn't save that. Your data is safe. Try again.",
   },
+  asking: {
+    heading: "Who can ask me",
+    help: "While you work, an AI can look up your rules and where you left off, and save a decision, a task or a rule it broke. It can't change or remove anything.",
+    label: (tool: string) => `Let ${tool} ask me`,
+    from: "Starts with your next chat.",
+    on: (tool: string) => `${tool} can ask me from your next chat on.`,
+    off: (tool: string) => `${tool} won't ask me any more, from your next chat on.`,
+    error: "I couldn't check who can ask me. Your data is safe.",
+  },
   // Carrying on in another AI (DESIGN §5: "Continue in…").
   handoff: {
     continueIn: (tool: string) => `Continue in ${tool}`,
@@ -524,6 +533,8 @@ export const en = {
       low: "Low confidence",
     },
     note: (note: string) => `Your note: ${note}`,
+    // What an AI says is its opinion, not evidence (spec §4).
+    itsNote: (tool: string, note: string) => `${tool}'s note (model opinion): ${note}`,
     breaks: (rule: string, n: number) => `${rule} broke ${n} times in this session.`,
     breakAt: (line: number, turn: number | null) =>
       turn === null ? `Line ${line}` : `Line ${line}, turn ${turn}`,

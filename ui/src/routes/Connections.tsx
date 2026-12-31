@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
+import { PreviewSwitch } from "../components/PreviewSwitch";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -34,6 +35,7 @@ export function Connections() {
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.connections.title}</h1>
       <Readers />
+      <Askers />
       <Changes />
     </div>
   );
@@ -89,6 +91,46 @@ function Readers() {
   );
 }
 
+/** A switch for each AI that could ask Grace, with the change it makes shown first. */
+function Askers() {
+  const headingId = useId();
+  const queryClient = useQueryClient();
+  const askers = useQuery({ queryKey: ["askers"], queryFn: api.askers });
+  if (askers.data?.length === 0) return null;
+  return (
+    <section className="mt-8" aria-labelledby={headingId}>
+      <h2 id={headingId} className="font-display text-lg font-semibold">
+        {t.asking.heading}
+      </h2>
+      <p className="text-muted">{t.asking.help}</p>
+      {askers.isPending && <Skeleton className="mt-3 h-20" />}
+      {askers.isError && (
+        <p role="alert" className="mt-2 text-coral">
+          {t.asking.error}
+        </p>
+      )}
+      <ul className="mt-3 grid gap-3 md:grid-cols-2">
+        {askers.data?.map(({ tool, name, on }) => (
+          <li key={tool} className="min-w-0">
+            <Card className="h-full px-4 py-3">
+              <PreviewSwitch
+                on={on}
+                label={t.asking.label(name)}
+                help={t.asking.from}
+                previewKey={["ask-preview", tool]}
+                preview={(next) => api.askPreview(tool, next)}
+                apply={(next) => api.setAsk(tool, next)}
+                done={(next) => (next ? t.asking.on(name) : t.asking.off(name))}
+                onChanged={() => queryClient.invalidateQueries({ queryKey: ["askers"] })}
+              />
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * Every change, each with Undo. A fix changes several files at once, so it
  * shows as one entry with one Undo.
@@ -103,6 +145,7 @@ function Changes() {
       ["changes"],
       ["change-groups"],
       ["project"],
+      ["askers"],
       ["incidents"],
       ["incident"],
     ]) {

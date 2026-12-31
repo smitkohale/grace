@@ -307,6 +307,11 @@ export const api = {
     request<UserTask>(`/api/projects/${project}/tasks/${task}/restore`, { method: "POST" }),
   uncommitted: (project: number) =>
     request<Uncommitted | null>(`/api/projects/${project}/uncommitted`),
+  askers: () => request<Asker[]>("/api/ask"),
+  askPreview: (tool: ToolId, on: boolean) =>
+    request<SwitchPlan>(`/api/ask/${tool}/preview?on=${on}`),
+  setAsk: (tool: ToolId, on: boolean) =>
+    request<AppliedSwitch>(`/api/ask/${tool}`, { method: "POST", body: JSON.stringify({ on }) }),
   brief: (project: number) => request<Brief>(`/api/projects/${project}/brief`),
   briefPreview: (project: number, on: boolean) =>
     request<SwitchPlan>(`/api/projects/${project}/brief/preview?on=${on}`),
@@ -498,7 +503,8 @@ export interface IncidentRow {
 
 export interface BreakRow {
   id: number;
-  found_by: "check" | "flag";
+  /** `report` when the AI said so itself. */
+  found_by: "check" | "flag" | "report";
   line_no: number;
   turn: number | null;
   ts: string | null;
@@ -570,6 +576,13 @@ export interface AppliedFix {
   group_id: number;
   changes: Change[];
   self_test: SelfTestResult[] | null;
+}
+
+/** An AI on this computer, and whether it can ask Grace. */
+export interface Asker {
+  tool: ToolId;
+  name: string;
+  on: boolean;
 }
 
 /** What a switch that changes files would do: a rule's block or a project's brief. */

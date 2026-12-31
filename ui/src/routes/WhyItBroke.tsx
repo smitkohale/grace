@@ -82,7 +82,12 @@ function Report({ incident }: { incident: Incident }) {
   const timelineId = useId();
   const fixId = useId();
   const { row } = incident;
-  const flagNote = incident.breaks.length === 1 ? incident.breaks[0]?.note : null;
+  const only = incident.breaks.length === 1 ? incident.breaks[0] : null;
+  const noteOf = (item: Incident["breaks"][number]) =>
+    item.note &&
+    (item.found_by === "report"
+      ? t.why.itsNote(t.toolNames[row.tool], item.note)
+      : t.why.note(item.note));
 
   return (
     <>
@@ -99,7 +104,7 @@ function Report({ incident }: { incident: Incident }) {
         {incident.confidence_reasons.length > 0 && (
           <p className="mt-1 text-sm text-muted">{incident.confidence_reasons.join(" ")}</p>
         )}
-        {flagNote && <p className="mt-2 break-words">{t.why.note(flagNote)}</p>}
+        {only?.note && <p className="mt-2 break-words">{noteOf(only)}</p>}
         {incident.breaks.length > 1 && (
           <div className="mt-3">
             <p>{t.why.breaks(row.rule_id, incident.breaks.length)}</p>
@@ -110,7 +115,7 @@ function Report({ incident }: { incident: Incident }) {
                     {t.why.breakAt(item.line_no, item.turn)}
                   </span>
                   {item.matched && <code className="font-mono text-sm">{item.matched}</code>}
-                  {item.note && <span className="break-words">{t.why.note(item.note)}</span>}
+                  {item.note && <span className="break-words">{noteOf(item)}</span>}
                 </li>
               ))}
             </ul>
