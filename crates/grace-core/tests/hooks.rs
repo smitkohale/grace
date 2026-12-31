@@ -49,7 +49,8 @@ fn setup(ais: &[ToolId]) -> Setup {
         keep.save().unwrap();
     }
     let cli = f.dir.path().join("grace-cli");
-    fs::write(&cli, "a stand-in CLI").unwrap();
+    // No system can start it: macOS would hand plain text to its shell.
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
     let hooks = Hooks {
         grace_home: f.dir.path().join("grace home"),
         cli: Some(cli),

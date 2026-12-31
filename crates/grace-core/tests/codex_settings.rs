@@ -381,7 +381,7 @@ check = { type = "path_forbid", glob = "migrations/**", block = true }
     // program can't start.
     let own = grace_core::sidecar::installed_cli(&s.grace_home);
     fs::create_dir_all(own.parent().unwrap()).unwrap();
-    fs::write(&own, "not a program").unwrap();
+    fs::write(&own, "#!/no/such/program\n").unwrap();
     let text = with_grace_hooks(None, &own, BOTH).unwrap().unwrap();
     for (matcher, edits) in [
         ("Bash", false),

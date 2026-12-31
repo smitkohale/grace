@@ -39,7 +39,7 @@ fn setup() -> Setup {
     fs::create_dir_all(&env.claude_home).unwrap();
     fs::create_dir_all(&env.codex_home).unwrap();
     let cli = f.dir.path().join("grace-cli");
-    fs::write(&cli, "a stand-in CLI").unwrap();
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
     let hooks = Hooks::new(&env, &Config::default(), Some(cli));
     let s = Setup { f, env, hooks };
     fs::write(s.file(ClaudeCode), theirs().to_string()).unwrap();

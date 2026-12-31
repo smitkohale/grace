@@ -69,7 +69,8 @@ fn serve(dir: tempfile::TempDir, home: PathBuf, project: PathBuf) -> Server {
     let root = dir.path().to_path_buf();
     // A stand-in for the CLI the desktop app carries, for hook fixes to copy.
     let cli = root.join("grace-cli");
-    fs::write(&cli, "a stand-in CLI").unwrap();
+    // No system can start it: macOS would hand plain text to its shell.
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
     let discovery = DiscoveryEnv {
         grace_home: root.join("grace"),
         path_dirs: vec![root.join("empty")],

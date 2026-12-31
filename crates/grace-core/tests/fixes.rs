@@ -102,7 +102,7 @@ fn setup_from(fixture: &str, rules: &[(&str, &str, Option<Check>)]) -> Setup {
     keep.save().unwrap();
 
     let cli = dir.path().join("grace-cli");
-    fs::write(&cli, "a stand-in CLI").unwrap();
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
     let mut s = Setup {
         grace_home: dir.path().join("grace home"),
         hooks: Hooks {

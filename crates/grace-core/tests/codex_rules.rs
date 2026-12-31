@@ -113,7 +113,7 @@ impl Setup {
         let s = Setup { dir, store };
         fs::create_dir_all(s.project()).unwrap();
         fs::create_dir_all(s.file(1).parent().unwrap()).unwrap();
-        fs::write(s.dir.path().join("grace-cli"), "a stand-in CLI").unwrap();
+        fs::write(s.dir.path().join("grace-cli"), "#!/no/such/program\n").unwrap();
         s
     }
 

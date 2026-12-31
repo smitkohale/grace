@@ -31,7 +31,7 @@ fn setup() -> Setup {
     session(&mut f, &folder, "m1", "Make the tea menu printable");
     let grace_home = f.dir.path().join("grace home");
     let cli = f.dir.path().join("grace-cli");
-    fs::write(&cli, "a stand-in CLI").unwrap();
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
     let hooks = Hooks {
         grace_home: grace_home.clone(),
         cli: Some(cli),
