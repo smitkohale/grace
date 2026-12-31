@@ -4,45 +4,36 @@ name: Size probe
 on:
   push:
     branches: [m5-ask-grace]
-    paths: [".github/workflows/size-probe.yml", "tools/size-probe/**"]
+    paths: [".github/workflows/size-probe.yml"]
 permissions:
   contents: read
 jobs:
-  libraries:
-    name: Libraries (${{ matrix.os }})
+  cli:
+    name: CLI and keychain (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, ubuntu-22.04]
+        os: [macos-15, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Sizes
-        working-directory: tools/size-probe
-        run: |
-          mkdir out
-          for v in "" ureq-native ureq-ring keys "keys ureq-native" "keys ureq-ring"; do
-            name="${v:-base}"; name="${name// /+}"
-            cargo build --release -q --features "$v" || { echo "$name FAILED"; continue; }
-            cp target/release/probe "out/$name"
-            echo "SIZE $name $(wc -c < "out/$name") zlib $(gzip -9c "out/$name" | wc -c) lzma $(xz -6c "out/$name" | wc -c)"
-          done
+      - uses: Swatinem/rust-cache@v2
       - name: Encryption works
-        working-directory: tools/size-probe
-        run: |
-          for v in ureq-native ureq-ring; do ./out/$v get https://api.github.com/zen 2>&1 | head -c 200; echo; done
-          if [ "$RUNNER_OS" = Linux ]; then ldd out/ureq-native; ldd out/keys+ureq-ring; fi
+        run: cargo test -p grace-core --test providers -- --ignored
       - name: Keychain works
-        working-directory: tools/size-probe
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            echo "without a service:"; ./out/keys secret 2>&1 || true
             sudo apt-get update -q && sudo apt-get install -yq gnome-keyring dbus-x11 >/dev/null
-            dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; sleep 1; ./out/keys secret'
+            dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; sleep 1; cargo test -p grace-core --lib keychain -- --ignored'
           else
-            ./out/keys secret
+            cargo test -p grace-core --lib keychain -- --ignored
           fi
+      - name: CLI size
+        run: |
+          cargo build --release -p grace-cli
+          echo "SIZE CLI $(wc -c < target/release/grace)"
+          if [ "$RUNNER_OS" = Linux ]; then ldd target/release/grace; fi
   mac:
     name: Mac installer, two ways
     runs-on: macos-15-intel
