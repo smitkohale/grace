@@ -219,14 +219,14 @@ enum HookAction {
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
-        /// The hook command to test (default: the one in Claude Code's settings).
+        /// One hook command to test (default: the ones in the AIs' settings).
         #[arg(last = true, value_name = "COMMAND")]
         command: Vec<String>,
     },
-    /// Take Grace's hooks out of Claude Code's settings. Shows what would
-    /// change; --yes changes it, and you can undo it later.
+    /// Take Grace's hooks out of the project's Claude Code settings. Shows
+    /// what would change; --yes changes it, and you can undo it later.
     Remove {
-        /// Every project Grace added its hooks to.
+        /// Every project Grace added its hooks to, and Codex's settings.
         #[arg(long, conflicts_with = "project")]
         all: bool,
         /// The project folder (default: this folder).

@@ -5,6 +5,7 @@
 //! claude-code`. Everything else in the file stays as it was, in its order
 //! and layout.
 
+use crate::ToolId;
 use crate::changes::Structural;
 use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
@@ -26,6 +27,8 @@ const COMPACT: &str = "compact";
 const BRIEF: &str = "startup|resume|clear";
 /// How many seconds Claude Code waits for Grace's hook.
 const TIMEOUT: u64 = 5;
+/// What a self-test says of an entry that isn't really Grace's.
+const FOREIGN: &str = "Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.";
 /// What Grace adds to `.gitignore`.
 const IGNORE_LINE: &str = ".claude/settings.local.json";
 
@@ -319,32 +322,18 @@ pub fn planned(project: &Path, cli: &Path, plan: &HookPlan) -> Result<Vec<Planne
 /// it starts Grace's own: the copy in `grace_home`, or the one running now.
 pub fn self_test(project: &Path, grace_home: &Path) -> Result<Vec<SelfTestResult>> {
     let current = read_text(&settings_path(project))?;
-    let installed = current.as_deref().and_then(installed_hook);
-    let foreign = installed
+    let found = current.as_deref().and_then(installed_hook);
+    let own = found
         .as_ref()
-        .is_some_and(|hook| !runs_grace(&hook.command, grace_home));
-    let command = match &installed {
-        Some(hook) if !foreign => hook.command.clone(),
-        _ => Vec::new(),
-    };
-    let mut results = hook::self_test(project, &command)?;
-    for result in results
-        .iter_mut()
-        .filter(|result| !result.sample.is_empty())
-    {
-        let why = match &installed {
-            None => "Grace's hook isn't in Claude Code's settings for this project.".to_string(),
-            Some(_) if foreign => "Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.".to_string(),
-            Some(hook) if !covers(&hook.matcher, &result.tool) => format!(
-                "Claude Code doesn't run Grace's hook for {} calls in this project.",
-                result.tool
-            ),
-            Some(_) => continue,
-        };
-        result.refused = false;
-        result.message = why;
-    }
-    Ok(results)
+        .is_some_and(|hook| runs_grace(&hook.command, grace_home));
+    hook::self_test(ToolId::ClaudeCode, project, &|tool| match &found {
+        None => Err("Grace's hook isn't in Claude Code's settings for this project.".into()),
+        Some(_) if !own => Err(FOREIGN.into()),
+        Some(hook) if !covers(&hook.matcher, tool) => Err(format!(
+            "Claude Code doesn't run Grace's hook for {tool} calls in this project."
+        )),
+        Some(hook) => Ok(hook.command.clone()),
+    })
 }
 
 /// Whether a new session in `project` gets its brief, tried through the entry
@@ -364,9 +353,9 @@ fn try_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), Stri
     let entry = installed_entry(&current, "SessionStart", |matcher| matcher == BRIEF);
     Ok(Some(match entry {
         Some(hook) if runs_grace(&hook.command, grace_home) => {
-            hook::test_brief(project, &hook.command)?
+            hook::test_brief(ToolId::ClaudeCode, project, &hook.command)?
         }
-        _ => Err("Claude Code's settings file for this project runs another program as Grace's hook, so Grace didn't run it.".into()),
+        _ => Err(FOREIGN.into()),
     }))
 }
 

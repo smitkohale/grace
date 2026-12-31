@@ -3,10 +3,11 @@
 //! long as any project needs it.
 
 use crate::claude_settings::{self, HookPlan};
-use crate::codex_settings::{self, CodexHooks};
+use crate::codex_settings::{self, CodexHooks, HookStates};
 use crate::config::Config;
 use crate::connect::PlannedChange;
 use crate::discover::{self, DiscoveryEnv};
+use crate::hook::SelfTestResult;
 use crate::hooks_file::read_text;
 use crate::keep::{Keep, Rule};
 use crate::store::Store;
@@ -96,6 +97,35 @@ impl Hooks {
         claude_settings::planned(project, &self.program(), plan)
     }
 
+    /// Codex's own settings, with these hooks of Grace's.
+    pub(crate) fn in_codex(&self, wanted: CodexHooks) -> Result<Option<PlannedChange>> {
+        codex_settings::planned(&self.codex_home, &self.program(), wanted)
+    }
+
+    /// Whether Codex runs Grace's hooks.
+    pub fn states_in_codex(&self) -> HookStates {
+        codex_settings::states(&self.codex_home, &self.grace_home)
+    }
+
+    /// The self-test of the hook that `ai` has for `project`.
+    pub fn self_test(&self, ai: ToolId, project: &Path) -> Result<Vec<SelfTestResult>> {
+        match ai {
+            ToolId::Codex => codex_settings::self_test(&self.codex_home, project, &self.grace_home),
+            _ => claude_settings::self_test(project, &self.grace_home),
+        }
+    }
+
+    /// Whether a new session of `ai` in `project` gets its note, or why not.
+    /// `None` when the note is off.
+    pub fn test_note(&self, ai: ToolId, project: &Path) -> Option<Result<(), String>> {
+        let home = &self.grace_home;
+        match ai {
+            ToolId::Codex => briefs::is_on(home, project)
+                .then(|| codex_settings::test_brief(&self.codex_home, project, home)),
+            _ => claude_settings::test_brief(project, home),
+        }
+    }
+
     /// What the blocks in `keep`, the project's rules as they will be, change
     /// in the AIs' settings. `on` when one was turned on: that's when an AI
     /// without the hook gets it.
@@ -125,15 +155,10 @@ impl Hooks {
                     && (has_blocks(project, &read) || self.needed(store, &read)?.pre_tool_use)
             }
         };
-        let wanted = CodexHooks {
+        changes.extend(self.in_codex(CodexHooks {
             pre_tool_use,
             ..now
-        };
-        changes.extend(codex_settings::planned(
-            &self.codex_home,
-            &self.program(),
-            wanted,
-        )?);
+        })?);
         Ok(changes)
     }
 
@@ -175,15 +200,10 @@ impl Hooks {
                 now.session_start && self.needed(store, &read)?.session_start
             }
         };
-        let wanted = CodexHooks {
+        changes.extend(self.in_codex(CodexHooks {
             session_start,
             ..now
-        };
-        changes.extend(codex_settings::planned(
-            &self.codex_home,
-            &self.program(),
-            wanted,
-        )?);
+        })?);
         Ok(changes)
     }
 

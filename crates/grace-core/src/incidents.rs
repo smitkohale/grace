@@ -711,8 +711,6 @@ impl Judge<'_> {
         // A chat that goes on from another without repeating it: what ran
         // there isn't here.
         let runs_on = continued.is_some() && !calls.iter().any(repeats);
-        // Grace's blocks work in Claude Code only, so far.
-        let blocks = session.tool == ToolId::ClaudeCode;
 
         let mut hits = Vec::new();
         // The last call judged, or passed over for good.
@@ -738,18 +736,20 @@ impl Judge<'_> {
                 done = Some(call.seq);
                 continue;
             };
-            let blocking = blocks && on.iter().any(|period| period.check.block);
+            let blocking = on.iter().any(|period| period.check.block);
             let logged = if blocking {
                 let hash = hooklog::input_hash(&input.name, &input.input);
-                log.find(ms, &session.session_id, &call.tool_use_id, &hash)?
+                // Codex asks once for all the files of an edit.
+                let asked = call.tool_use_id.split('#').next().unwrap_or_default();
+                log.find(ms, &session.session_id, asked, &hash)?
                     .map(|entry| (entry.decision, entry.error.clone()))
             } else {
                 None
             };
-            // Claude Code runs the hook just before the call runs, so a
-            // blocked call with nothing logged and no result may still be
-            // waiting its turn. It, and what follows, is judged on a later
-            // scan. A prompt after it means its turn is over.
+            // The hook runs just before the call does, so a blocked call with
+            // nothing logged and no result may still be waiting its turn. It,
+            // and what follows, is judged on a later scan. A prompt after it
+            // means its turn is over.
             if blocking
                 && logged.is_none()
                 && !has_call(&results.answered, &call.tool_use_id)
@@ -787,7 +787,7 @@ impl Judge<'_> {
                 if repeats(call) {
                     continue;
                 }
-                let block = (blocks && period.check.block).then(|| match &logged {
+                let block = period.check.block.then(|| match &logged {
                     Some((Decision::Error, error)) => {
                         HookOutcome::Failed(error.clone().unwrap_or_default())
                     }

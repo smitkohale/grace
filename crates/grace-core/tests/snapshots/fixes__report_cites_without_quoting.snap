@@ -33,7 +33,7 @@ Ignored. The rule reached Claude Code, and nothing contradicted it.
 
 ## Fix
 
-Turn on R1's block, so Grace stops `npm install` in Bash before Claude Code runs it.
+Turn on R1's block, so Grace stops `npm install` in Bash from now on, in Claude Code.
 
 - Turn on R1's block in keep.toml
 - Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule

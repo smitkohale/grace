@@ -277,7 +277,8 @@ fn prune(grace_home: &Path, now_ms: i64) {
                 .metadata()
                 .and_then(|meta| meta.modified())
                 .is_ok_and(|modified| modified < cutoff);
-            if name.starts_with("claude-code-") && old {
+            let own = ["claude-code-", "codex-"];
+            if own.iter().any(|ai| name.starts_with(ai)) && old {
                 let _ = fs::remove_file(file.path());
             }
         }

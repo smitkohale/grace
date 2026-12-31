@@ -5,7 +5,7 @@ use grace_core::hook::{HookInput, Reply, find_project, pre_tool_use, reply_json,
 use grace_core::hooklog::{self, Decision, Entry, HookLog};
 use grace_core::{ToolId, keep, timefmt};
 use serde_json::{Value, json};
-use std::fs;
+use std::fs::{self, File};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -470,6 +470,36 @@ fn the_log_reads_back_past_a_torn_line() {
             .entries
             .is_empty()
     );
+}
+
+#[test]
+fn old_logs_and_notes_go_after_a_month() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("grace home");
+    let (logs, notes) = (hooklog::logs_dir(&home), hooklog::state_dir(&home));
+    fs::create_dir_all(&logs).unwrap();
+    fs::create_dir_all(&notes).unwrap();
+    fs::write(logs.join("hooks-2026-01-01.jsonl"), "").unwrap();
+    let long_ago = SystemTime::now() - Duration::from_secs(40 * 24 * 60 * 60);
+    for name in [
+        "claude-code-s1.json",
+        "codex-s2.json",
+        "codex-s3.json",
+        "mine.json",
+    ] {
+        let file = File::create(notes.join(name)).unwrap();
+        if name != "codex-s3.json" {
+            file.set_modified(long_ago).unwrap();
+        }
+    }
+    hooklog::append(&home, &entry(1, "s3", "P", Decision::Allow)).unwrap();
+    assert!(!logs.join("hooks-2026-01-01.jsonl").exists());
+    let mut left: Vec<_> = fs::read_dir(&notes)
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["codex-s3.json", "mine.json"]);
 }
 
 #[test]

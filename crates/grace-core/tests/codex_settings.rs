@@ -336,6 +336,71 @@ fn says_whether_codex_runs_them() {
     assert_eq!(s.states(), (Waiting, Waiting));
 }
 
+/// A self-test runs only what's really Grace's, and says why it can't show
+/// that a block works. (`self_test_covers_codex_too` runs the program itself.)
+#[test]
+fn a_self_test_says_why_codex_wouldnt_ask_grace() {
+    let s = Setup::new();
+    let project = s.codex_home.join("Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    let rules = r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b', block = true }
+[[rules]]
+id = "R2"
+text = "Never edit files in migrations/."
+check = { type = "path_forbid", glob = "migrations/**", block = true }
+"#;
+    fs::write(project.join(".grace/keep.toml"), rules).unwrap();
+    let test = || {
+        let tested = codex_settings::self_test(&s.codex_home, &project, &s.grace_home);
+        let results = tested.unwrap().into_iter();
+        let results: Vec<_> = results
+            .map(|one| {
+                assert!(!one.refused, "{one:?}");
+                (one.tool, one.message)
+            })
+            .collect();
+        let note = codex_settings::test_brief(&s.codex_home, &project, &s.grace_home);
+        (results, note.unwrap_err())
+    };
+    let both = |why: &str| {
+        let asked = ["Bash", "apply_patch"].map(|tool| (tool.to_string(), why.to_string()));
+        (asked.to_vec(), why.to_string())
+    };
+    assert_eq!(test(), both("Grace's hook isn't in Codex's settings."));
+
+    // Any program can call itself that.
+    s.hooks(&with(None, BOTH));
+    let other = "Codex's settings run another program as Grace's hook, so Grace didn't run it.";
+    assert_eq!(test(), both(other));
+
+    // Someone had Codex ask about commands only. A stand-in for Grace's own
+    // program can't start.
+    let own = grace_core::sidecar::installed_cli(&s.grace_home);
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "not a program").unwrap();
+    let text = with_grace_hooks(None, &own, BOTH).unwrap().unwrap();
+    for (matcher, edits) in [
+        ("Bash", false),
+        ("^Ba", false),
+        ("Bash|Write", true),
+        ("Bash|_p.tch", true),
+        ("*", true),
+    ] {
+        s.hooks(&text.replace("Bash|apply_patch", matcher));
+        let (asked, _) = test();
+        let why = "Codex doesn't run Grace's hook for apply_patch calls.";
+        assert!(
+            asked[0].1.contains("couldn't start"),
+            "{matcher}: {asked:?}"
+        );
+        assert_eq!(asked[1].1 != why, edits, "{matcher}: {asked:?}");
+    }
+}
+
 /// Should Codex ever count its fingerprints another way, a hook that has run
 /// is trusted all the same.
 #[test]

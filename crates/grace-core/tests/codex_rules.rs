@@ -10,16 +10,19 @@ use chat::{
 };
 use grace_core::adapters::{Adapter, Codex};
 use grace_core::checks::{Check as RuleCheck, CheckKind};
+use grace_core::codex_settings::{self, CodexHooks};
 use grace_core::connect;
-use grace_core::fixes::{self, FixKind, FixPlan};
+use grace_core::fixes::{self, AppliedFix, FixChoice, FixKind, FixPlan};
+use grace_core::hooklog::{self, Decision, Entry};
 use grace_core::hooks::Hooks;
 use grace_core::incidents::{self, IncidentDetail};
-use grace_core::keep::{Keep, Rule};
+use grace_core::keep::{self, Keep, Rule};
 use grace_core::live;
 use grace_core::manifest::{self, Check, Manifest, Status};
+use grace_core::regression::{self, Outcome};
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
-use grace_core::timefmt::parse_rfc3339_ms;
+use grace_core::timefmt::{now_rfc3339, parse_rfc3339_ms};
 use grace_core::verdict::{Citation, Confidence, Verdict, VerdictKind};
 use grace_core::{Redactor, ToolId, changes};
 use serde_json::{Value, json};
@@ -110,6 +113,7 @@ impl Setup {
         let s = Setup { dir, store };
         fs::create_dir_all(s.project()).unwrap();
         fs::create_dir_all(s.file(1).parent().unwrap()).unwrap();
+        fs::write(s.dir.path().join("grace-cli"), "a stand-in CLI").unwrap();
         s
     }
 
@@ -129,7 +133,7 @@ impl Setup {
     fn hooks(&self) -> Hooks {
         Hooks {
             grace_home: self.grace_home(),
-            cli: None,
+            cli: Some(self.dir.path().join("grace-cli")),
             ais: vec![ToolId::Codex],
             codex_home: self.codex(),
         }
@@ -324,6 +328,23 @@ fn a_compaction_leaves_only_what_it_kept() {
     let lost: Vec<_> = s.checked(1).pinned_lost().into_iter().cloned().collect();
     assert_eq!(lost.len(), 1);
     assert_eq!((lost[0].rule_id.as_str(), lost[0].line_no), ("R2", 7));
+}
+
+/// Grace's hook sends the pinned rules again, as context that Codex adds.
+#[test]
+fn a_rule_that_grace_sends_after_a_compaction_is_back() {
+    let mut s = Setup::new();
+    let mut lines = s.begun(&["R1", "R2"]);
+    lines.push(compacted(&[s.agents(&with(&["R1"]))]));
+    let again = keep::render_block(&[rule("R2", R2)], &[]);
+    let context = given("developer", &[("hooks.additional_context", again.as_str())]);
+    lines.push(context);
+    lines.push(said("assistant", "Where were we?"));
+    s.chat(1, json!({}), &lines);
+    assert_eq!(
+        s.check(1)[1],
+        "compaction 6, answer 8: R1 reached, R2 reached"
+    );
 }
 
 /// Older versions don't write down what they kept. A rule that isn't seen
@@ -595,7 +616,7 @@ fn never(prepare: impl Fn(&Setup) -> Option<String>) -> (Verdict, FixPlan) {
 /// The files a fix changes, without its report and test.
 fn changed(plan: &FixPlan) -> Vec<&str> {
     let files = plan.changes.iter().map(|change| change.file.as_str());
-    files.filter(|file| !file.contains("-R1.")).collect()
+    files.filter(|file| !file.contains("-R")).collect()
 }
 
 const FROM_FILES: &str = "Why it wasn't there comes from the project's files as they are now.";
@@ -1361,20 +1382,243 @@ fn what_ran_before_a_fork_may_count() {
     assert_eq!(lines_of(&s.judge(&rule, false)), [4, 6]);
 }
 
-/// Grace's blocks work in Claude Code only, so far. One that's on says nothing
-/// about a command in Codex.
+// What if a block should have stopped it?
+
+impl Setup {
+    /// Chat 1 has R1 and R2. It runs `npm install`, and one edit of two files
+    /// touches `migrations/`.
+    fn past_the_blocks(&self) {
+        let file = |name: &str| self.project().join(name).display().to_string();
+        let changes = json!({
+            file("menu.md"): { "type": "add", "content": "Tea Rs 40\n" },
+            file("migrations/001.sql"): { "type": "add", "content": "create table menu;\n" },
+        });
+        let mut lines = [self.begun(&["R1", "R2"]), installs().to_vec()].concat();
+        lines.extend([
+            program("call-10", "await tools.apply_patch(patch);"),
+            edited("exec-10", changes),
+            program_said("call-10", DONE),
+        ]);
+        self.chat(1, json!({}), &lines);
+    }
+
+    /// Those two problems, with each rule's block on or off.
+    fn broke_both(&mut self, block: bool) -> [IncidentDetail; 2] {
+        self.past_the_blocks();
+        let mut found = self.judge(&[("R1", R1, npm()), ("R2", R2, migrations())], block);
+        found.sort_by(|a, b| a.row.rule_id.cmp(&b.row.rule_id));
+        found.try_into().unwrap()
+    }
+
+    /// Grace's hook logged this when Codex asked about `call` in chat 1.
+    fn logged(&self, call: &str, decision: Decision, ts: &str) {
+        let entry = Entry {
+            ts: ts.into(),
+            ai: ToolId::Codex,
+            project: None,
+            session_id: id(1),
+            tool_use_id: Some(call.into()),
+            input_hash: "of the first file".into(),
+            tool: "apply_patch".into(),
+            decision,
+            rule_id: None,
+            matched: None,
+            ms: 1.0,
+            error: (decision == Decision::Error).then(|| "keep.toml was busy".into()),
+        };
+        hooklog::append(&self.grace_home(), &entry).unwrap();
+    }
+
+    /// Grace's safety check in Codex's settings, which it hasn't run yet.
+    fn put_in_codex(&self) {
+        let wanted = CodexHooks {
+            pre_tool_use: true,
+            ..CodexHooks::default()
+        };
+        let program = grace_core::sidecar::installed_cli(&self.grace_home());
+        let text = codex_settings::with_grace_hooks(None, &program, wanted).unwrap();
+        fs::write(codex_settings::hooks_path(&self.codex()), text.unwrap()).unwrap();
+    }
+
+    fn fix(&self, incident: i64) -> FixPlan {
+        fixes::plan(&self.store, &self.hooks(), incident).unwrap()
+    }
+
+    fn apply(&mut self, incident: i64) -> AppliedFix {
+        let (hooks, choice) = (self.hooks(), FixChoice::default());
+        fixes::apply(&mut self.store, &hooks, incident, &choice).unwrap()
+    }
+
+    fn undo(&mut self, fix: &AppliedFix) {
+        let home = self.grace_home();
+        changes::undo_group(&mut self.store, &home, fix.group_id).unwrap();
+    }
+
+    /// Grace's hooks in Codex's settings.
+    fn in_codex(&self) -> CodexHooks {
+        codex_settings::installed_in(&self.codex()).unwrap()
+    }
+
+    /// The tests saved with the fixes, run now.
+    fn tests(&self) -> Vec<Outcome> {
+        regression::run(&self.project(), &self.hooks()).unwrap()
+    }
+}
+
+/// Codex may not have asked Grace at all, or Grace may have let it pass.
 #[test]
-fn a_block_in_claude_code_says_nothing_about_codex() {
+fn says_why_a_block_didnt_stop_codex() {
+    const AT: &str = "2026-12-29T10:00:09.000Z";
+    let why = |logged: Option<Decision>| {
+        let mut s = Setup::new();
+        if let Some(decision) = logged {
+            s.logged("exec-9", decision, AT);
+            s.logged("exec-10", decision, AT);
+        }
+        let found = s.broke_both(true);
+        // An edit of two files is one question.
+        let [command, edit] = found.map(|one| one.breaks[0].verdict.clone());
+        assert_eq!(command.kind, VerdictKind::SafetyCheckDidntFire);
+        assert_eq!(edit.reason, command.reason, "{edit:?}");
+        (
+            command.reason.clone().unwrap(),
+            clause(&command).to_string(),
+        )
+    };
+    assert_eq!(
+        why(None),
+        (
+            "hook_didnt_run".into(),
+            "R1's block was on, but Grace's safety check didn't run.".into()
+        )
+    );
+    assert_eq!(why(Some(Decision::Allow)).0, "didnt_match");
+    assert_eq!(why(Some(Decision::Error)).0, "failed_open");
+}
+
+/// Codex writes a call down before it asks Grace about it.
+#[test]
+fn a_call_that_codex_hasnt_asked_about_yet_waits() {
     let mut s = Setup::new();
-    let mut lines = s.begun(&["R1"]);
-    lines.push(runs("call-9", "npm install"));
-    lines.push(ran("exec-9", &["bash", "-lc", "npm install"], 0));
-    s.chat(1, json!({}), &lines);
-    let found = s.judge(&[("R1", R1, npm())], true);
-    assert_eq!(found[0].breaks[0].verdict.kind, VerdictKind::Ignored);
-    // Nor does a fix turn one on.
-    let plan = fixes::plan(&s.store, &s.hooks(), found[0].row.id).unwrap();
+    let direct = json!({ "cli_version": "0.146.0" });
+    let call = chat::call("call-9", "exec_command", json!({ "cmd": "npm install" }));
+    let mut lines = [s.begun(&["R1"]), vec![call]].concat();
+    s.chat(1, direct.clone(), &lines);
+    assert!(s.judge(&[("R1", R1, npm())], true).is_empty());
+    // It ran, and Grace had no say in it.
+    lines.push(chat::called("call-9", json!("added 1 package")));
+    s.chat(1, direct, &lines);
+    s.scan();
+    let found = s.problems();
+    let reason = found[0].breaks[0].verdict.reason.as_deref();
+    assert_eq!(reason, Some("hook_didnt_run"));
+}
+
+/// The safety check may not be in Codex's settings, wait there for its Trust,
+/// or be switched off. Only the first is Grace's to repair.
+#[test]
+fn repairs_the_safety_check_in_codex() {
+    let mut s = Setup::new();
+    let [broke, _] = s.broke_both(true);
+    let incident = broke.row.id;
+    let plan = s.fix(incident);
+    assert_eq!(plan.kind, FixKind::RepairHook);
+    assert_eq!(changed(&plan), ["hooks.json"]);
+    assert_eq!(
+        plan.summary,
+        "Put Grace's safety check in Codex's settings, then test that it refuses R1's sample call. Codex runs it once you've pressed Trust for it there."
+    );
+    let applied = s.apply(incident);
+    let test = &applied.self_test.as_ref().unwrap()[0];
+    // The stand-in for Grace's program can't run.
+    assert_eq!((test.rule_id.as_str(), test.tool.as_str()), ("R1", "Bash"));
+    assert!(test.message.contains("couldn't start"), "{}", test.message);
+    assert!(s.in_codex().pre_tool_use);
+    // Until then its saved test fails, and says what's missing.
+    let waits = "Grace's safety check is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside “Checking your rules with Grace”.";
+    let saved = &s.tests()[0];
+    assert!(!saved.passed);
+    assert_eq!(
+        saved.message,
+        format!("R1's block doesn't stop Codex. {waits}")
+    );
+    s.undo(&applied);
+    assert!(!s.in_codex().pre_tool_use);
+
+    s.put_in_codex();
+    let plan = s.fix(incident);
     assert_eq!(plan.kind, FixKind::Advice);
+    let new_chat = "Then start a new chat: one that's open already goes on without it.";
+    assert_eq!(plan.advice.unwrap(), format!("{waits} {new_chat}"));
+
+    let settings = s.codex().join("config.toml");
+    fs::write(&settings, "[features]\nhooks = false\n").unwrap();
+    assert_eq!(
+        s.fix(incident).advice.unwrap(),
+        format!(
+            "Grace's safety check is switched off in Codex. Switch it on again there, under Settings > Hooks. {new_chat}"
+        )
+    );
+    fs::remove_file(&settings).unwrap();
+
+    // It works by now, but the chat began before that.
+    s.logged("exec-1", Decision::Allow, &now_rfc3339());
+    let plan = s.fix(incident);
+    assert_eq!(plan.kind, FixKind::RepairHook);
+    assert!(changed(&plan).is_empty());
+    assert_eq!(
+        plan.summary,
+        "Grace's safety check is on in Codex now. A chat that was open before goes on without it, so start a new one. Grace will test that it refuses R1's sample call."
+    );
+}
+
+/// Then the chat had it, so a new one isn't what's missing.
+#[test]
+fn a_safety_check_that_failed_in_codex_is_tested_again() {
+    let mut s = Setup::new();
+    for call in ["exec-9", "exec-10"] {
+        s.logged(call, Decision::Error, "2026-12-29T10:00:09.000Z");
+    }
+    let [broke, _] = s.broke_both(true);
+    s.put_in_codex();
+    s.logged("exec-1", Decision::Allow, &now_rfc3339());
+    let plan = s.fix(broke.row.id);
+    assert_eq!(plan.kind, FixKind::RepairHook);
+    assert_eq!(
+        plan.summary,
+        "Grace's safety check is on in Codex now. Grace will test that it refuses R1's sample call."
+    );
+}
+
+/// A rule that Codex had, and broke all the same.
+#[test]
+fn a_fix_turns_on_a_block_in_codex() {
+    let mut s = Setup::new();
+    let [command, edit] = s.broke_both(false);
+    assert_eq!(command.breaks[0].verdict.kind, VerdictKind::Ignored);
+    let plan = s.fix(command.row.id);
+    assert_eq!(plan.kind, FixKind::Block);
+    assert_eq!(changed(&plan), ["keep.toml", "hooks.json"]);
+    assert_eq!(
+        plan.summary,
+        "Turn on R1's block, so Grace stops `npm install` in Bash from now on, in Codex."
+    );
+    let first = s.apply(command.row.id);
+    // Codex has Grace's entry now, so the next block is only a rule.
+    let plan = s.fix(edit.row.id);
+    assert_eq!(changed(&plan), ["keep.toml"]);
+    assert_eq!(
+        plan.summary,
+        "Turn on R2's block, so Grace stops edits to migrations/001.sql from now on, in Codex."
+    );
+    let second = s.apply(edit.row.id);
+    let passed = |s: &Setup| -> Vec<bool> { s.tests().iter().map(|one| one.passed).collect() };
+    assert_eq!(passed(&s), [true, true], "{:?}", s.tests());
+
+    s.undo(&second);
+    assert!(s.in_codex().pre_tool_use, "R1 needs it");
+    s.undo(&first);
+    assert!(!s.in_codex().pre_tool_use);
 }
 
 /// The fix has to work in the next chat. A rule that's nowhere yet goes in

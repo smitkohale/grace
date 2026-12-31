@@ -2,6 +2,7 @@
 
 use grace_core::changes::{self, Structural};
 use grace_core::claude_settings::{self, HookPlan};
+use grace_core::codex_settings::{self, CodexHooks};
 use grace_core::store::Store;
 use serde_json::{Value, json};
 use std::fs;
@@ -1033,6 +1034,100 @@ fn self_test_follows_the_installed_entry() {
     );
 }
 
+/// Grace's hooks in Codex's settings beside what's there, running this build.
+fn install_in_codex(home: &FakeHome) -> PathBuf {
+    let path = codex_settings::hooks_path(&home.home.join(".codex"));
+    let both = CodexHooks {
+        pre_tool_use: true,
+        session_start: true,
+    };
+    let now = fs::read_to_string(&path).ok();
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    let text = codex_settings::with_grace_hooks(now.as_deref(), grace, both).unwrap();
+    fs::write(&path, text.unwrap()).unwrap();
+    path
+}
+
+/// Codex asks about a call in its own words, and runs a hook only once it's
+/// trusted.
+#[test]
+fn self_test_covers_codex_too() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let rules = project.join(".grace/keep.toml");
+    let text = fs::read_to_string(&rules).unwrap()
+        + r#"[[rules]]
+id = "R3"
+text = "Prices are in rupees."
+check = { type = "text_forbid", pattern = '\$\d', block = true }
+"#;
+    fs::write(&rules, text).unwrap();
+    read_codex_too(&home);
+    let plan = HookPlan {
+        pre_tool_use: Some("Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit".into()),
+        session_start_brief: true,
+        ..HookPlan::default()
+    };
+    let grace = env!("CARGO_BIN_EXE_grace");
+    install_plan(&project, &plan, Path::new(grace));
+    let self_test = |more: &[&str]| {
+        let mut command = home.grace();
+        command.args(["hook", "self-test", "--project"]);
+        let (ok, out, err) = run(command.arg(&project).args(more));
+        assert_eq!(err, "");
+        (ok, out.replace('\r', ""))
+    };
+    let refused = "3 of 3 blocks refused their sample call.\n";
+    let by_ai = |out: &str| {
+        let (claude, codex) = out.split_once("\nCodex\n").expect(out);
+        let note = "A new session gets the note on where you left off.\n";
+        let all_well = format!("{refused}{note}");
+        assert!(claude.starts_with("Claude Code\nR1  refused"), "{out}");
+        assert!(claude.ends_with(&all_well), "{out}");
+        (codex.to_string(), all_well)
+    };
+    let (ok, out) = self_test(&[]);
+    assert!(!ok, "{out}");
+    let (codex, _) = by_ai(&out);
+    assert!(codex.starts_with("R1  let through"), "{out}");
+    let isnt_there = "Grace's hook isn't in Codex's settings.";
+    assert_eq!(codex.matches(isnt_there).count(), 4, "{out}");
+
+    install_in_codex(&home);
+    let (ok, out) = self_test(&[]);
+    assert!(!ok, "{out}");
+    let (codex, _) = by_ai(&out);
+    let waits =
+        "is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside";
+    let end = format!(
+        "{refused}Grace's safety check {waits} “Checking your rules with Grace”.\n\
+         A new session doesn't get the note on where you left off. Grace's note {waits} “Getting your notes from Grace”.\n"
+    );
+    assert!(codex.ends_with(&end), "{out}");
+
+    // Codex has run both by now.
+    for tool in ["Bash", "SessionStart"] {
+        let entry = json!({
+            "ts": grace_core::timefmt::now_rfc3339(), "ai": "codex", "project": null,
+            "session_id": "s1", "tool_use_id": null, "input_hash": "", "tool": tool,
+            "decision": "allow", "rule_id": null, "matched": null, "ms": 1.0, "error": null
+        });
+        let entry = serde_json::from_value(entry).unwrap();
+        grace_core::hooklog::append(&home.grace_home, &entry).unwrap();
+    }
+    let (ok, out) = self_test(&[]);
+    assert!(ok, "{out}");
+    let (codex, all_well) = by_ai(&out);
+    assert!(codex.starts_with("R1  refused"), "{out}");
+    assert!(codex.ends_with(&all_well), "{out}");
+
+    // One command by itself, whatever the settings say.
+    let (ok, out) = self_test(&["--", grace, "hook", "codex", "pre-tool-use"]);
+    assert!(ok && out.ends_with(refused), "{out}");
+    let (ok, out) = self_test(&["--", grace, "hook", "codex", "session-start"]);
+    assert!(!ok && out.contains("R2  let through"), "{out}");
+}
+
 #[test]
 fn a_new_session_gets_where_you_left_off_and_the_self_test_covers_it() {
     let home = fake_home();
@@ -1245,20 +1340,77 @@ fn hook_remove_all_finds_projects_from_the_change_history() {
     }
 }
 
+/// Codex has one entry for all projects, so taking them out of one leaves it.
+#[test]
+fn hook_remove_all_takes_codexs_entry_out_too() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let theirs = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python my_check.py"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+    let path = codex_settings::hooks_path(&home.home.join(".codex"));
+    fs::write(&path, theirs).unwrap();
+    install_in_codex(&home);
+    let with = fs::read_to_string(&path).unwrap();
+    let remove = |more: &[&str]| {
+        let mut command = home.grace();
+        let (ok, out, err) = run(command.args(["hook", "remove"]).args(more));
+        assert!(ok, "{out}{err}");
+        (out, fs::read_to_string(&path).unwrap())
+    };
+
+    let project = project.display().to_string();
+    let (out, now) = remove(&["--yes", "--project", &project]);
+    assert_eq!(now, with);
+    assert!(
+        out.contains("Codex has one entry for all your projects"),
+        "{out}"
+    );
+    assert!(out.contains("grace hook remove --all"), "{out}");
+    let (out, now) = remove(&["--all"]);
+    assert_eq!(now, with);
+    assert!(out.contains(&path.display().to_string()), "{out}");
+    assert!(out.contains("Nothing was changed."), "{out}");
+
+    // Nothing of Grace's own is here to say where her hooks are.
+    assert!(!home.grace_home.exists());
+    let (out, now) = remove(&["--all", "--yes"]);
+    assert_eq!(now, theirs, "{out}");
+    let (ok, out, err) = run(home.grace().args(["undo", "1"]));
+    assert!(ok, "{out}{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), with);
+}
+
 /// The Windows uninstaller runs `hook remove --all --yes`, also for someone
 /// who never opened Grace: it must not leave a new Grace folder behind.
 #[test]
 fn hook_remove_all_without_grace_data_creates_nothing() {
     let home = fake_home();
     assert!(!home.grace_home.exists());
+    // What someone else got wrong in there is none of Grace's business.
+    let theirs = codex_settings::hooks_path(&home.home.join(".codex"));
+    fs::write(&theirs, "not JSON").unwrap();
 
     let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
     assert!(ok, "{out}{err}");
-    assert!(
-        out.contains("Grace's hooks aren't in any project's"),
-        "{out}"
+    assert_eq!(
+        out.trim(),
+        "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's."
     );
     assert!(!home.grace_home.exists(), "{out}");
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "not JSON");
 }
 
 const IGNORED_SESSION: &str = "66666666-6666-4666-8666-666666666601";

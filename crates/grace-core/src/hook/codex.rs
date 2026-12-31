@@ -12,7 +12,7 @@ use crate::ToolId;
 use crate::adapters::codex::calls;
 use crate::checks::{self, CheckKind};
 use crate::redact::truncate_chars;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -127,6 +127,23 @@ fn calls_in(input: &HookInput) -> Vec<(String, Value)> {
         .iter()
         .map(|call| (call.tool(shell).to_string(), call.input(&folder)))
         .collect()
+}
+
+/// A sample call in the words of Claude Code's tools, as Codex would ask about
+/// it.
+pub(super) fn as_codex_asks(tool: &str, input: &Value) -> (&'static str, Value) {
+    let text = |key: &str| input[key].as_str().unwrap_or_default();
+    let file = text("file_path");
+    let change = match tool {
+        "Edit" => format!("*** Update File: {file}\n@@\n"),
+        "Write" => {
+            let added = text("content").lines().map(|line| format!("+{line}\n"));
+            format!("*** Add File: {file}\n{}", added.collect::<String>())
+        }
+        _ => return ("Bash", input.clone()),
+    };
+    let patch = format!("*** Begin Patch\n{change}*** End Patch");
+    (calls::APPLY_PATCH, json!({ "command": patch }))
 }
 
 /// The rule's own words, then what it was about. Codex passes this on without

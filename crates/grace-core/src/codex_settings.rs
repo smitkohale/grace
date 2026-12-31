@@ -9,9 +9,11 @@
 use crate::changes::Structural;
 use crate::connect::PlannedChange;
 use crate::fingerprint::sha256;
-use crate::hooks_file::{self, Style, command, group_hooks, read_text};
+use crate::hook::{self, SelfTestResult};
+use crate::hooks_file::{self, Style, command, group_hooks, read_text, runs_grace, split_command};
 use crate::{ToolId, hooklog, paths, timefmt};
 use anyhow::Result;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -53,8 +55,22 @@ pub struct HookStates {
     pub session_start: HookState,
 }
 
+impl HookStates {
+    /// Why Codex doesn't check calls with Grace, and what to do about it.
+    pub fn check_problem(self) -> Option<String> {
+        PRE_TOOL_USE.problem(self.pre_tool_use)
+    }
+
+    /// Why Codex's new chats don't get Grace's note, and what to do about it.
+    pub fn note_problem(self) -> Option<String> {
+        SESSION_START.problem(self.session_start)
+    }
+}
+
 /// One of Grace's hooks.
 struct Hook {
+    /// What people know it as.
+    name: &'static str,
     /// The event's name in the file, and in Codex's own settings.
     event: &'static str,
     key: &'static str,
@@ -66,6 +82,7 @@ struct Hook {
 }
 
 const PRE_TOOL_USE: Hook = Hook {
+    name: "Grace's safety check",
     event: "PreToolUse",
     key: "pre_tool_use",
     argument: "pre-tool-use",
@@ -74,6 +91,7 @@ const PRE_TOOL_USE: Hook = Hook {
 };
 
 const SESSION_START: Hook = Hook {
+    name: "Grace's note",
     event: "SessionStart",
     key: "session_start",
     argument: "session-start",
@@ -94,6 +112,21 @@ impl Hook {
             Some(tools) => json!({ "matcher": tools, "hooks": [hook] }),
             None => json!({ "hooks": [hook] }),
         }
+    }
+
+    /// Why Codex doesn't run it in this state, and what to do about it.
+    fn problem(&self, state: HookState) -> Option<String> {
+        let Hook { name, says, .. } = self;
+        Some(match state {
+            HookState::On => return None,
+            HookState::Off => format!("{name} isn't in Codex's settings."),
+            HookState::Waiting => format!(
+                "{name} is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside “{says}”."
+            ),
+            HookState::SwitchedOff => format!(
+                "{name} is switched off in Codex. Switch it on again there, under Settings > Hooks."
+            ),
+        })
     }
 }
 
@@ -181,6 +214,9 @@ pub(crate) fn undone(
 
 /// Codex's hooks without Grace's, or `None` when there are none.
 pub fn without_grace_hooks(current: &str) -> Result<Option<String>> {
+    if !current.contains(MARK) {
+        return Ok(None);
+    }
     let mut root = parse(Some(current))?;
     let mut changed = take_out(&mut root, PRE_TOOL_USE.event);
     changed |= take_out(&mut root, SESSION_START.event);
@@ -248,6 +284,97 @@ fn summary(before: CodexHooks, wanted: CodexHooks) -> String {
         ),
         false => what,
     }
+}
+
+/// The self-test of Grace's hook as Codex would run it: each block's sample
+/// call goes through the command in its settings, if that starts Grace's own
+/// program. Whether Codex runs it at all, [`states`] knows.
+pub fn self_test(
+    codex_home: &Path,
+    project: &Path,
+    grace_home: &Path,
+) -> Result<Vec<SelfTestResult>> {
+    let own = own_hook(codex_home, &PRE_TOOL_USE, grace_home)?;
+    hook::self_test(ToolId::Codex, project, &|tool| match &own {
+        Err(why) => Err(why.clone()),
+        Ok((matcher, _)) if !covers(matcher.as_deref(), tool) => {
+            Err(format!("Codex doesn't run Grace's hook for {tool} calls."))
+        }
+        Ok((_, command)) => Ok(command.clone()),
+    })
+}
+
+/// Whether a new chat in `project` gets its note, tried through the entry in
+/// Codex's settings with a made-up one. Otherwise why it wouldn't arrive, or
+/// couldn't be tried.
+pub fn test_brief(codex_home: &Path, project: &Path, grace_home: &Path) -> Result<(), String> {
+    let tried = own_hook(codex_home, &SESSION_START, grace_home).and_then(|own| match own {
+        Ok((_, command)) => hook::test_brief(ToolId::Codex, project, &command),
+        Err(why) => Ok(Err(why)),
+    });
+    tried.unwrap_or_else(|err| Err(format!("Grace couldn't try it: {err:#}.")))
+}
+
+/// This hook of Grace's as Codex has it: its matcher, and its command split
+/// into words. Or why Grace can't try it: the settings can name any program.
+type OwnHook = Result<(Option<String>, Vec<String>), String>;
+
+fn own_hook(codex_home: &Path, hook: &Hook, grace_home: &Path) -> Result<OwnHook> {
+    let current = read_text(&hooks_path(codex_home))?;
+    let root = parse(current.as_deref()).unwrap_or_default();
+    let own = groups(&root, hook.event).iter().find_map(|group| {
+        let own = group_hooks(group).find(|own| is_graces(own))?;
+        Some((group["matcher"].as_str(), command(own)?))
+    });
+    let Some((matcher, command)) = own else {
+        return Ok(Err("Grace's hook isn't in Codex's settings.".into()));
+    };
+    let command = split(command).filter(|command| runs_grace(command, grace_home));
+    Ok(command
+        .map(|command| (matcher.map(str::to_string), command))
+        .ok_or_else(|| {
+            "Codex's settings run another program as Grace's hook, so Grace didn't run it.".into()
+        }))
+}
+
+/// Whether Codex runs a hook with this matcher for `tool`: for these names,
+/// or else for those that a pattern is found in. An edit has three.
+fn covers(matcher: Option<&str>, tool: &str) -> bool {
+    let Some(matcher) = matcher.filter(|matcher| !["", "*"].contains(matcher)) else {
+        return true;
+    };
+    let names = match tool {
+        "apply_patch" => vec![tool, "Edit", "Write"],
+        _ => vec![tool],
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_|".contains(c);
+    match matcher.chars().all(plain) {
+        true => matcher.split('|').any(|name| names.contains(&name)),
+        false => {
+            Regex::new(matcher).is_ok_and(|pattern| names.iter().any(|name| pattern.is_match(name)))
+        }
+    }
+}
+
+/// A command as [`hook_command`] writes it, split into words. `None` for one
+/// that a shell would read something else into.
+fn split(command: &str) -> Option<Vec<String>> {
+    if !cfg!(windows) {
+        return split_command(command);
+    }
+    let (mut words, mut word, mut quoted) = (Vec::new(), String::new(), false);
+    for c in command.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '$' | '`' | '%' => return None,
+            '\'' | '&' | '|' | ';' | '<' | '>' | '(' | ')' | '^' if !quoted => return None,
+            c if c.is_whitespace() && !quoted => words.push(std::mem::take(&mut word)),
+            c => word.push(c),
+        }
+    }
+    words.push(word);
+    words.retain(|word| !word.is_empty());
+    (!quoted && !words.is_empty()).then_some(words)
 }
 
 /// Whether Codex runs Grace's hooks, from its own settings. Should it ever

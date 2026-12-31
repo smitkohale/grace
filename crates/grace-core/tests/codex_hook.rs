@@ -27,6 +27,13 @@ text = "Never edit files in migrations/."
 check = { type = "path_forbid", glob = "migrations/**", block = true }
 "#;
 
+const PRICES: &str = r#"
+[[rules]]
+id = "R3"
+text = "Prices are in rupees."
+check = { type = "text_forbid", pattern = '\$\d', block = true }
+"#;
+
 struct Setup {
     dir: tempfile::TempDir,
     project: PathBuf,
@@ -152,6 +159,19 @@ fn refuses_an_edit_of_any_file_in_a_patch() {
     let file = s.project.join("migrations").join("002.sql");
     let read = json!({ "file_path": file, "content": "DROP TABLE teas;" });
     assert_eq!(log[0].input_hash, hooklog::input_hash("apply_patch", &read));
+}
+
+/// Taking a dollar price away is fine.
+#[test]
+fn refuses_an_edit_that_adds_what_a_rule_forbids() {
+    let s = setup(PRICES);
+    let edit = |price: &str| {
+        let added = format!("+Chai {price}");
+        patch(&["*** Update File: menu.md", "@@", "-Chai $2", &added])
+    };
+    let reason = "R3: Prices are in rupees. (Grace stopped an edit that adds `$3` to `menu.md`.)";
+    assert_eq!(s.ask("apply_patch", &edit("$3")), deny("R3", reason, "$3"));
+    assert_eq!(s.ask("apply_patch", &edit("Rs 40")), Reply::Allow);
 }
 
 /// Codex asks before every command in every project.

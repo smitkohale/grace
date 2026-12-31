@@ -143,11 +143,15 @@ pub struct SelfTestResult {
     pub message: String,
 }
 
-/// Runs `command`, the hook as installed, with a sample call for each rule
-/// with Block on, and reports whether it refused each one. `GRACE_HOME`
+/// The command that an AI's settings have as Grace's hook for a tool, or why
+/// it runs none.
+pub type Installed<'i> = &'i dyn Fn(&str) -> Result<Vec<String>, String>;
+
+/// Sends a sample call for each rule with Block on through the hook as `ai`
+/// has it `installed`, and reports whether it refused each one. `GRACE_HOME`
 /// points at a temporary folder meanwhile, so the samples don't count as
 /// blocks.
-pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResult>> {
+pub fn self_test(ai: ToolId, project: &Path, installed: Installed) -> Result<Vec<SelfTestResult>> {
     let blocks = blocks(project)?;
     let home = TempHome::new()?;
     let results = blocks
@@ -166,13 +170,20 @@ pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResul
                     message: "Grace couldn't make a sample call from this check, so it can't show the block works.".into(),
                 };
             };
+            let (tool, tool_input) = match ai {
+                ToolId::Codex => codex::as_codex_asks(tool, &tool_input),
+                _ => (tool, tool_input),
+            };
             let id = format!("grace-self-test-{n}");
             let input = json!({
                 "session_id": id, "transcript_path": "", "cwd": project,
                 "hook_event_name": "PreToolUse", "permission_mode": "default",
                 "tool_name": tool, "tool_input": tool_input, "tool_use_id": id,
             });
-            let (refused, message) = run_hook(command, &input, &home.0);
+            let (refused, message) = match installed(tool) {
+                Ok(command) => run_hook(ai, &command, &input, &home.0),
+                Err(why) => (false, why),
+            };
             SelfTestResult {
                 rule_id,
                 tool: tool.to_string(),
@@ -185,10 +196,10 @@ pub fn self_test(project: &Path, command: &[String]) -> Result<Vec<SelfTestResul
     Ok(results)
 }
 
-/// Runs `command`, the hook as installed, as if a session started in
-/// `project`, with a made-up brief in a temporary Grace folder. The error says
-/// why a real one wouldn't arrive.
-pub fn test_brief(project: &Path, command: &[String]) -> Result<Result<(), String>> {
+/// Runs `command`, the hook as `ai` has it installed, as if a session started
+/// in `project`, with a made-up brief in a temporary Grace folder. The error
+/// says why a real one wouldn't arrive.
+pub fn test_brief(ai: ToolId, project: &Path, command: &[String]) -> Result<Result<(), String>> {
     const SAMPLE: &str = "Grace's self-test: where you left off.";
     let home = TempHome::new()?;
     briefs::write(&home.0, project, SAMPLE)?;
@@ -196,7 +207,7 @@ pub fn test_brief(project: &Path, command: &[String]) -> Result<Result<(), Strin
         "session_id": "grace-self-test", "transcript_path": "", "cwd": project,
         "hook_event_name": "SessionStart", "source": "startup",
     });
-    let answer = match run_command(command, &input, &home.0) {
+    let answer = match run_command(ai, command, &input, &home.0) {
         Ok(answer) => answer,
         Err(why) => return Ok(Err(why)),
     };
@@ -453,19 +464,24 @@ impl Drop for TempHome {
     }
 }
 
-/// Claude Code stops waiting for a hook after the entry's timeout.
+/// The AIs stop waiting for a hook after its entry's timeout.
 const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What a hook command did, as Claude Code would see it.
+/// What a hook command did, as the AI would see it.
 struct Answer {
     status: ExitStatus,
     stdout: String,
     stderr: String,
 }
 
-/// Runs the hook command once, as Claude Code would. The error says why it
-/// gave no answer.
-fn run_command(command: &[String], input: &Value, grace_home: &Path) -> Result<Answer, String> {
+/// Runs the hook command once, as `ai` would. The error says why it gave no
+/// answer.
+fn run_command(
+    ai: ToolId,
+    command: &[String],
+    input: &Value,
+    grace_home: &Path,
+) -> Result<Answer, String> {
     let Some((program, args)) = command.split_first() else {
         return Err("There's no hook command to run.".into());
     };
@@ -505,17 +521,17 @@ fn run_command(command: &[String], input: &Value, grace_home: &Path) -> Result<A
             stdout,
             stderr,
         }),
-        None => Err(
-            "The hook didn't answer within 5 seconds, so Claude Code would go on without it."
-                .into(),
-        ),
+        None => Err(format!(
+            "The hook didn't answer within 5 seconds, so {} would go on without it.",
+            ai.display_name()
+        )),
     }
 }
 
 /// Runs the hook command with one tool call: whether it refused the call, and
 /// what it said (or why not).
-fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, String) {
-    let answer = match run_command(command, input, grace_home) {
+fn run_hook(ai: ToolId, command: &[String], input: &Value, grace_home: &Path) -> (bool, String) {
+    let answer = match run_command(ai, command, input, grace_home) {
         Ok(answer) => answer,
         Err(why) => return (false, why),
     };
@@ -528,7 +544,7 @@ fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, Stri
             return (true, reason.to_string());
         }
     }
-    // Claude Code also treats exit code 2 as a refusal, with stderr as the reason.
+    // Exit code 2 is a refusal too, with stderr as the reason.
     if answer.status.code() == Some(2) {
         return (true, answer.stderr);
     }
@@ -536,8 +552,9 @@ fn run_hook(command: &[String], input: &Value, grace_home: &Path) -> (bool, Stri
         "It let the call through.".to_string()
     } else {
         format!(
-            "The hook failed ({}), so Claude Code would let the call through.",
-            answer.status
+            "The hook failed ({}), so {} would let the call through.",
+            answer.status,
+            ai.display_name()
         )
     };
     (false, why)

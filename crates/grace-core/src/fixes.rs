@@ -8,6 +8,7 @@ use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::changes::{self, Change, Structural};
 use crate::checks::{self, Call, Check, CheckKind, Compiled, OrderState};
 use crate::claude_settings::{self, HookPlan};
+use crate::codex_settings::{self, CodexHooks};
 use crate::connect::{self, PlannedChange};
 use crate::evidence;
 use crate::hook::SelfTestResult;
@@ -36,7 +37,7 @@ pub enum FixKind {
     PinAndResend,
     /// Record which rule wins.
     Decision,
-    /// Put Grace's hook back in Claude Code's settings, then test it.
+    /// Put Grace's hook back in the AI's settings, then test it.
     RepairHook,
     /// Turn on the rule's block.
     Block,
@@ -145,7 +146,8 @@ pub fn apply(
     incidents::set_fix_group(store, incident_id, Some(group))?;
     let self_test = (plan.kind == FixKind::RepairHook).then(|| {
         let project = PathBuf::from(&detail.row.project_path);
-        claude_settings::self_test(&project, &hooks.grace_home).unwrap_or_else(|err| {
+        let tested = hooks.self_test(detail.row.tool, &project);
+        tested.unwrap_or_else(|err| {
             vec![SelfTestResult {
                 rule_id: detail.row.rule_id.clone(),
                 tool: String::new(),
@@ -444,10 +446,6 @@ fn build(
         {
             fix.connect_codex()?
         }
-        // Grace's blocks work in Claude Code only, so far.
-        VerdictKind::Ignored if codex => advice(format!(
-            "Tell Codex that it broke {id}, and ask it to put that right. Grace can't stop Codex before it breaks a rule yet."
-        )),
         VerdictKind::NeverLoaded | VerdictKind::NotOnRecord | VerdictKind::LostInHandoff => {
             fix.connect()?
         }
@@ -461,6 +459,7 @@ fn build(
                 "Grace's safety check ran, but {id}'s check didn't match this call. Widen the check under Advanced on the Rules tab, so it catches calls like this one."
             ))
         }
+        VerdictKind::SafetyCheckDidntFire if codex => fix.repair_in_codex()?,
         VerdictKind::SafetyCheckDidntFire => fix.repair_hook()?,
         VerdictKind::Ignored => fix.block()?,
     };
@@ -750,10 +749,8 @@ impl Fixer<'_> {
     /// self-test after applying.
     fn repair_hook(&self) -> Result<FixPlan> {
         let id = self.id();
-        if !self.rule.check.as_ref().is_some_and(|check| check.block) {
-            return Ok(advice(format!(
-                "{id}'s block is off now, so there's no safety check to repair. To turn it back on, use Advanced on the Rules tab."
-            )));
+        if let Some(off) = self.block_is_off() {
+            return Ok(off);
         }
         let changes = self.settings(&self.hooks_for(&self.rules)?)?;
         let summary = if changes.is_empty() {
@@ -775,6 +772,63 @@ impl Fixer<'_> {
                 hook_self_test: true,
                 ..Expect::default()
             },
+        })
+    }
+
+    /// The same in Codex, which runs a hook once the person has trusted it, in
+    /// the chats that start after that.
+    fn repair_in_codex(&self) -> Result<FixPlan> {
+        let id = self.id();
+        if let Some(off) = self.block_is_off() {
+            return Ok(off);
+        }
+        let now = codex_settings::installed_in(&self.hooks.codex_home)?;
+        let change = self.hooks.in_codex(CodexHooks {
+            pre_tool_use: true,
+            ..now
+        })?;
+        let summary = match (&change, self.hooks.states_in_codex().check_problem()) {
+            (Some(_), _) => format!(
+                "Put Grace's safety check in Codex's settings, then test that it refuses {id}'s sample call. Codex runs it once you've pressed Trust for it there."
+            ),
+            (None, Some(problem)) => {
+                return Ok(advice(format!(
+                    "{problem} Then start a new chat: one that's open already goes on without it."
+                )));
+            }
+            (None, None) => {
+                // When it ran and hit an error, the chat had it.
+                let ran = self.first.verdict.reason.as_deref() == Some("failed_open");
+                let new_chat = if ran {
+                    ""
+                } else {
+                    " A chat that was open before goes on without it, so start a new one."
+                };
+                format!(
+                    "Grace's safety check is on in Codex now.{new_chat} Grace will test that it refuses {id}'s sample call."
+                )
+            }
+        };
+        Ok(FixPlan {
+            kind: FixKind::RepairHook,
+            summary,
+            changes: change.into_iter().collect(),
+            advice: None,
+            decision_text: None,
+            expect: Expect {
+                codex_self_test: true,
+                ..Expect::default()
+            },
+        })
+    }
+
+    fn block_is_off(&self) -> Option<FixPlan> {
+        let id = self.id();
+        let on = self.rule.check.as_ref().is_some_and(|check| check.block);
+        (!on).then(|| {
+            advice(format!(
+                "{id}'s block is off now, so there's no safety check to repair. To turn it back on, use Advanced on the Rules tab."
+            ))
         })
     }
 
@@ -814,12 +868,14 @@ impl Fixer<'_> {
         };
         let mut changes: Vec<PlannedChange> =
             self.keep_change(&keep, before, what).into_iter().collect();
-        changes.extend(self.settings(&self.hooks_for(&keep.rules()?)?)?);
+        let hooks = &self.hooks;
+        changes.extend(hooks.for_blocks(self.store, self.project, &keep, true)?);
         Ok(FixPlan {
             kind: FixKind::Block,
             summary: format!(
-                "Turn on {id}'s block, so Grace stops {} before Claude Code runs it.",
-                call.describe()
+                "Turn on {id}'s block, so Grace stops {} from now on, in {}.",
+                call.describe(),
+                hooks.names("and")
             ),
             changes,
             advice: None,
