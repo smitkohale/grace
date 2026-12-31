@@ -1,0 +1,79 @@
+[
+  {
+    "packages": ["alloc-stdlib"],
+    "license": "BSD-3-Clause",
+    "files": ["alloc-stdlib.txt"],
+    "from": "https://github.com/dropbox/rust-alloc-no-stdlib/blob/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE"
+  },
+  {
+    "packages": ["dlopen2", "dlopen2_derive"],
+    "license": "MIT",
+    "files": ["dlopen2.txt"],
+    "from": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
+  },
+  {
+    "packages": ["libappindicator-sys"],
+    "license": "Apache-2.0 OR MIT",
+    "files": ["libappindicator.txt"],
+    "from": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-MIT"
+  },
+  {
+    "packages": ["mac-notification-sys"],
+    "license": "MIT/Apache-2.0",
+    "files": ["mac-notification-sys.txt"],
+    "from": "https://github.com/h4llow3En/mac-notification-sys/blob/deb559683962d314a7693478476bf8d052efa84e/LICENSE-MIT"
+  },
+  {
+    "packages": ["block2", "objc2", "objc2-encode", "objc2-foundation"],
+    "license": "MIT",
+    "files": ["mit-standard.txt"],
+    "from": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+    "note": "Copyright: Mads Marquart and the other objc2 authors. They name this license but include no copy of it, so this is its standard text."
+  },
+  {
+    "packages": [
+      "dispatch2",
+      "objc2-app-kit",
+      "objc2-core-foundation",
+      "objc2-core-graphics",
+      "objc2-core-services",
+      "objc2-exception-helper",
+      "objc2-io-surface",
+      "objc2-web-kit"
+    ],
+    "license": "Zlib OR Apache-2.0 OR MIT",
+    "files": ["mit-standard.txt"],
+    "from": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+    "note": "Copyright: Mads Marquart and the other objc2 authors. They name this license but include no copy of it, so this is its standard text."
+  },
+  {
+    "packages": ["selectors"],
+    "license": "MPL-2.0",
+    "files": ["mpl-2.0.txt"],
+    "from": "https://www.mozilla.org/en-US/MPL/2.0/"
+  },
+  {
+    "packages": [
+      "unic-char-property",
+      "unic-char-range",
+      "unic-common",
+      "unic-ucd-ident",
+      "unic-ucd-version"
+    ],
+    "license": "MIT/Apache-2.0",
+    "files": ["unic-copyright.txt", "unic-mit.txt"],
+    "from": "https://github.com/open-i18n/rust-unic/tree/5878605364af97a3358368a6eaef02104af2e016"
+  },
+  {
+    "packages": ["webview2-com", "webview2-com-macros", "webview2-com-sys"],
+    "license": "MIT",
+    "files": ["webview2-com.txt"],
+    "from": "https://github.com/wravery/webview2-rs/blob/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE"
+  },
+  {
+    "packages": ["wouter"],
+    "license": "Unlicense",
+    "files": ["wouter.txt"],
+    "from": "https://github.com/molefrog/wouter/blob/51b55c0dc1b2a16ca07954b8728b395325598d93/LICENSE"
+  }
+]

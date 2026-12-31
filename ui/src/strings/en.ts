@@ -43,6 +43,7 @@ export const en = {
     problems: "Problems",
     sessions: "Sessions",
     connections: "Connections",
+    about: "About Grace",
     theme: {
       system: "Theme: match system",
       light: "Theme: light",
@@ -678,6 +679,24 @@ export const en = {
   decisions: {
     heading: "Decisions",
     help: "Which rule wins when two of them disagree.",
+  },
+  about: {
+    pageTitle: "About Grace",
+    title: "About Grace",
+    version: (version: string) => `Version ${version}`,
+    own: "Grace is free and open source, under the Apache-2.0 license.",
+    heading: "Made with open source",
+    help: "Grace is built with other people's work. Here is each part, with its license.",
+    kinds: {
+      fonts: "Fonts",
+      window: "The window",
+      engine: "The engine",
+      inside: "Also inside",
+    },
+    group: (name: string, n: number) => `${name} (${n})`,
+    source: "Used unchanged. Its source code is at",
+    loadError: "I couldn't load the licenses. Your data is safe. Try again.",
+    retry: "Try again",
   },
   mascot: {
     hello: "Grace, a small robot, waving hello",

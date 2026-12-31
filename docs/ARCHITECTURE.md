@@ -66,7 +66,7 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
-| `scripts/` | `check-licenses.mjs`, `check-sizes.mjs` and `prepare-sidecar.mjs`. |
+| `scripts/` | `check-licenses.mjs`, `check-sizes.mjs`, `prepare-sidecar.mjs`, and `licenses.mjs`, which collects the license text of everything that ships for the About page. Texts missing from a package are in `assets/licenses/`. |
 | `.github/workflows/` | `ci.yml` and `release.yml`. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
@@ -278,7 +278,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 
 ## 8. Building and releasing
 
-- The commands are in [`AGENTS.md`](../AGENTS.md). Plain `cargo test` covers the engine and CLI, the workspace's default members. The desktop app also needs the built UI and the CLI it carries: `scripts/prepare-sidecar.mjs` builds the CLI into `app/src-tauri/binaries/`, and Tauri's before-commands run it.
+- The commands are in [`AGENTS.md`](../AGENTS.md). Plain `cargo test` covers the engine and CLI, the workspace's default members. The desktop app also needs the built UI and the CLI it carries: `scripts/prepare-sidecar.mjs` builds the CLI into `app/src-tauri/binaries/`, and Tauri's before-commands run it. Building the app also runs `scripts/licenses.mjs` first, which stops the build if a part has no license text.
 - CI (`ci.yml`) has five jobs: the engine and CLI on Windows, macOS and Linux; the UI; end to end, with the CLI's size; the desktop app on Linux; and licenses.
 - A release: bump the version in the four places listed in [`HANDOFF.md`](HANDOFF.md) §5, date the version's entry in [`CHANGELOG.md`](../CHANGELOG.md), run the security checklist, then push a `v*` tag. `release.yml` builds draft installers with tauri-action and checks their sizes.
 

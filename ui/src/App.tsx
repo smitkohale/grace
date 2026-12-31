@@ -4,6 +4,7 @@ import { useHashLocation } from "wouter/use-hash-location";
 import { AppShell } from "./components/AppShell";
 import { Button } from "./components/ui/button";
 import { api, type ToolId } from "./lib/api";
+import { About } from "./routes/About";
 import { Connections } from "./routes/Connections";
 import { ConnectStep, ProjectConnect } from "./routes/ConnectStep";
 import { ContinueIn } from "./routes/ContinueIn";
@@ -146,6 +147,11 @@ export function App() {
           <Route path="/connections">
             <AppShell>
               <Connections />
+            </AppShell>
+          </Route>
+          <Route path="/about">
+            <AppShell>
+              <About />
             </AppShell>
           </Route>
           <Route path="/sessions">

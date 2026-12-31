@@ -16,6 +16,7 @@ Start in Claude Code, carry on in Codex, and see that your rules came along. Gra
 - **Blocks, pinned rules and the note at the start** work in Codex too. Grace shows you her entry in Codex's settings first. Then you press Trust in Codex once.
 - **Who can ask me,** on Connections: let Claude Code or Codex look up your rules and where you left off, save a decision or a task, and report a broken rule. It's off until you turn it on, and you can undo it.
 - **"Not on record":** when a chat's file doesn't say whether a rule arrived, Grace tells you so and doesn't guess.
+- **About Grace**, at the bottom of the sidebar: which version you have, and the license of every font, library and other part Grace is built with. Earlier versions didn't carry these texts.
 - **CLI:** `grace handoff --to codex` hands off from the terminal, and `grace mcp` is what the AIs ask through.
 
 ### Changed
@@ -29,6 +30,7 @@ Start in Claude Code, carry on in Codex, and see that your rules came along. Gra
 - When two checks ran at the same moment, a session could be saved twice, and its problems counted double. The first check after this update puts that right.
 - When Claude Code's sessions folder, or part of it, couldn't be read for a while, those sessions left Grace's list and nothing said so. Now they stay, and Grace names the folder.
 - With two blocks on in one project, undoing the first one could switch the second one off too.
+- Pressing Skip setup right after Continue could still take you to the next setup step. Now you stay on Home.
 
 ## 0.3.0: Where you left off (2026-12-29, early preview)
 

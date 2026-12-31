@@ -138,6 +138,24 @@ export interface SessionDetail {
   next_after: number | null;
 }
 
+/** A part of Grace that other people made, from scripts/licenses.mjs. */
+export interface LicensedPart {
+  kind: "fonts" | "window" | "engine" | "inside";
+  name: string;
+  version: string;
+  license: string;
+  note?: string;
+  /** Where its source code is, when its license asks us to say so. */
+  source?: string;
+  /** Which of `texts` are its license. */
+  texts: number[];
+}
+
+export interface Licenses {
+  packages: LicensedPart[];
+  texts: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -198,6 +216,13 @@ export interface SessionsParams {
 }
 
 export const api = {
+  health: () => request<{ version: string }>("/api/health"),
+  /** A file of the page itself. Not from a cache, which could be an older Grace's. */
+  licenses: async () => {
+    const response = await fetch("./licenses.json", { cache: "no-store" });
+    if (!response.ok) throw new ApiError(response.status, await response.text());
+    return (await response.json()) as Licenses;
+  },
   doctor: () => request<DoctorReport>("/api/doctor"),
   config: () => request<Config>("/api/config"),
   saveConfig: (patch: Partial<Config>) =>

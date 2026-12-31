@@ -1,6 +1,8 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type DoctorReport } from "../lib/api";
+import { Route, Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+import { api, type Config, type DoctorReport } from "../lib/api";
 import { renderWithQuery } from "../test/render";
 import { FindTools } from "./FindTools";
 
@@ -118,5 +120,34 @@ describe("FindTools", () => {
     expect(await screen.findByText("Not found")).toBeInTheDocument();
     expect(screen.getByText("Found. Supported in a later update.")).toBeInTheDocument();
     expect(screen.getAllByRole("switch")).toHaveLength(2);
+  });
+
+  it("stays skipped when Continue finishes after Skip setup", async () => {
+    const saved: Config = { onboarding_done: false, redact_emails: true, tools: {} };
+    let finishContinue = () => {};
+    vi.mocked(api.saveConfig).mockImplementation((change) =>
+      "tools" in change
+        ? new Promise((resolve) => {
+            finishContinue = () => resolve(saved);
+          })
+        : Promise.resolve(saved),
+    );
+    const { hook, history } = memoryLocation({ path: "/welcome/tools", record: true });
+    renderWithQuery(
+      <Router hook={hook}>
+        <Route path="/welcome/tools">
+          <FindTools />
+        </Route>
+      </Router>,
+    );
+    await screen.findByRole("heading", { name: "Claude Code" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    await waitFor(() => expect(history.at(-1)).toBe("/home"));
+    await act(async () => {
+      finishContinue();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(history.at(-1)).toBe("/home");
   });
 });

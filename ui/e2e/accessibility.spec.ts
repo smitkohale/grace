@@ -111,6 +111,16 @@ const screens: {
     go: (page) => open(page, "#/problems"),
     ready: (page) => page.getByText(/^No problems found\./),
   },
+  {
+    // With a license open, for its text and its source line.
+    name: "About",
+    go: async (page) => {
+      await open(page, "#/about");
+      await page.getByText(/^The engine \(\d+\)$/).click();
+      await page.getByText(/^cssparser \d/).click();
+    },
+    ready: (page) => page.getByText("Mozilla Public License Version 2.0").first(),
+  },
 ];
 
 // The fixture sessions are read through the API, so onboarding stays
@@ -197,7 +207,9 @@ for (const width of [480, 320]) {
     }
     expect(overflows, "pixels each screen scrolls sideways").toEqual({});
     await open(page, "#/sessions");
+    // It may start below the window; what matters is that nothing is cut off.
     const row = spriteSheet(page);
+    await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await expect(row.getByText("Fix the sprite sheet", { exact: true })).toBeInViewport();
     await expect(row.getByText("2 turns", { exact: true })).toBeInViewport();
   });
@@ -237,6 +249,7 @@ test("each screen has its own title", async ({ page }) => {
     "Hand-off": "Hand-off to Codex: Maple & Moss · Grace",
     Connections: "Connections · Grace",
     Problems: "Problems · Grace",
+    About: "About Grace · Grace",
   });
 });
 
