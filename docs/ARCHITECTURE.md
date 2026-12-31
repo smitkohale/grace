@@ -181,7 +181,7 @@ Grace's own time must stay within 30 ms at p95, and CI tests it. A refusal takes
 
 ### 4.6 Changes and undo
 
-Every file Grace writes outside `~/.grace` goes through `changes.rs`. Grace backs the file up in `~/.grace/backups/` and records the change, and Connections can undo it. Changes made together, such as one Fix it, form a group that's undone as a whole or not at all.
+Every file Grace writes outside `~/.grace` goes through `changes.rs`. Grace backs the file up in `~/.grace/backups/` (`~/.claude.json` and Codex's `config.toml` can hold keys, so their copies stay in `~/.claude/backups` and `~/.codex/grace-backups`) and records the change, and Connections can undo it. Changes made together, such as one Fix it, form a group that's undone as a whole or not at all.
 
 Undo puts back the exact bytes when the file is as Grace left it. If someone edited it since, undo takes out just Grace's part when the change says what that is: its block in AGENTS.md, a line it added, a rule's pin and check, a decision, or its hook entries, the brief's included. It keeps a copy of the file first. A file Grace created and someone has since changed is left alone, since it's theirs now. Otherwise undo refuses and names the file.
 

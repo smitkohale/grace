@@ -377,6 +377,21 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
   - **Left over:** `C:\dev\grace-install-check\backup` holds the maintainer's Grace data from before the update, because `0.2.1` can't open the updated data. Delete it once they're happy with `0.3.0`.
 - **For later:** a session started in a git worktree shows on Home as its own project, named after the worktree's folder.
 
+## M4 progress (started 2026-12-29, last worked on 2026-12-31)
+
+Built test-first on `m4-hand-off`, at least one commit per task; `docs/plans/m4.md`'s checkboxes and "Decided on the way" notes have the details. Not pushed yet.
+
+- **Done:** Tasks 0 to 8, and the real story in Task 9.
+- **The story, for real, on 2026-12-31:** one Claude Code session and three Codex chats in a throwaway project. Codex broke R1 after a hand-off without the rules, Grace said "Lost in hand-off" and cited a line in each chat, Fix it added the rules, and the next Codex chat had 4 of 4 and used `pnpm`.
+- **Speed, in a release build** (limits in spec §11):
+  - Home's data: 68 ms for 20 projects and 1,200 made-up sessions, slowest 95 ms (limit 250). On this machine's 26 real sessions from both tools: 19 ms, slowest 41 ms. Their first scan took 9.4 s, and the slowest page 84 ms.
+  - A hook's own time: 10.3 ms at p95 (limit 30). The note at a session's start: 1.5 ms.
+  - 100 MB of sessions: Claude Code's in 1.5 s, Codex's in 3.4 s (limit 10).
+  - The CLI: 11.8 MB (limit 15).
+- **Found while measuring, and fixed:** 60 broken rules in a 60 MB Codex chat took 14 s to judge, because each one looked for the rule at every earlier compaction. Now it only looks there when the rule is gone, and all 60 take 5 s.
+- **`serde_json` has one more feature on**, `float_roundtrip`: numbers in Claude Code's own settings come back exactly as they were. No new dependency in M4.
+- **Not tried for real:** the Codex desktop app, macOS and Linux (tests only).
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
