@@ -1,6 +1,6 @@
 # Temporary (docs/plans/m5.md, Task 1): how big the Mac installer and the Linux
 # CLI get, and whether each system's keychain works. Publishes nothing.
-name: Size probe
+name: Size probe # with the license texts
 on:
   push:
     branches: [m5-ask-grace]
