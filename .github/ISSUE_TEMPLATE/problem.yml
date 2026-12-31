@@ -17,8 +17,8 @@ body:
     id: version
     attributes:
       label: Grace version
-      description: It's in the name of the file you downloaded, for example Grace_0.2.1_x64-setup.exe.
-      placeholder: "0.2.1"
+      description: It's in the name of the file you downloaded, for example Grace_0.3.0_x64-setup.exe.
+      placeholder: "0.3.0"
   - type: dropdown
     id: computer
     attributes:

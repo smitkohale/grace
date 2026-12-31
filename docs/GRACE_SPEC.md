@@ -563,11 +563,14 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 - **Agent plugins:** a Claude Code plugin with its own marketplace repo, and a Codex plugin with its marketplace. Gemini CLI and Antigravity extensions later.
 - **Website:** Astro static site on GitHub Pages (free for public repos) at `smitkohale.github.io/grace`, so no paid domain is needed. The download button picks the visitor's OS. Includes docs and a plain-language privacy page.
 - **No servers in v1:** nothing to scale, no hosting bill, no user data on our side. The public Scoreboard (M9) is a static page built by CI.
-- **Code signing, kept free:**
-  - Windows: sign through the SignPath Foundation's free program for open-source projects (it needs a public repo, an OSI license and CI-built releases). Apply once the first releases exist.
-  - macOS: signing needs a paid Apple Developer ID ($99/yr) with no free equivalent, so macOS builds stay unsigned (ad-hoc) and the download page shows the one-time "Open Anyway" step.
+- **Code signing, kept free** (checked on 2026-12-29; details and sources in `docs/plans/windows-signing.md`):
+  - Windows has two free ways:
+    - The SignPath Foundation signs installers for open-source projects. It needs a public repo, an OSI license, CI-built releases and proof that people use the project, so apply once they do.
+    - The Microsoft Store signs the apps it distributes, and asks for no such proof. It needs an MSIX package, which Tauri doesn't make.
+  - Signing alone doesn't end the warning at once: Windows can still show it for a signed installer until enough people have installed it. It never shows it for Store apps.
+  - macOS: signing needs a paid Apple Developer ID ($99/yr) with no free equivalent, so macOS builds only get the free "ad hoc" signature (`signingIdentity` in `tauri.conf.json`), and the download page shows the one-time "Open Anyway" step. Builds before `0.3.0` lacked it, and a Mac with an Apple chip can call such an app damaged.
   - Linux: no signing needed.
-  - Until Windows signing is approved, testers see "unknown publisher" warnings and get short "Run anyway" instructions.
+  - Until then, testers see "Windows protected your PC" and get short "Run anyway" instructions. Where Smart App Control is on, Windows can block an unsigned Grace, with no such step.
 - **Package name:** `grace` is taken on npm, crates.io and PyPI, and `grace-cli` on npm and crates.io. `grace-ai` and `getgrace` were free on all three on 2026-11-26. Pick one before the first release.
 
 ---
@@ -676,6 +679,6 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 ## 16. Open questions (for the maintainer)
 
 - Name on registries: `grace-ai` or `getgrace`?
-- When to apply for free Windows signing (after the first public releases).
+- When to apply for free Windows signing (once people use Grace), and whether a Microsoft Store version should come first (`docs/plans/windows-signing.md`).
 
 Decided on 2026-11-27: license Apache-2.0; public repo `smitkohale/grace`; website on GitHub Pages instead of a paid domain; the free code-signing path in section 10; the mascot's poses come from Grace's own 3D model built in M0 (`assets/brand/mascot/`); the window-open RAM budget is 250 MB, so live 3D Grace fits.
