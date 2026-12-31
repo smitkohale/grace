@@ -1669,3 +1669,46 @@ fn a_fix_puts_the_rule_in_agents_md_and_undoes_it() {
     changes::undo_group(&mut s.store, &home, applied.group_id).unwrap();
     assert_eq!(fs::read_to_string(&agents).unwrap(), "# Maple & Moss\n");
 }
+
+/// Each break is judged by what the model had been given by then, so a long
+/// chat with many breaks mustn't be read from its start for each one.
+#[test]
+#[ignore = "speed check: run in release with --ignored --nocapture"]
+fn many_breaks_in_a_long_chat_are_judged_quickly() {
+    const BREAKS: usize = 60;
+    const FILLER: usize = 1_000_000;
+    let mut s = Setup::new();
+    s.chat(1, json!({}), &s.begun(&["R1"]));
+    let output = "every price in one table, in rupees. ".repeat(FILLER / 370);
+    let mut text = fs::read_to_string(s.file(1)).unwrap();
+    for n in 0..BREAKS {
+        let (call, ran_as) = (format!("call-{n}"), format!("exec-{n}"));
+        let mut lines = vec![
+            runs(&call, "npm install"),
+            ran(&ran_as, &["bash", "-lc", "npm install"], 0),
+        ];
+        lines.extend((0..10).map(|_| program_said(&call, &format!("{DONE}{output}"))));
+        lines.push(said("assistant", "Installed."));
+        // No model holds all of it: Codex makes room every 2 MB.
+        if n % 2 == 1 {
+            lines.push(compacted(&[s.agents(&with(&["R1"]))]));
+        }
+        for (kind, payload) in lines {
+            let at = format!("2026-12-29T11:{n:02}:00.000Z");
+            text += &json!({ "timestamp": at, "type": kind, "payload": payload }).to_string();
+            text.push('\n');
+        }
+    }
+    fs::write(s.file(1), &text).unwrap();
+    s.scan();
+    let started = std::time::Instant::now();
+    let found = s.judge(&[("R1", R1, npm())], false);
+    let took = started.elapsed();
+    let breaks = found[0].breaks.len();
+    println!(
+        "{} MB, {breaks} breaks judged in {took:.1?}",
+        text.len() / 1_000_000
+    );
+    assert_eq!(breaks, BREAKS);
+    assert!(took.as_secs() < 10, "{took:?}");
+}

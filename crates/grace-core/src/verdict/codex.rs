@@ -25,22 +25,9 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
     let asked = asked_at(judge, at)?;
     let changes = judge.changes.iter().filter(|c| c.line_no < asked);
     let changes: Vec<&ContextChange> = changes.collect();
-    let mut lines: BTreeSet<u64> = changes.iter().map(|change| just_before(change)).collect();
-    lines.insert(asked);
 
-    // Where the rule was before each change, and all there was at the break.
-    let mut held = HashMap::new();
-    let mut last = None;
-    let look = &mut |line: u64, given: &Given| {
-        if line == asked {
-            last = Some(given.clone());
-        }
-        if let Some((_, place)) = holding(judge, given) {
-            held.insert(line, spot(given, place));
-        }
-    };
-    context::given_before(judge.store, judge.session_ref, &lines, look)?;
-    let given = last.ok_or_else(|| anyhow!("line {asked} isn't there any more"))?;
+    let given = given_at(judge, asked)?;
+    let given = given.ok_or_else(|| anyhow!("line {asked} isn't there any more"))?;
     let evidence = Evidence { judge, given };
     let mut chats = evidence.chats();
 
@@ -82,6 +69,7 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
                 "Codex's own summary of the earlier chat is encrypted, so Grace can't look for {id} in it."
             ));
         }
+        let held = held_before(judge, &changes)?;
         let lost = changes
             .iter()
             .rev()
@@ -120,11 +108,7 @@ pub(super) fn had(
     answer: u64,
     what: String,
 ) -> Result<Option<(Citation, Vec<String>)>> {
-    let mut last = None;
-    let look = &mut |_, given: &Given| last = Some(given.clone());
-    let lines = BTreeSet::from([answer]);
-    context::given_before(judge.store, judge.session_ref, &lines, look)?;
-    let Some(given) = last else {
+    let Some(given) = given_at(judge, answer)? else {
         return Ok(None);
     };
     let Some((Status::Reached | Status::Changed, place)) = holding(judge, &given) else {
@@ -133,6 +117,29 @@ pub(super) fn had(
     let evidence = Evidence { judge, given };
     let cited = evidence.cite(what, spot(&evidence.given, place))?;
     Ok(Some((cited, evidence.chats())))
+}
+
+/// All that the model had been given before this line.
+fn given_at(judge: &Judge, line: u64) -> Result<Option<Given>> {
+    let mut last = None;
+    let look = &mut |_, given: &Given| last = Some(given.clone());
+    let lines = BTreeSet::from([line]);
+    context::given_before(judge.store, judge.session_ref, &lines, look)?;
+    Ok(last)
+}
+
+/// Where the rule was before each of these changes, by [`just_before`]. A look
+/// at each takes a while in a long chat, so it's only for a rule that's gone.
+fn held_before(judge: &Judge, changes: &[&ContextChange]) -> Result<HashMap<u64, Spot>> {
+    let mut held = HashMap::new();
+    let look = &mut |line: u64, given: &Given| {
+        if let Some((_, place)) = holding(judge, given) {
+            held.insert(line, spot(given, place));
+        }
+    };
+    let lines = changes.iter().map(|change| just_before(change)).collect();
+    context::given_before(judge.store, judge.session_ref, &lines, look)?;
+    Ok(held)
 }
 
 /// The line where the model asked for the call that broke the rule: its
