@@ -8,6 +8,10 @@ What changed in each version of Grace, newest first. Versions before 0.2.0 were 
 
 - **About Grace**, at the bottom of the sidebar: which version you have, and the license of every font, library and other part Grace is built with. Earlier versions didn't carry these texts.
 
+### Fixed
+
+- Pressing Skip setup right after Continue could still take you to the next setup step. Now you stay on Home.
+
 ## 0.3.0: Where you left off (2026-12-29, early preview)
 
 Open Grace, and Home says where you were in every project: what you last asked, what's left to do, and what to do next. None of this uses AI.

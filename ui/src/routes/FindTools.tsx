@@ -26,11 +26,11 @@ export function FindTools() {
       await api.saveConfig({ tools: { claude_code: { enabled: claudeEnabled } } });
       if (claudeEnabled) await api.startScan();
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["config"] });
-      navigate("/welcome/rules");
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["config"] }),
   });
+  // Given to `mutate`, this only runs while this page is still open: someone
+  // who pressed Skip setup in the meantime stays on Home.
+  const next = () => finish.mutate(undefined, { onSuccess: () => navigate("/welcome/rules") });
 
   return (
     <OnboardingLayout step={2} total={t.onboarding.steps}>
@@ -88,11 +88,7 @@ export function FindTools() {
       </section>
 
       <footer className="mt-8 flex items-center gap-3">
-        <Button
-          size="lg"
-          onClick={() => finish.mutate()}
-          disabled={!doctor.data || finish.isPending}
-        >
+        <Button size="lg" onClick={next} disabled={!doctor.data || finish.isPending}>
           {t.tools.continue}
         </Button>
         <Button variant="ghost" size="lg" onClick={() => navigate("/welcome")}>
