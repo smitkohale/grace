@@ -30,7 +30,7 @@ toml_edit = "0.25.21"
 # Calling an AI the person set up. Windows and macOS bring their own
 # encryption; on Linux it's built in, so nothing there needs OpenSSL.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-ureq = { version = "3.6.1", default-features = false, features = ["native-tls"] }
+ureq = { version = "3.6.1", default-features = false, features = ["native-tls-no-default"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
