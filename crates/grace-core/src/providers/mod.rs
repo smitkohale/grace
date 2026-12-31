@@ -125,6 +125,9 @@ pub struct Provider {
     /// Without a slash at the end.
     pub address: String,
     pub model: String,
+    /// It needs no key, so the keychain is left alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyless: bool,
 }
 
 impl Provider {
@@ -134,6 +137,7 @@ impl Provider {
             kind: Kind::Ollama,
             address: format!("http://{addr}"),
             model: model.into(),
+            keyless: true,
         }
     }
 
@@ -143,6 +147,7 @@ impl Provider {
             kind: preset.kind,
             address: preset.address.into(),
             model: model.into(),
+            keyless: false,
         }
     }
 

@@ -315,6 +315,9 @@ pub const MIGRATIONS: &[&str] = &[
         answer TEXT,
         cut INTEGER NOT NULL DEFAULT 0,
         trouble TEXT,
+        -- How many earlier questions go along in the request.
+        earlier INTEGER NOT NULL DEFAULT 0,
+        sent_at TEXT,
         -- Changes to tasks that the answer proposes: a JSON list.
         changes TEXT NOT NULL DEFAULT '[]'
     );

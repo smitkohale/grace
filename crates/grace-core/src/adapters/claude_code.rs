@@ -1038,7 +1038,7 @@ fn has_mark(content: &Value) -> bool {
 
 /// `text` with each `<system-reminder>…</system-reminder>` taken out. An
 /// unclosed one runs to the end.
-fn without_notices(text: &str) -> String {
+pub(crate) fn without_notices(text: &str) -> String {
     const OPEN: &str = "<system-reminder>";
     const CLOSE: &str = "</system-reminder>";
     let mut out = String::new();

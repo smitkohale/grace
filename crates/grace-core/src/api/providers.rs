@@ -74,7 +74,16 @@ impl Filled {
             kind: Kind::OpenAi,
             address: providers::checked_address(address).map_err(bad_input)?,
             model: model.into(),
+            keyless: false,
         })
+    }
+
+    /// Whether the keychain may have a key for it. Only asked then: on some
+    /// computers there's no keychain, and an AI may need no key.
+    fn has_saved(&self, state: &Shared, provider: &Provider) -> Result<bool, ApiError> {
+        let config = Config::load(&state.opts.grace_home)?;
+        let saved = config.providers.get(&provider.id);
+        Ok(saved.is_some_and(|saved| !saved.keyless && saved.address == provider.address))
     }
 
     fn key(&self, state: &Shared, provider: &Provider) -> Result<Option<Key>, ApiError> {
@@ -84,6 +93,7 @@ impl Filled {
         let typed = self.key.as_deref().filter(|key| !key.trim().is_empty());
         let key = match typed {
             Some(typed) => Some(Key::new(typed)),
+            None if !self.has_saved(state, provider)? => None,
             None => (state.opts.keys)
                 .get(&provider.id, &provider.address)
                 .transpose(),
@@ -120,7 +130,7 @@ pub(super) async fn save(
     Json(filled): Json<Filled>,
 ) -> ApiResult<Ais> {
     blocking_api(move || {
-        let provider = filled.provider(&state, &id)?;
+        let mut provider = filled.provider(&state, &id)?;
         if provider.model.is_empty() {
             return Err(ApiError::BadRequest("Pick a model first.".into()));
         }
@@ -132,7 +142,12 @@ pub(super) async fn save(
                 .save(&provider.id, &provider.address, typed)
                 .map_err(bad_input)?;
         }
+        provider.keyless = key.is_none();
         let mut config = Config::load(&state.opts.grace_home)?;
+        // The key of the one it replaces isn't needed any more.
+        if provider.keyless && config.providers.get(&id).is_some_and(|old| !old.keyless) {
+            state.opts.keys.remove(&id).map_err(bad_input)?;
+        }
         config.ai = Some(id.clone());
         config.providers.insert(id, provider);
         config.save(&state.opts.grace_home)?;
@@ -172,7 +187,7 @@ pub(super) async fn remove(State(state): State<Shared>, Path(id): Path<String>) 
         let Some(provider) = config.providers.remove(&id) else {
             return Err(ApiError::NotFound);
         };
-        if provider.kind != Kind::Ollama {
+        if provider.kind != Kind::Ollama && !provider.keyless {
             state.opts.keys.remove(&id).map_err(bad_input)?;
         }
         config.ai = config.ai.filter(|chosen| *chosen != id);

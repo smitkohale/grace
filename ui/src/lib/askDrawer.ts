@@ -13,7 +13,19 @@ function set(next: Partial<typeof state>) {
   for (const listener of listeners) listener();
 }
 
-const setOpen = (open: boolean) => set({ open });
+// The question field takes the keyboard when the drawer opens, and not again
+// on each page the person goes to while it stays open.
+let opening = false;
+export function justOpened(): boolean {
+  const was = opening;
+  opening = false;
+  return was;
+}
+
+const setOpen = (open: boolean) => {
+  opening = open;
+  set({ open });
+};
 const setDraft = (draft: string) => set({ draft });
 
 function subscribe(listener: () => void) {

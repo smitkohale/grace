@@ -18,6 +18,11 @@ pub fn run(job: &str, free: bool, local: bool, json: bool, no_scan: bool) -> Res
     if found.picks.is_empty() {
         println!("I know no AI that fits all of that.");
     }
+    if found.job.private && !local {
+        println!(
+            "That sounded private, so I only looked at AIs that run on this computer. To see the others, describe the job without saying so.\n"
+        );
+    }
     for (at, pick) in found.picks.iter().enumerate() {
         println!("{}{}", if at == 0 { "" } else { "\n" }, card(at + 1, pick));
     }

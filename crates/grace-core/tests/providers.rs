@@ -25,6 +25,7 @@ fn provider(kind: Kind, server: &StandIn) -> Provider {
         kind,
         address: server.url(),
         model: "a-model".into(),
+        keyless: true,
     }
 }
 

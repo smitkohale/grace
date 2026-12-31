@@ -25,7 +25,7 @@ export function Suggest() {
   const again = (next: { free: boolean; local: boolean }) => {
     setFree(next.free);
     setLocal(next.local);
-    if (suggest.data && job.trim()) suggest.mutate({ job, ...next });
+    if ((suggest.data || suggest.isPending) && job.trim()) suggest.mutate({ job, ...next });
   };
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
@@ -61,7 +61,7 @@ export function Suggest() {
       <p role="status" className="sr-only">
         {suggest.data && t.suggest.count(suggest.data.picks.length)}
       </p>
-      {suggest.data && <Picks found={suggest.data} />}
+      {suggest.data && <Picks found={suggest.data} switches={free || local} local={local} />}
     </div>
   );
 }
@@ -84,11 +84,23 @@ function Toggle({
   );
 }
 
-function Picks({ found }: { found: Suggestions }) {
+function Picks({
+  found,
+  switches,
+  local,
+}: {
+  found: Suggestions;
+  /** Whether any is on. */
+  switches: boolean;
+  local: boolean;
+}) {
   return (
     <section className="mt-8" aria-label={t.suggest.results}>
+      {found.job.private && !local && <p className="mb-2">{t.suggest.private}</p>}
       {found.picks.length === 0 ? (
-        <p>{t.suggest.none}</p>
+        <p>
+          {t.suggest.none} {switches && t.suggest.turnOff}
+        </p>
       ) : (
         <p className="text-muted">{t.suggest.order}</p>
       )}

@@ -946,6 +946,8 @@ export interface ChatPreview {
   cloud: boolean;
   note: string | null;
   notes: number;
+  /** How many earlier questions go along. */
+  earlier: number;
   hidden: number;
   body: string;
 }
@@ -1068,6 +1070,8 @@ export interface Suggestion {
 }
 
 export interface Suggestions {
+  /** The job sounded private, so only AIs on this computer count. */
+  job: { private: boolean };
   computer: { memory_gb: number | null; graphics: string | null; graphics_gb: number | null };
   picks: Suggestion[];
   too_big: number;

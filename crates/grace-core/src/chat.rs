@@ -14,7 +14,7 @@ use crate::store::Store;
 use crate::{Redactor, resume, tasks, timefmt, truncate_chars};
 use anyhow::{Result, bail};
 use regex::Regex;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -139,6 +139,8 @@ pub struct Preview {
     /// What the provider does with it, if there's something to know.
     pub note: Option<&'static str>,
     pub notes: usize,
+    /// How many earlier questions go along.
+    pub earlier: usize,
     /// Secrets and email addresses that were replaced.
     pub hidden: usize,
     /// The request itself, exactly.
@@ -192,12 +194,17 @@ pub fn ask(
 
     let provider = config.provider();
     let fit = fit(provider);
-    let earlier = earlier(store, project, fit.earlier)?;
+    let fresh = fresh(store, project)?;
     // "And why?" is about the question before it.
-    let look_for = match earlier.last() {
+    let last = fresh.iter().find(|last| search::says_what(&last.question));
+    let look_for = match last {
         Some(last) if !search::says_what(&question) => format!("{} {question}", last.question),
         _ => question.clone(),
     };
+    // The last answered ones go along, oldest first.
+    let answered = fresh.iter().filter(|one| one.state == State::Answered);
+    let mut earlier: Vec<&Message> = answered.take(fit.earlier).collect();
+    earlier.reverse();
     let mut notes = match asks_where(&question) {
         true => left_off(store, project, &redactor)?,
         false => Vec::new(),
@@ -221,8 +228,8 @@ pub fn ask(
         .map(|request| serde_json::to_string(&request))
         .transpose()?;
     store.conn().execute(
-        "INSERT INTO chat_messages (asked_at, project_path, question, notes, state, request, trouble)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO chat_messages (asked_at, project_path, question, notes, state, request, trouble, earlier)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             timefmt::now_rfc3339(),
             project,
@@ -230,7 +237,8 @@ pub fn ask(
             serde_json::to_string(&notes)?,
             state.as_str(),
             request,
-            trouble
+            trouble,
+            earlier.len() as i64
         ],
     )?;
     kept(store)
@@ -246,7 +254,12 @@ fn kept(store: &Store) -> Result<Message> {
 }
 
 /// The question the way an AI gets it.
-fn in_words(question: &str, notes: &[Found], earlier: &[Message], answer_chars: usize) -> Question {
+fn in_words(
+    question: &str,
+    notes: &[Found],
+    earlier: &[&Message],
+    answer_chars: usize,
+) -> Question {
     // As background, not as the model's own words. The numbers in an earlier
     // answer were for other notes, so they go.
     let before: String = earlier
@@ -437,22 +450,21 @@ fn left_off(store: &Store, project: Option<&str>, redactor: &Redactor) -> Result
     Ok(notes)
 }
 
-/// The last answered questions, oldest first, while they're fresh and about
-/// the same project.
-fn earlier(store: &Store, project: Option<&str>, most: usize) -> Result<Vec<Message>> {
-    let mut earlier = Vec::new();
+/// The last questions, newest first, while they're fresh and about the same
+/// project.
+fn fresh(store: &Store, project: Option<&str>) -> Result<Vec<Message>> {
+    let mut fresh = Vec::new();
     for message in messages(store)?.into_iter().rev() {
-        let fresh = timefmt::parse_rfc3339_ms(&message.asked_at)
+        let new = timefmt::parse_rfc3339_ms(&message.asked_at)
             .is_some_and(|at| timefmt::now_ms() - at < FOLLOWS_MS);
-        if earlier.len() == most || !fresh || message.project_path.as_deref() != project {
+        if !new || message.project_path.as_deref() != project {
             break;
         }
-        if message.state == State::Answered && !message.by_grace {
-            earlier.push(message);
+        if !message.by_grace {
+            fresh.push(message);
         }
     }
-    earlier.reverse();
-    Ok(earlier)
+    Ok(fresh)
 }
 
 /// Sends the kept request, unchanged, and keeps the answer. `piece` gets the
@@ -471,8 +483,8 @@ pub fn send(
     };
     // Only one of two presses at once gets to send it.
     let mine = store.conn().execute(
-        "UPDATE chat_messages SET state = 'sent' WHERE id = ?1 AND state = 'ready'",
-        [id],
+        "UPDATE chat_messages SET state = 'sent', sent_at = ?2 WHERE id = ?1 AND state = 'ready'",
+        params![id, timefmt::now_rfc3339()],
     )?;
     if mine == 0 {
         bail!("It was sent already.");
@@ -527,11 +539,21 @@ fn keys_for(
     keys: &dyn Keys,
     provider: &Provider,
 ) -> std::result::Result<Option<crate::keys::Key>, (String, Trouble)> {
-    if provider.kind == providers::Kind::Ollama {
+    if provider.kind == providers::Kind::Ollama || provider.keyless {
         return Ok(None);
     }
-    keys.get(&provider.id, &provider.address)
-        .map_err(|err| (err.to_string(), Trouble::WrongKey))
+    match keys.get(&provider.id, &provider.address) {
+        Ok(Some(key)) => Ok(Some(key)),
+        // It would only be refused, after the question went out.
+        Ok(None) => Err((
+            format!(
+                "I have no key for {} any more, so I sent nothing. Set it up again on Connections.",
+                provider.name()
+            ),
+            Trouble::WrongKey,
+        )),
+        Err(err) => Err((err.to_string(), Trouble::WrongKey)),
+    }
 }
 
 /// Leaves a question unsent, or gives up on one that's still being answered.
@@ -558,13 +580,20 @@ pub fn fail(store: &Store, id: i64, why: &str) -> Result<()> {
 /// Answers that were on their way when Grace closed won't come any more.
 /// `coming` are the ones that still are.
 pub fn give_up_on_lost(store: &Store, coming: &[i64]) -> Result<()> {
-    for message in messages(store)? {
-        let old = timefmt::parse_rfc3339_ms(&message.asked_at)
+    let mut sent = store
+        .conn()
+        .prepare_cached("SELECT id, sent_at FROM chat_messages WHERE state = 'sent'")?;
+    let sent = sent
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, Option<String>)>>>()?;
+    for (id, at) in sent {
+        let old = at
+            .and_then(|at| timefmt::parse_rfc3339_ms(&at))
             .is_none_or(|at| timefmt::now_ms() - at > LOST_MS);
-        if message.state == State::Sent && old && !coming.contains(&message.id) {
+        if old && !coming.contains(&id) {
             store.conn().execute(
                 "UPDATE chat_messages SET state = 'failed', trouble = ?2 WHERE id = ?1 AND state = 'sent'",
-                params![message.id, "Grace closed before the answer came. Ask again."],
+                params![id, "Grace closed before the answer came. Ask again."],
             )?;
         }
     }
@@ -634,7 +663,13 @@ fn make(store: &Store, change: &mut Change) -> Result<()> {
     let task = match (change.kind, change.task_id) {
         (ChangeKind::Add, None) => Some(tasks::add(store, &change.project_path, &change.text)?),
         (ChangeKind::Add, Some(id)) => tasks::restore(store, id)?,
-        (ChangeKind::Finish, Some(id)) => tasks::set_done(store, id, true)?,
+        (ChangeKind::Finish, Some(id)) => {
+            // Undo would open one that the person finished.
+            if tasks::get(store, id)?.is_some_and(|task| task.done_at.is_some()) {
+                bail!("That task is done already.");
+            }
+            tasks::set_done(store, id, true)?
+        }
         (ChangeKind::Reword, Some(id)) => {
             expect_text(store, id, change.from.as_deref())?;
             tasks::edit(store, id, &change.text)?
@@ -675,6 +710,8 @@ fn expect_text(store: &Store, id: i64, text: Option<&str>) -> Result<()> {
 
 /// Makes a proposed change (`done`), or takes it back.
 pub fn set_change(store: &Store, id: i64, at: usize, done: bool) -> Result<Option<Message>> {
+    // Two changes pressed at once would lose one's Undo.
+    let tx = Transaction::new_unchecked(store.conn(), TransactionBehavior::Immediate)?;
     let Some(mut message) = get(store, id)? else {
         return Ok(None);
     };
@@ -691,11 +728,11 @@ pub fn set_change(store: &Store, id: i64, at: usize, done: bool) -> Result<Optio
             params![id, serde_json::to_string(&message.changes)?],
         )?;
     }
+    tx.commit()?;
     Ok(Some(message))
 }
 
-const COLUMNS: &str =
-    "id, asked_at, project_path, question, notes, state, request, answer, cut, trouble, changes";
+const COLUMNS: &str = "id, asked_at, project_path, question, notes, state, request, answer, cut, trouble, changes, earlier";
 
 /// Everything asked so far, oldest first.
 pub fn messages(store: &Store) -> Result<Vec<Message>> {
@@ -735,6 +772,7 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
     let request: Option<Prepared> = request.and_then(|text| serde_json::from_str(&text).ok());
     let state: String = row.get(5)?;
     let answer: Option<String> = row.get(7)?;
+    let earlier = row.get::<_, i64>(11)? as usize;
     let provider = request.as_ref().map(|request| &request.provider);
     Ok(Message {
         id: row.get(0)?,
@@ -746,7 +784,7 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
         model: provider.map(|provider| provider.model.clone()),
         by_grace: answer.is_some() && request.is_none(),
         cited: cited(answer.as_deref().unwrap_or_default(), notes.len()),
-        preview: request.map(|request| preview(request, notes.len())),
+        preview: request.map(|request| preview(request, notes.len(), earlier)),
         notes,
         answer,
         cut: row.get(8)?,
@@ -755,7 +793,7 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
     })
 }
 
-fn preview(request: Prepared, notes: usize) -> Preview {
+fn preview(request: Prepared, notes: usize, earlier: usize) -> Preview {
     Preview {
         to: request.provider.name(),
         cloud: request.cloud,
@@ -764,6 +802,7 @@ fn preview(request: Prepared, notes: usize) -> Preview {
             None => None,
         },
         notes,
+        earlier,
         hidden: request.body.matches("[redacted:").count(),
         address: request.to,
         body: request.body,
@@ -786,6 +825,21 @@ fn cited(answer: &str, notes: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_lost_by_when_it_was_sent() {
+        let store = Store::open_in_memory().unwrap();
+        let state = |sent_at: &str| {
+            let sql = "INSERT INTO chat_messages (asked_at, question, notes, state, sent_at)
+                       VALUES ('2026-01-01T00:00:00Z', 'Why?', '[]', 'sent', ?1)";
+            store.conn().execute(sql, [sent_at]).unwrap();
+            give_up_on_lost(&store, &[]).unwrap();
+            messages(&store).unwrap().pop().unwrap().state
+        };
+        // Asked long ago, but only just sent.
+        assert_eq!(state(&timefmt::now_rfc3339()), State::Sent);
+        assert_eq!(state("2026-01-01T00:00:00Z"), State::Failed);
+    }
 
     #[test]
     fn only_real_notes_are_cited() {

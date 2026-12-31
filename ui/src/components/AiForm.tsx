@@ -130,10 +130,13 @@ export function OllamaForm({ ais, onDone }: { ais: Ais; onDone: () => void }) {
 /** An AI elsewhere: check the key, pick a model, save. */
 export function KeyForm({
   presets,
+  other = true,
   saved,
   onDone,
 }: {
   presets: AiPreset[];
+  /** Whether it can be one by its address. Grace keeps one of those. */
+  other?: boolean;
   /** The one to change. */
   saved?: SetUpAi;
   onDone: () => void;
@@ -177,7 +180,7 @@ export function KeyForm({
                 {one.name}
               </option>
             ))}
-            <option value="other">{t.ais.other}</option>
+            {other && <option value="other">{t.ais.other}</option>}
           </select>
         </label>
       )}

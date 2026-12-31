@@ -19,7 +19,7 @@ import {
   type Found,
   type ProjectSummary,
 } from "../lib/api";
-import { ASK_BUTTON, useAskDrawer } from "../lib/askDrawer";
+import { ASK_BUTTON, justOpened, useAskDrawer } from "../lib/askDrawer";
 import { lineHref } from "../lib/links";
 import { relativeTime } from "../lib/time";
 import { GraceGlyph } from "../mascot/GraceGlyph";
@@ -50,6 +50,8 @@ function Drawer() {
   const messages = chat.data?.messages ?? [];
   const end = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1];
+  // The question asked just now, so only its preview takes the keyboard.
+  const [asked, setAsked] = useState<number | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new part of the answer scrolls into view.
   useEffect(() => {
@@ -95,6 +97,7 @@ function Drawer() {
             key={message.id}
             message={message}
             projects={projects.data ?? []}
+            justAsked={message.id === asked}
             onUpdate={update}
           />
         ))}
@@ -104,8 +107,17 @@ function Drawer() {
       <p role="status" className="sr-only">
         {last?.state === "sent" && t.chat.writing}
         {last?.state === "answered" && t.chat.ready}
+        {last?.state === "ready" && t.chat.unsent}
+        {last?.state === "failed" && last.trouble}
+        {last?.state === "found" && (last.notes.length ? t.chat.looked : t.chat.nothing)}
       </p>
-      <Ask projects={projects.data ?? []} onAsked={update} />
+      <Ask
+        projects={projects.data ?? []}
+        onAsked={(message) => {
+          setAsked(message.id);
+          update(message);
+        }}
+      />
     </aside>
   );
 }
@@ -153,7 +165,9 @@ function Ask({
   // On another project's page, she looks there.
   useEffect(() => setAbout(here), [here]);
   const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => field.current?.focus(), []);
+  useEffect(() => {
+    if (justOpened()) field.current?.focus();
+  }, []);
 
   const ask = useMutation({
     mutationFn: () => api.askGrace(draft, about),
@@ -300,14 +314,22 @@ async function refreshTasks(queryClient: QueryClient) {
 function Exchange({
   message,
   projects,
+  justAsked,
   onUpdate,
 }: {
   message: ChatMessage;
   projects: ProjectSummary[];
+  justAsked: boolean;
   onUpdate: (message: ChatMessage) => void;
 }) {
-  const stop = useMutation({ mutationFn: () => api.stopAnswer(message.id), onSuccess: onUpdate });
-  const send = useMutation({ mutationFn: () => api.sendQuestion(message.id), onSuccess: onUpdate });
+  // The button that was pressed goes away, so the keyboard goes back to the
+  // question.
+  const onSuccess = (next: ChatMessage) => {
+    onUpdate(next);
+    document.getElementById(QUESTION)?.focus();
+  };
+  const stop = useMutation({ mutationFn: () => api.stopAnswer(message.id), onSuccess });
+  const send = useMutation({ mutationFn: () => api.sendQuestion(message.id), onSuccess });
   const answering = message.state === "sent";
   const failed = stop.error ?? send.error;
   return (
@@ -357,6 +379,7 @@ function Exchange({
         {message.state === "ready" && message.preview && (
           <Preview
             message={message}
+            justAsked={justAsked}
             busy={send.isPending || stop.isPending}
             onSend={() => send.mutate()}
             onCancel={() => stop.mutate()}
@@ -463,26 +486,33 @@ function WhatIFound({ message, projects }: { message: ChatMessage; projects: Pro
   );
 }
 
-/** What leaves this computer, before it does. Enter sends it. */
+/** What leaves this computer, before it does. The keyboard goes to its heading
+ * and not to Send, so a second Enter sends nothing unseen. */
 function Preview({
   message,
+  justAsked,
   busy,
   onSend,
   onCancel,
 }: {
   message: ChatMessage;
+  justAsked: boolean;
   busy: boolean;
   onSend: () => void;
   onCancel: () => void;
 }) {
   const preview = message.preview;
-  const send = useRef<HTMLButtonElement>(null);
-  useEffect(() => send.current?.focus(), []);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (justAsked) heading.current?.focus();
+  }, [justAsked]);
   if (!preview) return null;
   return (
     <section className="space-y-2 rounded-card border border-amber-strong px-3 py-3">
-      <h4 className="font-medium">{t.chat.going(preview.to)}</h4>
-      <p className="text-sm">{t.chat.what(preview.notes, preview.hidden)}</p>
+      <h4 ref={heading} tabIndex={-1} className="font-medium">
+        {t.chat.going(preview.to)}
+      </h4>
+      <p className="text-sm">{t.chat.what(preview.notes, preview.earlier, preview.hidden)}</p>
       {preview.note && <p className="text-sm">{preview.note}</p>}
       <details className="text-sm">
         <summary className="cursor-pointer text-teal-strong underline-offset-4 hover:underline">
@@ -500,7 +530,6 @@ function Preview({
       </details>
       <div className="flex gap-2">
         <button
-          ref={send}
           type="button"
           aria-busy={busy}
           onClick={() => !busy && onSend()}

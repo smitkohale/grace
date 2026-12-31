@@ -2148,6 +2148,7 @@ fn chat_sends_to_a_cloud_only_after_the_preview_and_a_yes() {
             kind: grace_core::providers::Kind::OpenAi,
             address: ai.url(),
             model: "a-model".into(),
+            keyless: true,
         },
     );
     config.save(&home.grace_home).unwrap();

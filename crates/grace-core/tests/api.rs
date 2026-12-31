@@ -80,6 +80,27 @@ fn serve_with(
     project: PathBuf,
     ollama_addr: SocketAddr,
 ) -> Server {
+    let keys = Box::leak(Box::<grace_core::keys::InMemory>::default());
+    serve_keeping(dir, home, project, ollama_addr, keys)
+}
+
+/// An empty home, with its keys kept in `keys`.
+fn start_keeping(keys: &'static dyn grace_core::keys::Keys) -> Server {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let project = home.join("shop");
+    fs::create_dir_all(&project).unwrap();
+    let nobody = SocketAddr::from(([127, 0, 0, 1], 9));
+    serve_keeping(dir, home, project, nobody, keys)
+}
+
+fn serve_keeping(
+    dir: tempfile::TempDir,
+    home: PathBuf,
+    project: PathBuf,
+    ollama_addr: SocketAddr,
+    keys: &'static dyn grace_core::keys::Keys,
+) -> Server {
     let root = dir.path().to_path_buf();
     // A stand-in for the CLI the desktop app carries, for hook fixes to copy.
     let cli = root.join("grace-cli");
@@ -97,7 +118,7 @@ fn serve_with(
         home,
     };
     let options = ApiOptions {
-        keys: Box::leak(Box::<grace_core::keys::InMemory>::default()),
+        keys,
         grace_home: discovery.grace_home.clone(),
         token: TOKEN.into(),
         allowed_origins: vec![],
@@ -1522,6 +1543,34 @@ fn a_key_is_never_in_a_file_a_log_or_an_answer() {
 
     let (_, ais) = server.call("DELETE", "/api/ai/other", None);
     assert_eq!(ais["set_up"], json!([]));
+}
+
+/// Such as on a Linux without a keychain service.
+struct NoKeychain;
+
+impl grace_core::keys::Keys for NoKeychain {
+    fn get(&self, _: &str, _: &str) -> anyhow::Result<Option<grace_core::keys::Key>> {
+        anyhow::bail!("no keychain")
+    }
+    fn save(&self, _: &str, _: &str, _: &str) -> anyhow::Result<()> {
+        anyhow::bail!("no keychain")
+    }
+    fn remove(&self, _: &str) -> anyhow::Result<()> {
+        anyhow::bail!("no keychain")
+    }
+}
+
+#[test]
+fn an_ai_without_a_key_needs_no_keychain() {
+    let ai = standin::StandIn::new(|_| standin::Reply::ok(r#"{"data":[{"id":"chatty"}]}"#));
+    let server = start_keeping(&NoKeychain);
+    let filled = json!({ "address": ai.url(), "model": "chatty" });
+    server.ok("POST", "/api/ai/other/models", Some(filled.clone()));
+    server.ok("PUT", "/api/ai/other", Some(filled.clone()));
+    // Changing it later needs none either.
+    server.ok("PUT", "/api/ai/other", Some(filled));
+    let (status, ais) = server.call("DELETE", "/api/ai/other", None);
+    assert_eq!((status, &ais["set_up"]), (200, &json!([])));
 }
 
 #[test]

@@ -145,6 +145,8 @@ fn provider(id: &str, item: &toml_edit::Item) -> Option<Provider> {
         kind: Kind::parse(&text("kind")?)?,
         address: crate::providers::checked_address(&text("address")?).ok()?,
         model: text("model")?,
+        keyless: Kind::parse(&text("kind")?) == Some(Kind::Ollama)
+            || table.get("keyless").and_then(|item| item.as_bool()) == Some(true),
     };
     // A preset's name stands for its own address, so it can't have another.
     let named =
@@ -209,6 +211,12 @@ impl Config {
                 ("model", provider.model.as_str()),
             ] {
                 set(table, key, text);
+            }
+            match provider.keyless && provider.kind != Kind::Ollama {
+                true => set_bool(table, "keyless", true),
+                false => {
+                    table.remove("keyless");
+                }
             }
         }
         Ok(())

@@ -226,3 +226,31 @@ fn search_is_quick_on_100_mb() {
     println!("search p50 {:?}, slowest {:?}", took[10], took[19]);
     assert!(took[19].as_millis() < 100, "{took:?}");
 }
+
+#[test]
+fn a_notice_from_the_app_isnt_what_the_person_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = "<system-reminder>npm npm: hidden words</system-reminder>\nWhy is npm slow?";
+    let cwd = dir.path().join("shop").display().to_string();
+    transcript(dir.path(), "s1", &cwd, &[("user", said)]);
+    let mut store = Store::open_in_memory().unwrap();
+    scanned(dir.path(), &mut store);
+    let found = find(&store, "npm");
+    assert_eq!(found[0].text, "Why is npm slow?");
+}
+
+#[test]
+fn a_big_project_doesnt_crowd_out_a_small_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name).display().to_string();
+    let texts: Vec<String> = (0..450).map(|n| format!("test failed {n}")).collect();
+    let big: Vec<(&str, &str)> = texts.iter().map(|text| ("user", text.as_str())).collect();
+    transcript(dir.path(), "s1", &at("big"), &big);
+    let small = format!("{} the test failed here", "Many other words. ".repeat(20));
+    transcript(dir.path(), "s2", &at("small"), &[("user", &small)]);
+    let mut store = Store::open_in_memory().unwrap();
+    scanned(dir.path(), &mut store);
+    let redactor = Redactor::default();
+    let found = search::search(&store, "test failed", Some(&at("small")), 8, &redactor).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+}

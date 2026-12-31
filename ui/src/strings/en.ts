@@ -418,7 +418,10 @@ export const en = {
     results: "Suggestions",
     count: (n: number) => plural(n, "suggestion", "suggestions"),
     order: "Best match first. Among equals, the AIs you already use come first, then cheaper ones.",
-    none: "I know no AI that fits all of that. Turn a switch off to see more.",
+    none: "I know no AI that fits all of that.",
+    turnOff: "Turn a switch off to see more.",
+    private:
+      "That sounded private, so I only looked at AIs that run on this computer. To see the others, describe the job without saying so.",
     here: "Runs on your computer, with Ollama",
     why: "Why",
     suits: "Good at",
@@ -540,6 +543,8 @@ export const en = {
     waiting: (model: string) => `${model} is reading my notes. The first words can take a while.`,
     writing: "The answer is coming.",
     ready: "The answer is here.",
+    unsent: "Not sent yet. Look at what goes out, then press Send.",
+    looked: "This is what I found.",
     stop: "Stop",
     cut: "The answer was cut off.",
     noSource: "It names no source, so check it against what I found.",
@@ -559,8 +564,8 @@ export const en = {
     } satisfies Record<FoundKind, (tool: string) => string>,
     anAi: "An AI",
     going: (to: string) => `Going to ${to} (cloud)`,
-    what: (notes: number, hidden: number) =>
-      `Your question and ${plural(notes, "note", "notes")}. ${
+    what: (notes: number, earlier: number, hidden: number) =>
+      `Your question${earlier > 0 ? ", what was said just before it," : ""} and ${plural(notes, "note", "notes")}. ${
         hidden === 0
           ? "I found no secrets to hide."
           : `${plural(hidden, "secret or address", "secrets or addresses")} hidden.`

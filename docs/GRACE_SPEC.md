@@ -450,19 +450,21 @@ Shows what you worked on and where you left off, across tools.
 - No AI (default): everything core still works.
 - Ollama (local, free).
 - Any OpenAI-compatible endpoint via base URL + key. This covers many free and paid services.
-- Optional native Anthropic and Gemini adapters.
+- A native Anthropic adapter. Gemini works through its OpenAI-compatible address, as a ready-made choice next to Groq and OpenRouter.
+- Ollama can also pass a question on to its own servers. Those models count as cloud.
 - Keys live in the OS keychain, never in plain config files. Use the user's own API keys only; never reuse an agent's login tokens.
 
 **Chat** (a drawer available on every screen; `grace chat` in the CLI)
 - Answers from Grace's own data (full-text search over sessions, tasks, decisions and problems), with links to sources.
-- Creates and updates tasks and suggests next steps.
+- Grace searches first and numbers what she finds; the model only writes. Without a model, what she found is the answer.
+- Creates and updates tasks and suggests next steps. A model only proposes a change; the person makes it, with Undo.
 - Before anything goes to a cloud model, shows exactly what will be sent and redacts secrets.
 
 **Suggest an AI** (a screen; `grace suggest "task" [--free] [--local]` in the CLI)
 
 Ranked options in two clearly separated parts:
 1. *Catalog facts* from `catalog/models.toml`: provider, free/paid, price, context window, good-at tags, RAM needed to run locally, `last_verified` and a source URL. This is data, never hardcoded. Flag entries more than 60 days old.
-2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), from the Scoreboard data.
+2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), over 90 days, with totals. The Scoreboard (M9) takes this over.
 
 Grace detects the user's RAM and GPU and suggests only local models that fit.
 

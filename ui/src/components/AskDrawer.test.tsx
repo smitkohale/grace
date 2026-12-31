@@ -135,6 +135,7 @@ describe("Ask Grace", () => {
       cloud: true,
       note: null,
       notes: 2,
+      earlier: 1,
       hidden: 1,
       body: '{ "model": "big" }',
     };
@@ -142,16 +143,41 @@ describe("Ask Grace", () => {
     open([ready]);
     expect(await screen.findByText("Going to Groq (cloud)")).toBeInTheDocument();
     expect(
-      screen.getByText("Your question and 2 notes. 1 secret or address hidden."),
+      screen.getByText(
+        "Your question, what was said just before it, and 2 notes. 1 secret or address hidden.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("See it all")).toHaveValue('{ "model": "big" }');
     const send = screen.getByRole("button", { name: "Send" });
-    expect(send).toHaveFocus();
+    // An old one never takes the keyboard from what's being typed.
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(api.sendQuestion).not.toHaveBeenCalled();
     vi.mocked(api.sendQuestion).mockResolvedValue({ ...ready, state: "sent" });
     fireEvent.click(send);
     expect(await screen.findByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(api.sendQuestion).toHaveBeenCalledWith(1);
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveFocus();
+  });
+
+  it("shows a new preview without putting the keyboard on Send", async () => {
+    const preview = {
+      to: "Groq",
+      address: "https://api.groq.com/openai/v1/chat/completions",
+      cloud: true,
+      note: null,
+      notes: 2,
+      earlier: 0,
+      hidden: 0,
+      body: "{}",
+    };
+    open([]);
+    vi.mocked(api.askGrace).mockResolvedValue({ ...message, state: "ready", preview });
+    const field = await screen.findByRole("textbox", { name: "Your question" });
+    fireEvent.change(field, { target: { value: "Why no npm?" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    const heading = await screen.findByRole("heading", { name: "Going to Groq (cloud)" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.getByText(/^Not sent yet/)).toBeInTheDocument();
   });
 
   it("changes a task only when pressed, with Undo", async () => {

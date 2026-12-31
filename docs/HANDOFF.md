@@ -180,7 +180,7 @@ The commands are in `AGENTS.md` under "Commands". In short:
 - The **tray icon** is the app icon, not DESIGN §5's flat eye glyph.
 - **Docs:** `CHANGELOG.md`, `docs/ARCHITECTURE.md` and a README demo GIF are still to write.
 - **Before the private alpha:** the website (Astro on GitHub Pages), auto-update, and an in-app "Send feedback" button.
-- **Not started:** `site/`, `plugins/`, `extension/` and `catalog/` (M4–M6).
+- **Not started:** `site/`, `plugins/`, `extension/` (M4–M6).
 
 **D. Not measured yet:** cold start time (budget 1 s), and hook run time (M2, budget 30 ms p95).
 

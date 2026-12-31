@@ -16,6 +16,7 @@ export function AiProviders() {
   const data = ais.data;
   const done = () => setAdding(null);
   // One can be set up once; it's changed from its own card.
+  const other = !data?.set_up.some((ai) => ai.id === "other");
   const presets = data?.presets.filter((one) => !data.set_up.some((ai) => ai.id === one.id)) ?? [];
   return (
     <section className="mt-8" aria-labelledby={headingId}>
@@ -46,16 +47,18 @@ export function AiProviders() {
                   {t.ais.addOllama}
                 </Button>
               )}
-              <Button variant="secondary" onClick={() => setAdding("key")}>
-                {t.ais.addKey}
-              </Button>
+              {(other || presets.length > 0) && (
+                <Button variant="secondary" onClick={() => setAdding("key")}>
+                  {t.ais.addKey}
+                </Button>
+              )}
             </div>
           ) : (
             <Card className="mt-3 max-w-xl px-4 py-4">
               {adding === "ollama" ? (
                 <OllamaForm ais={data} onDone={done} />
               ) : (
-                <KeyForm presets={presets} onDone={done} />
+                <KeyForm presets={presets} other={other} onDone={done} />
               )}
               <Button variant="link" className="mt-3 px-0" onClick={done}>
                 {t.ais.notNow}

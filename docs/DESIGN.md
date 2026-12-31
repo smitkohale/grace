@@ -113,16 +113,23 @@ Grace's engine is sophisticated. Users should never feel that.
 - After a fix, small print: "I saved a test so this can't come back silently.", and Undo.
 
 ### Ask Grace (drawer)
-- Available from every screen, with a model picker.
-- Before anything goes to a cloud model, a preview shows exactly what leaves the computer.
+- Available from every screen, from the button at the top of the sidebar or with Ctrl or Cmd and K. Escape closes it. It's a column beside the page on wide windows and lies over it on narrow ones, and it stays open while the person looks at a source.
+- **Look in** (all projects, or the one on screen) and **Who answers**: "No AI: just what I find", the models in Ollama, marked "(on this computer)" or "(cloud)", and the cloud AIs that are set up.
+- An answer shows the text, "Model opinion" with the model's name, and **What I found**: numbered, each with Open. A number in the answer is a link only when it's one of those. An answer without one says "It names no source, so check it against what I found."
+- Before anything goes to a cloud model, a preview shows exactly what leaves the computer: "Going to Groq (cloud)", how many notes, how many secrets are hidden, **See it all**, **Send** and Cancel.
+- A change to a task is a button that says what it does, then "Added" with Undo. An AI's proposal never happens by itself.
+- "Clear this chat" asks once more. "Chats stay on this computer."
 
 ### Suggest an AI
 - "What do you want to do?" plus toggles: Free only · Runs on my computer.
-- Ranked cards, each with a "Why" section, a "From your projects" section and a "Last checked" date.
+- Up to five ranked cards, each with a "Why" section, a "From your projects" section, and a "Last checked" date with the page the facts are from. Best match first; among equals, the AIs already in use, then cheaper ones.
+- "From your projects" gives counts with their totals, or "Not enough yet" under five sessions in 90 days. They don't change the order.
+- Local models that need more memory than this computer has are left out, and one line says how many. "(my estimate)" marks a need that its maker doesn't state.
 
 ### Connections (Settings)
 - **What I read:** a switch for each AI whose sessions Grace can read, with the folder. Turning one off keeps what she has already read. When Codex has compressed some of its sessions, she says how many she can't read.
 - **Who can ask me:** a switch for each AI on this computer, off at first. Turning one on shows Grace's entry first, and it counts from the next chat. While it works, that AI can then look up the rules and where you left off, and save a decision, a task or a rule it broke.
+- **Who writes my answers:** the AIs for Ask Grace. Pick one from Ollama, or give a key: "Check it" tries it, then a model is picked and saved. Each card has Use this one or Stop using it, Change and Remove, and Remove also deletes the key. The key's field says where it's kept.
 - **Changes to your files:** every change Grace made, with Undo.
 - Every tool, Connected or Not connected, with what Grace changed and an Undo button.
 - Ollama status, browser extension pairing, AI providers and keys (kept in the OS keychain), privacy, and "Remove Grace completely".

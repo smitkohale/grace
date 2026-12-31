@@ -57,6 +57,7 @@ fn cloud(server: &StandIn) -> Provider {
         kind: Kind::OpenAi,
         address: server.url(),
         model: "a-model".into(),
+        keyless: true,
     }
 }
 
@@ -112,7 +113,10 @@ fn what_goes_out_is_exactly_what_the_preview_shows() {
             "data: {\"choices\":[{\"delta\":{\"content\":\"Slow [1].\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
         )
     });
-    let provider = cloud(&server);
+    let provider = Provider {
+        keyless: false,
+        ..cloud(&server)
+    };
     let keys = InMemory::default();
     keys.save("other", &provider.address, KEY).unwrap();
     let mut config = with(Some(provider));
@@ -211,6 +215,13 @@ fn a_proposed_change_happens_only_when_pressed_and_can_be_undone() {
     set(2, true).unwrap();
     assert_eq!(now().len(), 2);
 
+    // Finished by the person in the meantime: Undo can't open it again.
+    tasks::set_done(&fixture.store, task.id, true).unwrap();
+    assert!(set(0, true).is_err());
+    let kept = tasks::get(&fixture.store, task.id).unwrap().unwrap();
+    assert!(kept.done_at.is_some());
+    tasks::set_done(&fixture.store, task.id, false).unwrap();
+
     // The person changed the words in the meantime: theirs stay.
     tasks::edit(&fixture.store, task.id, "My own words").unwrap();
     assert!(set(1, true).is_err());
@@ -302,6 +313,8 @@ fn a_follow_up_takes_the_question_before_it_along() {
     let next = ask(&fixture, &bigger, &project, "And when was that?");
     let body = next.preview.unwrap().body;
     assert!(body.contains("Installs were slow.") && !body.contains("slow [1]"));
+    let shown = chat::messages(&fixture.store).unwrap().pop().unwrap();
+    assert_eq!(shown.preview.unwrap().earlier, 1, "and the summary says so");
 
     let elsewhere = chat::ask(&fixture.store, &config, Path::new(""), None, "And npm?");
     let body = elsewhere.unwrap().preview.unwrap().body;
@@ -345,4 +358,27 @@ fn stopping_keeps_what_came_so_far() {
     let stopped = stopped.unwrap();
     assert_eq!(stopped.answer.as_deref(), Some("Installs"));
     assert!(stopped.cut);
+}
+
+#[test]
+fn a_follow_up_works_without_an_ai() {
+    let (fixture, project) = shop();
+    let first = ask(&fixture, &with(None), &project, "Why no npm?");
+    let next = ask(&fixture, &with(None), &project, "And why?");
+    assert_eq!(next.notes, first.notes);
+}
+
+#[test]
+fn nothing_goes_out_once_the_key_is_gone() {
+    let (fixture, project) = shop();
+    let server = StandIn::new(|_| Reply::error(401, "{}"));
+    let provider = Provider {
+        keyless: false,
+        ..cloud(&server)
+    };
+    let message = ask(&fixture, &with(Some(provider)), &project, "Why npm?");
+    let answered = send(&fixture, &InMemory::default(), message.id);
+    assert_eq!(answered.state, State::Failed);
+    assert!(answered.trouble.unwrap().contains("so I sent nothing"));
+    assert!(server.asked().is_empty());
 }

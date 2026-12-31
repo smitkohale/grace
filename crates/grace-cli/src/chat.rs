@@ -120,7 +120,14 @@ fn agreed(preview: &Preview) -> Result<bool> {
         1 => "1 secret or address hidden".into(),
         n => format!("{n} secrets or addresses hidden"),
     };
-    println!("{} of my notes, {hidden}.", preview.notes);
+    let before = match preview.earlier {
+        0 => "",
+        _ => "what was said just before it, ",
+    };
+    println!(
+        "Your question, {before}{} of my notes, {hidden}.",
+        preview.notes
+    );
     if let Some(note) = preview.note {
         println!("{note}");
     }

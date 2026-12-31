@@ -59,6 +59,7 @@ const small: Suggestion = {
   yours: null,
 };
 const found: Suggestions = {
+  job: { private: false },
   computer: { memory_gb: 7.7, graphics: null, graphics_gb: null },
   picks: [cloud, small],
   too_big: 3,
@@ -103,4 +104,20 @@ it("asks again when a switch changes", async () => {
   fireEvent.click(screen.getByRole("switch", { name: "Free only" }));
   const wanted = { job: "Fix a bug", free: true, local: false };
   await waitFor(() => expect(vi.mocked(api.suggest).mock.lastCall?.[0]).toEqual(wanted));
+});
+
+it("asks again when a switch changes before the first answer", async () => {
+  vi.mocked(api.suggest).mockReturnValueOnce(new Promise(() => {}));
+  ask();
+  await waitFor(() => expect(api.suggest).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("switch", { name: "Free only" }));
+  await waitFor(() => expect(api.suggest).toHaveBeenCalledTimes(2));
+  expect(await screen.findAllByRole("listitem")).toHaveLength(2);
+});
+
+it("says so when it only looked on this computer", async () => {
+  vi.mocked(api.suggest).mockResolvedValue({ ...found, job: { private: true }, picks: [] });
+  ask();
+  expect(await screen.findByText(/^That sounded private/)).toBeInTheDocument();
+  expect(screen.queryByText(/Turn a switch off/)).toBeNull();
 });

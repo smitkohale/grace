@@ -3,6 +3,7 @@
 //! problems of each project. Works without any AI (R10), and every result
 //! says where it is (R11).
 
+use crate::adapters::claude_code::without_notices;
 use crate::keep::Keep;
 use crate::store::Store;
 use crate::{Event, EventKind, Redactor, ToolId, evidence, incidents, one_line, truncate_chars};
@@ -150,7 +151,17 @@ fn said(
     let mut statement = store.conn().prepare_cached(
         "WITH hits AS MATERIALIZED (
              SELECT rowid AS place, bm25(event_words) AS rank
-             FROM event_words WHERE event_words MATCH ?1 ORDER BY rank LIMIT 400)
+             FROM event_words
+             -- Before the cut, so a big project can't crowd out a small one.
+             WHERE event_words MATCH ?1 AND rowid >> 32 IN (
+                 SELECT s.id FROM sessions s JOIN projects p ON p.id = s.project_id
+                 WHERE (?2 IS NULL OR p.path = ?2)
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sessions newer
+                       WHERE newer.session_id = s.session_id AND newer.id != s.id
+                         AND (newer.last_active_at > s.last_active_at
+                              OR (newer.last_active_at = s.last_active_at AND newer.id > s.id))))
+             ORDER BY rank LIMIT 400)
          SELECT e.session_ref, e.kind, e.line_no, e.turn, e.ts, e.summary,
                 s.tool, s.source_file, p.path, p.name
          FROM hits
@@ -158,12 +169,6 @@ fn said(
                       AND e.seq = hits.place & 4294967295
          JOIN sessions s ON s.id = e.session_ref
          JOIN projects p ON p.id = s.project_id
-         WHERE (?2 IS NULL OR p.path = ?2)
-           AND NOT EXISTS (
-               SELECT 1 FROM sessions newer
-               WHERE newer.session_id = s.session_id AND newer.id != s.id
-                 AND (newer.last_active_at > s.last_active_at
-                      OR (newer.last_active_at = s.last_active_at AND newer.id > s.id)))
          ORDER BY hits.rank * CASE e.kind
              WHEN 'user_message' THEN 1.2 WHEN 'tool_call' THEN 0.6 ELSE 1.0 END",
     )?;
@@ -231,7 +236,8 @@ fn in_full(found: &mut [Found], words: &[String], redactor: &Redactor) {
                 .and_then(|line| serde_json::from_str::<Value>(read.get(&line)?).ok());
             let Some(entry) = entry else { continue };
             let text = match one.kind {
-                FoundKind::Asked => evidence::user_text(&entry),
+                // What the app added isn't the person's.
+                FoundKind::Asked => without_notices(&evidence::user_text(&entry)),
                 _ => evidence::line_text(&entry),
             };
             let text = part(&one_line(&redactor.redact(&text)), words, TEXT_CHARS);
