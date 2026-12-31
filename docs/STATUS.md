@@ -33,6 +33,10 @@
 - **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` went public as a GitHub pre-release, and the first five-person test runs on it. The maintainer asked for it to be published before their own install check, so the release CLI's first scan was checked on real sessions instead, and the maintainer installs the Windows build before sending the link to anyone. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
 
 - **Build first, then production** (maintainer, 2026-12-29). Grace gets built to the end, M4 to M9, before any more work on releases, Windows signing, the website, auto-update, testers, the public beta or the launch. It replaces "publish as soon as possible" from 2026-12-17. `0.3.0`, which was nearly out, still gets finished. Spec §5 and §14 updated.
+- **Everything in M5 to M9 stays in** (maintainer, 2027-01-01, passed on by the planning session, like the three below). That includes the browser extension, M8 and support for more AI tools. Publishing waits until it is built. The aim is to have everything built around 10 January, or 15 to 20 January if needed.
+- **No Apple developer account** (maintainer, 2027-01-01): it costs $99 a year. The Chrome Web Store's one-time fee of about $5 is accepted, as an exception to R16.
+- **Medium effort for Grace's sessions** (maintainer, 2027-01-01), from now on.
+- **M5's plan approved** (maintainer, 2027-01-01), with every recommended answer (`docs/plans/m5.md`).
 
 ## Discovery findings (2026-11-27)
 
@@ -478,6 +482,7 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 
 ## Open questions
 
+- Should Grace supply a free AI key of her own, with a limit, for certain users? Not decided on 2027-01-01, so nothing is built for it. In M5 each person connects their own key.
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the public beta?
 - Does a Claude Code session that's already running pick up a block turned on mid-session? The real-session check asked an idle session, which Claude Code started again after the block was on. If running sessions keep the hooks they started with, the Block switch and Fix it's block should say the block starts with the next session.
