@@ -239,6 +239,35 @@ fn codexs_entry_goes_with_the_last_block_in_any_project() {
     assert_eq!(s.codex(), (before, CodexHooks::default()));
 }
 
+/// A project leaves Grace's list with its last session, but its blocks stay.
+#[test]
+fn codexs_entry_stays_for_a_project_whose_sessions_are_gone() {
+    let mut s = setup(&BOTH);
+    s.block("Maple & Moss", "R1", true);
+    s.block("Fern & Fig", "R1", true);
+    let gone = s.row("Maple & Moss").id;
+    let db = rusqlite::Connection::open(s.hooks.grace_home.join("grace.db")).unwrap();
+    db.execute("DELETE FROM sessions WHERE project_id = ?1", [gone])
+        .unwrap();
+    s.f.store.remove_empty_projects().unwrap();
+    assert_eq!(s.f.store.list_projects().unwrap().len(), 1);
+    s.block("Fern & Fig", "R1", false);
+    assert_eq!(s.codex().1, CHECKS, "Maple & Moss still has a block");
+}
+
+/// Codex's settings are no reason to refuse a change for Claude Code when
+/// Grace doesn't read Codex.
+#[test]
+fn a_broken_codex_file_doesnt_matter_without_codex() {
+    let mut s = setup(&[ToolId::ClaudeCode]);
+    fs::write(s.codex_file(), "{ half").unwrap();
+    for on in [true, false] {
+        s.block("Maple & Moss", "R1", on);
+        s.note("Maple & Moss", on);
+    }
+    assert_eq!(s.codex().0, "{ half");
+}
+
 #[test]
 fn undoing_a_block_leaves_codex_what_other_blocks_need() {
     let mut s = setup(&BOTH);

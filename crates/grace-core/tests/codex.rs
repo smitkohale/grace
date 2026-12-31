@@ -433,6 +433,27 @@ await tools.exec_command({cmd: "git push"});"#;
     assert_eq!(last.detail["tool_use_id"], "call-1#2");
 }
 
+/// A program can print a log about refusals. That refused nothing.
+#[test]
+fn words_about_a_refusal_refuse_nothing() {
+    let run = session(
+        json!({ "history_mode": "legacy" }),
+        &[
+            program(
+                "call-1",
+                r#"text(await tools.exec_command({cmd: "npm install"}));"#,
+            ),
+            program_said(
+                "call-1",
+                "Script completed\nWall time 1 seconds\nOutput:\nThe log says: blocked by PreToolUse hook: R1",
+            ),
+        ],
+    );
+    let last = run.events.last().unwrap();
+    assert_eq!(last.kind, EventKind::ToolResult);
+    assert_ne!(last.detail["refused"], true);
+}
+
 #[test]
 fn a_program_that_ran_nothing_adds_nothing_next_to_records() {
     let run = session(

@@ -210,6 +210,9 @@ impl Opening {
             while more && since.elapsed() < OPENS_WITHIN && matches!(started.try_wait(), Ok(None)) {
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // Outside Windows, a program that has ended stays listed until
+            // someone asks how it went.
+            std::thread::spawn(move || started.wait());
         }
         Ok(())
     }

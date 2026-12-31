@@ -11,9 +11,10 @@ use crate::hook::SelfTestResult;
 use crate::hooks_file::read_text;
 use crate::keep::{Keep, Rule};
 use crate::store::Store;
-use crate::{ToolId, briefs, sidecar};
+use crate::{ToolId, briefs, changes, sidecar};
 use anyhow::{Result, bail};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The AIs that get Grace's hooks, and the program the hooks run.
@@ -190,7 +191,9 @@ impl Hooks {
             let plan = claude_settings::plan_for(&keep.rules()?, &now);
             changes.extend(self.in_claude_code(project, &plan)?);
         }
-        let now = codex_settings::installed_in(&self.codex_home)?;
+        let Some(now) = self.now_in_codex()? else {
+            return Ok(changes);
+        };
         let pre_tool_use = match on {
             true => now.pre_tool_use || self.covers(ToolId::Codex),
             false => {
@@ -232,7 +235,9 @@ impl Hooks {
         if !claude_code || !on {
             changes.extend(briefs::listed(&self.grace_home, project, name, on)?);
         }
-        let now = codex_settings::installed_in(&self.codex_home)?;
+        let Some(now) = self.now_in_codex()? else {
+            return Ok(changes);
+        };
         let session_start = match on {
             true => now.session_start || self.covers(ToolId::Codex),
             false => {
@@ -255,16 +260,38 @@ impl Hooks {
         Ok(changes)
     }
 
+    /// Grace's hooks in Codex's settings. `None` when those don't matter: she
+    /// doesn't read Codex, and has nothing there that she can see.
+    fn now_in_codex(&self) -> Result<Option<CodexHooks>> {
+        let now = codex_settings::installed_in(&self.codex_home);
+        if self.covers(ToolId::Codex) {
+            return now.map(Some);
+        }
+        Ok(now.ok().filter(|now| *now != CodexHooks::default()))
+    }
+
     fn needed(&self, store: &Store, read: Read) -> Result<CodexHooks> {
         needed_in_codex(store, &self.grace_home, read)
     }
 }
 
-/// The hooks that any of the projects needs in Codex's settings.
+/// The hooks that any of the projects needs in Codex's settings. A project
+/// whose sessions are gone isn't listed any more, but Grace remembers that she
+/// changed its rules.
 pub(crate) fn needed_in_codex(store: &Store, grace_home: &Path, read: Read) -> Result<CodexHooks> {
+    let listed = store.list_projects()?.into_iter();
+    let mut folders: BTreeSet<PathBuf> = listed.map(|project| project.path.into()).collect();
+    for change in changes::list(store)? {
+        let path = Path::new(&change.path);
+        let folder = path.parent().and_then(Path::parent);
+        folders.extend(
+            folder
+                .filter(|folder| Keep::path_for(folder) == path)
+                .map(Into::into),
+        );
+    }
     let mut needed = CodexHooks::default();
-    for project in store.list_projects()? {
-        let folder = Path::new(&project.path);
+    for folder in &folders {
         needed.pre_tool_use |= has_blocks(folder, read);
         needed.session_start |= briefs::is_on_in(grace_home, folder, read);
     }

@@ -18,9 +18,11 @@ pub(crate) const EXEC: &str = "exec";
 pub(crate) const UPDATE_PLAN: &str = "update_plan";
 /// The calls of one program that Grace keeps.
 const MAX_PROGRAM_CALLS: usize = 200;
-/// How Codex tells the model that a hook said no: "Command blocked by …" or
-/// "Tool call blocked by …", then the reason.
-const REFUSED: &str = "blocked by PreToolUse hook:";
+/// How Codex tells the model that a hook said no, before the reason.
+const REFUSED: [&str; 2] = [
+    "Command blocked by PreToolUse hook:",
+    "Tool call blocked by PreToolUse hook:",
+];
 /// How an answer starts that has a few facts before its `Output:`.
 const FACTS: [&str; 5] = [
     "Exit code: ",
@@ -535,14 +537,15 @@ fn answer(text: String) -> Answer {
             || line.starts_with("Script failed")
             || line.starts_with("Script terminated")
     };
+    // A program can print these words from somewhere else, such as a log.
+    let refusal = |line: &str| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("Error: ").unwrap_or(line);
+        REFUSED.iter().any(|start| line.starts_with(start))
+    };
     let refused = match facts.starts_with("Script ") {
-        true => said.matches(REFUSED).count(),
-        false => usize::from(
-            ["Command ", "Tool call "]
-                .iter()
-                .filter_map(|start| text.strip_prefix(start))
-                .any(|rest| rest.starts_with(REFUSED)),
-        ),
+        true => said.lines().filter(|line| refusal(line)).count(),
+        false => usize::from(refusal(&text)),
     };
     Answer {
         is_error: refused > 0

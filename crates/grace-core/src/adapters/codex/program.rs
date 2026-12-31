@@ -574,7 +574,12 @@ impl Program<'_, '_> {
                     Read::List(_),
                 ) => {
                     if let Read::List(items) = read {
-                        read = Read::Text(joined(items, between));
+                        // Each item brings one more of what goes between.
+                        let more = items.len().saturating_mul(between.len());
+                        read = match self.spend(more) {
+                            true => Read::Text(joined(items, between)),
+                            false => Read::unknown(),
+                        };
                     }
                     at += 5;
                 }
@@ -779,6 +784,15 @@ text(menu.output, "tools.exec_command({cmd: 'nor this'})");"#;
         for argument in ["name", "pick()", "a ? \"b\" : \"c\"", "2 * 3", "names[0]"] {
             assert_eq!(command(argument), None, "{argument}");
         }
+    }
+
+    /// A short program can ask for a text that no computer could hold.
+    #[test]
+    fn doesnt_join_more_than_it_may_read() {
+        let items = "1,".repeat(20_000);
+        let between = "x".repeat(20_000);
+        let argument = format!("[{items}].join(\"{between}\")");
+        assert_eq!(command(&argument), None);
     }
 
     #[test]

@@ -1435,6 +1435,27 @@ fn hook_remove_all_stops_the_ais_from_asking_too() {
     assert!(remove(&["--yes"]).contains("no AI can ask her"));
 }
 
+/// One file that can't be changed is no reason to leave the others.
+#[test]
+fn hook_remove_all_carries_on_after_a_file_it_cant_change() {
+    let home = fake_home();
+    project_with_blocks(&home);
+    install_in_codex(&home);
+    let claudes = home.home.join(".claude.json");
+    let entry = json!({ "command": "C:/old/grace.exe", "args": ["mcp", "claude-code"] });
+    let text = json!({ "mcpServers": { "grace": entry }, "numStartups": 3 });
+    fs::write(&claudes, text.to_string()).unwrap();
+    // No copy of the hooks' file can be kept, so it can't be changed.
+    fs::create_dir_all(&home.grace_home).unwrap();
+    fs::write(home.grace_home.join("backups"), "not a folder").unwrap();
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(!ok, "{out}{err}");
+    assert!(err.contains("Couldn't change"), "{err}");
+    assert!(err.contains("couldn't be changed; the rest were."), "{err}");
+    let now: Value = serde_json::from_str(&fs::read_to_string(&claudes).unwrap()).unwrap();
+    assert_eq!(now, json!({ "numStartups": 3 }));
+}
+
 /// Codex has one entry for all projects, so taking them out of one leaves it.
 #[test]
 fn hook_remove_all_takes_codexs_entry_out_too() {

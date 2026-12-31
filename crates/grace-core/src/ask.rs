@@ -5,7 +5,8 @@
 //! Claude Code's file holds the person's account too, and Claude Code writes
 //! it every few seconds. So Grace takes the lock that Claude Code itself uses,
 //! changes only her entry in what's there at that moment, and keeps the copy
-//! from before beside Claude Code's own, not in her folder.
+//! from before beside Claude Code's own, not in her folder. Codex's file can
+//! hold keys as well, so its copy stays in Codex's folder.
 
 use crate::changes::{self, Change};
 use crate::connect::PlannedChange;
@@ -31,6 +32,7 @@ const NAME: &str = "grace";
 const JSON_KEY: &str = "mcpServers";
 const TOML_KEY: &str = "mcp_servers";
 const JSON_FILE: &str = ".claude.json";
+const TOML_FILE: &str = "config.toml";
 /// How old a lock is when whoever took it must be gone.
 const STALE: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -84,7 +86,7 @@ fn command_name(ai: ToolId) -> &'static str {
 /// The AI's settings file that lists its servers.
 pub fn settings_path(env: &DiscoveryEnv, ai: ToolId) -> PathBuf {
     match ai {
-        ToolId::Codex => env.codex_home.join("config.toml"),
+        ToolId::Codex => env.codex_home.join(TOML_FILE),
         // Beside `.claude`, unless the person moved that folder.
         _ if env.claude_home == env.home.join(".claude") => env.home.join(JSON_FILE),
         _ => env.claude_home.join(JSON_FILE),
@@ -284,13 +286,12 @@ fn in_json(current: Option<&str>, entry: Option<&Entry>) -> Result<Option<String
     };
     match entry {
         Some(entry) => {
-            let entry = json!({
-                "type": "stdio",
-                "command": entry.command,
-                "args": entry.args,
-                "env": entry.env,
-            });
-            servers.insert(NAME.into(), entry);
+            // What the person set beside it, such as a time limit, stays.
+            let there = servers.entry(NAME).or_insert_with(|| json!({}));
+            there["type"] = json!("stdio");
+            there["command"] = json!(entry.command);
+            there["args"] = json!(entry.args);
+            there["env"] = json!(entry.env);
         }
         None => {
             // `remove` would change the order of the rest.
@@ -309,13 +310,18 @@ fn toml(current: Option<&str>) -> Result<DocumentMut> {
         .map_err(|_| anyhow!("config.toml isn't valid TOML, so Grace changed nothing."))
 }
 
-/// What Codex has under Grace's name, and whether it's switched on there.
+/// What Codex has under Grace's name, and whether it's switched on there. One
+/// that starts no program, such as a server on the web, has an empty command.
 fn toml_entry(doc: &DocumentMut) -> Option<(Entry, bool)> {
     let there = doc.get(TOML_KEY)?.get(NAME)?;
     let args = there.get("args").and_then(Item::as_array);
     let env = there.get("env").and_then(Item::as_table_like);
     let entry = Entry {
-        command: there.get("command").and_then(Item::as_str)?.into(),
+        command: there
+            .get("command")
+            .and_then(Item::as_str)
+            .unwrap_or_default()
+            .into(),
         args: args
             .into_iter()
             .flatten()
@@ -381,12 +387,17 @@ fn in_toml(current: Option<&str>, entry: Option<&Entry>) -> Result<Option<String
 }
 
 /// Where the copy of a file from before a change goes, if not in Grace's
-/// folder: Claude Code's settings stay beside Claude Code's own copies.
+/// folder: Claude Code's settings stay beside Claude Code's own copies, and
+/// Codex's in Codex's folder.
 pub(crate) fn backup_folder(path: &Path) -> Option<PathBuf> {
-    if path.file_name()? != JSON_FILE {
+    let folder = path.parent()?;
+    let name = path.file_name()?;
+    if name == TOML_FILE {
+        return Some(folder.join("grace-backups"));
+    }
+    if name != JSON_FILE {
         return None;
     }
-    let folder = path.parent()?;
     // `~/.claude.json` is beside the folder `.claude`; moved, it's inside.
     let home = match folder.join(".claude") {
         beside if beside.is_dir() => beside,

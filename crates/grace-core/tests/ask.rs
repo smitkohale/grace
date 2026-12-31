@@ -201,6 +201,26 @@ fn leaves_what_isnt_hers() {
         s.switch(ai, false);
         assert_eq!(s.text(ai), before);
     }
+    // Servers can be on the web, and then there's no program to compare.
+    for (ai, text) in [
+        (
+            ClaudeCode,
+            r#"{"mcpServers":{"grace":{"type":"http","url":"https://x.test/mcp"}}}"#,
+        ),
+        (ClaudeCode, r#"{"mcpServers":{"grace":3}}"#),
+        (
+            Codex,
+            "[mcp_servers.grace]\nurl = \"https://x.test/mcp\"\nenabled = false\n",
+        ),
+        (Codex, "[mcp_servers]\ngrace = 3\n"),
+    ] {
+        fs::write(s.file(ai), text).unwrap();
+        let err = ask::apply(&mut s.f.store, &s.env, &s.hooks, ai, true).unwrap_err();
+        assert!(err.to_string().contains("another server"), "{err}");
+        assert!(!ask::is_there(&s.env, ai).unwrap());
+        s.switch(ai, false);
+        assert_eq!(s.text(ai), text);
+    }
     for (ai, text) in [
         (ClaudeCode, "{ half"),
         (ClaudeCode, "[]"),
@@ -216,6 +236,38 @@ fn leaves_what_isnt_hers() {
         );
         assert_eq!(s.text(ai), text);
     }
+}
+
+/// Both files can hold keys, so their copies don't go into Grace's folder.
+#[test]
+fn copies_of_their_settings_stay_beside_them() {
+    let mut s = setup();
+    for (ai, folder) in [
+        (ClaudeCode, s.env.claude_home.join("backups")),
+        (Codex, s.env.codex_home.join("grace-backups")),
+    ] {
+        let before = s.text(ai);
+        s.switch(ai, true);
+        let copies: Vec<_> = fs::read_dir(&folder).unwrap().collect();
+        assert_eq!(copies.len(), 1);
+        let copy = copies[0].as_ref().unwrap().path();
+        assert_eq!(fs::read_to_string(copy).unwrap(), before);
+    }
+    assert!(!s.env.grace_home.join("backups").exists());
+}
+
+/// What the person set beside Grace's own words stays when she mends them.
+#[test]
+fn mending_her_entry_keeps_what_the_person_added() {
+    let mut s = setup();
+    let old =
+        json!({ "command": "C:/old/grace.exe", "args": ["mcp", "claude-code"], "timeout": 9 });
+    let text = json!({ "mcpServers": { "grace": old } });
+    fs::write(s.file(ClaudeCode), text.to_string()).unwrap();
+    s.switch(ClaudeCode, true).unwrap();
+    let now = &s.json()["mcpServers"]["grace"];
+    assert_eq!(now["timeout"], 9);
+    assert_eq!(now["command"], s.program());
 }
 
 /// Claude Code writes the file every few seconds, and holds a lock meanwhile.

@@ -303,12 +303,17 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
                 group: Some(group),
                 structural: None,
             };
-            if let Some(change) = changes::write(&mut store, &grace_home, &write)? {
-                println!(
+            match changes::write(&mut store, &grace_home, &write) {
+                Ok(Some(change)) => println!(
                     "Took Grace's hooks out of {}. Undo with `grace undo {}`.",
                     path.display(),
                     change.id
-                );
+                ),
+                Ok(None) => {}
+                Err(err) => {
+                    eprintln!("Couldn't change {}: {err:#}", path.display());
+                    failed += 1;
+                }
             }
         }
     }
