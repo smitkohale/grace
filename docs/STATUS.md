@@ -381,14 +381,16 @@ Built test-first on `m3-where-you-left-off`, one or more commits per task; `docs
 
 Built test-first on `m4-hand-off`, at least one commit per task; `docs/plans/m4.md`'s checkboxes and "Decided on the way" notes have the details. Not pushed yet.
 
-- **Done:** Tasks 0 to 8, and the real story in Task 9.
+- **Done:** Tasks 0 to 9. Left: the maintainer's clicks in the Queue (item 9), and the OK to push and open a pull request.
 - **The story, for real, on 2026-12-31:** one Claude Code session and three Codex chats in a throwaway project. Codex broke R1 after a hand-off without the rules, Grace said "Lost in hand-off" and cited a line in each chat, Fix it added the rules, and the next Codex chat had 4 of 4 and used `pnpm`.
 - **Speed, in a release build** (limits in spec §11):
   - Home's data: 68 ms for 20 projects and 1,200 made-up sessions, slowest 95 ms (limit 250). On this machine's 26 real sessions from both tools: 19 ms, slowest 41 ms. Their first scan took 9.4 s, and the slowest page 84 ms.
   - A hook's own time: 10.3 ms at p95 (limit 30). The note at a session's start: 1.5 ms.
   - 100 MB of sessions: Claude Code's in 1.5 s, Codex's in 3.4 s (limit 10).
-  - The CLI: 11.8 MB (limit 15).
+  - The CLI: 12.4 MB (limit 15). Memory with the window open: 145 MB (limit 250).
 - **Found while measuring, and fixed:** 60 broken rules in a 60 MB Codex chat took 14 s to judge, because each one looked for the rule at every earlier compaction. Now it only looks there when the rule is gone, and all 60 take 5 s.
+- **The fresh review** found nothing critical, three important problems and seven small ones. Nine are fixed (`docs/plans/m4.md`, Task 9).
+- **Checked on 2026-12-31, after those fixes and with `main` merged in:** 623 Rust tests, 209 UI tests, 37 end-to-end tests, lint, licenses, the desktop app's lint, and the security checklist's searches.
 - **`serde_json` has one more feature on**, `float_roundtrip`: numbers in Claude Code's own settings come back exactly as they were. No new dependency in M4.
 - **Not tried for real:** the Codex desktop app, macOS and Linux (tests only).
 
@@ -413,6 +415,9 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - **Checked:** 349 Rust tests, 130 UI tests, 32 end-to-end tests, lint, licenses, and the desktop app's lint. One end-to-end test puts a file where Claude Code keeps its sessions, then puts them back and presses Try again. The desktop app was tried on made-up data by breaking its settings file: the tray said so within 3 s of the next change to a session, tried again within a minute, and went back to normal by itself once the file was mended.
 7. Done 2026-12-29, with the maintainer: "Keep my email addresses private" and "Block command line pushes that expose my email" are on in GitHub's email settings. So the merge commits GitHub makes use the no-reply address from now on, and its Merge button is safe to use. The three made before (M2's two and pull request 5's) stay as they are.
 8. Maintainer: find five people who didn't build Grace. `0.3.0` is public, so send them the README's download link and watch them set it up (spec §14). On Windows, check first whether Smart App Control is on: it can block Grace there, and there's no Run anyway. The targets: setup in under 2 minutes, and each of them can answer "why did the AI break this rule?" from Grace alone. Note where they get stuck, and fix that friction before moving on.
+9. Maintainer: a few clicks that finish M4. They use your own Codex in VS Code, and nothing is sent until you press Enter. `0.3.0` doesn't have these buttons, so do it together with an agent and a test build, or with the next version.
+   - Press **Continue in Codex** in Grace, then **Open** if VS Code asks. Is the note in the message box? Does the right folder open when VS Code already has another one open?
+   - Press **Trust** on Codex's Hooks page after turning a block on.
 
 **Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
@@ -452,7 +457,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M1 Rules and delivery check: built (`v0.1.0`); closes with Queue item 1.
 - M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
 - M3 Where you left off: built (`docs/plans/m3.md`).
-- M4 Hand-off (Codex, "Continue in…"): being built (`docs/plans/m4.md`).
+- M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
 - M5–M9 as in the spec. Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
