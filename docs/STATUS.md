@@ -471,7 +471,8 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
 - M3 Where you left off: built (`docs/plans/m3.md`).
 - M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
-- M5–M9 as in the spec. Then the public beta and the launch.
+- M5 Ask Grace and Suggest an AI: plan written on 2027-01-01 (`docs/plans/m5.md`), waiting for the maintainer's OK. Building starts once M4 (pull request 10) is merged.
+- M6–M9 as in the spec. Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
 
