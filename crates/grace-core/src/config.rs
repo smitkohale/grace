@@ -2,6 +2,7 @@
 //! anyone editing the file by hand keeps their comments and layout (toml_edit).
 
 use crate::ToolId;
+use crate::providers::{Kind, Provider};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,6 +17,10 @@ pub struct Config {
     pub onboarding_done: bool,
     pub redact_emails: bool,
     pub tools: BTreeMap<String, ToolConfig>,
+    /// The AI that writes Grace's answers. None unless the person set one
+    /// up. Its key is in the system's keychain, never here.
+    #[serde(default)]
+    pub provider: Option<Provider>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +34,7 @@ impl Default for Config {
             onboarding_done: false,
             redact_emails: true,
             tools: BTreeMap::new(),
+            provider: None,
         }
     }
 }
@@ -71,6 +77,7 @@ impl Config {
                 }
             }
         }
+        config.provider = doc.get("ai").and_then(provider);
         Ok(config)
     }
 
@@ -102,6 +109,26 @@ impl Config {
                 .with_context(|| format!("`tools.{name}` in config.toml must be a table"))?;
             set_bool(table, "enabled", tool.enabled);
         }
+        match &self.provider {
+            Some(provider) => {
+                let table = doc
+                    .entry("ai")
+                    .or_insert(toml_edit::table())
+                    .as_table_mut()
+                    .context("`ai` in config.toml must be a table")?;
+                for (key, text) in [
+                    ("id", provider.id.as_str()),
+                    ("kind", provider.kind.as_str()),
+                    ("address", &provider.address),
+                    ("model", &provider.model),
+                ] {
+                    set(table, key, text);
+                }
+            }
+            None => {
+                doc.remove("ai");
+            }
+        }
         let mut text = doc.to_string();
         if existing.is_none() {
             text.insert_str(0, HEADER);
@@ -115,15 +142,33 @@ impl Config {
     }
 }
 
-/// Sets a boolean, keeping the comments and spacing around an existing value.
+/// The AI in config.toml. One that isn't whole, or whose address Grace
+/// wouldn't take, counts as none.
+fn provider(item: &toml_edit::Item) -> Option<Provider> {
+    let table = item.as_table_like()?;
+    let text = |key: &str| Some(table.get(key)?.as_str()?.trim().to_string());
+    let provider = Provider {
+        id: text("id")?,
+        kind: Kind::parse(&text("kind")?)?,
+        address: crate::providers::checked_address(&text("address")?).ok()?,
+        model: text("model")?,
+    };
+    (!provider.id.is_empty() && !provider.model.is_empty()).then_some(provider)
+}
+
 fn set_bool(table: &mut toml_edit::Table, key: &str, flag: bool) {
+    set(table, key, flag);
+}
+
+/// Sets a value, keeping the comments and spacing around an existing one.
+fn set(table: &mut toml_edit::Table, key: &str, new: impl Into<toml_edit::Value>) {
     match table.get_mut(key).and_then(|item| item.as_value_mut()) {
         Some(current) => {
             let decor = current.decor().clone();
-            *current = toml_edit::Value::from(flag);
+            *current = new.into();
             *current.decor_mut() = decor;
         }
-        None => table[key] = value(flag),
+        None => table[key] = value(new),
     }
 }
 
@@ -171,6 +216,26 @@ mod tests {
         let reloaded = Config::load(dir.path()).unwrap();
         assert!(reloaded.onboarding_done);
         assert!(!reloaded.tool_enabled(ToolId::ClaudeCode));
+    }
+
+    #[test]
+    fn the_ai_is_kept_changed_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let preset = crate::providers::preset("groq").unwrap();
+        let mut config = Config {
+            provider: Some(Provider::from_preset(preset, "a-model")),
+            ..Config::default()
+        };
+        config.save(dir.path()).unwrap();
+        assert_eq!(Config::load(dir.path()).unwrap(), config);
+        config.provider = None;
+        config.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(Config::path(dir.path())).unwrap();
+        assert!(!text.contains("[ai]"), "{text}");
+
+        let changed = "[ai]\nid = \"groq\"\nkind = \"open_ai\"\naddress = \"http://example.com\"\nmodel = \"m\"\n";
+        std::fs::write(Config::path(dir.path()), changed).unwrap();
+        assert_eq!(Config::load(dir.path()).unwrap().provider, None);
     }
 
     #[test]
