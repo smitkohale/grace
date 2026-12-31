@@ -54,6 +54,8 @@ pub struct Preset {
     pub key_page: &'static str,
     /// What it costs and what happens with what's sent, in a sentence.
     pub note: &'static str,
+    /// What to know each time something is sent there.
+    pub sent: Option<&'static str>,
 }
 
 pub const OLLAMA: &str = "ollama";
@@ -70,6 +72,7 @@ pub const PRESETS: &[Preset] = &[
         address: "https://generativelanguage.googleapis.com/v1beta/openai",
         key_page: "https://aistudio.google.com/api-keys",
         note: "Has a free tier. On it, Google uses what you send to improve its products.",
+        sent: Some("On the free tier, Google uses what you send to improve its products."),
     },
     Preset {
         id: "groq",
@@ -78,6 +81,7 @@ pub const PRESETS: &[Preset] = &[
         address: "https://api.groq.com/openai/v1",
         key_page: "https://console.groq.com/keys",
         note: "Has a free tier, with a limit for each minute and day.",
+        sent: None,
     },
     Preset {
         id: "openrouter",
@@ -86,6 +90,7 @@ pub const PRESETS: &[Preset] = &[
         address: "https://openrouter.ai/api/v1",
         key_page: "https://openrouter.ai/settings/keys",
         note: "Passes your question on to other companies' AIs. Models that end in \":free\" cost nothing.",
+        sent: Some("OpenRouter passes it on to the company that runs the model."),
     },
     Preset {
         id: "anthropic",
@@ -94,6 +99,7 @@ pub const PRESETS: &[Preset] = &[
         address: "https://api.anthropic.com",
         key_page: "https://platform.claude.com/settings/keys",
         note: "Paid for what you use. A Claude plan isn't an API key.",
+        sent: None,
     },
     Preset {
         id: "openai",
@@ -102,6 +108,7 @@ pub const PRESETS: &[Preset] = &[
         address: "https://api.openai.com/v1",
         key_page: "https://platform.openai.com/api-keys",
         note: "Paid for what you use. A ChatGPT plan isn't an API key.",
+        sent: None,
     },
 ];
 
@@ -221,7 +228,7 @@ pub struct Question {
 
 /// A request exactly as it will be sent. The key isn't in it: it goes in a
 /// header, and only when it's sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prepared {
     pub provider: Provider,
     /// The address it goes to.

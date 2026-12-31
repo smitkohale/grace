@@ -8,6 +8,7 @@ pub mod api;
 pub mod ask;
 pub mod briefs;
 pub mod changes;
+pub mod chat;
 pub mod checks;
 pub mod claude_settings;
 pub mod codex_settings;

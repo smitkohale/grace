@@ -4,6 +4,8 @@
 
 use super::{Answer, Model, Prepared, Provider, Question, Role, Trouble, http, proposal};
 use serde_json::{Value, json};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
 
 /// Room for the question, its notes and the answer.
 pub const WINDOW: u32 = 8192;
@@ -25,15 +27,19 @@ fn is_cloud(name: &str, about: &Value) -> bool {
     told("remote_host") || told("remote_model") || name.ends_with("cloud")
 }
 
-fn refuse_elsewhere(provider: &Provider) -> Result<(), Trouble> {
-    match super::is_here(&provider.address) {
-        true => Ok(()),
-        false => Err(Trouble::NoConnection),
-    }
+/// Ollama's way of talking is for this computer only. A quick look first
+/// says at once when it isn't running, which Windows takes seconds to tell.
+fn reach(provider: &Provider) -> Result<(), Trouble> {
+    let addr = provider.address.strip_prefix("http://");
+    let addr = addr.and_then(|addr| addr.parse::<SocketAddr>().ok());
+    addr.filter(|addr| addr.ip().is_loopback())
+        .and_then(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok())
+        .map(drop)
+        .ok_or(Trouble::NoConnection)
 }
 
 pub(super) fn models(provider: &Provider) -> Result<Vec<Model>, Trouble> {
-    refuse_elsewhere(provider)?;
+    reach(provider)?;
     let list = http::get(&format!("{}/api/tags", provider.address), &[])?;
     let models = list["models"].as_array().into_iter().flatten();
     Ok(models
@@ -49,7 +55,7 @@ pub(super) fn models(provider: &Provider) -> Result<Vec<Model>, Trouble> {
 }
 
 pub(super) fn about(provider: &Provider) -> Result<About, Trouble> {
-    refuse_elsewhere(provider)?;
+    reach(provider)?;
     let ask = json!({ "model": provider.model }).to_string();
     let about = http::json(http::post(
         &format!("{}/api/show", provider.address),
@@ -98,7 +104,7 @@ pub(super) fn send(
     prepared: &Prepared,
     piece: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Answer, Trouble> {
-    refuse_elsewhere(&prepared.provider)?;
+    reach(&prepared.provider)?;
     let mut answer = Answer::default();
     let done = http::lines(
         http::post(&prepared.to, &[], &prepared.body)?,

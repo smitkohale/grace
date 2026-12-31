@@ -9,6 +9,25 @@ fn with_key(key: Option<&Key>) -> Option<String> {
     key.map(|key| format!("Bearer {}", key.reveal()))
 }
 
+/// Parts of the names of models that don't chat, which some services list too.
+const NOT_CHAT: &[&str] = &[
+    "embed",
+    "tts",
+    "whisper",
+    "image",
+    "imagen",
+    "veo",
+    "audio",
+    "realtime",
+    "moderation",
+    "dall-e",
+    "guard",
+    "transcribe",
+    "sora",
+    "lyria",
+    "aqa",
+];
+
 pub(super) fn models(provider: &Provider, key: Option<&Key>) -> Result<Vec<Model>, Trouble> {
     let bearer = with_key(key);
     let headers: Vec<_> = bearer
@@ -20,6 +39,9 @@ pub(super) fn models(provider: &Provider, key: Option<&Key>) -> Result<Vec<Model
     let mut models: Vec<Model> = models
         .filter_map(|model| {
             let id = model["id"].as_str()?;
+            if NOT_CHAT.iter().any(|part| id.contains(part)) {
+                return None;
+            }
             Some(Model {
                 // Google writes "models/" in front.
                 id: id.strip_prefix("models/").unwrap_or(id).to_string(),
@@ -28,7 +50,8 @@ pub(super) fn models(provider: &Provider, key: Option<&Key>) -> Result<Vec<Model
             })
         })
         .collect();
-    models.sort_by(|a, b| a.id.cmp(&b.id));
+    // OpenRouter's free ones first, then by name.
+    models.sort_by_key(|model| (!model.id.ends_with(":free"), model.id.clone()));
     Ok(models)
 }
 

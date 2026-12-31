@@ -15,8 +15,6 @@ use std::path::Path;
 
 /// How much of what it found a result shows, in characters.
 pub const TEXT_CHARS: usize = 500;
-/// The most results that aren't from sessions.
-const KEPT: usize = 4;
 /// The most results from one session, and the most that are only commands or
 /// edits, so one long session doesn't fill the list.
 const PER_SESSION: usize = 3;
@@ -49,6 +47,9 @@ pub enum FoundKind {
     Decision,
     Task,
     Problem,
+    /// Where a project was left off. Search doesn't find these; chat adds
+    /// them when that's the question.
+    LeftOff,
 }
 
 /// Something found, and where it is.
@@ -90,6 +91,11 @@ pub(crate) fn findable(event: &Event) -> bool {
     }
 }
 
+/// Whether the question has words to look up.
+pub(crate) fn says_what(question: &str) -> bool {
+    words(question).is_some()
+}
+
 /// The question's words as the index takes them. Quoted, so nothing in them
 /// is read as an instruction to the index. `None` when nothing is left.
 fn words(question: &str) -> Option<Vec<String>> {
@@ -123,7 +129,8 @@ pub fn search(
     };
     let query = matching(&words);
     let mut found = kept(store, &query, project, redactor)?;
-    found.truncate(KEPT.min(limit));
+    // Half the room, so a project with many rules still shows its sessions.
+    found.truncate(limit.div_ceil(2));
     let room = limit - found.len();
     found.extend(said(store, &query, &words, project, room, redactor)?);
     Ok(found)

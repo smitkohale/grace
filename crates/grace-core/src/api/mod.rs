@@ -6,6 +6,7 @@ use crate::Redactor;
 use crate::config::{Config, ToolConfig};
 use crate::discover::{self, DiscoveryEnv};
 use crate::hooks::Hooks;
+use crate::keys::Keys;
 use crate::scan::{self, ScanReport};
 use crate::store::{SessionQuery, Store};
 use axum::extract::{Path, Query, Request, State};
@@ -23,9 +24,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod ask;
+mod chat;
 mod handoffs;
 mod incidents;
 mod left_off;
+mod providers;
 mod rules;
 
 /// One file of the web UI, for `grace serve`.
@@ -48,6 +51,8 @@ pub struct ApiOptions {
     /// Grace's CLI, which fixes and blocks copy into Grace's folder for
     /// the AIs' hooks to run; `None` uses the copy already there.
     pub cli: Option<PathBuf>,
+    /// Where the keys of the AIs behind Ask Grace are.
+    pub keys: &'static dyn Keys,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -76,6 +81,8 @@ impl ScanJob {
 struct AppState {
     opts: ApiOptions,
     scan: Mutex<ScanJob>,
+    /// Ask Grace's answers that are on their way.
+    answers: chat::Answers,
 }
 
 impl AppState {
@@ -110,6 +117,7 @@ pub fn router(opts: ApiOptions) -> Router {
     let state: Shared = Arc::new(AppState {
         opts,
         scan: Mutex::new(ScanJob::default()),
+        answers: chat::Answers::default(),
     });
     Router::new()
         .route("/api/health", get(health))
@@ -118,6 +126,21 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/ask", get(ask::list))
         .route("/api/ask/{tool}", post(ask::apply))
         .route("/api/ask/{tool}/preview", get(ask::preview))
+        .route(
+            "/api/chat",
+            get(chat::list).post(chat::ask).delete(chat::clear),
+        )
+        .route("/api/chat/{id}", get(chat::one))
+        .route("/api/chat/{id}/send", post(chat::send))
+        .route("/api/chat/{id}/stop", post(chat::stop))
+        .route("/api/chat/{id}/changes/{at}", put(chat::set_change))
+        .route("/api/ai", get(providers::list))
+        .route("/api/ai/use", put(providers::choose))
+        .route("/api/ai/{id}/models", post(providers::models))
+        .route(
+            "/api/ai/{id}",
+            put(providers::save).delete(providers::remove),
+        )
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))

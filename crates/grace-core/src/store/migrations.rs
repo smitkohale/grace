@@ -298,5 +298,25 @@ pub const MIGRATIONS: &[&str] = &[
     WHERE kind = 'tool_call'
        OR (kind = 'user_message' AND json_extract(detail, '$.meta') IS NOT 1)
        OR (kind = 'assistant_message' AND label NOT LIKE '%thinking' AND label NOT LIKE '%reasoning');
+
+    -- What people asked Grace herself, and what she found and answered.
+    CREATE TABLE chat_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asked_at TEXT NOT NULL,
+        -- The project it's about, or NULL for all of them.
+        project_path TEXT,
+        question TEXT NOT NULL,
+        -- What she found: a JSON list, in the order of their numbers.
+        notes TEXT NOT NULL,
+        -- found, ready, sent, answered or failed.
+        state TEXT NOT NULL,
+        -- Exactly what goes to the AI, and where: JSON.
+        request TEXT,
+        answer TEXT,
+        cut INTEGER NOT NULL DEFAULT 0,
+        trouble TEXT,
+        -- Changes to tasks that the answer proposes: a JSON list.
+        changes TEXT NOT NULL DEFAULT '[]'
+    );
     ",
 ];
