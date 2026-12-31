@@ -552,7 +552,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 - **Desktop installers**, built by GitHub Actions (`tauri-action`) on every tagged release:
   - Windows: NSIS installer, per-user, no admin rights.
   - macOS: universal `.dmg`.
-  - Linux: `.AppImage` and `.deb`.
+  - Linux: `.deb`. No `.AppImage`: it would carry GPL and LGPL system libraries (R16).
 - **Auto-update:** Tauri's updater plugin with signed update manifests hosted on GitHub Releases. Check at most once a day. After an update, Grace shows "What's new" in one short card.
 - **CLI-only install** for developers and remote machines:
   - prebuilt binaries on GitHub Releases;
@@ -581,7 +581,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 
 | What | Budget |
 |---|---|
-| Installer per OS (Windows NSIS, macOS `.dmg`, Linux `.deb`) | ≤ 20 MB. The `.AppImage` carries its own copy of the Linux web engine (WebKitGTK), about 80 MB, so it's reported but not budgeted. |
+| Installer per OS (Windows NSIS, macOS `.dmg`, Linux `.deb`) | ≤ 20 MB. |
 | `grace` CLI binary | ≤ 15 MB |
 | Hook run time (p95) | ≤ 30 ms |
 | App idle in the tray | ≤ 60 MB RAM |
