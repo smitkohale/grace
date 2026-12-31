@@ -5,8 +5,8 @@
 //! against Claude Code 2.1.330. Unknown entry types are logged, never fatal.
 
 use super::parser::{
-    Ev, Lines, PATH_CHARS, PROMPT_CHARS, Parser, REMEMBERED_TOOL_IDS, SUMMARY_CHARS, Sink, Stamp,
-    TEXT_WINDOW, TITLE_CHARS, ev, str_at, timestamp,
+    Ev, Lines, PATH_CHARS, PROMPT_CHARS, Parser, REMEMBERED_TOOL_IDS, SEARCH_CHARS, SUMMARY_CHARS,
+    Sink, Stamp, TEXT_WINDOW, TITLE_CHARS, ev, str_at, timestamp,
 };
 use super::{
     Adapter, BlobRef, Discovered, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, TaskItem,
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 // 3: tool calls, user messages and tool results keep their line's byte offset (M2).
 // 4: each task's words and status, and the files edits changed (M3).
 // 5: nothing new. Two scans at once could save a session twice until then (M4).
-const PARSER_VERSION: u32 = 5;
+const PARSER_VERSION: u32 = 6;
 
 /// Entry types that carry no event: bookkeeping, or context Grace doesn't need yet.
 const IGNORED_TYPES: &[&str] = &[
@@ -319,7 +319,12 @@ impl Parser<'_> {
             ),
             e,
             sink,
-        )
+        )?;
+        if human {
+            let words = person_words(&message["content"], SEARCH_CHARS * 4 + 64);
+            self.searchable(&words, sink)?;
+        }
+        Ok(())
     }
 
     fn tool_result(&mut self, block: &Value, e: &Value, sink: Sink) -> Result<()> {
@@ -464,7 +469,8 @@ impl Parser<'_> {
             },
             e,
             sink,
-        )
+        )?;
+        self.searchable(text, sink)
     }
 
     fn tool_use(

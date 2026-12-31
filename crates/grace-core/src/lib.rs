@@ -38,6 +38,7 @@ pub mod regression;
 pub mod report;
 pub mod resume;
 pub mod scan;
+pub mod search;
 pub mod sidecar;
 pub mod store;
 pub mod tasks;

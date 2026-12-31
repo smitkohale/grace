@@ -281,4 +281,22 @@ pub const MIGRATIONS: &[&str] = &[
         alerted_at TEXT
     );
     ",
+    // v10 (M5): search. The words of what was said and run, looked up by
+    // where the event is: session_ref * 2^32 + seq. The words themselves
+    // aren't kept as text; the transcript has them. Sessions are read again
+    // to fill it in, so this starts with the summaries of the ones whose
+    // file is out of reach.
+    r"
+    CREATE VIRTUAL TABLE event_words USING fts5(
+        words, content='', contentless_delete=1,
+        tokenize='porter unicode61 remove_diacritics 2');
+    CREATE TRIGGER event_words_gone AFTER DELETE ON events BEGIN
+        DELETE FROM event_words WHERE rowid = old.session_ref * 4294967296 + old.seq;
+    END;
+    INSERT INTO event_words (rowid, words)
+    SELECT session_ref * 4294967296 + seq, summary FROM events
+    WHERE kind = 'tool_call'
+       OR (kind = 'user_message' AND json_extract(detail, '$.meta') IS NOT 1)
+       OR (kind = 'assistant_message' AND label NOT LIKE '%thinking' AND label NOT LIKE '%reasoning');
+    ",
 ];
