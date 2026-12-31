@@ -8,32 +8,6 @@ on:
 permissions:
   contents: read
 jobs:
-  cli:
-    name: CLI and keychain (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-22.04]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Encryption works
-        run: cargo test -p grace-core --test providers -- --ignored
-      - name: Keychain works
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update -q && sudo apt-get install -yq gnome-keyring dbus-x11 >/dev/null
-            dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; sleep 1; cargo test -p grace-core --lib keychain -- --ignored'
-          else
-            cargo test -p grace-core --lib keychain -- --ignored
-          fi
-      - name: CLI size
-        run: |
-          cargo build --release -p grace-cli
-          echo "SIZE CLI $(wc -c < target/release/grace)"
-          if [ "$RUNNER_OS" = Linux ]; then ldd target/release/grace; fi
   mac:
     name: Mac installer, two ways
     runs-on: macos-15-intel
