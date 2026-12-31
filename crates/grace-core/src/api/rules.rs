@@ -12,6 +12,7 @@ use crate::connect::{self, PlannedChange};
 use crate::fixes::{self, AppliedSwitch, SwitchPlan};
 use crate::hook::SelfTestResult;
 use crate::hooklog;
+use crate::hooks::Runs;
 use crate::incidents::{self, IncidentState};
 use crate::keep::{self, Decision, ImportedRule, Keep, Rule};
 use crate::manifest::{self, Manifest};
@@ -69,6 +70,28 @@ fn existing_keep(folder: &FsPath) -> Result<Keep, ApiError> {
 /// Rule edits fail on bad input (no words, unknown ID): that's the caller's to fix.
 pub(super) fn bad_input(err: anyhow::Error) -> ApiError {
     ApiError::BadRequest(format!("{err:#}"))
+}
+
+/// Whether each AI runs what the project has switched on.
+#[derive(Debug, Serialize)]
+pub(super) struct ProjectHooks {
+    blocks: Vec<Runs>,
+    note: Vec<Runs>,
+}
+
+pub(super) async fn project_hooks(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+) -> ApiResult<ProjectHooks> {
+    blocking_api(move || {
+        let project = project(&Store::open(&state.db_path())?, id)?;
+        let (hooks, folder) = (state.hooks()?, FsPath::new(&project.path));
+        Ok(Json(ProjectHooks {
+            blocks: hooks.blocks(folder)?,
+            note: hooks.notes(folder)?,
+        }))
+    })
+    .await
 }
 
 pub(super) async fn list_projects(State(state): State<Shared>) -> ApiResult<Vec<ProjectSummary>> {

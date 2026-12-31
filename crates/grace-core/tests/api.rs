@@ -1011,6 +1011,37 @@ fn the_brief_switch_shows_its_note_and_undoes() {
     assert_eq!(server.call("GET", "/api/projects/99/brief", None).0, 404);
 }
 
+/// Codex alone has the note, so that's where Grace tries it.
+#[test]
+fn the_note_is_tried_in_codex_too() {
+    let server = start();
+    server.scanned();
+    save_chat(&server, "01a2c000-0000-7000-8000-000000000001", &[]);
+    let reads = json!({ "tools": {
+        "claude_code": { "enabled": false }, "codex": { "enabled": true },
+    } });
+    server.ok("PUT", "/api/config", Some(reads));
+    let project = format!("/api/projects/{}", server.project_id());
+    let hooks = || server.ok("GET", &format!("{project}/hooks"), None);
+    assert_eq!(hooks(), json!({ "blocks": [], "note": [] }));
+    let on = json!({ "on": true, "files": [] });
+    let applied = server.ok("POST", &format!("{project}/brief"), Some(on));
+    let changes = applied["changes"].as_array().unwrap();
+    let last = changes.last().unwrap()["path"].as_str().unwrap();
+    assert!(last.ends_with("hooks.json"), "{applied}");
+    // The stand-in can't run.
+    let problem = applied["problem"].as_str().unwrap();
+    assert!(problem.contains("couldn't start"), "{problem}");
+    assert_eq!(
+        hooks(),
+        json!({ "blocks": [], "note": [{ "tool": "codex", "state": "waiting" }] })
+    );
+    // Nothing here opens Codex, so the person does.
+    let opened = server.ok("POST", "/api/codex/hooks/open", None);
+    assert_eq!(opened, json!({ "app": null }));
+    assert_eq!(server.call("GET", "/api/projects/99/hooks", None).0, 404);
+}
+
 #[test]
 fn a_session_opens_at_the_line_a_finding_cites() {
     let server = start();
@@ -1292,5 +1323,11 @@ fn says_when_the_other_app_does_not_start() {
     assert_eq!(
         body["error"],
         "Grace couldn't open VS Code. Open it yourself, and paste the note."
+    );
+    let (status, body) = server.call("POST", "/api/codex/hooks/open", None);
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(
+        body["error"],
+        "Grace couldn't open VS Code. Open it yourself, then Codex's settings, and Hooks there."
     );
 }

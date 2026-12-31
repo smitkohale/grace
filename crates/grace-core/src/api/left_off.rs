@@ -4,7 +4,6 @@
 use super::rules::{SwitchQuery, SwitchRequest, bad_input};
 use super::{ApiError, ApiResult, Shared, blocking_api};
 use crate::briefs;
-use crate::claude_settings;
 use crate::fixes::{AppliedSwitch, SwitchPlan};
 use crate::overview::{self, Overview};
 use crate::resume::{self, Home, Uncommitted};
@@ -246,10 +245,11 @@ pub(super) async fn brief_apply(
             timefmt::now_ms(),
         )
         .map_err(bad_input)?;
-        let tried = claude_settings::test_brief(FsPath::new(&project.path), &hooks.grace_home);
+        let folder = FsPath::new(&project.path);
+        let mut ais = hooks.ais.iter();
         Ok(Json(AppliedBrief {
             switch,
-            problem: tried.and_then(Result::err),
+            problem: ais.find_map(|ai| hooks.test_note(*ai, folder)?.err()),
         }))
     })
     .await

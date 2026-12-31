@@ -3,7 +3,7 @@
 //! long as any project needs it.
 
 use crate::claude_settings::{self, HookPlan};
-use crate::codex_settings::{self, CodexHooks, HookStates};
+use crate::codex_settings::{self, CodexHooks, HookState, HookStates};
 use crate::config::Config;
 use crate::connect::PlannedChange;
 use crate::discover::{self, DiscoveryEnv};
@@ -13,6 +13,7 @@ use crate::keep::{Keep, Rule};
 use crate::store::Store;
 use crate::{ToolId, briefs, sidecar};
 use anyhow::{Result, bail};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// The AIs that get Grace's hooks, and the program the hooks run.
@@ -26,6 +27,13 @@ pub struct Hooks {
     pub ais: Vec<ToolId>,
     /// Codex's own folder.
     pub codex_home: PathBuf,
+}
+
+/// Whether an AI runs one of Grace's hooks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Runs {
+    pub tool: ToolId,
+    pub state: HookState,
 }
 
 /// A file's text as it is, or as the changes at hand will leave it.
@@ -105,6 +113,46 @@ impl Hooks {
     /// Whether Codex runs Grace's hooks.
     pub fn states_in_codex(&self) -> HookStates {
         codex_settings::states(&self.codex_home, &self.grace_home)
+    }
+
+    /// Whether each AI asks Grace before a call in `project`. Nothing when no
+    /// rule there has its block on.
+    pub fn blocks(&self, project: &Path) -> Result<Vec<Runs>> {
+        let rules = Keep::load(project)?.map_or(Ok(Vec::new()), |keep| keep.rules())?;
+        if !rules.iter().any(blocks) {
+            return Ok(Vec::new());
+        }
+        self.runs(
+            claude_settings::installed_in(project)?
+                .pre_tool_use
+                .is_some(),
+            |codex| codex.pre_tool_use,
+        )
+    }
+
+    /// Whether each AI's new sessions in `project` get the note. Nothing when
+    /// it's off.
+    pub fn notes(&self, project: &Path) -> Result<Vec<Runs>> {
+        if !briefs::is_on(&self.grace_home, project) {
+            return Ok(Vec::new());
+        }
+        self.runs(
+            claude_settings::installed_in(project)?.session_start_brief,
+            |codex| codex.session_start,
+        )
+    }
+
+    fn runs(&self, claude_code: bool, codex: fn(HookStates) -> HookState) -> Result<Vec<Runs>> {
+        let state = |tool: ToolId| match tool {
+            ToolId::Codex => codex(self.states_in_codex()),
+            _ if claude_code => HookState::On,
+            _ => HookState::Off,
+        };
+        let runs = self.ais.iter().map(|&tool| Runs {
+            tool,
+            state: state(tool),
+        });
+        Ok(runs.collect())
     }
 
     /// The self-test of the hook that `ai` has for `project`.
@@ -231,6 +279,9 @@ fn has_blocks(project: &Path, read: Read) -> bool {
         Some(text) => Keep::parse(&path, &text)?.rules(),
         None => Ok(Vec::new()),
     });
-    let blocked = |rule: &Rule| rule.check.as_ref().is_some_and(|check| check.block);
-    rules.map_or(true, |rules| rules.iter().any(blocked))
+    rules.map_or(true, |rules| rules.iter().any(blocks))
+}
+
+fn blocks(rule: &Rule) -> bool {
+    rule.check.as_ref().is_some_and(|check| check.block)
 }

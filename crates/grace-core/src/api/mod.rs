@@ -45,7 +45,7 @@ pub struct ApiOptions {
     /// The web UI to serve at `/`, if any.
     pub ui: Option<UiAssets>,
     /// Grace's CLI, which fixes and blocks copy into Grace's folder for
-    /// Claude Code's hooks to run; `None` uses the copy already there.
+    /// the AIs' hooks to run; `None` uses the copy already there.
     pub cli: Option<PathBuf>,
 }
 
@@ -149,7 +149,9 @@ pub fn router(opts: ApiOptions) -> Router {
         )
         .route("/api/handoffs/{mark}", get(handoffs::detail))
         .route("/api/handoffs/{mark}/open", post(handoffs::open))
+        .route("/api/codex/hooks/open", post(handoffs::open_codex_hooks))
         .route("/api/projects", get(rules::list_projects))
+        .route("/api/projects/{id}/hooks", get(rules::project_hooks))
         .route(
             "/api/projects/{id}/rules",
             get(rules::project_rules).post(rules::add_rule),

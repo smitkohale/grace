@@ -8,7 +8,7 @@ use super::{ApiError, ApiResult, Shared, blocking, blocking_api};
 use crate::config::Config;
 use crate::discover::{self, Reader};
 use crate::handoff::{self, Arrival, Handoff, Plan, Started};
-use crate::open_in::App;
+use crate::open_in::{self, App};
 use crate::resume::ProjectRef;
 use crate::store::Store;
 use crate::{Redactor, ToolId, scan, timefmt};
@@ -121,6 +121,34 @@ pub(super) async fn detail(
             reads: Config::load(&env.grace_home)?.tool_enabled(handoff.to_tool),
             arrivals: handoff::arrivals(&store, &handoff)?,
             handoff,
+        }))
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct OpenedPage {
+    /// `None` when there's none she knows how to open.
+    app: Option<App>,
+}
+
+/// Opens Codex's list of hooks, where the person presses Trust for Grace's.
+pub(super) async fn open_codex_hooks(State(state): State<Shared>) -> ApiResult<OpenedPage> {
+    let env = state.opts.discovery.clone();
+    blocking_api(move || {
+        let Some(codex) = open_in::find(ToolId::Codex, &env) else {
+            return Ok(Json(OpenedPage { app: None }));
+        };
+        let page = codex.hooks_page();
+        if let Err(err) = page.start() {
+            eprintln!("Grace couldn't open Codex's hooks: {err:#}");
+            let app = page.app.display_name();
+            return Err(ApiError::Internal(anyhow!(
+                "Grace couldn't open {app}. Open it yourself, then Codex's settings, and Hooks there."
+            )));
+        }
+        Ok(Json(OpenedPage {
+            app: Some(page.app),
         }))
     })
     .await

@@ -145,28 +145,46 @@ impl Found {
         }
         let url = OsString::from(url);
         let folder = folder.as_os_str().to_os_string();
-        let system = |name: &str, args: Vec<OsString>| (PathBuf::from(name), args);
-        let commands = match &self.program {
-            Some(code) if cfg!(windows) => vec![
-                (code.clone(), vec![folder]),
-                (code.clone(), vec!["--open-url".into(), "--".into(), url]),
-            ],
-            Some(code) if cfg!(target_os = "macos") => vec![
-                system("open", vec!["-a".into(), code.into(), folder]),
-                system("open", vec![url]),
-            ],
-            Some(code) => vec![(code.clone(), vec![folder]), system("xdg-open", vec![url])],
-            None if cfg!(windows) => {
-                let opens_links = "url.dll,FileProtocolHandler".into();
-                vec![system("rundll32", vec![opens_links, url])]
-            }
-            None if cfg!(target_os = "macos") => vec![system("open", vec![url])],
-            None => vec![system("xdg-open", vec![url])],
-        };
+        let first = self.program.as_ref().map(|code| match code {
+            code if cfg!(target_os = "macos") => (
+                PathBuf::from("open"),
+                vec!["-a".into(), code.into(), folder],
+            ),
+            code => (code.clone(), vec![folder]),
+        });
         Opening {
             app: self.app,
             filled,
-            commands,
+            commands: first.into_iter().chain([self.follows(url)]).collect(),
+        }
+    }
+
+    /// Codex's list of hooks, where the person presses Trust. Its own app has
+    /// a link only to its settings.
+    pub fn hooks_page(&self) -> Opening {
+        let page = match self.app {
+            App::VsCode => "vscode://openai.chatgpt/settings/hooks-settings",
+            _ => "codex://settings",
+        };
+        Opening {
+            app: self.app,
+            filled: false,
+            commands: vec![self.follows(page.into())],
+        }
+    }
+
+    /// The program that opens this app's link, with what it gets.
+    fn follows(&self, url: OsString) -> (PathBuf, Vec<OsString>) {
+        match &self.program {
+            Some(code) if cfg!(windows) => {
+                (code.clone(), vec!["--open-url".into(), "--".into(), url])
+            }
+            None if cfg!(windows) => {
+                let opens_links = "url.dll,FileProtocolHandler".into();
+                ("rundll32".into(), vec![opens_links, url])
+            }
+            _ if cfg!(target_os = "macos") => ("open".into(), vec![url]),
+            _ => ("xdg-open".into(), vec![url]),
         }
     }
 }
@@ -433,6 +451,23 @@ mod tests {
         assert_eq!(program, Path::new(expected));
         let link = OsString::from(link(App::Claude, Some(NOTE), FOLDER));
         assert_eq!(args.last(), Some(&link));
+    }
+
+    /// The page with the Trust button. The app's link only goes as far as its
+    /// settings.
+    #[test]
+    fn opens_the_page_where_a_hook_is_trusted() {
+        let last = |app, program| {
+            let opening = Found { app, program }.hooks_page();
+            assert_eq!((opening.app, opening.commands.len()), (app, 1));
+            let (_, args) = opening.commands.last().unwrap();
+            args.last().unwrap().to_str().unwrap().to_string()
+        };
+        assert_eq!(
+            last(App::VsCode, Some(PathBuf::from("Code.exe"))),
+            "vscode://openai.chatgpt/settings/hooks-settings"
+        );
+        assert_eq!(last(App::Codex, None), "codex://settings");
     }
 
     #[test]

@@ -5,9 +5,9 @@ mod common;
 
 use common::{Fixture, NOW, Spec, ms};
 use grace_core::claude_settings::{self, HookPlan};
-use grace_core::codex_settings::{self, CodexHooks};
+use grace_core::codex_settings::{self, CodexHooks, HookState};
 use grace_core::fixes::{self, AppliedSwitch, SwitchPlan};
-use grace_core::hooks::Hooks;
+use grace_core::hooks::{Hooks, Runs};
 use grace_core::keep::Keep;
 use grace_core::store::ProjectRow;
 use grace_core::{ToolId, briefs, changes};
@@ -114,6 +114,51 @@ impl Setup {
 
 fn files(plan: &SwitchPlan) -> Vec<&str> {
     plan.changes.iter().map(|one| one.file.as_str()).collect()
+}
+
+/// A block that an AI doesn't run is no block there, and the person has to
+/// know.
+#[test]
+fn says_which_ais_run_a_projects_hooks() {
+    let mut s = setup(&[ToolId::ClaudeCode]);
+    let folder = s.f.project("Maple & Moss");
+    let states = |runs: Vec<Runs>| -> Vec<(ToolId, HookState)> {
+        runs.iter().map(|one| (one.tool, one.state)).collect()
+    };
+    assert_eq!(states(s.hooks.blocks(&folder).unwrap()), []);
+    assert_eq!(states(s.hooks.notes(&folder).unwrap()), []);
+
+    s.block("Maple & Moss", "R1", true);
+    let claude_code = (ToolId::ClaudeCode, HookState::On);
+    assert_eq!(states(s.hooks.blocks(&folder).unwrap()), [claude_code]);
+    // Grace reads Codex from now on, and its settings don't have the block.
+    s.hooks.ais = BOTH.to_vec();
+    let off = (ToolId::Codex, HookState::Off);
+    assert_eq!(states(s.hooks.blocks(&folder).unwrap()), [claude_code, off]);
+    s.block("Maple & Moss", "R1", true);
+    let waits = (ToolId::Codex, HookState::Waiting);
+    assert_eq!(
+        states(s.hooks.blocks(&folder).unwrap()),
+        [claude_code, waits]
+    );
+    assert_eq!(states(s.hooks.notes(&folder).unwrap()), []);
+    assert_eq!(
+        states(s.hooks.blocks(&s.f.project("Fern & Fig")).unwrap()),
+        [],
+        "nothing is blocked there"
+    );
+
+    s.note("Maple & Moss", true);
+    assert_eq!(
+        states(s.hooks.notes(&folder).unwrap()),
+        [claude_code, waits]
+    );
+    // Someone took Grace out of Claude Code's settings.
+    fs::remove_file(claude_settings::settings_path(&folder)).unwrap();
+    assert_eq!(
+        states(s.hooks.blocks(&folder).unwrap()),
+        [(ToolId::ClaudeCode, HookState::Off), waits]
+    );
 }
 
 #[test]
