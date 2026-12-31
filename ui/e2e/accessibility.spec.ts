@@ -98,6 +98,16 @@ const screens: {
     go: (page) => open(page, "#/problems"),
     ready: (page) => page.getByText(/^No problems found\./),
   },
+  {
+    // With a license open, for its text and its source line.
+    name: "About",
+    go: async (page) => {
+      await open(page, "#/about");
+      await page.getByText(/^The engine \(\d+\)$/).click();
+      await page.getByText(/^cssparser \d/).click();
+    },
+    ready: (page) => page.getByText("Mozilla Public License Version 2.0").first(),
+  },
 ];
 
 // The fixture sessions are read through the API, so onboarding stays
@@ -215,6 +225,7 @@ test("each screen has its own title", async ({ page }) => {
     Tasks: "Maple & Moss: Tasks · Grace",
     Connections: "Connections · Grace",
     Problems: "Problems · Grace",
+    About: "About Grace · Grace",
   });
 });
 

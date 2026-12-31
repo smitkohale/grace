@@ -1,4 +1,14 @@
-import { ClipboardList, FolderOpen, House, List, Monitor, Moon, Plug, Sun } from "lucide-react";
+import {
+  ClipboardList,
+  FolderOpen,
+  House,
+  Info,
+  List,
+  Monitor,
+  Moon,
+  Plug,
+  Sun,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useRoute } from "wouter";
 import { cn } from "../lib/cn";
@@ -54,6 +64,23 @@ function ThemeToggle() {
   );
 }
 
+function AboutLink() {
+  const [active] = useRoute("/about");
+  return (
+    <Link
+      href="/about"
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-2 rounded-control px-3 py-2 text-muted hover:bg-paper hover:text-ink md:w-full",
+        active && "bg-paper font-medium text-ink",
+      )}
+    >
+      <Info className="size-4" aria-hidden="true" />
+      {t.nav.about}
+    </Link>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     // A sidebar on wide windows; a top bar on narrow ones, including the
@@ -106,7 +133,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
         <div className="ml-auto md:mt-auto md:ml-0 md:p-2">
           <TrayNote />
-          <ThemeToggle />
+          <div className="flex flex-wrap md:block">
+            <ThemeToggle />
+            <AboutLink />
+          </div>
         </div>
       </aside>
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">

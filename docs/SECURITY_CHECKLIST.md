@@ -55,6 +55,7 @@ Calls to an AI provider the person configured are allowed (R7), after a preview 
 ## 8. Dependencies stay free and known (R16, R6)
 
 - [ ] `node scripts/check-licenses.mjs` passes, and CI's `cargo deny check licenses` is green.
+- [ ] `node scripts/licenses.mjs` passes, so everything that ships has its license text on the About page.
 - [ ] **Every new dependency was approved.** `git diff <last tag>..HEAD -- Cargo.toml "*/Cargo.toml" "*package.json"` adds only dependencies (or features of them) that STATUS.md or the approved milestone plan records, with their size and license.
 - [ ] **No known vulnerabilities.** `cargo deny check advisories` and `pnpm audit --prod` report none, or each finding is listed under **Dependency findings** with why it can't reach Grace. Install cargo-deny once with `cargo install cargo-deny --locked`. It checks every platform, Tauri's mobile-only crates included; `cargo tree -i <crate> -e normal --target <triple>` shows whether a crate ships on Windows, macOS or Linux. CI doesn't run this check yet (see Known gaps).
 
