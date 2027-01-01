@@ -28,6 +28,7 @@ pub mod keep;
 pub mod live;
 pub mod manifest;
 pub mod mcp;
+pub mod memory_check;
 pub mod open_in;
 pub mod overview;
 pub mod panics;

@@ -10,9 +10,9 @@
 
 ## Steps
 
-- [ ] 1. Memory check: find and read the memory files
-- [ ] 2. Memory check: compare with rules and decisions
-- [ ] 3. Memory check: take an entry out, with Undo
+- [x] 1. Memory check: find and read the memory files
+- [x] 2. Memory check: compare with rules and decisions
+- [x] 3. Memory check: take an entry out, with Undo
 - [ ] 4. Quick check: questions, cost and scoring
 - [ ] 5. Full checks, and this plan brought up to date
 
