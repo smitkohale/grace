@@ -19,7 +19,7 @@ popup (the only part that runs)
 ```
 
 - **Nothing runs until you click.** There's no background part, and no script sits on the chat pages. The adapter goes in when a button is pressed.
-- **Inserting never sends.** The extension only inserts text. It presses no key and clicks nothing on the page. What you had typed stays, and the context goes after it. One Ctrl+Z takes it out again.
+- **Inserting never sends.** The extension only inserts text. It presses no key and clicks nothing on the page. What you had typed stays, and the context goes after it. Ctrl+Z is how you take it out, and each site's editor decides how much one press undoes.
 - **Grace's answer is checked** before it's used, and is only ever treated as plain text.
 
 ## Contract with Grace's local API (version 1)
@@ -94,7 +94,13 @@ popup (the only part that runs)
 - [x] **3. Talking to Grace:** each request, each failure, answers checked.
 - [x] **4. Adapters:** read and insert, on a made-up page per site.
 - [x] **5. Popup:** pair, pick a project, preview, insert, save, undo, unpair, and every failure in plain words.
-- [ ] **6. End to end** in Chromium with the built extension, including accessibility, size and permissions.
+- [x] **6. End to end** in Chromium with the built extension, including contrast, narrow width, size (263 KB, limit 400 KB) and permissions.
+
+**Also tried by hand** (Chromium 159, 2027-01-01; not in the tests, because these editors aren't among the allowed packages):
+- The built extension inserted a pack after a draft in the real ProseMirror and Quill, and nothing was sent. Ctrl+Z worked in Quill, where it also took out the draft typed just before. The bare ProseMirror had no undo of its own, and there it did nothing.
+- The browser's real popup opens and shows the right tab's choices. The tests open the popup in a tab.
+
+**Not tried:** the real sites. What the adapters look for comes from general knowledge of those pages and one public project that reads them (github.com/Mohith824/CHAT-CAPSULE), not from looking. Someone signed in has to try each site. Look at these first: whether each chat box and message is found, whether a long pack goes in whole, whether a list in it turns into something odd, and Ctrl+Z.
 
 ## For the shared documents, when this merges
 
@@ -102,7 +108,7 @@ popup (the only part that runs)
 - **Spec §7.2:** the extension has its own fixed port, 127.0.0.1:24723, with only its own routes. §8.7: "Save this chat" adds a snapshot, and Undo takes it back. §12: a GET from the extension has no Origin.
 - **DESIGN §3, popup:** pairing with six digits; a project picker with "No project"; Insert context, with "See what goes in"; Save this chat, with the number of messages and Undo; Unpair. Connections: "Browser extension", with Pair a browser, the code and the paired browsers.
 - **ARCHITECTURE:** `extension/lib/sites/` has one file per site with only its selectors. `lib/page.ts` does the reading and inserting, and `lib/grace.ts` the requests.
-- **SECURITY_CHECKLIST:** the built manifest asks for the permissions above and no more (`extension/e2e` checks it).
+- **SECURITY_CHECKLIST:** the built manifest asks for the permissions above and no more (`extension/e2e` checks it). `public/licenses.txt` covers what's built in.
 - **CHANGELOG:** "A browser extension puts your context into ChatGPT, Claude and Gemini, and saves a chat when you ask."
 - **CI:** `pnpm -C extension lint`, `test` and `e2e` (it builds first and needs Playwright's Chromium).
-- **`scripts/check-licenses.mjs`** reads only `ui`'s packages. It should read `extension`'s too.
+- **`scripts/check-licenses.mjs`** reads only `ui`'s packages. It should read `extension`'s too. Checked by hand: `react`, `react-dom` and `scheduler`, all MIT.

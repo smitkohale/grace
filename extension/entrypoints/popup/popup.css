@@ -125,6 +125,11 @@ button {
   text-decoration: underline;
 }
 
+[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 :focus-visible {
   outline: 2px solid var(--teal-strong);
   outline-offset: 2px;

@@ -202,6 +202,24 @@ test("two quick presses save once", async () => {
   expect(grace.save).toHaveBeenCalledTimes(1);
 });
 
+test("while it works on one thing, the buttons show that they wait", async () => {
+  let finish = (_id: string) => {};
+  grace.save.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(<App outside={outside} />);
+  await press("Save this chat");
+  const insert = await button("Insert context");
+  expect(insert).toHaveAttribute("aria-disabled", "true");
+  await waitFor(() => expect(grace.save).toHaveBeenCalled());
+  finish("save-1");
+  await screen.findByText(/Saved 2 messages/);
+  expect(insert).toHaveAttribute("aria-disabled", "false");
+});
+
 test("on any other page, says where it works", async () => {
   outside.openTab.mockResolvedValue(null);
   render(<App outside={outside} />);

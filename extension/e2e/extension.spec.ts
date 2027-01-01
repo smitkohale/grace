@@ -200,6 +200,7 @@ test("fits a narrow popup and is easy to read, in light and dark", async ({
   }
   await pair(popup, grace);
   await popup.getByRole("button", { name: "See what goes in" }).press("Enter");
+  await expect(popup.getByRole("region", { name: "See what goes in" })).toBeVisible();
   await popup.getByRole("button", { name: "Save this chat" }).press("Enter");
   await expect(popup.getByRole("status")).toContainText("Saved");
   for (const colorScheme of ["light", "dark"] as const) {

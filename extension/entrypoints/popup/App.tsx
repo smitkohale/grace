@@ -140,6 +140,7 @@ function Actions({ outside, grace, tab, projects, first, onUnpaired }: ActionsPr
   const [shown, setShown] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const busy = useRef(false);
+  const [waiting, setWaiting] = useState(false);
   const site = SITE_NAMES[tab.site];
   const project = projects.find((one) => one.id === projectId);
 
@@ -147,6 +148,7 @@ function Actions({ outside, grace, tab, projects, first, onUnpaired }: ActionsPr
   async function run(work: () => Promise<Note | null>) {
     if (busy.current) return;
     busy.current = true;
+    setWaiting(true);
     setNote({ words: strings.wait });
     try {
       setNote(await work());
@@ -155,6 +157,7 @@ function Actions({ outside, grace, tab, projects, first, onUnpaired }: ActionsPr
       else setNote({ words: explain(err), bad: true });
     } finally {
       busy.current = false;
+      setWaiting(false);
     }
   }
 
@@ -235,6 +238,7 @@ function Actions({ outside, grace, tab, projects, first, onUnpaired }: ActionsPr
       <label htmlFor="project">{strings.project}</label>
       <select
         id="project"
+        aria-disabled={waiting}
         value={projectId ?? ""}
         onChange={(event) => choose(event.target.value ? Number(event.target.value) : null)}
       >
@@ -247,11 +251,17 @@ function Actions({ outside, grace, tab, projects, first, onUnpaired }: ActionsPr
       </select>
       {project ? (
         <>
-          <button type="button" className="main" onClick={() => insert(project.id)}>
+          <button
+            type="button"
+            aria-disabled={waiting}
+            className="main"
+            onClick={() => insert(project.id)}
+          >
             {strings.insert}
           </button>
           <button
             type="button"
+            aria-disabled={waiting}
             className="quiet"
             aria-expanded={shown}
             onClick={() => look(project.id)}
@@ -269,7 +279,7 @@ function Actions({ outside, grace, tab, projects, first, onUnpaired }: ActionsPr
       ) : (
         <p>{projects.length ? strings.pickProject : strings.noProjects}</p>
       )}
-      <button type="button" className="other" onClick={save}>
+      <button type="button" aria-disabled={waiting} className="other" onClick={save}>
         {strings.save}
       </button>
       <NoteBox note={note} />
