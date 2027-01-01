@@ -22,7 +22,7 @@
 - [x] 8. Asking Claude Code and Codex through their own commands, tested with stand-ins
 - [x] 9. The API and the command line
 - [x] 10. Full checks, and this plan brought up to date
-- [ ] 11. The screens (not started)
+- [ ] 11. The screens (planned in `m7-screens.md`, waiting for the maintainer)
 
 Each step is test-first, and pushed when it's done.
 
