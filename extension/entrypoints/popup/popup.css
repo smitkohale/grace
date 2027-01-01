@@ -1,0 +1,155 @@
+/* The same colours as the app (docs/DESIGN.md §6). test/colours.test.ts
+   compares them with ui/src/styles.css. */
+:root {
+  color-scheme: light dark;
+  --paper: #f7f1eb;
+  --surface: #fffbf7;
+  --ink: #35312e;
+  --muted: #6f665f;
+  --teal: #55c9cd;
+  --teal-strong: #137879;
+  --coral: #c2412d;
+  --on-accent: #1f1d1b;
+  --mascot-bg: linear-gradient(180deg, #dcd1c8 0%, #f3e5db 100%);
+  --radius-card: 8px;
+  --radius-control: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1f1d1b;
+    --surface: #2a2724;
+    --ink: #f3ece6;
+    --muted: #b3a9a1;
+    --teal: #55c9cd;
+    --teal-strong: #7ad8db;
+    --coral: #f08a76;
+    --on-accent: #1f1d1b;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 320px;
+  max-width: 100%;
+  margin: 0;
+  padding: 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    0.875rem / 1.5 system-ui,
+    sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+header img {
+  border-radius: var(--radius-card);
+  background: var(--mascot-bg);
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.125rem;
+}
+
+h2 {
+  font-size: 1rem;
+}
+
+main,
+form,
+[role="status"],
+[role="alert"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[role="status"]:empty {
+  display: none;
+}
+
+label {
+  font-weight: 600;
+}
+
+input,
+select,
+button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+select {
+  width: 100%;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.main {
+  border-color: var(--teal-strong);
+  background: var(--teal);
+  color: var(--on-accent);
+}
+
+.quiet {
+  align-self: flex-start;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--teal-strong);
+  font-weight: 400;
+  text-decoration: underline;
+}
+
+[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+:focus-visible {
+  outline: 2px solid var(--teal-strong);
+  outline-offset: 2px;
+}
+
+.pack {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.bad {
+  padding-left: 10px;
+  border-left: 3px solid var(--coral);
+}
+
+footer {
+  margin-top: 16px;
+}

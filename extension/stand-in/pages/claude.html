@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- Made up: only the parts the adapter looks for, with made-up words. -->
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Spring menu - Claude</title></head>
+  <body>
+    <main>
+      <div data-testid="user-message"><p>Write a menu.</p><p>Keep it short.</p></div>
+      <div class="font-claude-response relative">
+        <div>
+          <p>Two dishes:</p>
+          <ol><li><p>Soup</p></li><li><p>Bread</p></li></ol>
+          <button>Copy</button>
+        </div>
+      </div>
+      <div data-testid="user-message"><p>Thanks</p></div>
+      <div class="font-claude-response relative"><p>You're welcome.</p></div>
+    </main>
+    <div data-testid="chat-input" class="ProseMirror" contenteditable="true" data-box><p><br /></p></div>
+    <button type="button" data-send aria-label="Send message">Send</button>
+    <script src="/editor.js"></script>
+  </body>
+</html>
