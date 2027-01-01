@@ -1384,3 +1384,32 @@ fn a_chat_that_cant_be_replayed_says_so() {
     assert_eq!(moment.confidence, Confidence::Low);
     assert_eq!(moment.citations.len(), 1, "only where it broke");
 }
+
+// After a compaction, two chats can send the same words with a different past.
+#[test]
+fn what_ran_before_is_part_of_what_the_cache_knows() {
+    let committing = |ran: &str| {
+        let mut chat = Chat::new();
+        chat.you("Add tea");
+        chat.runs(ran);
+        chat.compacts();
+        chat.you("Commit it");
+        chat.asks();
+        let broke = chat.runs("git commit -m tea");
+        let mut s = chat.scanned();
+        s.rule = rule(CheckKind::RequireBefore {
+            first: plain_to_pattern("pnpm test"),
+            then: plain_to_pattern("git commit"),
+        });
+        (s, broke)
+    };
+    let mut cache = MemoryCache::default();
+    let mut tried = |ran| {
+        let (s, broke) = committing(ran);
+        let mut commits = model(|_, _| "git commit -m jam");
+        let moment = s.find_with(broke, &settings(), &mut commits, &mut cache);
+        (moment.runs, moment.tried[0].broke)
+    };
+    assert_eq!(tried("pnpm test"), (3, 0));
+    assert_eq!(tried("pnpm lint"), (3, 3));
+}
