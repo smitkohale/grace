@@ -89,6 +89,8 @@ Each has a test in `checkpoints.rs` or `safe_stop.rs`, except the syncing, which
 - Files in a folder that can be listed but not entered, and files that differ from another only in capitals in a repository copied from Windows, were left out without a word.
 - Going back lost git's `skip-worktree` and `assume-unchanged` marks.
 - Going back to another checkpoint hid that an earlier one had been cut off.
+- On Windows and most Macs, undoing going back didn't bring back the capitals in a renamed file's name.
+- The lock could stay held for a moment after she was done, while another thread was starting a program. The next going back was then told that she was busy.
 
 ## Good to know
 
@@ -153,7 +155,7 @@ Measured on Linux, start to exit: 3.7 ms at p95 where there's nothing to do, wit
 
 ## To test on Windows
 
-The Windows code compiles and passes clippy from Linux, but nothing has run there. CI runs these tests on Windows and macOS once there's a pull request. By hand:
+The tests pass on Windows and macOS in GitHub's checks (2027-01-01). By hand:
 
 - a file open in Word or Excel, or locked by a virus scanner, while going back: everything should be put back;
 - paths over 260 letters, a project on a network share, and one in OneDrive;
