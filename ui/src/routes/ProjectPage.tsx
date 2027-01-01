@@ -19,6 +19,7 @@ import { useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
 import { ProjectOverview } from "./ProjectOverview";
 import { ProjectTasks } from "./ProjectTasks";
+import { SafeStop } from "./SafeStop";
 
 /** An AI's last session here, and its last context change that could be checked. */
 interface Checked {
@@ -39,8 +40,8 @@ function latestChecked({ session, manifest }: SessionCheck): Checked {
   return { session };
 }
 
-export type ProjectTab = "overview" | "rules" | "tasks";
-const TABS: ProjectTab[] = ["overview", "rules", "tasks"];
+export type ProjectTab = "overview" | "rules" | "tasks" | "safe-stop";
+const TABS: ProjectTab[] = ["overview", "rules", "tasks", "safe-stop"];
 
 /** Rules keeps the project's own address: the rest of the app links to it. */
 function tabHref(id: number, tab: ProjectTab): string {
@@ -96,6 +97,7 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
       {tab === "overview" && <ProjectOverview id={id} />}
       {tab === "rules" && <ProjectRules id={id} />}
       {tab === "tasks" && <ProjectTasks id={id} />}
+      {tab === "safe-stop" && <SafeStop id={id} />}
     </div>
   );
 }

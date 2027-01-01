@@ -28,6 +28,7 @@ export default defineConfig({
         /why\.spec\.ts/,
         /handoff\.spec\.ts/,
         /ask\.spec\.ts/,
+        /safe-stop\.spec\.ts/,
       ],
       dependencies: ["rules flow"],
     },
@@ -35,6 +36,8 @@ export default defineConfig({
     { name: "why it broke", testMatch: /why\.spec\.ts/, dependencies: ["where you left off"] },
     { name: "hand-off", testMatch: /handoff\.spec\.ts/, dependencies: ["why it broke"] },
     { name: "ask grace", testMatch: /ask\.spec\.ts/, dependencies: ["hand-off"] },
+    // With a server of its own, since it needs git.
+    { name: "safe stop", testMatch: /safe-stop\.spec\.ts/ },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

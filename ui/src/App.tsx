@@ -15,6 +15,7 @@ import { PickBrain } from "./routes/PickBrain";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
+import { SafeStopBack } from "./routes/SafeStopBack";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
 import { Suggest } from "./routes/Suggest";
@@ -120,6 +121,24 @@ export function App() {
             {(params) => (
               <AppShell>
                 <ProjectPage id={Number(params.id)} tab="overview" />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/safe-stop/:checkpoint">
+            {(params) => (
+              <AppShell>
+                <SafeStopBack
+                  key={params.checkpoint}
+                  project={Number(params.id)}
+                  checkpoint={params.checkpoint}
+                />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/safe-stop">
+            {(params) => (
+              <AppShell>
+                <ProjectPage id={Number(params.id)} tab="safe-stop" />
               </AppShell>
             )}
           </Route>

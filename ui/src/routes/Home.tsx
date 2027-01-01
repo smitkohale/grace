@@ -247,6 +247,12 @@ function look(item: NeedsALook): { key: string; href: string; text: string } {
           item.project,
         ),
       };
+    case "safe_stop":
+      return {
+        key: `safe-stop-${item.project_id}`,
+        href: `/projects/${item.project_id}/safe-stop`,
+        text: t.safeStop.look(item.tool && t.toolNames[item.tool], item.project),
+      };
   }
 }
 

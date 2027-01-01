@@ -200,7 +200,7 @@ async function resolveInfo(): Promise<ApiInfo> {
   return { baseUrl: "", token: sessionStorage.getItem(TOKEN_KEY) ?? "" };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   info ??= resolveInfo();
   const { baseUrl, token } = await info;
   const response = await fetch(`${baseUrl}${path}`, {
@@ -775,7 +775,8 @@ export type NeedsALook =
       rules: { rule_id: string; rule_text: string }[];
       project_id: number;
       project: string;
-    };
+    }
+  | { kind: "safe_stop"; project_id: number; project: string; tool: ToolId | null };
 
 export interface HomeData {
   needs_a_look: NeedsALook[];
