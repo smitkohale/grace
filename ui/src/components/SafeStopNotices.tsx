@@ -20,7 +20,7 @@ export function SafeStopNotices({ projectId, state }: { projectId: number; state
       {state.asked && (
         <Asked projectId={projectId} state={state} asked={state.asked} onGone={onGone} />
       )}
-      {state.missed.length > 0 && <Missed missed={state.missed} />}
+      {state.missed.length > 0 && <Missed missed={state.missed} canMake={!state.unavailable} />}
     </div>
   );
 }
@@ -177,11 +177,11 @@ function Asked({
   );
 }
 
-function Missed({ missed }: { missed: SafeStopState["missed"] }) {
+function Missed({ missed, canMake }: { missed: SafeStopState["missed"]; canMake: boolean }) {
   const words = t.safeStop.missed;
   return (
     <Notice icon={CircleAlert} colour="text-amber-strong" title={words.title(missed.length)}>
-      <p>{words.body}</p>
+      <p>{canMake ? `${words.body} ${words.next}` : words.body}</p>
       <details>
         <summary className="cursor-pointer text-teal-strong">{words.when}</summary>
         <ul className="mt-2 space-y-2">

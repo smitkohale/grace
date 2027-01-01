@@ -283,19 +283,14 @@ function Went({
         </p>
       )}
       {hasRules && rulesFile && <AgentsAgain projectId={id} />}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button asChild>
-          <Link href={listHref(id)}>{words.toList}</Link>
-        </Button>
-        {went.undo && (
-          <>
-            <Button asChild variant="secondary">
-              <Link href={backHref(id, went.undo.id)}>{words.undo}</Link>
-            </Button>
-            <span className="text-sm text-muted">{words.undoHelp}</span>
-          </>
-        )}
-      </div>
+      {went.undo && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button asChild variant="secondary">
+            <Link href={backHref(id, went.undo.id)}>{words.undo}</Link>
+          </Button>
+          <span className="text-sm text-muted">{words.undoHelp}</span>
+        </div>
+      )}
     </div>
   );
 }

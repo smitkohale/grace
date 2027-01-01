@@ -64,7 +64,7 @@ function OnOff({ id, state }: { id: number; state: SafeStopState }) {
     <>
       <Card className="mt-6 px-4 py-4">
         {state.unavailable && (
-          <div className="space-y-1">
+          <div className={state.on ? "mb-4 space-y-1" : "space-y-1"}>
             <p className="font-medium">{t.safeStop.cant}</p>
             <p className="break-words">{state.unavailable}</p>
           </div>

@@ -305,7 +305,7 @@ test("files from a restore that was cut off come back", async ({ page }) => {
   await page.getByRole("button", { name: "Go back" }).click();
   await expect(page.getByRole("heading", { name: /^Done\./ })).toBeVisible();
   expect(read("menu.txt")).toBe("mine\n");
-  await page.getByRole("link", { name: "To the checkpoints" }).first().click();
+  await page.getByRole("link", { name: "To the checkpoints" }).click();
   await expect(page.getByRole("heading", { name: "Checkpoints", exact: true })).toBeVisible();
   await expect(page.getByText("Going back was cut off")).toHaveCount(0);
 });

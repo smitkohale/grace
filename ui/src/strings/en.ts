@@ -442,6 +442,7 @@ export const en = {
           ? "Once in the last 7 days, I made no checkpoint"
           : `${n} times in the last 7 days, I made no checkpoint`,
       body: "The AI went on without one. You can't go back to just before that.",
+      next: "If your files are fine now, make a checkpoint below.",
       when: "When and why",
       command: (tool: string) => `Before a command in ${tool}`,
       session: (tool: string) => `At the start of a ${tool} session`,
@@ -459,7 +460,7 @@ export const en = {
       session_start: "A session started",
       risky_command: "Before a risky command",
       before_restore: "Before you went back",
-      asked: "Asked for",
+      asked: "You or an AI asked for it",
     },
     branch: (name: string) => `on ${name}`,
     see: "See what would change",
