@@ -134,7 +134,6 @@ Each is test-first, and pushed when it's done.
 - **Quitting Grace during a Quick check** doesn't stop the AI, which finishes its one answer. The answer is lost. Closing the window is fine.
 - **With Grace's window open,** the window's own scan can find a memory first. Then Home names it and no notification comes.
 - **Found on the way, not changed:** at 320 px, a rule's text on the Rules tab is squeezed to a few letters a line (`RuleRow` in `ProjectPage.tsx`). Nothing scrolls sideways, so the tests don't see it.
-- **Found on the way, in Safe stop:** `checkpoints::tests::what_was_written_to_a_held_file_is_not_thrown_away` failed once in two full runs, with "Grace is going back in this folder right now".
 
 ## For the shared documents
 
