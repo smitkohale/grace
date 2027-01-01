@@ -1,15 +1,15 @@
 //! Notifications that lead to what they're about.
 //!
 //! Tauri's plugin shows notifications on a computer, but doesn't say when one
-//! is clicked. On Windows and Linux Grace shows them herself, so that a click
-//! opens the right page. On macOS, and whenever that fails, the plugin shows
-//! them. And on all three: when Grace is opened soon after a notification, which says
+//! is clicked. So Grace shows them herself, and a click opens the right page.
+//! Where that fails, on Windows and macOS, the plugin shows them. And on all
+//! three: when Grace is opened soon after a notification, which says
 //! "Open Grace", she opens at the page it was about.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 use tauri_plugin_notification::NotificationExt;
 
 /// How long after a notification opening Grace still means "show me that".
@@ -45,12 +45,13 @@ pub fn notify(app: &AppHandle, title: String, body: String, page: String) {
         Ok(false) => {}
         Err(err) => eprintln!("Grace couldn't show a notification she can follow: {err}"),
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    mac::show(app, title, body, page);
+    #[cfg(windows)]
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
 /// Opens Grace at the page of a notification that was clicked.
-#[cfg(not(target_os = "macos"))]
 fn follow(app: &AppHandle, page: String) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -102,6 +103,78 @@ pub fn script(page: &str) -> String {
 pub fn hash(page: &str) -> String {
     let ours = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_');
     format!("#{}", page.chars().filter(ours).collect::<String>())
+}
+
+/// macOS's own notifications, with the click that the plugin leaves out.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::Waits;
+    use mac_notification_sys::{Notification, NotificationResponse, set_application};
+    use tauri::AppHandle;
+    use tauri_plugin_notification::NotificationExt;
+
+    static WAITS: Waits = Waits::new();
+
+    /// On a thread of its own, which sleeps until the notification is clicked
+    /// or gone. On the main thread the same call would hold up the app. Nothing
+    /// waits for this thread, so quitting just ends it.
+    pub fn show(app: &AppHandle, title: String, body: String, page: String) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Some(_wait) = WAITS.start() {
+                // As the plugin does. Only the first time counts.
+                let _ = set_application(match tauri::is_dev() {
+                    true => "com.apple.Terminal",
+                    false => &app.config().identifier,
+                });
+                let answer = Notification::new()
+                    .title(&title)
+                    .message(&body)
+                    .wait_for_click(true)
+                    .send();
+                match answer {
+                    Ok(NotificationResponse::Click) => return super::follow(&app, page),
+                    Ok(_) => return,
+                    Err(err) => eprintln!("Grace couldn't show a notification: {err}"),
+                }
+            }
+            let _ = app.notification().builder().title(title).body(body).show();
+        });
+    }
+}
+
+/// How many notifications Grace waits for at once on macOS. Each costs a look
+/// twice a second, on the main thread, for as long as it's in Notification
+/// Center, which can be days. One more than this is shown without waiting.
+#[cfg(any(target_os = "macos", test))]
+struct Waits(std::sync::atomic::AtomicUsize);
+
+#[cfg(any(target_os = "macos", test))]
+impl Waits {
+    const MOST: usize = 3;
+
+    const fn new() -> Waits {
+        Waits(std::sync::atomic::AtomicUsize::new(0))
+    }
+
+    /// `None` when there are enough. Dropping it makes room for another.
+    fn start(&self) -> Option<Wait<'_>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let others = self.0.fetch_add(1, SeqCst);
+        // Dropped right away when there are enough, which takes it off again.
+        let wait = Wait(self);
+        (others < Waits::MOST).then_some(wait)
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+struct Wait<'a>(&'a Waits);
+
+#[cfg(any(target_os = "macos", test))]
+impl Drop for Wait<'_> {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Windows' own notifications, which say when they're clicked.
@@ -197,6 +270,16 @@ mod tests {
         assert!(is_click("default"));
         // What notify-rust says when it was closed or its time was up.
         assert!(!is_click("__closed"));
+    }
+
+    #[test]
+    fn only_so_many_notifications_are_waited_for() {
+        let waits = Waits::new();
+        let mut waiting: Vec<_> = (0..Waits::MOST).map(|_| waits.start()).collect();
+        assert!(waiting.iter().all(Option::is_some));
+        assert!(waits.start().is_none());
+        waiting.pop();
+        assert!(waits.start().is_some(), "one is gone, so there's room");
     }
 
     #[test]
