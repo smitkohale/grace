@@ -10,6 +10,7 @@ mod mcp;
 mod output;
 mod problems;
 mod rules;
+mod scoreboard;
 mod suggest;
 
 use anyhow::{Context, Result};
@@ -212,6 +213,8 @@ enum Command {
         #[arg(long)]
         no_scan: bool,
     },
+    /// How well each AI kept your rules, counted from your own sessions.
+    Scoreboard(scoreboard::Options),
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -419,6 +422,7 @@ fn main() -> ExitCode {
             json,
             no_scan,
         } => suggest::run(&job, free, local, json, no_scan),
+        Command::Scoreboard(options) => scoreboard::run(options),
         Command::Serve {
             port,
             open,

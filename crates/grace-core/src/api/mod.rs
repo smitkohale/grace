@@ -30,6 +30,7 @@ mod incidents;
 mod left_off;
 mod providers;
 mod rules;
+mod scoreboard;
 mod suggest;
 
 /// One file of the web UI, for `grace serve`.
@@ -145,6 +146,7 @@ pub fn router(opts: ApiOptions) -> Router {
             put(providers::save).delete(providers::remove),
         )
         .route("/api/suggest", post(suggest::suggest))
+        .route("/api/scoreboard", get(scoreboard::scoreboard))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
