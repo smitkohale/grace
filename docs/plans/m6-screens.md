@@ -26,7 +26,7 @@ Started 2027-01-01. The maintainer asked for all sessions to be put to work, whi
 5. **"Keep it" is the main button before Delete**, and has the keyboard's focus.
 6. **A pairing code stops working when the page is left**, as nobody sees it any more. Closing the whole window doesn't do that; the code then ends after its five minutes.
 7. **Notifications, without a new crate.** Tauri's plugin doesn't say when a notification is clicked. On Windows Grace shows them through the `windows` crate she already has (three more of its features, which Tauri's plugin already uses), and a click opens the page. If that fails, the plugin shows it as before. On every system, opening Grace within five minutes of a notification goes to its page, once.
-   - For a click on Linux and macOS, name `notify-rust` in `app/src-tauri/Cargo.toml`. It already comes with Tauri's plugin, so nothing more is downloaded, but it's a new line there and needs a yes.
+   - Clicks on macOS and Linux wait until after the Windows release. `notify-rust` (4.17.0, already in `Cargo.lock`, so no new package) is approved for it. It reports clicks on Linux only: on macOS it drops them, and `mac-notification-sys`, which it uses there, would have to be named too. That one isn't approved yet.
 8. **Where each leads**: a lost rule to its project, a hand-off to its report, one broken rule to its problem (several to Problems), a cut rule to the chat, a cloud model to its question on Connections.
 
 ## Tried by hand
@@ -43,7 +43,7 @@ The desktop app on Linux, with made-up sessions: after a notification about a lo
 
 **STATUS.md, done:** "M6's screens: the text for ChatGPT, Claude and Gemini with what was left out; About you; Ollama through Grace with the question about each cloud model; browser pairing; what a chat's model got, and Delete; notifications that open the right page (a click on Windows, opening Grace soon after on every system). See `docs/plans/m6-screens.md`."
 
-**STATUS.md, next:** "Try a notification click on Windows. Decide on `notify-rust` for clicks on Linux and macOS."
+**STATUS.md, next:** "Try a notification click on Windows. After the Windows release: notification clicks on Linux and macOS (`notify-rust` is approved)."
 
 **CHANGELOG.md, added:**
 
