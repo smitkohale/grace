@@ -36,6 +36,7 @@ mod packs;
 mod providers;
 mod quick_check;
 mod rules;
+mod safe_stop;
 mod suggest;
 
 pub use beside::Beside;
@@ -270,6 +271,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
             get(incidents::fix_preview).post(incidents::fix_apply),
         )
         .route("/api/incidents/{id}/report", post(incidents::save_report))
+        .merge(safe_stop::routes())
         .fallback(ui_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

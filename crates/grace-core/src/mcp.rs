@@ -11,7 +11,7 @@ use crate::hook;
 use crate::hooks_file::read_text;
 use crate::keep::{self, Decision, Keep};
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
-use crate::{Redactor, ToolId, fixes, incidents, paths, resume, scan, tasks, timefmt};
+use crate::{Redactor, ToolId, fixes, incidents, paths, resume, safe_stop, scan, tasks, timefmt};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 
 /// What the AI reads about Grace when a chat starts. Codex may show only the
 /// first 512 characters.
-const INSTRUCTIONS: &str = "Grace keeps this project's rules, its decisions and where the person left off, across all their AIs. Call get_context when you need to know what was done before this chat, and list_rules when you aren't sure of a rule. When the person decides something that later chats should know, call add_decision; for something to do later, add_task. If you notice that you broke one of the rules, tell the person and call report_violation.";
+const INSTRUCTIONS: &str = "Grace keeps this project's rules, its decisions and where the person left off, across all their AIs. Call get_context when you need to know what was done before this chat, and list_rules when you aren't sure of a rule. When the person decides something that later chats should know, call add_decision; for something to do later, add_task. If you notice that you broke one of the rules, tell the person and call report_violation. If you are stuck or made things worse, call safe_stop.";
 
 const MAX_CHARS: usize = 500;
 
@@ -101,10 +101,15 @@ impl Server {
             "add_decision" => self.add_decision(&caller, input),
             "add_task" => self.add_task(&caller, input),
             "report_violation" => self.report(&caller, input),
-            "safe_stop" => Ok(
-                "Safe Stop isn't in this version of Grace yet, so nothing was saved or stopped. Ask the person what to do before you change anything else."
-                    .into(),
-            ),
+            "safe_stop" => words(input, "what_happened").map(|why| {
+                let (home, now) = (&self.env.grace_home, timefmt::now_ms());
+                let Caller {
+                    folder,
+                    session_id,
+                    tool_use_id,
+                } = caller;
+                safe_stop::ask(home, self.ai, &folder, session_id, tool_use_id, &why, now)
+            }),
             _ => return None,
         })
     }
@@ -437,10 +442,14 @@ fn tools() -> Value {
         },
         {
             "name": "safe_stop",
-            "title": "Safe Stop",
-            "description": "Coming in a later version of Grace: save everything and stop. For now it only says so.",
-            "inputSchema": nothing,
-            "annotations": looks,
+            "title": "Safe stop",
+            "description": "Call it when you are stuck, made things worse, or can only go on by breaking a rule. Grace keeps the files as they are and lets the person know. It takes nothing back: only the person can do that. Then stop and wait for them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "what_happened": text("What went wrong, in one short sentence.") },
+                "required": ["what_happened"],
+            },
+            "annotations": adds,
         },
     ])
 }

@@ -87,7 +87,7 @@ fn project_of(input: &HookInput) -> Option<PathBuf> {
 
 /// The folder a chat works in, from its file: the latest Codex wrote down, or
 /// else the one it began in.
-fn chat_folder(file: &Path) -> Option<PathBuf> {
+pub(crate) fn chat_folder(file: &Path) -> Option<PathBuf> {
     let mut file = File::open(file).ok()?;
     let from = file.metadata().ok()?.len().saturating_sub(TAIL);
     file.seek(SeekFrom::Start(from)).ok()?;
