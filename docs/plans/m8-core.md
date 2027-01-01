@@ -28,7 +28,7 @@
 - [x] Find messages in the chat itself: one line, an answer's lines, or the `user` lines between two answers
 - [x] One pass over the file, without holding the chat in memory, and timed
 - [x] A first check on the maintainer's computer, and the three mistakes it found
-- [ ] The same check again with the fixes (below)
+- [x] The same check again with the fixes (below): on `87d8c36`, 6,578 of 6,578 requests in 16 chats, none missed, in 24.7 s
 
 ## Found while building
 
@@ -54,7 +54,7 @@
 - 2,105: the system prompt and tools are written again later under the same hash, and Grace kept the last line instead of the first.
 - 2,130, for two reasons together: a copy can be written after the request that needs it, and it hid the chat line before it; and words between tool results were left out of the message.
 
-A Node copy of the logic rebuilt every request with these changes. **The Rust version still has to be run on the real chats again.**
+A Node copy of the logic rebuilt every request with these changes, and then so did the Rust version at `87d8c36`: 6,578 of 6,578 requests in the maintainer's 16 real Claude Code chats, none missed, in 24.7 seconds, printing only counts. Whether a provider accepts a rebuilt request is untested, and trying it needs the maintainer's yes.
 
 Looking for the same kind of mistake found one more, not seen in real chats: when a later request had the same id, the earlier one got its messages. Lists are now kept by the request's line.
 

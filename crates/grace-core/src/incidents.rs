@@ -230,6 +230,13 @@ fn pointed_out(
     let store: &Store = store;
     let conn = store.conn();
     let session = session(conn, session_ref)?;
+    if session.tool.is_web() {
+        // Nothing says what it received, so any reason would be made up.
+        bail!(
+            "Grace can't see what {} receives, so she can't say why it broke a rule.",
+            session.tool.display_name()
+        );
+    }
     let rules = match &session.project_path {
         Some(path) => Keep::load(Path::new(path))?
             .map(|keep| keep.rules())

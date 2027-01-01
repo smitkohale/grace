@@ -26,7 +26,8 @@ fn has_digit_and_letter(text: &str) -> bool {
     text.chars().any(|c| c.is_ascii_digit()) && text.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// `name = value` and `"name": "value"` pairs whose name suggests a secret.
+/// `name = value` and `"name": "value"` pairs whose name suggests a secret,
+/// also inside JSON, where the quotes have a `\` before them.
 fn assignment(c: &Captures) -> Option<String> {
     let name = c[1].to_ascii_lowercase();
     let value = &c[3];
@@ -115,7 +116,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             },
         ),
         rule(
-            r#"(?i)\b([A-Za-z0-9_.-]*(?:passwd|password|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"',;]+)"#,
+            r#"(?i)\b([A-Za-z0-9_.-]*(?:passwd|password|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth)[A-Za-z0-9_.-]*)(\\*["']?\s*[:=]\s*\\*["']?)((?:\\*[^\s"',;\\])+)"#,
             assignment,
         ),
     ]
@@ -346,6 +347,16 @@ mod tests {
             r(r#"{"api_key": "abc123def456ghi789"}"#),
             r#"{"api_key": "[redacted:token]"}"#
         );
+        // Inside JSON, once and twice.
+        assert_eq!(
+            r(r#"{"text":"PASSWORD = \"hunter2\" here"}"#),
+            r#"{"text":"PASSWORD = \"[redacted:password]\" here"}"#
+        );
+        assert_eq!(
+            r(r#"{\\\"password\\\":\\\"hunter2\\\"}"#),
+            r#"{\\\"password\\\":\\\"[redacted:password]\\\"}"#
+        );
+        assert_eq!(r(r"password=ab\cd\ef"), "password=[redacted:password]");
     }
 
     #[test]

@@ -154,7 +154,17 @@ Grace's engine is sophisticated. Users should never feel that.
 - From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 
 ### Browser extension popup (M6)
-- "Insert context" and "Save this chat", with Grace's small avatar.
+- Built in `extension/`, with Grace's small avatar. Pairing once with the six digits from Connections.
+- A project picker with "No project". **Insert context**, with **See what goes in** beside it. She never sends it: "send it yourself". **Save this chat** says how many messages it saved, with Undo. **Unpair this browser**.
+- When a page isn't recognised she says so and saves nothing, and offers **Copy it instead** when inserting didn't work.
+
+### Still to be drawn (M6 to M8)
+The engine, API and commands of these are built. Each plan says what its screen needs.
+- **Connections:** "Browser extension" with **Pair a browser**, the code and the paired browsers; the Ollama proxy's switch with the address to give other apps; and the question about a model or a web search on Ollama's servers (`docs/plans/m6-packs-proxy.md`).
+- **Continue in ChatGPT, Claude or Gemini:** the pack's text and what was left out, before it's copied (same plan).
+- **Memory check** and **Quick check,** on the Rules tab. A finding is **Sure** or **Likely**. An AI's answers are labelled "model opinion" (`docs/plans/m7-screens.md`, which waits for the maintainer).
+- **Safe stop:** the switch, the checkpoints, the preview in words, and a page for each reason that stops it. The sentences in `checkpoints.rs` are a first draft (`docs/plans/m7-safe-stop.md`).
+- **Find the moment:** the estimate and the cap first, then progress with a way to stop (`docs/plans/m8-core.md`).
 
 ### Empty states
 - Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code or Codex and I'll pick it up."

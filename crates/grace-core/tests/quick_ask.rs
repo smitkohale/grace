@@ -264,7 +264,9 @@ fn asks_claude_code_and_remembers_how_it_went() {
     let asked = s.programs.saw("claude", "asked").unwrap();
     assert_eq!(asked.trim_end(), ready.plan.prompt);
     let folder = s.programs.saw("claude", "folder").unwrap();
-    assert_eq!(folder.trim_end(), s.project.display().to_string());
+    // Windows has two ways to write a folder's whole path.
+    let folder = Path::new(folder.trim_end()).canonicalize().unwrap();
+    assert_eq!(folder, s.project);
 
     let recent = quick::recent(&s.store, &s.project()).unwrap();
     let [one] = &recent[..] else {

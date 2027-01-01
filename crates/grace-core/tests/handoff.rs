@@ -1614,6 +1614,30 @@ fn home_forgets_a_loss_when_the_work_went_on_elsewhere() {
     assert_eq!(s.needs_a_look(TODAY), []);
 }
 
+/// A chat saved from a web page isn't where the work went on: no rules reach it.
+#[test]
+fn home_still_names_them_after_a_web_chat_is_saved() {
+    let mut s = Setup::new();
+    let handoff = s.all_handed_over();
+    s.write("AGENTS.md", &format!("- {D1}\n"));
+    s.save_chat(1, &s.answered(&handoff.note));
+    assert_eq!(s.needs_a_look(TODAY).len(), 1);
+    let sent = serde_json::from_value(json!({
+        "site": "chatgpt",
+        "chat_id": null,
+        "url": "https://chatgpt.com/c/a1",
+        "title": "Cakes",
+        "project_id": 1,
+        "messages": [{ "role": "user", "text": "Name a cake." }],
+    }))
+    .unwrap();
+    let (home, name) = (s.dir.path().join("grace home"), "a1".repeat(16));
+    let folder = Some(s.folder().display().to_string());
+    let redactor = grace_core::Redactor::default();
+    grace_core::web_chats::save(&mut s.store, &home, &name, &sent, folder, &redactor).unwrap();
+    assert_eq!(s.needs_a_look(TODAY).len(), 1);
+}
+
 /// Codex reads AGENTS.md again when its chat is opened again.
 #[test]
 fn home_is_content_once_the_rules_arrive_after_all() {
