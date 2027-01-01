@@ -91,7 +91,7 @@ popup (the only part that runs)
 - [x] **0. Spike** (outside the repo): permissions with a port, the Origin header, and inserting text into ProseMirror and Quill, the editors these sites are said to use.
 - [x] **1. Package:** `extension/` with WXT, type check, lint and tests; the contract's types.
 - [x] **2. Stand-in Grace,** tested against the contract.
-- [ ] **3. Talking to Grace:** each request, each failure, answers checked.
+- [x] **3. Talking to Grace:** each request, each failure, answers checked.
 - [ ] **4. Adapters:** read and insert, on a made-up page per site.
 - [ ] **5. Popup:** pair, pick a project, preview, insert, save, undo, unpair, and every failure in plain words.
 - [ ] **6. End to end** in Chromium with the built extension, including accessibility, size and permissions.
