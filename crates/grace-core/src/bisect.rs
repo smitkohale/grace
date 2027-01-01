@@ -22,7 +22,7 @@
 
 use crate::checks::{Call, CheckKind, Compiled, OrderState};
 use crate::evidence::{self, ToolInput};
-use crate::fingerprint;
+use crate::fingerprint::{self, Sha256};
 use crate::keep::Rule;
 use crate::manifest;
 use crate::redact::{Redactor, truncate_chars};
@@ -190,11 +190,15 @@ impl Points {
         let messages: Option<Vec<Value>> = places.map(|place| place.message(&lines)).collect();
         let messages = messages.context(changed)?;
         let said: Vec<Vec<u8>> = messages.iter().cloned().map(plain).collect();
-        let digest = digest(
+        let digest = Digester::default().digest(
             record,
             &sorted(&shape["system"]),
             &sorted(&shape["tools"]),
-            &said.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            &said
+                .iter()
+                .map(Vec::as_slice)
+                .enumerate()
+                .collect::<Vec<_>>(),
         );
         if digest.is_none() || digest.as_deref() != record["requestDigest"].as_str() {
             bail!(changed);
@@ -741,6 +745,7 @@ struct Reading {
     said: HashMap<usize, Said>,
     shapes: HashMap<u64, Shape>,
     places: Vec<Place>,
+    digester: Digester,
     /// By request, once its line came by.
     found: Vec<Option<Result<Source, String>>>,
 }
@@ -795,6 +800,7 @@ impl Reading {
             said: HashMap::new(),
             shapes: HashMap::new(),
             places,
+            digester: Digester::default(),
             found: lists.iter().map(|_| None).collect(),
             lists,
         }
@@ -942,7 +948,7 @@ impl Reading {
     }
 
     /// Puts a request together, and checks that it's the one that was sent.
-    fn check(&self, request: usize, line_no: u64, record: &Value) -> Result<Source, String> {
+    fn check(&mut self, request: usize, line_no: u64, record: &Value) -> Result<Source, String> {
         let list = self.lists[request].as_ref().map_err(Clone::clone)?;
         let said: Vec<&Said> = list.iter().flat_map(|one| self.said.get(one)).collect();
         match list.len() - said.len() {
@@ -965,8 +971,12 @@ impl Reading {
                     .to_string(),
             );
         };
-        let messages: Vec<&[u8]> = said.iter().map(|said| &said.text[..]).collect();
-        if digest(record, &shape.system, &shape.tools, &messages).as_deref() != Some(expected) {
+        let texts = said.iter().map(|said| &said.text[..]);
+        let messages: Vec<(usize, &[u8])> = list.iter().copied().zip(texts).collect();
+        let digest = self
+            .digester
+            .digest(record, &shape.system, &shape.tools, &messages);
+        if digest.as_deref() != Some(expected) {
             return Err(
                 "What Grace put together doesn't match the request's own fingerprint.".to_string(),
             );
@@ -988,59 +998,130 @@ fn around(role: &str) -> (&'static str, String) {
     (r#"{"content":["#, format!(r#"],"role":"{role}"}}"#))
 }
 
-/// The fingerprint Claude Code takes of a whole request (`requestDigest`),
-/// from parts that are already in the form of [`sorted`] and [`plain`]. `None`
-/// when a cache mark belongs to a part that isn't there.
-fn digest(record: &Value, system: &[u8], tools: &[u8], messages: &[&[u8]]) -> Option<String> {
-    let mut messages: Vec<Cow<[u8]>> = messages.iter().map(|text| Cow::from(*text)).collect();
-    let (mut system, mut tools) = (Cow::from(system), Cow::from(tools));
-    for mark in record["cacheControl"].as_array().into_iter().flatten() {
-        let path = steps(&mark["path"]);
-        let (first, mut rest) = path.split_first()?;
-        let part = match first.as_str() {
-            "system" => &mut system,
-            "tools" => &mut tools,
-            "messages" => {
-                let (index, inside) = rest.split_first()?;
-                rest = inside;
-                messages.get_mut(index.parse::<usize>().ok()?)?
+/// Takes the fingerprint that Claude Code takes of a whole request
+/// (`requestDigest`). A request mostly repeats the one before, so it goes on
+/// from the last message they share.
+#[derive(Default)]
+struct Digester {
+    /// What came before the messages.
+    head: Vec<u8>,
+    /// The last request's messages.
+    trail: Vec<Step>,
+}
+
+/// A message in a digest, and the digest up to it.
+struct Step {
+    number: usize,
+    /// Its text, when it has a cache mark.
+    marked: Option<Vec<u8>>,
+    hash: Sha256,
+}
+
+impl Digester {
+    /// `system`, `tools` and the messages are already in the form of
+    /// [`sorted`] and [`plain`], and each message has its number. `None` when
+    /// a cache mark belongs to a part that isn't there.
+    fn digest(
+        &mut self,
+        record: &Value,
+        system: &[u8],
+        tools: &[u8],
+        messages: &[(usize, &[u8])],
+    ) -> Option<String> {
+        let (mut system, mut tools) = (Cow::from(system), Cow::from(tools));
+        let mut marked: HashMap<usize, Cow<[u8]>> = HashMap::new();
+        for mark in record["cacheControl"].as_array().into_iter().flatten() {
+            let path = steps(&mark["path"]);
+            let (first, rest) = path.split_first()?;
+            match first.as_str() {
+                "system" => put_mark(&mut system, rest, mark)?,
+                "tools" => put_mark(&mut tools, rest, mark)?,
+                "messages" => {
+                    let (index, rest) = rest.split_first()?;
+                    let index = index.parse().ok()?;
+                    let &(_, text) = messages.get(index)?;
+                    put_mark(marked.entry(index).or_insert(text.into()), rest, mark)?;
+                }
+                _ => return None,
             }
+        }
+
+        let params = record["params"].as_object()?.iter();
+        let mut fields: Vec<(&str, Cow<[u8]>)> = params
+            .map(|(key, value)| (key.as_str(), sorted(value).into()))
+            .collect();
+        // The messages themselves don't go through here.
+        fields.extend([
+            ("system", system),
+            ("tools", tools),
+            ("messages", Cow::from(&b"["[..])),
+        ]);
+        fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        let (mut head, mut tail) = (Vec::new(), b"]".to_vec());
+        let mut out = &mut head;
+        let mut before = b'{';
+        for (key, value) in fields {
+            out.push(before);
+            write_text(key, out);
+            out.push(b':');
+            out.extend_from_slice(&value);
+            before = b',';
+            if key == "messages" {
+                out = &mut tail;
+            }
+        }
+        out.push(b'}');
+
+        if head != self.head {
+            self.trail.clear();
+            self.head = head;
+        }
+        let same = self.trail.iter().zip(messages).enumerate();
+        let same = same.take_while(|(index, (step, (number, _)))| {
+            step.number == *number && step.marked.as_deref() == marked.get(index).map(|m| &m[..])
+        });
+        let same = same.count();
+        self.trail.truncate(same);
+        let mut hash = match self.trail.last() {
+            Some(step) => step.hash.clone(),
+            None => {
+                let mut hash = Sha256::default();
+                hash.update(&self.head);
+                hash
+            }
+        };
+        for (index, (number, text)) in messages.iter().enumerate().skip(same) {
+            if index > 0 {
+                hash.update(b",");
+            }
+            let marked = marked.remove(&index).map(Cow::into_owned);
+            hash.update(marked.as_deref().unwrap_or(text));
+            self.trail.push(Step {
+                number: *number,
+                marked,
+                hash: hash.clone(),
+            });
+        }
+        hash.update(&tail);
+        Some(hash.finish())
+    }
+}
+
+/// Puts a cache mark on the part of `text` that `steps` lead to.
+fn put_mark(text: &mut Cow<[u8]>, steps: &[String], mark: &Value) -> Option<()> {
+    let mut value: Value = serde_json::from_slice(text).ok()?;
+    let mut marked = &mut value;
+    for step in steps {
+        marked = match marked {
+            Value::Array(items) => items.get_mut(step.parse::<usize>().ok()?)?,
+            Value::Object(fields) => fields.get_mut(step)?,
             _ => return None,
         };
-        let mut value: Value = serde_json::from_slice(part).ok()?;
-        let mut marked = &mut value;
-        for step in rest {
-            marked = match marked {
-                Value::Array(items) => items.get_mut(step.parse::<usize>().ok()?)?,
-                Value::Object(fields) => fields.get_mut(step)?,
-                _ => return None,
-            };
-        }
-        let marked = marked.as_object_mut()?;
-        marked.insert("cache_control".to_string(), mark["value"].clone());
-        *part = sorted(&value).into();
     }
-    let messages = [b"[", &messages.join(&b","[..])[..], b"]"].concat();
-
-    let params = record["params"].as_object()?.iter();
-    let mut fields: Vec<(&str, Cow<[u8]>)> = params
-        .map(|(key, value)| (key.as_str(), sorted(value).into()))
-        .collect();
-    fields.extend([
-        ("system", system),
-        ("tools", tools),
-        ("messages", messages.into()),
-    ]);
-    fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-    let mut whole = Vec::new();
-    for (key, value) in fields {
-        whole.push(if whole.is_empty() { b'{' } else { b',' });
-        write_text(key, &mut whole);
-        whole.push(b':');
-        whole.extend_from_slice(&value);
-    }
-    whole.push(b'}');
-    Some(fingerprint::sha256(&whole))
+    let marked = marked.as_object_mut()?;
+    marked.insert("cache_control".to_string(), mark["value"].clone());
+    *text = sorted(&value).into();
+    Some(())
 }
 
 /// The steps of a cache mark's path, to the part that has the mark: a list of
@@ -1158,7 +1239,14 @@ fn written(number: &serde_json::Number) -> String {
         return "0".to_string();
     }
     // The fewest digits that give the number back, as in JavaScript.
-    let shortest = format!("{:e}", value.abs());
+    let mut shortest = format!("{:e}", value.abs());
+    // Halfway between two of those, JavaScript takes the even one, as Rust does
+    // when it's told how many digits to write.
+    let places = shortest.split('e').next().map_or(0, |digits| digits.len());
+    let even = format!("{:.*e}", places.saturating_sub(2), value.abs());
+    if even.parse() == Ok(value.abs()) {
+        shortest = even;
+    }
     let (digits, exponent) = shortest.split_once('e').expect("it's asked for");
     let exponent: i32 = exponent.parse().expect("a whole number");
     let digits = digits.replace('.', "");

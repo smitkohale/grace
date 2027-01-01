@@ -1938,3 +1938,146 @@ fn what_ran_before_is_part_of_what_the_cache_knows() {
     assert_eq!(tried("pnpm test"), (3, 0));
     assert_eq!(tried("pnpm lint"), (3, 3));
 }
+
+/// A long chat as real ones are: nothing copied but the rules, answers on two
+/// lines, and a compaction whenever what's sent passes `room` bytes.
+fn long_chat(megabytes: usize, room: usize) -> Vec<String> {
+    let shape = json!({
+        "system": [{ "type": "text", "text": "Be quick. ".repeat(3_000) }],
+        "tools": [{ "name": "Bash", "description": "Runs it. ".repeat(10_000) }],
+    });
+    let (system, tools) = (sorted(&shape["system"]), sorted(&shape["tools"]));
+    let mut chat = Chat::new();
+    chat.lines.clear();
+    let shape = json!({ "shapeHash": "shape-1", "shape": shape });
+    chat.line("api-request-shape", shape);
+    let mut size = 0;
+    let (mut sent, mut tail): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let mut keep = 0;
+    let mut request = 0;
+    while size < megabytes * 1_000_000 {
+        let first = chat.lines.len();
+        if sent.iter().map(String::len).sum::<usize>() > room || request == 0 {
+            (sent, tail, keep) = (Vec::new(), Vec::new(), 0);
+            let summary = json!({ "role": "user", "content": format!("So far: {request}") });
+            chat.line("user", json!({ "message": summary }));
+            sent.push(sorted(&in_blocks(&summary)));
+            tail.push(sha256(sent[0].as_bytes()));
+        }
+        let whole = format!(
+            r#"{{"max_tokens":1000,"messages":[{}],"model":"claude-opus-5-6","system":{system},"tools":{tools}}}"#,
+            sent.join(",")
+        );
+        let mut entry = json!({
+            "id": format!("request-{request}"), "querySource": "main", "shapeHash": "shape-1",
+            "params": { "model": "claude-opus-5-6", "max_tokens": 1000 },
+            "keep": keep, "tail": tail, "requestDigest": sha256(whole.as_bytes()),
+        });
+        if keep > 0 {
+            entry["base"] = format!("request-{}", request - 1).into();
+        }
+        chat.line("api-request", entry);
+        keep = sent.len();
+
+        let answer = format!("msg-{request}");
+        let call = format!("call-{request}");
+        let said = json!({ "type": "text", "text": format!("Dish {request}. ").repeat(40) });
+        let ran = bash(&call, &format!("pnpm add dish-{request}"));
+        chat.part(&answer, &said);
+        chat.part(&answer, &ran);
+        let text = format!("{request}: a \"line\" of output\n").repeat(request * 7919 % 1_100);
+        let done = result(&call, &text);
+        chat.line("user", user(json!([done])));
+        let new = [
+            json!({ "role": "assistant", "content": [said, ran] }),
+            json!({ "role": "user", "content": [done] }),
+        ];
+        let new = new.map(|message| sorted(&message));
+        tail = new.iter().map(|text| sha256(text.as_bytes())).collect();
+        sent.extend(new);
+        request += 1;
+        size += chat.lines[first..].iter().map(String::len).sum::<usize>();
+    }
+    chat.lines
+}
+
+#[test]
+#[ignore = "speed check: run in release with --ignored --nocapture"]
+fn a_long_chat_is_rebuilt_quickly() {
+    // Room for 200,000 tokens, and for a million.
+    for room in [800_000, 4_000_000] {
+        let lines = long_chat(20, room);
+        let s = Setup::of_lines(&lines);
+        let started = std::time::Instant::now();
+        let points = s.points(u64::MAX);
+        let took = started.elapsed();
+        nothing_missing(&points);
+        let started = std::time::Instant::now();
+        points.request(points.ready().len() - 1).unwrap();
+        println!(
+            "{} requests of up to {room} bytes: {took:.1?}, and {:.1?} to read one back",
+            points.ready().len(),
+            started.elapsed()
+        );
+    }
+}
+
+// For a person's own computer. It only reads the chats, keeps what it needs in
+// a temporary folder that's gone afterwards, and prints nothing but counts.
+#[test]
+#[ignore = "reads this computer's own chats: run in release with --ignored --nocapture"]
+fn real_chats_are_rebuilt() {
+    let folder = match std::env::var_os("GRACE_CHATS") {
+        Some(folder) => PathBuf::from(folder),
+        None => dirs::home_dir().unwrap().join(".claude/projects"),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("grace.db")).unwrap();
+    let adapter: Box<dyn Adapter> = Box::new(ClaudeCode::new(folder));
+    let report = scan(&mut store, &[adapter], &Redactor::default(), &mut |_| {}).unwrap();
+    let all = SessionQuery {
+        limit: u32::MAX,
+        ..SessionQuery::default()
+    };
+    let sessions = store.list_sessions(&all).unwrap();
+
+    let started = std::time::Instant::now();
+    let rule = rule(CheckKind::BashForbid {
+        pattern: plain_to_pattern("npm"),
+    });
+    let (mut rebuilt, mut read_back, mut unread) = (0, 0, 0);
+    let mut missing: std::collections::BTreeMap<String, usize> = Default::default();
+    for session in &sessions {
+        let found = bisect::points(&Subject {
+            store: &store,
+            session_ref: session.id,
+            project: Path::new(""),
+            rule: &rule,
+            break_line: u64::MAX,
+        });
+        let Ok(points) = found else {
+            unread += 1;
+            continue;
+        };
+        rebuilt += points.ready().len();
+        if let Some(last) = points.ready().len().checked_sub(1) {
+            read_back += usize::from(points.request(last).is_ok());
+        }
+        for gone in points.missing() {
+            let why = gone.why.trim_start_matches(|c: char| c.is_ascii_digit());
+            *missing.entry(why.trim().to_string()).or_default() += 1;
+        }
+    }
+    println!("Chats: {}", sessions.len());
+    println!(
+        "Chats that couldn't be read: {}",
+        report.errors.len() + unread
+    );
+    println!("Requests rebuilt, with a matching fingerprint: {rebuilt}");
+    println!("Chats whose last request was read back whole: {read_back}");
+    println!("Requests not rebuilt: {}", missing.values().sum::<usize>());
+    for (why, count) in &missing {
+        println!("  {count}: {why}");
+    }
+    println!("Time: {:.1?}", started.elapsed());
+}
