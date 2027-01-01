@@ -17,6 +17,14 @@ No other file changes and no new dependencies.
 - [x] 3. Proxy: listening, guarding, forwarding, streaming
 - [x] 4. Checks and a review of the whole
 
+Connecting it, from 2027-01-01. The maintainer asked for these parts to be joined to the real Grace, still without screens (this replaces R2's wait).
+
+- [x] 5. The profile, `grace pack` and the pack's API route
+- [x] 6. Ollama's cloud models: held until the person says yes
+- [ ] 7. Proxy requests as sessions, `grace proxy ollama`, the setting and its API, notifications
+- [ ] 8. Grace's side of the browser extension: listener, pairing, packs, saved chats
+- [ ] 9. Checks and a review of the whole
+
 ## Context packs
 
 `pack::build(store, project, ask, now_ms)` returns the text, its estimated size, its budget and what was left out. `ask` holds the target, an optional budget and the approved profile.
@@ -35,7 +43,15 @@ No other file changes and no new dependencies.
 - **Forwarding:** the request and answer go through byte for byte. Only the headers about the connection itself change (`Connection`, `Keep-Alive`, `Proxy-Connection`, `Expect`), because each connection carries one request. Answers stream as they come. When the person's app hangs up, so does Grace, so Ollama stops working on it.
 - **This computer only:** it refuses to start unless both addresses are loopback and differ. A request must name this computer in `Host` (DNS rebinding) and ask for a plain path.
 - **Web pages:** a request with an `Origin` that isn't in `allowed_origins` is refused, and so is one a browser marks as coming from another site (`Sec-Fetch-Site`). Apps and scripts send neither.
-- **The check never holds up a request.** It runs beside it, and a failure or crash in it doesn't touch the answer.
+- **The check of the rules never holds up a request.** It runs beside it, and a failure or crash in it doesn't touch the answer.
+
+### What leaves this computer
+
+Ollama runs some models on its own servers, through the same address as the ones on this computer. Before a request goes on, Grace reads all of it and asks Ollama about its model (`/api/show`). It's a cloud model when that names a `remote_host` or `remote_model`, or when its name ends in `cloud`.
+
+- **A request to a cloud model is held** until the person says yes to that model, for two minutes at most. Without a yes, the app gets a 403 that says what to do, and nothing was sent.
+- **When in doubt, nothing is sent:** a request that doesn't name one model, isn't JSON, or is over 64 MB; a model that Ollama doesn't know; no clear answer from Ollama; a crash in Grace's own sink.
+- **Every address is checked,** also ones Grace doesn't know and ones written in another way, such as `/api/%63hat`. The exceptions hold nothing for a model to read: `show`, `pull`, `push`, `create`, `copy`, `delete` and `blobs`, and requests without a body. `push` publishes a model on purpose, so it isn't held.
 
 ### What Ollama cuts (R14: the spec is only partly right)
 
@@ -66,13 +82,14 @@ Rules are found as Grace writes them: `[R1] …` at the start of a line, in AGEN
 - **Emails are always redacted** in packs, as in the hand-off's note.
 - **Pages on `localhost`** aren't trusted by default. Ollama trusts them itself, so a web app on this computer that talks to Ollama from the page needs its address in `allowed_origins`. Ollama still applies its own list after Grace's.
 - **The proxy uses the standard library, not axum and tokio** as spec §6 has it. Passing bytes on needs no web framework, and tokio's reading and writing helpers would be a new feature to turn on. It works without the `server` feature.
-- **Requests over 32 MB** go through but aren't read. The sink is told (`unchecked`).
+- **Requests over 64 MB, and ones that aren't JSON, are refused,** since Grace can't see where they would go. That includes sound files sent to `/v1/audio/…` and compressed requests. Before cloud models were held, those went through unread.
+- **A yes is for one model,** not for all of them, and lasts until it's taken back.
 - **At most 64 connections** at once; the next gets a 503.
 - **The sink gets what was asked, not the answer.** An app sends the whole chat each time, so earlier answers are in it, and only the last one is missing.
 
 ## Known limits
 
-- **Ollama's cloud models.** The proxy only ever talks to the Ollama on this computer, but Ollama itself sends requests for its cloud models on. Grace passes those through like any other. `/api/show` names them (`remote_host`), so the app could say so.
+- **Ollama's own word** is all Grace has for where a model runs. If a later version names it in another way, and the model's name doesn't say so either, Grace won't notice. Look at this again with each large release of Ollama.
 - **With the default window, the report comes late.** It's only known for sure once the model is loaded, so the first report can arrive as the answer starts. An answer that doesn't stream with `keep_alive: 0` can have unloaded the model by then, and the window stays unknown.
 - **Rules without Grace's IDs** aren't found in a prompt.
 - Nothing was tried on a real Ollama. Before release: a long chat with rules in the first message, one with rules in the system message, and `ollama ps` beside what Grace reports.
