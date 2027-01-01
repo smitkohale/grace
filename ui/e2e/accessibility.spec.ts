@@ -140,6 +140,22 @@ const screens: {
   },
 ];
 
+// Grace as her flat picture, the one people without 3D see, for the tests that
+// open every screen. Each opens through the start screen with live 3D Grace on
+// it. On a computer without a graphics card, such as GitHub's, drawing her takes
+// seconds each time, and a whole walk ran out of its minute.
+async function withFlatGrace(page: Page) {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...args: unknown[]
+    ) {
+      return String(args[0]).startsWith("webgl") ? null : Reflect.apply(getContext, this, args);
+    } as typeof getContext;
+  });
+}
+
 // The fixture sessions are read through the API, so onboarding stays
 // unfinished for onboarding.spec.ts whichever file runs first.
 test.beforeAll(async ({ request }) => {
@@ -197,6 +213,7 @@ test.beforeAll(async ({ request }) => {
 for (const colorScheme of ["light", "dark"] as const) {
   test(`text and inputs have enough contrast (${colorScheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
+    await withFlatGrace(page);
     const found: Record<string, string[]> = {};
     for (const screen of screens) {
       await screen.go(page);
@@ -213,6 +230,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 for (const width of [480, 320]) {
   test(`every screen fits ${width} px without sideways scrolling`, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 });
+    await withFlatGrace(page);
     const overflows: Record<string, number> = {};
     for (const screen of screens) {
       await screen.go(page);
@@ -243,6 +261,7 @@ test("Skip to content moves focus to the main content", async ({ page }) => {
 });
 
 test("each screen has its own title", async ({ page }) => {
+  await withFlatGrace(page);
   const titles: Record<string, string> = {};
   for (const screen of screens) {
     await screen.go(page);
