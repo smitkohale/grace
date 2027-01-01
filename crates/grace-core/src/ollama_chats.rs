@@ -355,7 +355,7 @@ impl Going {
             models,
             messages: &self.messages,
             fingerprints: &self.fingerprints,
-            started_at: started_at.unwrap_or_else(|| seen.at.clone()),
+            started_at: started_at.or_else(|| Some(seen.at.clone())),
             last_active_at: seen.at.clone(),
         };
         saved_chats::write(store, &file, &chat)

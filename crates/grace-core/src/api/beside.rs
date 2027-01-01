@@ -1,7 +1,7 @@
 //! What runs beside the API, on addresses of its own: the Ollama proxy and
 //! what the browser extension talks to (spec §8.7).
 
-use super::{ApiOptions, Shared};
+use super::{ApiOptions, Shared, extension};
 use crate::config::Config;
 use crate::ollama_chats::Tell;
 use crate::ollama_proxy;
@@ -46,5 +46,8 @@ pub(super) fn start(state: &Shared) {
         .and_then(|config| state.ollama.follow(&config.ollama_proxy));
     if let Err(err) = proxy {
         eprintln!("Grace's Ollama proxy didn't start: {err:#}");
+    }
+    if let Err(err) = extension::start(state) {
+        eprintln!("Grace isn't listening for the browser extension: {err:#}");
     }
 }

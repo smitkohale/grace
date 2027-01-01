@@ -48,7 +48,7 @@ pub struct Chat<'a> {
     pub messages: &'a [Said],
     /// Tells which chat a request to Ollama goes on with.
     pub fingerprints: &'a [String],
-    pub started_at: String,
+    pub started_at: Option<String>,
     pub last_active_at: String,
 }
 
@@ -200,7 +200,7 @@ fn store_session(store: &mut Store, file: &Path, chat: &Chat, size: u64) -> Resu
         state.info.first_prompt = prompt(first, SUMMARY_CHARS);
         state.info.last_prompt = prompt(last, SUMMARY_CHARS);
         state.info.models = chat.models.clone();
-        state.info.started_at = Some(chat.started_at.clone());
+        state.info.started_at = chat.started_at.clone();
         state.info.last_active_at = Some(chat.last_active_at.clone());
         state.info.turns = turns;
         Ok(ParseOutcome {

@@ -13,7 +13,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 mod ask;
 mod beside;
 mod chat;
+mod extension;
 mod handoffs;
 mod incidents;
 mod left_off;
@@ -91,6 +92,8 @@ struct AppState {
     answers: chat::Answers,
     /// The Ollama proxy, which runs beside the API when it's on.
     ollama: crate::ollama_switch::Switch,
+    /// What the browser extension talks to, on an address of its own.
+    extension: extension::Extension,
 }
 
 impl AppState {
@@ -130,6 +133,7 @@ pub fn router(opts: ApiOptions) -> Router {
 pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
     let state: Shared = Arc::new(AppState {
         ollama: beside.ollama(&opts),
+        extension: extension::Extension::new(beside.extension),
         opts,
         scan: Mutex::new(ScanJob::default()),
         answers: chat::Answers::default(),
@@ -166,6 +170,12 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
             get(session_detail).delete(ollama::delete_chat),
         )
         .route("/api/sessions/{id}/requests", get(ollama::requests))
+        .route("/api/extension", get(extension::get))
+        .route(
+            "/api/extension/code",
+            post(extension::show_code).delete(extension::hide_code),
+        )
+        .route("/api/extension/browsers/{id}", delete(extension::unpair))
         .route("/api/ollama", get(ollama::get).put(ollama::put))
         .route("/api/ollama/cloud", put(ollama::answer))
         .route("/api/sessions/{id}/manifest", get(rules::session_manifest))

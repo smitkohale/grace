@@ -298,7 +298,15 @@ fn current_task(card: Option<&Card>, redactor: &Redactor) -> (String, bool) {
         .or(card.your_tasks.first().map(|task| &task.text));
     match (task, &card.last_asked) {
         (Some(task), _) => (redactor.summary(task, TASK_CHARS), false),
-        (None, Some(asked)) => (redactor.summary(&asked.text, TASK_CHARS), true),
+        (None, Some(asked)) => {
+            let text = redactor.summary(&asked.text, TASK_CHARS);
+            let tool = card.last_session.tool;
+            let text = match tool.is_web() {
+                true => format!("From a {} chat I saved: “{text}”", tool.display_name()),
+                false => text,
+            };
+            (text, true)
+        }
         (None, None) => unknown(),
     }
 }

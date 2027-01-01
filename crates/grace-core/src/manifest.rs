@@ -15,7 +15,7 @@ use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::adapters::codex::context::{self, Missing};
 use crate::evidence::{self, InstructionLoad, RequestRef};
 use crate::keep::{Keep, Rule};
-use crate::store::{ProjectRow, SessionQuery, Store};
+use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
 use crate::{BoundaryKind, ToolId, timefmt};
 use anyhow::{Result, bail};
 use regex::Regex;
@@ -626,12 +626,7 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
             forget(store, project.id)?;
             continue;
         }
-        let latest = store.list_sessions(&SessionQuery {
-            project: Some(project.path.clone()),
-            limit: 1,
-            ..SessionQuery::default()
-        })?;
-        let Some(session) = latest.first() else {
+        let Some(session) = latest_session(store, &project.path)? else {
             continue;
         };
         let Ok(manifest) = check_session(store, session.id, &rules, Some(&folder)) else {
@@ -646,6 +641,28 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
         });
     }
     Ok(checks)
+}
+
+/// The project's latest session with an AI that gets its rules. A web chat
+/// saved after it doesn't change whether they arrived.
+pub fn latest_session(store: &Store, project: &str) -> Result<Option<SessionRow>> {
+    let mut latest: Option<SessionRow> = None;
+    for &tool in ToolId::ALL.iter().filter(|tool| !tool.is_web()) {
+        let found = store.list_sessions(&SessionQuery {
+            project: Some(project.to_string()),
+            tool: Some(tool),
+            limit: 1,
+            ..SessionQuery::default()
+        })?;
+        let newer = |found: &SessionRow| {
+            let known = latest.as_ref().map(|known| &known.last_active_at);
+            known.is_none_or(|known| found.last_active_at > *known)
+        };
+        if let Some(found) = found.into_iter().next().filter(newer) {
+            latest = Some(found);
+        }
+    }
+    Ok(latest)
 }
 
 /// Removes what was saved for a project's sessions.

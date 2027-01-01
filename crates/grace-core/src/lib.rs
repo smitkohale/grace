@@ -7,6 +7,7 @@ pub mod adapters;
 pub mod api;
 pub mod ask;
 pub mod briefs;
+pub mod browsers;
 pub mod catalog;
 pub mod changes;
 pub mod chat;
@@ -56,6 +57,7 @@ pub mod suggest;
 pub mod tasks;
 pub mod timefmt;
 pub mod verdict;
+pub mod web_chats;
 pub mod window_theme;
 
 pub use event::{Boundary, BoundaryKind, Event, EventKind, TaskStatus, ToolId};

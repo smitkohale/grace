@@ -383,13 +383,7 @@ pub(crate) fn find_session(
             match projects.find(|row| comparable(&row.path) == wanted) {
                 // Asked by project: a session that moved elsewhere since is
                 // still this project's here.
-                Some(row) => store
-                    .list_sessions(&SessionQuery {
-                        project: Some(row.path),
-                        limit: 1,
-                        ..SessionQuery::default()
-                    })?
-                    .pop(),
+                Some(row) => grace_core::manifest::latest_session(store, &row.path)?,
                 None => None,
             }
         }
