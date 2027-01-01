@@ -140,7 +140,8 @@ Integration policy: interoperate through files, CLIs, plugins and MCP, with no h
 | Storage | **SQLite** (rusqlite, bundled, with FTS5) | One local file with full-text search. No server. |
 | Rules file | **TOML** via `toml_edit` | Easy to read and edit. Comments and formatting survive Grace's edits. |
 | MCP | Grace's own small server (`mcp.rs`), no SDK | The same `grace` binary serves MCP over stdio. It needs five methods and one line of JSON each way, so the official SDK (rmcp) would only add size. |
-| Local API and proxy | **axum + tokio** | Serves the UI, the browser extension and the Ollama proxy. |
+| Local API | **axum + tokio** | Serves the UI and the browser extension. |
+| Ollama proxy | Rust's standard library | It only passes bytes on, so it needs no web framework. |
 | Secrets | **keyring-core** and one store per system | OS keychain on Windows, macOS and Linux. |
 | Browser extension | **WXT + TypeScript** (Manifest V3) | One codebase for Chromium browsers; Firefox later. |
 | Website | **Astro**, static | Free hosting on GitHub Pages or Cloudflare Pages. |
@@ -182,13 +183,16 @@ grace/
   - `grace hook <tool> <event>`: the fast path that agent hooks call.
   - `grace mcp claude-code|codex`: MCP server over stdio, which those AIs start with each chat.
   - `grace serve`: local API plus the embedded UI (`ui/dist-packed` via `rust-embed`, gzipped), for headless or remote machines.
-  - `grace proxy ollama` (M6).
+  - `grace pack --for chatgpt|claude|gemini|generic [--budget N]` and `grace proxy ollama` (M6).
+  - `grace memory [remove KEY|dismiss KEY]` and `grace quick-check [--ai …] [--session ID|--new]` (M7).
+  - `grace safe-stop [on|off|back ID]` and `grace checkpoints` (M7). Going back asks for a typed yes at a real terminal. `grace safe-stop-for <tool> <event>` is what Safe stop's hooks call.
 - **Desktop app (Tauri):**
   - Tray icon and main window.
   - Runs the background watcher and the local API in-process, using grace-core.
   - Bundles the CLI as a sidecar (M2). It's copied to `~/.grace/bin/` the first time a hook needs it and again after each update, so hooks and plugins call it by a stable path that survives updates. The Windows uninstaller takes Grace's hook entries out of every project, except when an installer runs it to update Grace. Still to come: offering to add the CLI to PATH.
   - Lives in the tray. Closing the window destroys the web view, which is most of the memory, and Grace keeps watching.
-- **One local HTTP API** (axum, 127.0.0.1, random port, token). Used by the desktop window, `grace serve` and the paired browser extension.
+- **One local HTTP API** (axum, 127.0.0.1, random port, token). Used by the desktop window and `grace serve`.
+- **Two fixed addresses** on 127.0.0.1, because other programs have to find them: 24723 for the browser extension, with only its own routes and only once a browser is paired or a code is asked for, and 11435 for the Ollama proxy, off until it's switched on.
 - **One SQLite database** (WAL mode), shared safely by the app and the CLI.
 
 ### 7.3 Adapter contract
@@ -220,9 +224,9 @@ Every event keeps `source_file` (through its session), `line_no`, `turn` and `ti
 
 ### 7.5 Storage
 
-- **Global** `~/.grace/` (override with `GRACE_HOME`): `grace.db`, `config.toml`, `window-theme`, `logs/`, `snapshots/`, `backups/` (for undo), `bin/`, `briefs/`.
+- **Global** `~/.grace/` (override with `GRACE_HOME`): `grace.db`, `config.toml`, `window-theme`, `logs/`, `snapshots/`, `backups/` (for undo), `bin/`, `briefs/`, `chats/` (chats Grace keeps herself, M6), `safe-stop/` and `safe-stop-projects.txt` (M7).
 - **Per project** `<repo>/.grace/`: `keep.toml`, `incidents/`, `tests/`. Safe to commit and share.
-- **Tables** (first draft, refine in M0): `projects`, `sessions`, `events`, `boundaries`, `rules`, `rule_deliveries`, `decisions`, `tasks`, `incidents`, `checkpoints`, `changes` (every edit Grace made, for undo), `chat_messages`, `captures`, `provider_configs` (no secrets).
+- **Tables** (first draft, refine in M0): `projects`, `sessions`, `events`, `boundaries`, `rules`, `rule_deliveries`, `decisions`, `tasks`, `incidents`, `changes` (every edit Grace made, for undo), `chat_messages`, `captures`, `provider_configs` (no secrets). Checkpoints have no table: they're in each project's own git (§8.8). `docs/ARCHITECTURE.md` §5 has the tables as they are.
 
 ### 7.6 Session sources
 
@@ -234,7 +238,8 @@ Verify each on a real machine before coding its adapter: formats change between 
   - `api-request-shape`: the system prompt blocks and the tool list, keyed by `shapeHash`;
   - `api-request-blob`: one message, keyed by `hash`;
   - `api-request`: the call's `params` (model, betas, thinking, effort), its `shapeHash`, and its message list as a delta against an earlier request (`base`, `keep`, plus new blob hashes in `tail`).
-  - Blobs exist only for messages that aren't already chat entries in the transcript, such as injected instruction files and reminders. On 2.1.330, 792 blob lines covered 5,156 referenced messages. Rule text arrives in those injected messages, so it's on record; the rest are read from the chat entries or counted as unavailable.
+  - Blobs exist only for messages that aren't already chat entries in the transcript, such as injected instruction files and reminders. On 2.1.330, 792 blob lines covered 5,156 referenced messages. Rule text arrives in those injected messages, so it's on record. The rest are named by a fingerprint alone, and are found in the chat itself (M8): one `user` or `assistant` line, the lines of one answer (`message.id`), or every `user` line between two answers. The first place in the file counts. A copy can also come after the request that needs it, and a shape can be written again later.
+  - **The fingerprints** (`hash`, `shapeHash`, `requestDigest`) are SHA-256 of compact JSON with sorted keys, as JavaScript writes it. Text content counts as one text block, and cache marks are left out. `requestDigest` covers the whole request, so a rebuilt one can be checked.
   This is the delivery check's main evidence. Attachment `prompt_snapshot` also records the system prompt. For versions before 2.1.300, fall back to instruction attachments and hook logs, and say so in reports.
 - Instruction loads are `attachment` entries of type `instructions`: `files[]` with `path`, `type` (`Project` for CLAUDE.md, `AutoMem` for MEMORY.md, …) and `content`.
 - Compaction leaves a `system` entry with subtype `compact_boundary` (`compactMetadata`: `trigger` auto/manual, `preTokens`, `postTokens`, preserved segment; `parentUuid` is null and `logicalParentUuid` links back), then a `user` entry with `isCompactSummary`, `compact_file_reference` attachments for re-attached files, and a `derived-from` entry (`sessions[]` with `via: "compact"`). Resume and fork markers were not seen yet; `derived-from` with another `via` is the likely shape.
@@ -268,7 +273,14 @@ Verify each on a real machine before coding its adapter: formats change between 
 
 **Ollama**
 - Local API at `http://localhost:11434`, plus an OpenAI-compatible `/v1` API.
-- The default context window depends on VRAM (4,096 tokens below ~23 GiB). Prompts that are too long get trimmed from the front, silently, with only a server log line. The proxy (M6) makes this visible.
+- The default context window depends on VRAM (4,096 tokens below ~23 GiB). In a chat that's too long, whole messages go first, oldest first, but never a system message or the last one. Only if those alone don't fit is the prompt itself cut from the front. So rules in a system message survive a long chat, and rules in the first user message don't. It happens silently, with only a server log line. The proxy (M6) makes it visible. (From the source of Ollama's `chatPrompt` as others quote it; not tried on a real Ollama yet.)
+- The window a request gets, in this order: `options.num_ctx` in the request; `num_ctx` in the model's settings (`/api/show`); `serving_context_length` there; what the loaded model got (`context_length` in `/api/ps`). Never more than the model was made for. If none says, it's unknown.
+- Some models run on Ollama's own servers, behind the same local address (`remote_host` or `remote_model` in `/api/show`, or a name that ends in `cloud`).
+
+**What AIs write down for themselves** (read on 2027-01-01 in documentation and source, not yet on a real computer: `docs/plans/m7-memory-quick.md`)
+- Claude Code: `~/.claude/projects/<project>/memory/`, with `MEMORY.md` as an index and a file for each memory. People may edit or delete them.
+- Codex: `~/.codex/memories/` (`MEMORY.md`, `memory_summary.md`) or `memories_v2/` (`memory_summary.md`), off by default, one store for all projects. Codex writes these again by itself.
+- claude-mem: a SQLite database, `~/.claude-mem/claude-mem.db`. Grace only reads it.
 
 **Web chats (ChatGPT, Claude.ai, Gemini)**
 - Grace can't see what these apps send to their models, so it can't prove delivery there. Support them with context packs and, later, the browser extension (user-initiated only).
@@ -352,7 +364,7 @@ For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Co
 
 **Finding violations**
 1. Deterministic checks on tool calls. Start with four types: `bash_forbid` (Bash and PowerShell commands), `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit). A check is watched, so scans find its breaks, or blocking, so Grace's own hook refuses the call (below). Grace suggests a check from the rule's words. Plain words in a command check match only where a command starts: at the start of a line, after `&&`, `;`, `|` or a bracket, or after `sudo`, `env` and the like. So a commit message, a search or a package name that mentions them isn't a break. A written pattern matches anywhere. Each scan judges a tool call once, against the checks that were on when it ran.
-2. The user flags it: a "This broke a rule" button on any session turn, or `grace flag R1 --last --turn 41 "it ran npm install"`.
+2. The user flags it: a "This broke a rule" button on any session turn (not in a saved web chat, where nothing says what the AI received), or `grace flag R1 --last --turn 41 "it ran npm install"`.
 3. An optional model judge for rules without checks (labelled as opinion). Not in M2 or M5: it would send whole sessions to a model, so it needs a design of its own (Queue).
 
 **Decision procedure (no model needed)**
@@ -383,7 +395,7 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 | Cut short | Shorten or split the file (M2: advice and the report); for Ollama, raise the context window (M6) |
 | Overridden | Show the conflict and record which wins as a Decision, in the person's words (prefilled "R1 wins: …") |
 | Safety check didn't fire | Repair the hook entry and run the hook self-test; a check that didn't match gets advice to widen it. In Codex, an entry that waits for Trust or is switched off gets the steps to do there, because Grace never does that for anyone |
-| Ignored | Turn on the rule's block (a PreToolUse deny), with Grace's suggested check if it has none. The Quick check comes in M7. |
+| Ignored | Turn on the rule's block (a PreToolUse deny), with Grace's suggested check if it has none. Once it has a screen, this can offer the Quick check too (§8.8). |
 
 **Blocking: Grace's own hook** (decided with the maintainer, 2026-12-03; not Claude Code's permission rules, which can't refuse in the rule's words, check text or "run this first", or count blocks):
 - `grace hook claude-code pre-tool-use` refuses a call that a rule with Block on forbids, in the rule's words ("R1: Use pnpm, never npm."). `grace hook claude-code session-start` re-sends the pinned rules after a compaction.
@@ -435,7 +447,7 @@ Shows what you worked on and where you left off, across tools.
 - When the target session starts, the delivery check confirms that every rule, every decision and the note arrived. The note can arrive whole, edited or in part, in another folder than the project's, more than once, or never. Grace says which, and none of it is an alarm.
 - A rule that reached the first tool but not the second gets the verdict **Lost in hand-off** when it breaks (§8.3). Before that, Grace sends one notification for each hand-off that lost rules. It leaves out rules that the person knew wouldn't load, and those they changed or removed since.
 - One project timeline across Claude Code and Codex sessions.
-- **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop` (a stub until M7). Connected through each tool's settings, off at first.
+- **MCP server** (`grace mcp`) with tools `get_context`, `list_rules`, `add_decision`, `add_task`, `report_violation` and `safe_stop`, which takes `what_happened`, makes a checkpoint and tells the AI to stop. It never goes back: only the person does (§8.8). Connected through each tool's settings, off at first.
   - `get_context` leaves out the chat that asks: that one isn't where you left off.
   - An AI can add, never change or remove. Every decision it saves is on Connections with Undo, and goes into AGENTS.md only if Grace's block is there already.
   - What an AI reports about itself is a break found by `report`. It gets a verdict like a flag does, and no notification. The AI's own words are labelled "model opinion" (R10).
@@ -472,28 +484,35 @@ Grace detects the user's RAM and GPU and suggests only local models that fit.
 
 ### 8.7 Everywhere (M6)
 
-- **Context packs for web chats:** "Continue in ChatGPT / Claude / Gemini" buttons copy a ready-to-paste brief to the clipboard: a profile the user approved, project, rules, decisions, where you left off and the current task, sized for the target. This works in any browser and any account with no integration. CLI: `grace pack --for chatgpt|claude|gemini|generic [--budget N]`.
-- **Ollama proxy:** `grace proxy ollama` listens on `127.0.0.1:11435` and forwards to `11434`. It logs redacted requests as sessions, compares prompt size with the model's real context window, and warns when rules will be cut (rules sit at the front, which is what Ollama trims). The app offers to set it up.
+- **Context packs for web chats:** "Continue in ChatGPT / Claude / Gemini" buttons copy a ready-to-paste brief to the clipboard: a profile the user approved, project, rules, decisions, where you left off and the current task, sized for the target (Grace's own sizes: 2,000 tokens for ChatGPT, 4,000 for Claude and Gemini, 1,000 for any other). What doesn't fit is left out whole, least important first, and the pack names the rules it had to leave out. No folder path is in it. This works in any browser and any account with no integration. CLI: `grace pack --for chatgpt|claude|gemini|generic [--budget N]`.
+- **Ollama proxy:** `grace proxy ollama` listens on `127.0.0.1:11435` and forwards to `11434`. It logs redacted requests as sessions, compares prompt size with the model's real context window, and warns when rules will be cut (§7.6). The app offers to set it up.
+  - **Nothing leaves without a yes.** A request to a model on Ollama's servers is held, for two minutes at most, until the person says yes to that model. So is one that lets Ollama search the web, also for a model on this computer. When Grace can't tell where a request would go, she doesn't send it.
+  - Web pages can't use it, unless the person adds their address.
 - **Browser extension** (`extension/`, WXT, Manifest V3, Chromium first):
   - "Insert context" pastes a pack into the chat box on chatgpt.com, claude.ai and gemini.google.com.
-  - "Save this chat" sends the visible conversation to the local Grace API, only when the user clicks.
+  - "Save this chat" sends the visible conversation to the local Grace API, only when the user clicks. Each save is a snapshot, redacted on arrival, and Undo takes that one back. It's only ever quoted to other AIs, never passed on as a request.
   - Least permissions (those three sites + localhost), pairing with a code shown in the app, and one adapter per site so a redesign breaks only that adapter.
 - **Acceptance:** packs fit their budget; the extension works on all three sites; saved chats show up on Home.
 
 ### 8.8 Safety: Quick check, Memory check, Safe stop (M7)
 
-- **Quick check (Readback):** short quiz-style probes generated from rule IDs ("Which rule covers migrations/?"), run in a forked or headless session so the user's real session is untouched (check the installed CLI's resume and fork flags). Opt-in, after compaction or on demand; shows the token cost first.
-- **Memory check (Clearance):** watches the memory files agents write for themselves (Claude Code's MEMORY.md auto memory, Codex memories, claude-mem; verify locations). Compares new entries with rules and decisions, flags contradictions ("memory says use npm; R1 says pnpm"), and undoes them from Grace snapshots.
-- **Safe stop and retry (Go-Around):** an abort the agent (MCP tool) or the user (button) can trigger when stuck or about to break a rule, instead of cheating. It stops, restores the last Grace checkpoint (git refs under `refs/grace/checkpoints`, made at session start and before risky commands), and re-briefs the agent with rules and task state on the next prompt. It must never lose uncommitted work without an explicit yes.
+- **Quick check (Readback):** short quiz-style probes generated from rule IDs ("Which rule covers migrations/?"), run in a forked or headless session so the user's real session is untouched (check the installed CLI's resume and fork flags). Opt-in, after compaction or on demand; shows the token cost first, and asks only after a yes to exactly that. The commands (`claude -p --resume … --fork-session --no-session-persistence`, `codex exec --ephemeral … fork …`) run with hooks off. A check where the AI looked something up doesn't count.
+- **Memory check (Clearance):** watches the memory files agents write for themselves (Claude Code's MEMORY.md auto memory, Codex memories, claude-mem; verify locations). Compares new entries with rules and decisions, flags contradictions ("memory says use npm; R1 says pnpm") as Sure or Likely, and takes an entry out after showing it, with Undo. Codex may write an entry again. Grace can't take one out of claude-mem, so there the person does it.
+- **Safe stop and retry (Go-Around):** an abort the agent (MCP tool) or the user (button) can trigger when stuck or about to break a rule, instead of cheating. Off by default, switched on for each project.
+  - **Checkpoints** are git commits under `refs/grace/checkpoints` that no branch leads to, made by Grace's hooks at session start and before risky commands. A risky command waits 2 seconds at most; without a checkpoint by then it goes ahead, and Grace writes that down.
+  - **Only the person goes back,** after a preview and a yes. Grace makes another checkpoint first, which is the undo. The branch never moves, and commits made since stay. The AI hears what happened with its next prompt, with the rules and the tasks.
+  - **Not in a checkpoint, and never touched by going back:** what git ignores, credential files by their names, files over 100 MB, other repositories inside, files that can't be read or whose name git refuses, and `.grace/`.
+  - **Kept:** the newest 50 for each folder and all from the last 7 days; the ones from before going back for 30 days.
+  - It must never lose uncommitted work without an explicit yes.
 - **Acceptance:** tests for each, including "Safe stop keeps uncommitted work safe".
 
 ### 8.9 Find the moment (Bisect), M8
 
 Finds the turn where the agent committed to breaking the rule.
 
-- Rebuild the exact request at prefix *k* (Claude Code 2.1.300+ records full requests).
+- Rebuild the exact request at prefix *k* (Claude Code 2.1.300+), checked against its own `requestDigest`. A point is a request, named by its turn and its step in it. Only requests that are whole on record can be replayed; Codex keeps none.
 - Re-run the same model N times (default 3) and apply the rule's deterministic check to the next action.
-- Binary-search for the earliest *k* where the violation shows up in most runs.
+- Binary-search for the earliest *k* where the violation shows up in most runs. Up to 2 second looks afterwards say how sure that is, and why.
 - This needs the user's own API key for the same model. Show a cost estimate and a hard cap before running, and cache results.
 - **User sees:** "Turn 37: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from turn 36)", plus what changed at turn 37.
 - **Acceptance:** with a mock model and a planted turn, it finds the turn within log2(n) + 1 probes.
@@ -597,7 +616,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 **Code**
 - Rust stable (Cargo workspace) and TypeScript in strict mode. pnpm for JS packages.
 - Rust dependencies to start: clap, serde, serde_json, rusqlite (bundled), toml_edit, regex, globset, tracing, anyhow, thiserror, dirs.
-- Added per milestone: notify, axum, tokio, rust-embed, strsim (M1–M3); none in M4; ureq, and keyring-core with one store per system (M5). Building Grace needs Rust 1.88 or later since M5.
+- Added per milestone: notify, axum, tokio, rust-embed, strsim (M1–M3); none in M4; ureq, and keyring-core with one store per system (M5). None in M6's proxy and packs, M7 and M8's core; the browser extension (M6) is built with wxt (MIT), of which only a thin wrapper ships. Building Grace needs Rust 1.89 or later: 1.88 since M5, and 1.89 since Safe stop (M7), for file locks.
 - UI dependencies: react, vite, tailwindcss, shadcn/ui (Radix), @xyflow/react, @tanstack/react-query, lucide-react.
 - Ask before adding anything else and note its size impact.
 - Cross-platform: Windows, macOS and Linux. CRLF-safe. Windows paths and home folders tested.
@@ -620,8 +639,8 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 
 - Transcripts can contain secrets and personal data. Redact on ingest (API keys, tokens, passwords, private keys; emails optional), store only what features need, and offer "Forget this session/project".
 - Never open credential files: `~/.codex/auth.json`, `~/.claude/.credentials.json`, `.env`, keychains.
-- Nothing leaves the machine unless the user picked a cloud model, and then only after a preview.
-- Local API: binds to 127.0.0.1 only, requires a random token, and allows only the app's and the paired extension's origins.
+- Nothing leaves the machine unless the user picked a cloud model, and then only after a preview. Other apps' requests through the Ollama proxy are theirs, so they get no preview, but those to Ollama's servers need a yes first. The Quick check sends only the questions it showed, through the person's own AI. Find the moment would send a whole chat, unredacted, so it needs a preview and a yes of its own.
+- Local API: binds to 127.0.0.1 only, requires a random token, and allows only the app's own origin. The extension has a listener of its own (§7.2), which allows only the paired extension and its token. Chromium sends no Origin with an extension's GET, so there the token alone counts.
 - Extension: least privilege, no remote code, pairing code.
 - Signed installers and signed updates.
 - Run a short security checklist before every release.

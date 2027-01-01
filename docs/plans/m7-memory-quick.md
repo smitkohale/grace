@@ -8,7 +8,7 @@
 
 **Spec:** `docs/GRACE_SPEC.md` §4, §8.8, §11, §12. **New dependencies:** none. **New tables:** four, in one migration.
 
-> **Before merging: the migration must become number 12.** M6 takes 11. Migrations are a list without gaps, so this branch has it as 11 for now. When M6 is in, put M6's first and this one after it, change "v11" in its comment to "v12", and the three numbers in `tests/store.rs` to 12. A database that this branch opened has to be deleted then, because it counts itself as 11 already. No released Grace has it.
+> Its migration is number 12, after M6's 11, since they were joined on 2027-01-01. A database that this branch opened before that counts itself as 11, and has to be deleted. No released Grace has it.
 
 ## Steps
 
