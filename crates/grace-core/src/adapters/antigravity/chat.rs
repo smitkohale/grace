@@ -567,7 +567,7 @@ fn time_in(time: Option<Message>) -> Option<i64> {
     i64::try_from(seconds * 1000 + nanos / 1_000_000).ok()
 }
 
-pub(super) fn is_uuid(text: &str) -> bool {
+pub(crate) fn is_uuid(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',

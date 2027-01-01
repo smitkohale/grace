@@ -553,6 +553,9 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
   - `vscode://openai.chatgpt/settings/hooks-settings` opens the Hooks page. The entry is under "User config", with Trust beside it.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).
+- **Antigravity hooks and server (M9), documented but not tried in the real app.** Everything that offers them says so.
+  - **Hooks** go in `~/.gemini/config/hooks.json`, in a group called `grace`: `PreToolUse` refuses with `{"decision": "deny", "reason": …}`, and `PreInvocation` gives a new chat its note once (`injectSteps` with `systemMessage`). `SessionStart` isn't in the guide of CLI 1.1.5, and there's no compaction hook. When Grace has nothing to say she answers `{}`, never "allow", which could skip a question the person should get. One entry covers every project. The Block switch doesn't add it: the person does, with its own switch, or with Fix it for a rule that Antigravity ignored.
+  - **Grace's server** goes in `~/.gemini/config/mcp_config.json`. That file can hold other servers' keys, so Grace changes her own entry in the text, leaves every other byte as it is, shows only her entry, and keeps no copy of the file: undo takes out her entry.
 - **Every change** is recorded in the `changes` table with a backup, shown in plain words ("Grace will add 2 hooks and 1 tool to Claude Code"), with the exact diff on request, and can be undone from Connections.
 - **Disconnect** restores backups and removes plugins. **Remove Grace completely** undoes every connection and deletes Grace's data after confirmation.
 - **Plugins as a second way in:** someone who installs Grace's plugin inside Claude Code or Codex first gets a `/grace setup` command that offers to install the app or the CLI, with consent.

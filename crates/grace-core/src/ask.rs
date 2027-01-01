@@ -6,7 +6,9 @@
 //! it every few seconds. So Grace takes the lock that Claude Code itself uses,
 //! changes only her entry in what's there at that moment, and keeps the copy
 //! from before beside Claude Code's own, not in her folder. Codex's file can
-//! hold keys as well, so its copy stays in Codex's folder.
+//! hold keys as well, so its copy stays in Codex's folder. Antigravity's list of
+//! servers can hold keys of other servers, so there Grace keeps no copy at all,
+//! and changes her own entry in the text itself.
 
 use crate::changes::{self, Change};
 use crate::connect::PlannedChange;
@@ -15,7 +17,7 @@ use crate::fixes::{AppliedSwitch, SwitchPlan};
 use crate::hooks::Hooks;
 use crate::hooks_file::{self, Style, read_text};
 use crate::store::Store;
-use crate::{ToolId, sidecar};
+use crate::{ToolId, antigravity_settings, json_text, sidecar};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -33,6 +35,8 @@ const JSON_KEY: &str = "mcpServers";
 const TOML_KEY: &str = "mcp_servers";
 const JSON_FILE: &str = ".claude.json";
 const TOML_FILE: &str = "config.toml";
+/// Antigravity's, which can hold other servers' keys.
+const SERVERS_FILE: &str = "mcp_config.json";
 /// How old a lock is when whoever took it must be gone.
 const STALE: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -71,7 +75,7 @@ impl Entry {
     /// Whether it starts Grace, whichever copy of her program.
     fn is_graces(&self) -> bool {
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        matches!(args[..], ["mcp", "claude-code" | "codex"])
+        matches!(args[..], ["mcp", "claude-code" | "codex" | "antigravity"])
     }
 }
 
@@ -79,6 +83,7 @@ impl Entry {
 fn command_name(ai: ToolId) -> &'static str {
     match ai {
         ToolId::Codex => "codex",
+        ToolId::Antigravity => "antigravity",
         _ => "claude-code",
     }
 }
@@ -87,6 +92,7 @@ fn command_name(ai: ToolId) -> &'static str {
 pub fn settings_path(env: &DiscoveryEnv, ai: ToolId) -> PathBuf {
     match ai {
         ToolId::Codex => env.codex_home.join(TOML_FILE),
+        ToolId::Antigravity => env.gemini_home.join("config").join(SERVERS_FILE),
         // Beside `.claude`, unless the person moved that folder.
         _ if env.claude_home == env.home.join(".claude") => env.home.join(JSON_FILE),
         _ => env.claude_home.join(JSON_FILE),
@@ -99,7 +105,7 @@ pub fn is_on(env: &DiscoveryEnv, ai: ToolId) -> Result<bool> {
     Ok(match ai {
         ToolId::Codex => toml_entry(&toml(text.as_deref())?)
             .is_some_and(|(entry, enabled)| enabled && entry.is_graces()),
-        _ => json_entry(&json_root(text.as_deref())?).is_some_and(|entry| entry.is_graces()),
+        _ => json_entry(&json_root(ai, text.as_deref())?).is_some_and(|entry| entry.is_graces()),
     })
 }
 
@@ -132,9 +138,15 @@ pub fn plan(env: &DiscoveryEnv, hooks: &Hooks, ai: ToolId, on: bool) -> Result<S
     Ok(SwitchPlan {
         on,
         summary: match on {
-            true => format!(
-                "Let {app} look up your rules and where you left off, and save a decision, a task or a broken rule."
-            ),
+            true => {
+                let untried = match ai {
+                    ToolId::Antigravity => format!(" {}", antigravity_settings::UNTRIED),
+                    _ => String::new(),
+                };
+                format!(
+                    "Let {app} look up your rules and where you left off, and save a decision, a task or a broken rule.{untried}"
+                )
+            }
             false => format!("Stop letting {app} ask Grace."),
         },
         changes: changed.then_some(change).into_iter().collect(),
@@ -194,7 +206,7 @@ fn change_entry(
         // One that was switched off there let nobody ask, like none.
         ToolId::Codex => toml_entry(&toml(current.as_deref())?)
             .and_then(|(entry, enabled)| enabled.then_some(entry)),
-        _ => json_entry(&json_root(current.as_deref())?),
+        _ => json_entry(&json_root(ai, current.as_deref())?),
     };
     let app = ai.display_name();
     let what = match on {
@@ -206,7 +218,13 @@ fn change_entry(
         contents: &after,
         summary: &change_summary(ai, on),
         group: Some(changes::begin_group(store, &what)?),
-        structural: Some(changes::Structural::AskEntry { ai, before }),
+        structural: Some(match ai {
+            ToolId::Antigravity => changes::Structural::AntigravityServer {
+                before,
+                listed: json_root(ai, current.as_deref())?.contains_key(JSON_KEY),
+            },
+            _ => changes::Structural::AskEntry { ai, before },
+        }),
     };
     changes::write(store, &env.grace_home, &write)
 }
@@ -233,6 +251,7 @@ pub(crate) fn with_entry(
 ) -> Result<Option<String>> {
     match ai {
         ToolId::Codex => in_toml(current, entry),
+        ToolId::Antigravity => in_antigravity(current, entry, true),
         _ => in_json(current, entry),
     }
 }
@@ -244,15 +263,62 @@ fn someone_elses(app: ToolId) -> anyhow::Error {
     )
 }
 
-fn json_root(current: Option<&str>) -> Result<Map<String, Value>> {
-    // Claude Code keeps no hooks in this file, so only its layout counts.
-    let root = hooks_file::parse(current, JSON_FILE, "Claude Code")?;
+fn json_root(ai: ToolId, current: Option<&str>) -> Result<Map<String, Value>> {
+    let (file, app) = match ai {
+        ToolId::Antigravity => (SERVERS_FILE, ai.display_name()),
+        _ => (JSON_FILE, "Claude Code"),
+    };
+    // These files have no hooks, so only their layout counts.
+    let root = hooks_file::parse(current, file, app)?;
     match root.get(JSON_KEY) {
         None | Some(Value::Object(_)) => Ok(root),
-        Some(_) => bail!(
-            "{JSON_FILE} isn't laid out the way Claude Code reads it, so Grace changed nothing."
-        ),
+        Some(_) => bail!("{file} isn't laid out the way {app} reads it, so Grace changed nothing."),
     }
+}
+
+/// Antigravity's servers with this entry as Grace's, or without one. Every
+/// other byte of the file stays as it is. `listed` says whether it had a list
+/// of servers before Grace's: one that she began goes with her.
+pub(crate) fn in_antigravity(
+    current: Option<&str>,
+    entry: Option<&Entry>,
+    listed: bool,
+) -> Result<Option<String>> {
+    let ai = ToolId::Antigravity;
+    let root = json_root(ai, current)?;
+    let text = current.filter(|text| !text.trim().is_empty());
+    match (json_entry(&root), entry) {
+        (None, None) => return Ok(None),
+        (Some(there), None) if !there.is_graces() => return Ok(None),
+        (Some(there), Some(_)) if !there.is_graces() => return Err(someone_elses(ai)),
+        (Some(there), Some(entry)) if there == *entry => return Ok(None),
+        _ => {}
+    }
+    let Some(entry) = entry else {
+        let taken = text.and_then(|text| json_text::take(text, &[JSON_KEY], NAME));
+        let alone = root[JSON_KEY].as_object().is_some_and(|all| all.len() == 1);
+        return Ok(match taken {
+            Some(taken) if alone && !listed => json_text::take(&taken, &[], JSON_KEY),
+            taken => taken,
+        });
+    };
+    let mut there = root.get(JSON_KEY).and_then(|all| all.get(NAME)).cloned();
+    let value = there.get_or_insert_with(|| json!({}));
+    value["command"] = json!(entry.command);
+    value["args"] = json!(entry.args);
+    value["env"] = json!(entry.env);
+    Ok(json_text::put(
+        text.unwrap_or("{}\n"),
+        &[JSON_KEY],
+        NAME,
+        value,
+    ))
+}
+
+/// Whether a file can hold keys of other programs, so that Grace never makes
+/// a copy of it.
+pub(crate) fn holds_others_keys(path: &Path) -> bool {
+    path.file_name() == Some(SERVERS_FILE.as_ref())
 }
 
 /// What Claude Code has under Grace's name.
@@ -270,7 +336,7 @@ fn json_entry(root: &Map<String, Value>) -> Option<Entry> {
 }
 
 fn in_json(current: Option<&str>, entry: Option<&Entry>) -> Result<Option<String>> {
-    let mut root = json_root(current)?;
+    let mut root = json_root(ToolId::ClaudeCode, current)?;
     match (json_entry(&root), entry) {
         (None, None) => return Ok(None),
         (Some(there), None) if !there.is_graces() => return Ok(None),

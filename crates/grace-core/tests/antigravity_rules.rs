@@ -6,9 +6,12 @@ mod agy;
 use agy::{Chat, added, call, chat, earlier, id, result, run, said, sent, used, you};
 use grace_core::adapters::{Adapter, Antigravity};
 use grace_core::checks::{Check as RuleCheck, CheckKind};
+use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
+use grace_core::fixes::{self, FixChoice, FixKind};
 use grace_core::handoff;
 use grace_core::hooklog::{self, Decision, Entry};
+use grace_core::hooks::Hooks;
 use grace_core::incidents::{self, IncidentDetail};
 use grace_core::keep::{Keep, Rule};
 use grace_core::manifest::{self, Check, Manifest};
@@ -16,7 +19,7 @@ use grace_core::scan::scan;
 use grace_core::store::{ProjectRow, SessionQuery, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
 use grace_core::verdict::{Confidence, Verdict, VerdictKind};
-use grace_core::{Redactor, ToolId, live, resume};
+use grace_core::{Redactor, ToolId, antigravity_settings, changes, live, resume};
 use serde_json::json;
 use std::fs;
 use std::net::SocketAddr;
@@ -471,6 +474,56 @@ fn a_lost_pinned_rule_alerts_once() {
         chat.steps.push(said("On.", &[]));
         chat.gens = vec![sent(&[3], &instructions(&[]), &["Hi"])];
     }
+}
+
+// --- Fix it ---
+
+fn cli(s: &Setup) -> PathBuf {
+    let cli = s.dir.path().join("grace-cli");
+    fs::write(&cli, "#!/no/such/program\n").unwrap();
+    cli
+}
+
+#[test]
+fn an_ignored_rules_fix_adds_the_hook_and_says_its_untried() {
+    let mut s = Setup::new();
+    let found = s.judge(installs(1, &[R1]), npm(), false);
+    let hooks = Hooks::new(&s.env(), &Config::default(), Some(cli(&s)));
+    let plan = fixes::plan(&s.store, &hooks, found[0].row.id).unwrap();
+    assert_eq!(plan.kind, FixKind::Block);
+    assert!(
+        plan.summary.contains("Claude Code and Antigravity")
+            && plan.summary.contains("Not tried in the real app"),
+        "{}",
+        plan.summary
+    );
+    let antigravitys = antigravity_settings::hooks_path(&s.env().gemini_home);
+    let paths: Vec<&str> = plan.changes.iter().map(|one| one.path.as_str()).collect();
+    assert!(paths.contains(&antigravitys.to_str().unwrap()), "{paths:?}");
+
+    let choice = FixChoice::default();
+    let made = fixes::apply(&mut s.store, &hooks, found[0].row.id, &choice).unwrap();
+    assert!(antigravity_settings::is_on(&s.env().gemini_home).unwrap());
+    let home = s.env().grace_home;
+    changes::undo_group(&mut s.store, &home, made.group_id).unwrap();
+    assert!(!antigravitys.exists());
+}
+
+#[test]
+fn a_rule_that_never_loaded_goes_into_agents_md() {
+    let mut s = Setup::new();
+    s.write("CLAUDE.md", &format!("- {R1}\n"));
+    let found = s.judge(installs(1, &[]), npm(), false);
+    let hooks = Hooks::new(&s.env(), &Config::default(), Some(cli(&s)));
+    let fix = |s: &Setup| fixes::plan(&s.store, &hooks, found[0].row.id).unwrap();
+    let plan = fix(&s);
+    assert_eq!(plan.kind, FixKind::Connect);
+    assert!(plan.summary.contains("Antigravity"), "{}", plan.summary);
+    assert!(plan.changes.iter().all(|one| one.file != "CLAUDE.md"));
+
+    s.write("AGENTS.md", &format!("{}\n- {R1}\n", "x".repeat(24_000)));
+    let advice = fix(&s).advice.unwrap();
+    assert!(advice.contains("24,000 bytes"), "{advice}");
 }
 
 // --- Where the person left off, and carrying on ---

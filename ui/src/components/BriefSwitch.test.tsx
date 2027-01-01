@@ -45,6 +45,19 @@ beforeEach(() => {
   vi.mocked(api.setBrief).mockResolvedValue({ group_id: 8, changes: [], problem: null });
 });
 
+it("doesn't promise the note to Antigravity, which has a hook of its own", async () => {
+  const reader = { found: true, folder: "", on: true, offer: false, compressed: 0 };
+  vi.mocked(api.tools).mockResolvedValue([
+    { ...reader, tool: "codex", name: "Codex" },
+    { ...reader, tool: "antigravity", name: "Antigravity" },
+  ]);
+  renderWithQuery(<BriefSwitch projectId={7} />);
+  expect(
+    await screen.findByText(/^Whe.* Codex session .*Codex sends the note/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Antigravity/)).not.toBeInTheDocument();
+});
+
 it("is off until you say yes, and shows the exact note first", async () => {
   renderWithQuery(<BriefSwitch projectId={7} />);
   const off = await screen.findByRole("switch", SWITCH);

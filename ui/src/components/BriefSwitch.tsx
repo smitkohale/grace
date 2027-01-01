@@ -15,7 +15,8 @@ import { Skeleton } from "./ui/skeleton";
 export function BriefSwitch({ projectId }: { projectId: number }) {
   const queryClient = useQueryClient();
   const queryKey = ["project", projectId, "brief"];
-  const { names } = useReaders();
+  // Antigravity's chats get the note only from a hook of its own, switched on apart.
+  const names = useReaders().names.filter((name) => name !== t.toolNames.antigravity);
   const notIn = notRunBy(useHooks(projectId).data?.note);
   const brief = useQuery({ queryKey, queryFn: () => api.brief(projectId) });
 

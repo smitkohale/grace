@@ -130,6 +130,10 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/ask/{tool}", post(ask::apply))
         .route("/api/ask/{tool}/preview", get(ask::preview))
         .route(
+            "/api/antigravity/hooks",
+            get(ask::preview_antigravity_hooks).post(ask::apply_antigravity_hooks),
+        )
+        .route(
             "/api/chat",
             get(chat::list).post(chat::ask).delete(chat::clear),
         )
