@@ -1329,6 +1329,9 @@ struct Cut {
     structural: Option<Structural>,
 }
 
+/// For another change than the one the person said yes to.
+pub const CHANGED: &str = "The memory changed after Grace showed it to you, so she changed nothing. Take another look first.";
+
 /// Shows what taking the entry `key` out would change. Writes nothing.
 pub fn plan_removal(places: &Places, project: &Path, key: &str) -> Result<Removal> {
     Ok(build_removal(places, project, key)?.0)
@@ -1347,9 +1350,7 @@ pub fn remove(
 ) -> Result<Removed> {
     let (plan, cuts) = build_removal(places, project, key)?;
     if plan.token != agreed {
-        bail!(
-            "The memory changed after Grace showed it to you, so she changed nothing. Take another look first."
-        );
+        bail!(CHANGED);
     }
     let group = changes::begin_group(store, &plan.summary)?;
     let mut written = Vec::new();

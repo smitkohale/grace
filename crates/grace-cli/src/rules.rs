@@ -17,7 +17,7 @@ pub fn project_dir(project: Option<PathBuf>) -> Result<PathBuf> {
     }
 }
 
-fn existing(project: &Path) -> Result<Keep> {
+pub(crate) fn existing(project: &Path) -> Result<Keep> {
     match Keep::load(project)? {
         Some(keep) => Ok(keep),
         None => bail!(

@@ -3,6 +3,7 @@
 # left beside it, and keeps what it was asked. It's a file of its own, linked
 # to under the AI's name, because a program that was just written can't always
 # be started at once.
+if [ -f "$0.stubborn" ]; then trap '' TERM; fi
 printf '%s\n' "$@" > "$0.args"
 pwd > "$0.folder"
 /bin/cat > "$0.asked"

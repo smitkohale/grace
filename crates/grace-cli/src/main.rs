@@ -7,8 +7,10 @@ mod handoff;
 mod hook;
 mod left_off;
 mod mcp;
+mod memory;
 mod output;
 mod problems;
+mod quick_check;
 mod rules;
 mod suggest;
 
@@ -227,6 +229,13 @@ enum Command {
         #[arg(long, global = true)]
         no_scan: bool,
     },
+    /// What your AIs wrote down for themselves that goes against the project's
+    /// rules. Exits with 1 when there's something.
+    Memory(memory::Options),
+    /// Ask an AI a few short questions, to see whether it still knows the
+    /// rules. Shows what that costs first, and asks you. Exits with 1 when it
+    /// missed one.
+    QuickCheck(quick_check::Options),
     /// The rules your AIs broke, newest first.
     Incidents {
         /// Only this project folder's.
@@ -381,8 +390,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Memory(options) = cli.command {
+        return finished(memory::run(options));
+    }
+    if let Command::QuickCheck(options) = cli.command {
+        return finished(quick_check::run(options));
+    }
     let result = match cli.command {
-        Command::Manifest { .. } | Command::Test { .. } | Command::Handoff(_) => {
+        Command::Manifest { .. }
+        | Command::Test { .. }
+        | Command::Handoff(_)
+        | Command::Memory(_)
+        | Command::QuickCheck(_) => {
             unreachable!("handled above")
         }
         Command::Hook { action } => match action {
@@ -485,6 +504,18 @@ fn main() -> ExitCode {
             eprintln!("Grace couldn't finish: {err:#}");
             eprintln!("Your data is safe. Try again, or run `grace doctor` to check your setup.");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// For commands that exit with 1 when something needs a look.
+fn finished(fine: Result<bool>) -> ExitCode {
+    match fine {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(err) => {
+            eprintln!("Grace couldn't finish: {err:#}");
+            ExitCode::from(2)
         }
     }
 }

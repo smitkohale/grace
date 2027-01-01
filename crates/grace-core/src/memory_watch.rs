@@ -223,7 +223,7 @@ pub fn look(store: &Store, places: &Places, project: &Path) -> Result<Look> {
     for ((key, rule_id), row) in rows {
         // It could come back: by Undo, by the AI, or once it can be read.
         let could_return = row.dismissed || row.group.is_some() || !all_read;
-        if here.contains(key.as_str()) || !could_return {
+        if !could_return {
             tx.execute(
                 "DELETE FROM memory_findings WHERE project_path = ?1 AND key = ?2 AND rule_id = ?3",
                 params![path, key, rule_id],

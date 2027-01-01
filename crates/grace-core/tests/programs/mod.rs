@@ -21,7 +21,7 @@ impl Programs {
         self.set(name, "answer", answer);
     }
 
-    /// One of `answer`, `errors`, `slow` and `fails`.
+    /// One of `answer`, `errors`, `slow`, `stubborn` and `fails`.
     pub fn set(&self, name: &str, what: &str, text: &str) {
         fs::write(self.beside(name, what), text).unwrap();
     }

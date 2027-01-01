@@ -207,6 +207,17 @@ fn says_why_it_cant_ask() {
         ..Wanted::default()
     };
     assert!(s.refusal(nowhere).contains("isn't in this project"));
+    let mut elsewhere = s.project();
+    elsewhere.path = s.env.home.join("elsewhere").display().to_string();
+    fs::create_dir_all(Path::new(&elsewhere.path).join(".grace")).unwrap();
+    let keep = ".grace/keep.toml";
+    fs::copy(s.project.join(keep), Path::new(&elsewhere.path).join(keep)).unwrap();
+    let theirs = Wanted {
+        session: Some(chat),
+        ..Wanted::default()
+    };
+    let err = quick::prepare(&s.store, &s.env, &elsewhere, theirs).unwrap_err();
+    assert!(err.to_string().contains("isn't in this project"), "{err}");
 
     s.config
         .tools
@@ -358,6 +369,8 @@ fn an_ai_that_fails_says_why_and_nothing_is_saved() {
         "error: unknown option '--tools'\n",
     );
     assert!(why.contains("unknown option"), "{why}");
+    let why = fails(ToolId::ClaudeCode, "claude", &claude_says(BOTH), "Crashed.");
+    assert!(why.contains("Crashed."), "it can't count on that: {why}");
     let why = fails(ToolId::ClaudeCode, "claude", "", "");
     assert!(why.contains("said nothing"), "{why}");
     let turns = json!({ "type": "result", "subtype": "error_max_turns", "is_error": true });
@@ -374,15 +387,23 @@ fn an_ai_that_fails_says_why_and_nothing_is_saved() {
 fn stops_an_ai_that_takes_too_long() {
     let s = Setup::new();
     s.programs.answers("claude", &claude_says(BOTH));
-    s.programs.set("claude", "slow", "");
-    let mut program = quick::program(&s.env, ToolId::ClaudeCode, None, &s.project).unwrap();
-    program.limit = Duration::from_millis(400);
+    s.programs.answers("codex", &codex_says(BOTH, &[]));
+    // One that won't stop when asked to.
+    s.programs.set("codex", "stubborn", "");
     let started = Instant::now();
-    let err = program.ask("Well?").unwrap_err();
-    assert!(err.to_string().contains("took too long"), "{err:#}");
-    assert!(started.elapsed() < Duration::from_secs(3), "it waited on");
-    std::thread::sleep(Duration::from_millis(4500));
-    assert!(s.programs.saw("claude", "finished").is_none(), "it ran on");
+    for (ai, name) in [(ToolId::ClaudeCode, "claude"), (ToolId::Codex, "codex")] {
+        s.programs.set(name, "slow", "");
+        let started = Instant::now();
+        let mut program = quick::program(&s.env, ai, None, &s.project).unwrap();
+        program.limit = Duration::from_millis(400);
+        let err = program.ask("Well?").unwrap_err();
+        assert!(err.to_string().contains("took too long"), "{err:#}");
+        assert!(started.elapsed() < Duration::from_millis(3500), "{name}");
+    }
+    std::thread::sleep(Duration::from_secs(8).saturating_sub(started.elapsed()));
+    for name in ["claude", "codex"] {
+        assert!(s.programs.saw(name, "finished").is_none(), "{name} ran on");
+    }
 }
 
 #[test]

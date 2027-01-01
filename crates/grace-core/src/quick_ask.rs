@@ -41,7 +41,7 @@ pub const CHANGED: &str = "The chat or the rules changed after Grace showed the 
 /// What to ask. All of it can be left out: that's a copy of the project's
 /// latest chat.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Wanted {
     pub ai: Option<ToolId>,
     /// Grace's number for the chat.

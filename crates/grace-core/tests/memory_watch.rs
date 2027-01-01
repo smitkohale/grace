@@ -238,6 +238,21 @@ fn undo_brings_a_finding_back_and_so_does_the_ai() {
 }
 
 #[test]
+fn what_was_taken_out_before_any_check_is_no_news_either() {
+    let mut s = Setup::new();
+    s.claude(NPM);
+    let (places, project) = (s.places(), s.project.clone());
+    let key = mem::read(&places, &project).entries[0].key.clone();
+    let plan = mem::plan_removal(&places, &project, &key).unwrap();
+    let home = s.env.grace_home.clone();
+    let removed =
+        watch::take_out(&mut s.store, &home, &places, &project, &key, &plan.token).unwrap();
+    changes::undo_group(&mut s.store, &home, removed.group_id).unwrap();
+    assert!(s.new_ones().is_empty());
+    assert_eq!(s.look().findings.len(), 1);
+}
+
+#[test]
 fn leaves_out_the_tools_that_are_switched_off() {
     let mut s = Setup::new();
     s.claude("- Small commits.\n");
@@ -289,7 +304,8 @@ fn what_cant_be_read_for_now_isnt_gone() {
         .unwrap()
         .execute_batch(
             "CREATE TABLE observations (id INTEGER PRIMARY KEY, project TEXT, title TEXT);
-             INSERT INTO observations VALUES (7, 'Maple & Moss', 'Use npm for installs.');",
+             INSERT INTO observations VALUES (7, 'Maple & Moss', 'Use npm for installs.'),
+                 (8, 'Maple & Moss', 'Use tabs.');",
         )
         .unwrap();
     assert_eq!(s.new_ones(), ["R1"]);
@@ -300,7 +316,7 @@ fn what_cant_be_read_for_now_isnt_gone() {
     assert!(look.findings.is_empty());
     // Changed while it can't be read: it's compared with the new rules later.
     s.rules(|keep| {
-        keep.add_rule("Never use npm.", false).unwrap();
+        keep.add_rule("Never use tabs.", false).unwrap();
     });
     s.look();
     fs::write(&db, bytes).unwrap();
