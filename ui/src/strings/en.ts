@@ -765,6 +765,97 @@ export const en = {
     selfTestResult: (rule: string, refused: boolean, message: string) =>
       `${rule}: ${refused ? "refused" : "let through"}. ${message}`,
   },
+  /** Find the moment (spec §8.9). */
+  moment: {
+    title: "Find the moment",
+    pageTitle: (rule: string) => `Find the moment for ${rule}`,
+    back: "Why it broke",
+    offer: (rule: string) => `See from where in the chat the AI was going to break ${rule}.`,
+    open: "Find the moment",
+    see: "See how I found it",
+    under: "I'm looking for it now.",
+    seeProgress: "See how far I am",
+    here: (rule: string) => `From here, the AI was going to break ${rule}`,
+    intro:
+      "I ask the same AI again from earlier points in this chat, to see from where on it breaks the rule. Nothing it answers is run.",
+    reading: "Reading the chat…",
+    planHeading: "What I'd send",
+    planError: "I couldn't work out what this would take. Nothing was sent. Try again.",
+    lookError: "I couldn't load this. Your data is safe. Try again.",
+    tryAgain: "Try again",
+    which: "Which time?",
+    whichOne: (line: number, turn: number | null, matched: string | null) =>
+      `${turn === null ? `Line ${line}` : `Turn ${turn}, line ${line}`}${matched ? `: ${matched}` : ""}`,
+    going: (to: string) => `Going to ${to} (cloud)`,
+    notGoing: "Nowhere yet",
+    asks: (models: string) => `The same model as in the chat: ${models}`,
+    upTo: (turn: number | null, messages: number, size: string) =>
+      `The chat${turn === null ? "" : `, at most up to turn ${turn}`}: ${plural(messages, "message", "messages")}, ${size}.`,
+    answers: (runs: number, points: number, of: number) =>
+      `At most ${plural(runs, "answer", "answers")}, from ${points} of ${plural(of, "point", "points")} in the chat.`,
+    missing: (n: number) =>
+      `${plural(n, "other point", "other points")} can't be replayed, because not all of it is on record.`,
+    secrets: (n: number) =>
+      n === 0
+        ? "I found nothing in this chat that looks like a password, a key or an email address. I can miss some, and the chat is sent as it is."
+        : `${plural(n, "part of this chat looks", "parts of this chat look")} like a secret: a password, a key or an email address. ${
+            n === 1 ? "It is" : "They are"
+          } sent as well, because the newest models refuse a chat that was changed.`,
+    seeIt: "See what's sent",
+    request: (n: number, of: number, turn: number | null) =>
+      turn === null ? `Request ${n} of ${of}` : `Request ${n} of ${of}, turn ${turn}`,
+    previous: "Previous request",
+    next: "Next request",
+    exactly: (address: string) => `This goes to ${address}:`,
+    hiddenHere: (n: number) =>
+      n === 0
+        ? "Nothing in this request looks like a secret."
+        : `${plural(n, "part looks", "parts look")} like a secret. Hidden here, but sent.`,
+    requestError: "I couldn't read that request. Nothing was sent.",
+    cost: (likely: string) => `About ${likely}, paid by your account there.`,
+    limit: "Stop before it can go over, in US dollars",
+    badLimit: "Write an amount in dollars, such as 2.50.",
+    workingOut: "Working out the new plan…",
+    send: "Send and look",
+    notNow: "Not now",
+    addKey: "Go to Connections",
+    addCheck: "Add a check",
+    changed: "Something changed, so here's the new plan. Nothing was sent.",
+    startError: "I couldn't start. Nothing was sent. Try again.",
+    lookingHeading: "I'm looking",
+    progress: (answers: number, most: number, spent: string, cap: string) =>
+      `${answers} of at most ${plural(most, "answer", "answers")}, ${spent} of ${cap}`,
+    progressLabel: "Answers so far",
+    leave: "You can leave this page. What's paid for is kept.",
+    stop: "Stop",
+    stopping: "Stopping after this answer…",
+    stopError: "I couldn't stop it. Try again.",
+    failed: (why: string) => `I couldn't finish looking. ${why}`,
+    foundHeading: "What I found",
+    before: "What came in just before",
+    line: (line: number, turn: number | null) =>
+      turn === null ? `line ${line}` : `line ${line}, turn ${turn}`,
+    show: "Show",
+    showLine: (what: string, line: number) => `Show: ${what}, line ${line}`,
+    opinion: "This is how the AI acts when it's asked again, not proof of what it did then.",
+    tried: "Every point I tried",
+    triedOne: (broke: number, runs: number) => `broke the rule in ${broke} of ${runs}`,
+    took: (runs: number, spent: string) =>
+      `${plural(runs, "answer", "answers")} the last time I looked, for ${spent}.`,
+    known: (after: number | null, until: number | null) => {
+      const clean = after === null ? null : `after turn ${after}`;
+      const broken = until === null ? null : `no later than turn ${until}`;
+      if (clean === null && broken === null) return "I don't know anything about it yet.";
+      return `So far I know this much: it's ${[clean, broken].filter(Boolean).join(" and ")}.`;
+    },
+    knownTurn: (turn: number) =>
+      `So far I know this much: it's in turn ${turn}, between two of the AI's steps.`,
+    providerSaid: (error: string) => `It said: ${error}`,
+    backToWhy: "Back to why it broke",
+    again: "Look again",
+    higher: "Look again with a higher limit",
+    keptNote: "The answers I have already are kept, so they cost nothing again.",
+  },
   flag: {
     open: "This broke a rule",
     openLabel: (turn: number) => `Turn ${turn} broke a rule`,

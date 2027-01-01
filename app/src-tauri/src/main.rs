@@ -76,6 +76,9 @@ struct Status {
     /// The latest pinned rule a check found lost. Lost rules are reported once,
     /// so the line keeps naming it until a broken rule is open.
     lost: Arc<Mutex<Option<String>>>,
+    /// How far looking for a moment is (spec §8.9). It costs money, so it
+    /// comes before the rest, also while Grace is paused.
+    looking: Arc<Mutex<Option<String>>>,
     /// What the line says now.
     shown: Arc<Mutex<String>>,
 }
@@ -92,12 +95,16 @@ impl Status {
         }
     }
 
-    /// Names the latest open problem, else the latest lost rule, else where
-    /// you last worked, else says Grace is watching; while paused or after a
-    /// failed check, says so. Only on the main thread: from another one,
+    /// While she looks for a moment, says how far she is. Otherwise names the
+    /// latest open problem, else the latest lost rule, else where you last
+    /// worked, else says Grace is watching; while paused or after a failed
+    /// check, says so. Only on the main thread: from another one,
     /// `set_text` would wait for it with `shown` locked.
     fn write(&self, latest: Latest) {
-        let text = if self.paused.load(Ordering::SeqCst) {
+        let looking = self.looking.lock().ok().and_then(|line| line.clone());
+        let text = if let Some(looking) = looking {
+            looking
+        } else if self.paused.load(Ordering::SeqCst) {
             PAUSED.to_string()
         } else if self.failed.load(Ordering::SeqCst) {
             FAILED.to_string()
@@ -274,10 +281,35 @@ fn main() {
                 ui: None,
                 cli: cli.clone(),
             };
-            // The Ollama proxy and the browser extension's own address.
-            let teller = app.handle().clone();
+            let paused = Arc::new(AtomicBool::new(false));
+            let status = Status {
+                item: MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?,
+                paused: paused.clone(),
+                failed: Arc::default(),
+                lost: Arc::default(),
+                looking: Arc::default(),
+                shown: Arc::new(Mutex::new(WATCHING.to_string())),
+            };
+            // The Ollama proxy, the browser extension's own address, and how
+            // looking for a moment goes.
+            let (teller, ended) = (app.handle().clone(), app.handle().clone());
+            let (line, db) = (status.clone(), discovery.grace_home.join("grace.db"));
             let beside = Beside {
                 tell: Arc::new(move |notice| notify(&teller, notice.title, notice.body)),
+                looking: Arc::new(move |looking| {
+                    if let Ok(mut now) = line.looking.lock() {
+                        *now = looking;
+                    }
+                    let latest = Store::open(&db).and_then(|store| Latest::read(&store));
+                    line.show(latest.unwrap_or_default());
+                }),
+                ended: Arc::new(move |notice| {
+                    // In front, the page shows it already.
+                    let window = ended.get_webview_window("main");
+                    if !window.is_some_and(|window| window.is_focused().unwrap_or(false)) {
+                        notify(&ended, notice.title, notice.body);
+                    }
+                }),
                 ..Beside::default()
             };
             tauri::async_runtime::spawn(async move {
@@ -299,14 +331,6 @@ fn main() {
             open_window(app.handle());
 
             // The tray (DESIGN §3): a status line, Open Grace, Pause Grace, Quit.
-            let paused = Arc::new(AtomicBool::new(false));
-            let status = Status {
-                item: MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?,
-                paused: paused.clone(),
-                failed: Arc::default(),
-                lost: Arc::default(),
-                shown: Arc::new(Mutex::new(WATCHING.to_string())),
-            };
             let open = MenuItem::with_id(app, "open", "Open Grace", true, None::<&str>)?;
             let pause =
                 CheckMenuItem::with_id(app, "pause", "Pause Grace", true, false, None::<&str>)?;

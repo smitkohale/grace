@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CircleDot } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { ChangesPreview, chosenOptional } from "../components/ChangesPreview";
 import { HookHelp } from "../components/HookHelp";
+import { MomentOffer, MomentRow, useFoundMoment } from "../components/MomentOffer";
 import { StatusCube } from "../components/StatusCube";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -82,6 +83,8 @@ function Report({ incident }: { incident: Incident }) {
   const timelineId = useId();
   const fixId = useId();
   const { row } = incident;
+  const moment = useFoundMoment(incident);
+  const later = moment ? incident.timeline.find((item) => item.line_no > moment.line_no) : null;
   const only = incident.breaks.length === 1 ? incident.breaks[0] : null;
   const noteOf = (item: Incident["breaks"][number]) =>
     item.note &&
@@ -138,9 +141,15 @@ function Report({ incident }: { incident: Incident }) {
         <p className="text-muted">{t.why.timelineHelp(row.rule_id, t.toolNames[row.tool])}</p>
         <ol className="mt-3 space-y-2" aria-labelledby={timelineId}>
           {incident.timeline.map((item) => (
-            <TimelineRow key={`${item.kind}-${item.line_no}`} item={item} ruleId={row.rule_id} />
+            <Fragment key={`${item.kind}-${item.line_no}`}>
+              {moment && item === later && (
+                <MomentRow ruleId={row.rule_id} at={t.why.at(moment.line_no, moment.turn)} />
+              )}
+              <TimelineRow item={item} ruleId={row.rule_id} />
+            </Fragment>
           ))}
         </ol>
+        <MomentOffer incident={incident} />
       </section>
 
       <section className="mt-8" aria-labelledby={fixId}>
