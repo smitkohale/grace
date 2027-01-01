@@ -316,7 +316,9 @@ fn antigravity(env: &DiscoveryEnv) -> ToolStatus {
     let mut s = status(ToolId::Antigravity);
     s.data_dir = Some(antigravity_folders(env));
     let exe = antigravity_cli(env);
-    let app = env.local(&["Programs", "Antigravity", "Antigravity.exe"]);
+    let app = env
+        .local(&["Programs", "Antigravity", "Antigravity.exe"])
+        .or_else(|| Some(PathBuf::from("/Applications/Antigravity.app")).filter(|p| p.exists()));
     s.executable = exe.as_ref().map(|p| p.display().to_string());
     s.found = is_here(ToolId::Antigravity, env) || app.is_some();
     // The CLI's own. The chats don't say which version wrote them.
