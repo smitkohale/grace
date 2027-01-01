@@ -44,6 +44,16 @@ pub fn gemini_home() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".gemini"))
 }
 
+/// claude-mem's folder: `$CLAUDE_MEM_DATA_DIR`, when `home` is the person's
+/// own, or `.claude-mem` there.
+pub fn claude_mem_home(home: &Path) -> PathBuf {
+    let moved = env_path("CLAUDE_MEM_DATA_DIR");
+    let own = !is_test_home() && home_dir().is_some_and(|own| own == home);
+    moved
+        .filter(|_| own)
+        .unwrap_or_else(|| home.join(".claude-mem"))
+}
+
 const CREDENTIAL_FILES: &[&str] = &[
     "auth.json",
     ".credentials.json",

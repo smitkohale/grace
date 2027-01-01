@@ -464,6 +464,7 @@ fn run_scan(state: &AppState) {
         let found = crate::panics::caught(|| {
             crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
         });
+        crate::memory_watch::check_or_log(&store, &config, &state.opts.discovery);
         crate::briefs::refresh_or_log(&store, &state.opts.grace_home);
         Ok((report, found))
     });

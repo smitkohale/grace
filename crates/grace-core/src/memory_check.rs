@@ -49,6 +49,8 @@ pub struct Places {
     pub codex_home: PathBuf,
     /// `~/.claude-mem`, unless `CLAUDE_MEM_DATA_DIR` moved it.
     pub claude_mem_home: PathBuf,
+    /// Whose memories to read.
+    pub sources: Vec<Source>,
 }
 
 impl Places {
@@ -57,7 +59,8 @@ impl Places {
             home: env.home.clone(),
             claude_home: env.claude_home.clone(),
             codex_home: env.codex_home.clone(),
-            claude_mem_home: env.home.join(".claude-mem"),
+            claude_mem_home: paths::claude_mem_home(&env.home),
+            sources: Source::ALL.to_vec(),
         }
     }
 }
@@ -72,6 +75,8 @@ pub enum Source {
 }
 
 impl Source {
+    pub const ALL: [Source; 3] = [Source::ClaudeCode, Source::Codex, Source::ClaudeMem];
+
     pub fn display_name(self) -> &'static str {
         match self {
             Source::ClaudeCode => "Claude Code",
@@ -170,9 +175,13 @@ impl Memories {
 /// never stops the rest.
 pub fn read(places: &Places, project: &Path) -> Memories {
     let mut out = Memories::default();
-    read_claude(&mut out, places, project);
-    read_codex(&mut out, places, project);
-    read_claude_mem(&mut out, places, project);
+    for source in &places.sources {
+        match source {
+            Source::ClaudeCode => read_claude(&mut out, places, project),
+            Source::Codex => read_codex(&mut out, places, project),
+            Source::ClaudeMem => read_claude_mem(&mut out, places, project),
+        }
+    }
     out
 }
 

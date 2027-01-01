@@ -41,6 +41,7 @@ impl Setup {
                 codex_home: home.join(".codex"),
                 claude_mem_home: home.join(".claude-mem"),
                 home: home.clone(),
+                sources: Source::ALL.to_vec(),
             },
             project,
             grace_home: home.join(".grace"),

@@ -33,6 +33,7 @@ pub mod live;
 pub mod manifest;
 pub mod mcp;
 pub mod memory_check;
+pub mod memory_watch;
 pub mod open_in;
 pub mod overview;
 pub mod panics;
