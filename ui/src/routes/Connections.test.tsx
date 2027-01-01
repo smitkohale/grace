@@ -20,6 +20,7 @@ vi.mock("../lib/api", async (importOriginal) => {
       askers: vi.fn(),
       askPreview: vi.fn(),
       setAsk: vi.fn(),
+      ais: vi.fn(async () => ({ chosen: null, set_up: [], presets: [], ollama: null })),
     },
   };
 });

@@ -265,6 +265,7 @@ fn main() {
                 .ok()
                 .and_then(|exe| sidecar::bundled(&exe));
             let options = ApiOptions {
+                keys: grace_core::keys::here(),
                 grace_home: discovery.grace_home.clone(),
                 token: token.clone(),
                 allowed_origins: WINDOW_ORIGINS.iter().map(|o| o.to_string()).collect(),

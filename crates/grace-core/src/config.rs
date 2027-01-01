@@ -2,6 +2,7 @@
 //! anyone editing the file by hand keeps their comments and layout (toml_edit).
 
 use crate::ToolId;
+use crate::providers::{Kind, Provider};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,6 +17,13 @@ pub struct Config {
     pub onboarding_done: bool,
     pub redact_emails: bool,
     pub tools: BTreeMap<String, ToolConfig>,
+    /// The AIs the person set up for Ask Grace, by ID. Their keys are in the
+    /// system's keychain, never here.
+    #[serde(default)]
+    pub providers: BTreeMap<String, Provider>,
+    /// The one that writes Grace's answers now. None at first.
+    #[serde(default)]
+    pub ai: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +37,8 @@ impl Default for Config {
             onboarding_done: false,
             redact_emails: true,
             tools: BTreeMap::new(),
+            providers: BTreeMap::new(),
+            ai: None,
         }
     }
 }
@@ -71,6 +81,15 @@ impl Config {
                 }
             }
         }
+        if let Some(ai) = doc.get("ai").and_then(|item| item.as_table_like()) {
+            config.ai = ai.get("use").and_then(|item| item.as_str()).map(Into::into);
+            let providers = ai.get("providers").and_then(|item| item.as_table_like());
+            for (id, item) in providers.iter().flat_map(|table| table.iter()) {
+                if let Some(provider) = provider(id, item) {
+                    config.providers.insert(id.to_string(), provider);
+                }
+            }
+        }
         Ok(config)
     }
 
@@ -102,6 +121,7 @@ impl Config {
                 .with_context(|| format!("`tools.{name}` in config.toml must be a table"))?;
             set_bool(table, "enabled", tool.enabled);
         }
+        self.save_ai(&mut doc)?;
         let mut text = doc.to_string();
         if existing.is_none() {
             text.insert_str(0, HEADER);
@@ -115,19 +135,93 @@ impl Config {
     }
 }
 
-/// Sets a boolean, keeping the comments and spacing around an existing value.
+/// An AI in config.toml. One that isn't whole, or whose address Grace
+/// wouldn't take, counts as none.
+fn provider(id: &str, item: &toml_edit::Item) -> Option<Provider> {
+    let table = item.as_table_like()?;
+    let text = |key: &str| Some(table.get(key)?.as_str()?.trim().to_string());
+    let provider = Provider {
+        id: id.to_string(),
+        kind: Kind::parse(&text("kind")?)?,
+        address: crate::providers::checked_address(&text("address")?).ok()?,
+        model: text("model")?,
+        keyless: Kind::parse(&text("kind")?) == Some(Kind::Ollama)
+            || table.get("keyless").and_then(|item| item.as_bool()) == Some(true),
+    };
+    // A preset's name stands for its own address, so it can't have another.
+    let named =
+        crate::providers::preset(id).is_none_or(|preset| preset.address == provider.address);
+    (named && !provider.model.is_empty()).then_some(provider)
+}
+
 fn set_bool(table: &mut toml_edit::Table, key: &str, flag: bool) {
+    set(table, key, flag);
+}
+
+/// Sets a value, keeping the comments and spacing around an existing one.
+fn set(table: &mut toml_edit::Table, key: &str, new: impl Into<toml_edit::Value>) {
     match table.get_mut(key).and_then(|item| item.as_value_mut()) {
         Some(current) => {
             let decor = current.decor().clone();
-            *current = toml_edit::Value::from(flag);
+            *current = new.into();
             *current.decor_mut() = decor;
         }
-        None => table[key] = value(flag),
+        None => table[key] = value(new),
     }
 }
 
 impl Config {
+    /// The AI that writes Grace's answers, if there is one.
+    pub fn provider(&self) -> Option<&Provider> {
+        self.providers.get(self.ai.as_ref()?)
+    }
+
+    fn save_ai(&self, doc: &mut DocumentMut) -> Result<()> {
+        if self.providers.is_empty() && self.ai.is_none() {
+            doc.remove("ai");
+            return Ok(());
+        }
+        let ai = doc
+            .entry("ai")
+            .or_insert(toml_edit::table())
+            .as_table_mut()
+            .context("`ai` in config.toml must be a table")?;
+        match &self.ai {
+            Some(id) => set(ai, "use", id.as_str()),
+            None => {
+                ai.remove("use");
+            }
+        }
+        let providers = ai
+            .entry("providers")
+            .or_insert(toml_edit::table())
+            .as_table_mut()
+            .context("`ai.providers` in config.toml must be a table")?;
+        providers.set_implicit(true);
+        providers.retain(|id, _| self.providers.contains_key(id));
+        for (id, provider) in &self.providers {
+            let table = providers
+                .entry(id)
+                .or_insert(toml_edit::table())
+                .as_table_mut()
+                .with_context(|| format!("`ai.providers.{id}` in config.toml must be a table"))?;
+            for (key, text) in [
+                ("kind", provider.kind.as_str()),
+                ("address", provider.address.as_str()),
+                ("model", provider.model.as_str()),
+            ] {
+                set(table, key, text);
+            }
+            match provider.keyless && provider.kind != Kind::Ollama {
+                true => set_bool(table, "keyless", true),
+                false => {
+                    table.remove("keyless");
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Claude Code is on unless turned off; other tools are off until supported.
     pub fn tool_enabled(&self, tool: ToolId) -> bool {
         self.tools
@@ -171,6 +265,42 @@ mod tests {
         let reloaded = Config::load(dir.path()).unwrap();
         assert!(reloaded.onboarding_done);
         assert!(!reloaded.tool_enabled(ToolId::ClaudeCode));
+    }
+
+    #[test]
+    fn the_ai_is_kept_changed_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let preset = crate::providers::preset("groq").unwrap();
+        let groq = Provider::from_preset(preset, "a-model");
+        let ollama = Provider::ollama(([127, 0, 0, 1], 11434).into(), "small:2b");
+        let mut config = Config {
+            providers: [("groq".into(), groq.clone()), ("ollama".into(), ollama)].into(),
+            ai: Some("groq".into()),
+            ..Config::default()
+        };
+        config.save(dir.path()).unwrap();
+        assert_eq!(Config::load(dir.path()).unwrap(), config);
+        assert_eq!(config.provider(), Some(&groq));
+        config.providers.remove("groq");
+        config.ai = None;
+        config.save(dir.path()).unwrap();
+        assert_eq!(Config::load(dir.path()).unwrap(), config);
+        config.providers.clear();
+        config.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(Config::path(dir.path())).unwrap();
+        assert!(!text.contains("[ai"), "{text}");
+    }
+
+    #[test]
+    fn an_ai_with_another_address_than_its_name_says_counts_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        for address in ["http://api.groq.com/openai/v1", "https://example.com/v1"] {
+            let text = format!(
+                "[ai]\nuse = \"groq\"\n[ai.providers.groq]\nkind = \"open_ai\"\naddress = \"{address}\"\nmodel = \"m\"\n"
+            );
+            std::fs::write(Config::path(dir.path()), text).unwrap();
+            assert_eq!(Config::load(dir.path()).unwrap().provider(), None);
+        }
     }
 
     #[test]

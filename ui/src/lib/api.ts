@@ -337,6 +337,30 @@ export const api = {
     request<SwitchPlan>(`/api/ask/${tool}/preview?on=${on}`),
   setAsk: (tool: ToolId, on: boolean) =>
     request<AppliedSwitch>(`/api/ask/${tool}`, { method: "POST", body: JSON.stringify({ on }) }),
+  chat: () => request<{ messages: ChatMessage[] }>("/api/chat"),
+  askGrace: (question: string, project: number | null) =>
+    request<ChatMessage>("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ question, project_id: project }),
+    }),
+  sendQuestion: (id: number) => request<ChatMessage>(`/api/chat/${id}/send`, { method: "POST" }),
+  stopAnswer: (id: number) => request<ChatMessage>(`/api/chat/${id}/stop`, { method: "POST" }),
+  setChatChange: (id: number, at: number, done: boolean) =>
+    request<ChatMessage>(`/api/chat/${id}/changes/${at}`, {
+      method: "PUT",
+      body: JSON.stringify({ done }),
+    }),
+  clearChat: () => request<{ messages: ChatMessage[] }>("/api/chat", { method: "DELETE" }),
+  suggest: (wanted: { job: string; free: boolean; local: boolean }) =>
+    request<Suggestions>("/api/suggest", { method: "POST", body: JSON.stringify(wanted) }),
+  ais: () => request<Ais>("/api/ai"),
+  pickAi: (id: string | null) =>
+    request<Ais>("/api/ai/use", { method: "PUT", body: JSON.stringify({ id }) }),
+  aiModels: (id: string, filled: FilledAi) =>
+    request<AiModel[]>(`/api/ai/${id}/models`, { method: "POST", body: JSON.stringify(filled) }),
+  saveAi: (id: string, filled: FilledAi) =>
+    request<Ais>(`/api/ai/${id}`, { method: "PUT", body: JSON.stringify(filled) }),
+  removeAi: (id: string) => request<Ais>(`/api/ai/${id}`, { method: "DELETE" }),
   brief: (project: number) => request<Brief>(`/api/projects/${project}/brief`),
   briefPreview: (project: number, on: boolean) =>
     request<SwitchPlan>(`/api/projects/${project}/brief/preview?on=${on}`),
@@ -888,4 +912,167 @@ export interface HandoffView extends Handoff {
 export interface OpenedApp {
   app: HandoffApp | null;
   filled: boolean;
+}
+
+export type FoundKind =
+  | "asked"
+  | "answered"
+  | "did"
+  | "rule"
+  | "decision"
+  | "task"
+  | "problem"
+  | "left_off";
+
+/** Something Grace found in her own data, and where it is (R11). */
+export interface Found {
+  kind: FoundKind;
+  text: string;
+  project_name: string;
+  project_path: string;
+  tool: ToolId | null;
+  at: string | null;
+  session_ref: number | null;
+  line_no: number | null;
+  turn: number | null;
+  file: string | null;
+  id: string | null;
+}
+
+/** What goes to an AI, exactly. */
+export interface ChatPreview {
+  to: string;
+  address: string;
+  cloud: boolean;
+  note: string | null;
+  notes: number;
+  /** How many earlier questions go along. */
+  earlier: number;
+  hidden: number;
+  body: string;
+}
+
+/** A change to your tasks. It happens when you press it. */
+export interface ChatChange {
+  kind: "add" | "finish" | "reword";
+  project_name: string;
+  text: string;
+  from: string | null;
+  task_id: number | null;
+  done: boolean;
+}
+
+export interface ChatMessage {
+  id: number;
+  asked_at: string;
+  project_path: string | null;
+  question: string;
+  notes: Found[];
+  state: "found" | "ready" | "sent" | "answered" | "failed";
+  provider: string | null;
+  model: string | null;
+  preview: ChatPreview | null;
+  answer: string | null;
+  /** Grace said it herself; otherwise it's a model's opinion (R10). */
+  by_grace: boolean;
+  cited: number[];
+  cut: boolean;
+  trouble: string | null;
+  changes: ChatChange[];
+}
+
+export interface AiModel {
+  id: string;
+  cloud: boolean;
+  bytes: number | null;
+}
+
+export interface AiPreset {
+  id: string;
+  name: string;
+  address: string;
+  key_page: string;
+  note: string;
+}
+
+export interface SetUpAi {
+  id: string;
+  name: string;
+  kind: "ollama" | "open_ai" | "anthropic";
+  address: string;
+  model: string;
+}
+
+/** The AIs that can write Grace's answers. */
+export interface Ais {
+  chosen: string | null;
+  set_up: SetUpAi[];
+  presets: AiPreset[];
+  /** What Ollama has, or null when it isn't running. */
+  ollama: AiModel[] | null;
+}
+
+export interface FilledAi {
+  address?: string;
+  key?: string;
+  model?: string;
+}
+
+export type GoodAt =
+  | "coding"
+  | "hard_problems"
+  | "long_jobs"
+  | "everyday"
+  | "quick_jobs"
+  | "writing"
+  | "images";
+
+/** So many out of a total. */
+export interface Of {
+  count: number;
+  total: number;
+}
+
+/** An AI, with its catalog's facts and how its tool did for this person. */
+export interface Suggestion {
+  facts: {
+    id: string;
+    name: string;
+    provider: string;
+    good_at: GoodAt[];
+    why: string;
+    free: string | null;
+    /** US dollars for a million tokens. */
+    input: number | null;
+    output: number | null;
+    context: number;
+    ollama: string | null;
+    download_gb: number | null;
+    source: string;
+    last_verified: string;
+  };
+  /** The facts were read more than 60 days ago. */
+  old: boolean;
+  needs_gb: number | null;
+  /** The memory it needs is Grace's estimate, not its maker's number. */
+  estimated: boolean;
+  matches: GoodAt[];
+  reads_long_text: boolean;
+  yours: {
+    tool: ToolId;
+    name: string;
+    sessions: number;
+    enough: boolean;
+    arrived: Of;
+    broke: Of;
+    lost: Of;
+  } | null;
+}
+
+export interface Suggestions {
+  /** The job sounded private, so only AIs on this computer count. */
+  job: { private: boolean };
+  computer: { memory_gb: number | null; graphics: string | null; graphics_gb: number | null };
+  picks: Suggestion[];
+  too_big: number;
 }

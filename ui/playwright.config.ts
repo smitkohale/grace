@@ -16,17 +16,25 @@ export default defineConfig({
   // from a project with no rules; the other checks run against what it leaves.
   // Where you left off finishes setup, so it comes after the first run's checks.
   // Why it broke comes after that, so Problems is still empty for the screens
-  // before it, and the hand-off last, because Codex is on this computer from then on.
+  // before it, then the hand-off, because Codex is on this computer from then on, and
+  // Ask Grace last, because it starts a stand-in Ollama.
   projects: [
     { name: "rules flow", testMatch: /rules\.spec\.ts/ },
     {
       name: "screens",
-      testIgnore: [/rules\.spec\.ts/, /left-off\.spec\.ts/, /why\.spec\.ts/, /handoff\.spec\.ts/],
+      testIgnore: [
+        /rules\.spec\.ts/,
+        /left-off\.spec\.ts/,
+        /why\.spec\.ts/,
+        /handoff\.spec\.ts/,
+        /ask\.spec\.ts/,
+      ],
       dependencies: ["rules flow"],
     },
     { name: "where you left off", testMatch: /left-off\.spec\.ts/, dependencies: ["screens"] },
     { name: "why it broke", testMatch: /why\.spec\.ts/, dependencies: ["where you left off"] },
     { name: "hand-off", testMatch: /handoff\.spec\.ts/, dependencies: ["why it broke"] },
+    { name: "ask grace", testMatch: /ask\.spec\.ts/, dependencies: ["hand-off"] },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

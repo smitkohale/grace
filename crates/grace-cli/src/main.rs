@@ -2,6 +2,7 @@
 //! Everyday use happens in the desktop app; nothing here is needed to use Grace.
 
 mod assets;
+mod chat;
 mod handoff;
 mod hook;
 mod left_off;
@@ -9,6 +10,7 @@ mod mcp;
 mod output;
 mod problems;
 mod rules;
+mod suggest;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -53,6 +55,21 @@ enum Command {
         /// Print JSON instead of a table.
         #[arg(long)]
         json: bool,
+        /// Don't read new session data first.
+        #[arg(long)]
+        no_scan: bool,
+    },
+    /// Ask Grace about your sessions, tasks, rules and decisions. An AI
+    /// answers if you set one up in the app; otherwise you get what she found.
+    Chat {
+        /// The question. Leave it out to have a conversation.
+        question: Option<String>,
+        /// The project, by name or folder (default: the one this folder is in).
+        #[arg(long)]
+        project: Option<String>,
+        /// Look in all projects.
+        #[arg(long, conflicts_with = "project")]
+        all: bool,
         /// Don't read new session data first.
         #[arg(long)]
         no_scan: bool,
@@ -178,6 +195,23 @@ enum Command {
     /// Enter. Exits with 1 when some rules wouldn't arrive and you haven't
     /// said what to do about them.
     Handoff(handoff::Options),
+    /// Which AI suits a job, with the facts and how it did in your projects.
+    Suggest {
+        /// What you want to do, in your own words.
+        job: String,
+        /// Only ones that can be used for free.
+        #[arg(long)]
+        free: bool,
+        /// Only ones that run on this computer.
+        #[arg(long)]
+        local: bool,
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
+        /// Don't read new session data first.
+        #[arg(long)]
+        no_scan: bool,
+    },
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -372,6 +406,19 @@ fn main() -> ExitCode {
             json,
             no_scan,
         } => sessions(project, search, limit, json, no_scan),
+        Command::Chat {
+            question,
+            project,
+            all,
+            no_scan,
+        } => chat::run(question, project, all, no_scan),
+        Command::Suggest {
+            job,
+            free,
+            local,
+            json,
+            no_scan,
+        } => suggest::run(&job, free, local, json, no_scan),
         Command::Serve {
             port,
             open,
@@ -495,6 +542,7 @@ fn serve(port: u16, open: bool, token: Option<String>, allow_origin: Vec<String>
         let token = token.unwrap_or_else(api::random_token);
         let env = DiscoveryEnv::from_system();
         let opts = ApiOptions {
+            keys: grace_core::keys::here(),
             grace_home: env.grace_home.clone(),
             token: token.clone(),
             allowed_origins: allow_origin,

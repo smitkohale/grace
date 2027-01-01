@@ -4,17 +4,21 @@ import {
   House,
   Info,
   List,
+  MessageCircle,
   Monitor,
   Moon,
   Plug,
+  Sparkles,
   Sun,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link, useRoute } from "wouter";
+import { ASK_BUTTON, useAskDrawer } from "../lib/askDrawer";
 import { cn } from "../lib/cn";
 import { setThemeChoice, type ThemeChoice, themeChoice } from "../lib/theme";
 import { GraceGlyph } from "../mascot/GraceGlyph";
 import { t } from "../strings/en";
+import { AskDrawer } from "./AskDrawer";
 import { TrayNote } from "./TrayNote";
 
 function NavLink({
@@ -86,6 +90,34 @@ function AboutLink() {
   );
 }
 
+/** Opens Ask Grace on any screen, also with Ctrl or Cmd and K. */
+function AskButton() {
+  const { open, setOpen } = useAskDrawer();
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
+        event.preventDefault();
+        setOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setOpen]);
+  return (
+    <button
+      type="button"
+      id={ASK_BUTTON}
+      aria-expanded={open}
+      aria-keyshortcuts="Control+K Meta+K"
+      onClick={() => setOpen(!open)}
+      className="flex items-center gap-2 rounded-control border border-line px-3 py-2 font-medium text-ink hover:bg-paper md:mx-2 md:mb-2"
+    >
+      <MessageCircle className="size-4 text-teal-strong" aria-hidden="true" />
+      {t.nav.ask}
+    </button>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     // A sidebar on wide windows; a top bar on narrow ones, including the
@@ -107,6 +139,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <GraceGlyph size={28} />
           <span className="font-display text-lg font-semibold">{t.appName}</span>
         </div>
+        <AskButton />
         <nav aria-label={t.nav.main} className="md:px-2">
           <ul className="flex flex-wrap gap-1 md:block md:space-y-1">
             <li>
@@ -130,6 +163,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               </NavLink>
             </li>
             <li>
+              <NavLink href="/suggest" icon={Sparkles}>
+                {t.nav.suggest}
+              </NavLink>
+            </li>
+            <li>
               <NavLink href="/connections" icon={Plug}>
                 {t.nav.connections}
               </NavLink>
@@ -147,6 +185,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
         {children}
       </main>
+      <AskDrawer />
     </div>
   );
 }
