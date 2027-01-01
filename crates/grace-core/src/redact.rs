@@ -89,6 +89,16 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         rule(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}", |_| {
             Some(API_KEY.into())
         }),
+        // Groq, Hugging Face, xAI, Perplexity, Replicate and Tavily.
+        rule(
+            r"\b(?:gsk_|hf_|xai-|pplx-|r8_|tvly-)[A-Za-z0-9_-]{24,}",
+            |c| has_digit_and_letter(&c[0][5..]).then(|| API_KEY.into()),
+        ),
+        // GitLab, npm, PyPI, SendGrid, DigitalOcean and Shopify.
+        rule(
+            r"\b(?:gl(?:pat|ptt|rt|dt|cbt|soat)-[A-Za-z0-9_.-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|do[opr]_v1_[a-f0-9]{64}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32})",
+            |_| Some(TOKEN.into()),
+        ),
         rule(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}", |c| {
             Some(format!("{} {TOKEN}", &c[1]))
         }),
@@ -265,6 +275,30 @@ mod tests {
         assert_eq!(r("xoxb-123456789012-abcdefABCDEF"), "[redacted:token]");
         assert_eq!(r("sk_live_0123456789abcdefABCD"), "[redacted:api-key]");
         assert_eq!(r("rk_live_0123456789abcdefABCD"), "[redacted:api-key]");
+    }
+
+    #[test]
+    fn redacts_newer_kinds_of_keys() {
+        // Put together here: GitHub refuses a push with one written out.
+        let openrouter = format!("sk-or-v1-{}", "0123456789abcdef".repeat(4));
+        assert_eq!(r(&openrouter), "[redacted:api-key]");
+        for key in [
+            "gsk_0123456789abcdefghijABCDEFGHIJ0123456789abcdefghijAB",
+            "hf_0123456789abcdefghijABCDEFGHIJabcd",
+            "xai-0123456789abcdefghijABCDEFGHIJ0123456789",
+            "pplx-0123456789abcdefghijABCDEFGHIJ0123456789",
+        ] {
+            assert_eq!(r(&format!("key {key} end")), "key [redacted:api-key] end");
+        }
+        for token in [
+            "glpat-0123456789abcdefghij",
+            "npm_0123456789abcdefghijABCDEFGHIJ012345",
+            "SG.0123456789abcdefghij.0123456789abcdefghijABCDEFGHIJ",
+        ] {
+            assert_eq!(r(&format!("key {token} end")), "key [redacted:token] end");
+        }
+        let plain = "npm_config_registry hf_hub_download_with_progress_bars gsk_ glpat-";
+        assert_eq!(r(plain), plain);
     }
 
     #[test]

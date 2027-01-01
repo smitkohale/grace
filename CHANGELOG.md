@@ -2,6 +2,25 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
+## Not released yet: Ask Grace and Suggest an AI
+
+Ask Grace about your work on any screen, and see which AI suits a job. It works with no AI at all.
+
+### Added
+
+- **Ask Grace,** on every screen (Ctrl or Cmd and K). She looks in your own sessions, tasks, rules, decisions and problems, and links to where she found it. Without an AI you get what she finds. With one, it puts that into words, marked "Model opinion".
+- **Your choice of AI:** none, one on your computer through Ollama, or one with your own API key: Gemini, Groq, OpenRouter, Anthropic, OpenAI, or any address that works the OpenAI way. Setup asks once, with "No AI" picked, and you can change it on Connections.
+- **You see what leaves your computer first.** Before a question goes to an AI elsewhere, Grace shows exactly what goes out, with secrets hidden. It goes when you press Send.
+- **Keys stay in your computer's own keychain,** never in a file, and go only to the AI they belong to.
+- **Tasks from the chat.** Ask Grace to add, finish or reword a task. When an AI proposes one, nothing changes until you press it, and there's an Undo.
+- **Suggest an AI:** say what you want to do, and see up to five that suit it. Each shows the facts, with their source and the day they were checked, and how that AI's tool did in your own projects. "Runs on my computer" shows only the ones that fit in this computer's memory.
+- **CLI:** `grace chat` and `grace suggest "fix a bug" --free --local`.
+
+### Changed
+
+- Grace reads your sessions again once after this update, so she can search them.
+- After this update, an older Grace can't open her data any more.
+
 ## Not released yet: Hand-off
 
 Start in Claude Code, carry on in Codex, and see that your rules came along. Grace now reads Codex too, and shows where a rule got lost between the two. None of this uses AI.

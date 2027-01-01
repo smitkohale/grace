@@ -17,6 +17,7 @@ axum = { version = "0.8.9", optional = true }
 dirs = "7.0.0"
 getrandom = { version = "0.4.3", optional = true }
 globset = { version = "0.4.19", default-features = false }
+keyring-core = "1.1.1"
 notify = "8.2.1"
 regex = "1.13.2"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
@@ -25,6 +26,23 @@ serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtr
 strsim = "0.11"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time"], optional = true }
 toml_edit = "0.25.21"
+
+# Calling an AI the person set up. Windows and macOS bring their own
+# encryption; on Linux it's built in, so nothing there needs OpenSSL.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+ureq = { version = "3.6.1", default-features = false, features = ["native-tls-no-default"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# 1.0.2 needs a newer Rust than Grace does.
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 
 [dev-dependencies]
 insta = "1.49.0"

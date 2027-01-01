@@ -52,6 +52,8 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | Fix it | | `fixes.rs` |
 | Block | | a check's `block`, `hook.rs` |
 | Your tasks, From your AI sessions | | `tasks.rs`, tables `user_tasks` and `session_tasks` |
+| Ask Grace | | `chat.rs`, `search.rs`, `providers/`, table `chat_messages` |
+| Suggest an AI | | `suggest.rs`, `catalog.rs`, `catalog/models.toml` |
 | Continue in… | Hand-off | `handoff.rs`, `open_in.rs`, table `handoffs` |
 
 DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index) belong to later milestones.
@@ -61,16 +63,17 @@ DESIGN.md's other names (Bisect, Readback, Clearance, Go-Around, Retention Index
 | Folder | What's there |
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
-| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
+| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `chat.rs`, `suggest.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
 | `app/src-tauri/` | The desktop app: `src/main.rs`, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
+| `catalog/` | `models.toml`: what's known about the AIs that Suggest an AI picks from, each with its source and the day it was read. Built into the engine. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
 | `scripts/` | `check-licenses.mjs`, `check-sizes.mjs`, `prepare-sidecar.mjs`, and `licenses.mjs`, which collects the license text of everything that ships for the About page. Texts missing from a package are in `assets/licenses/`. |
 | `.github/workflows/` | `ci.yml` and `release.yml`. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
-Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`), the model catalog (`catalog/`) and the Ollama proxy (M6).
+Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, the Claude Code and Codex plugins (`plugins/`), the browser extension (`extension/`, M6), the website (`site/`) and the Ollama proxy (M6).
 
 ## 3. The engine, module by module
 
@@ -112,6 +115,11 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `open_in.rs`: which app on this computer can start a chat with the other AI, and the link that opens it with the note typed in.
 
 **What the AIs can ask (M4)**
+- `search.rs`: finds sessions, rules, decisions, tasks and problems by their words, with SQLite's full-text index `event_words` (M5).
+- `chat.rs`: Ask Grace. It searches, numbers what it found, prepares the request, and later sends exactly that text. It reads which notes an answer names and which task changes it proposes. Table `chat_messages`.
+- `providers/`: the three ways to talk to an AI (Ollama's, the OpenAI way, Anthropic's), with the HTTP client in `http.rs`. The only code that can reach another computer.
+- `keys.rs`: API keys, in the system's keychain. Each is kept with its address and never sent to another.
+- `catalog.rs`, `computer.rs`, `suggest.rs`: Suggest an AI. The facts, this computer's memory and graphics, and the ranking with the counts from the person's own projects.
 - `mcp.rs`: the server behind `grace mcp`, one line of JSON-RPC per message. It works out which chat asks and in which folder, reads what's new in the sessions, and answers from the modules above. An AI can add a decision, a task or a report, and never changes or removes anything.
 - `ask.rs`: Grace's entry in each AI's own settings, `~/.claude.json` or Codex's `config.toml`. It holds Claude Code's own lock while it writes, shows only Grace's part, and keeps the copy of a private file out of Grace's folder.
 
@@ -197,7 +205,7 @@ At start, the desktop app (`app/src-tauri/src/main.rs`):
 4. watches the session folders of the tools that are switched on, and follows a switch within a minute; 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
 5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
 
-The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms (`useScan`). After a scan that failed, each page that starts one shows `ScanProblem`, and doesn't call an empty list empty.
+The CLI carries the UI gzipped (`ui/dist-packed`, made by `ui/scripts/pack.mjs`), to stay within its size limit. The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms (`useScan`). After a scan that failed, each page that starts one shows `ScanProblem`, and doesn't call an empty list empty.
 
 The tray's status line names the latest open problem, else the latest lost pinned rule, else where you last worked (`Status` in `main.rs`). It's written again every minute, so "2 hours ago" stays true. After a check that failed, it says that instead, and the app checks again every minute until one works.
 

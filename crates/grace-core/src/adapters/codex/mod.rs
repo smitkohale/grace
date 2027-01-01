@@ -30,7 +30,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-const PARSER_VERSION: u32 = 1;
+const PARSER_VERSION: u32 = 2;
 
 /// Lines that carry no event, by what they are: bookkeeping, copies of what
 /// another line says, or context Grace doesn't need.
@@ -470,7 +470,8 @@ impl Reader<'_> {
                 return Ok(());
             }
             let summary = self.p.clean(&text, SUMMARY_CHARS);
-            return self.said("message/assistant", summary, json!({}), e, sink);
+            self.said("message/assistant", summary, json!({}), e, sink)?;
+            return self.p.searchable(&text, sink);
         }
         self.rules(message, "message/agents_md", e, sink)?;
         for (kind, text) in messages::parts(message) {
@@ -565,7 +566,11 @@ impl Reader<'_> {
         };
         let detail = json!({ "meta": !prompt.typed });
         self.p
-            .push(ev(EventKind::UserMessage, label, summary, detail), e, sink)
+            .push(ev(EventKind::UserMessage, label, summary, detail), e, sink)?;
+        match prompt.typed {
+            true => self.p.searchable(words, sink),
+            false => Ok(()),
+        }
     }
 
     /// The model called its tools itself. The answer comes on a later line.

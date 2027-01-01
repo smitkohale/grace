@@ -57,7 +57,7 @@ Grace's data stays in the `.grace` folder in your home folder. What you wrote wi
 
 ## Privacy
 
-Grace works on your computer, and her own code never contacts another one. There's no account, no telemetry and no update check.
+Grace works on your computer. There's no account, no telemetry and no update check. Her own code contacts another computer only if you set up an AI elsewhere for Ask Grace, and then she shows you what a question sends before it goes. Your API key stays in your computer's keychain.
 
 - **What she reads:** the session files Claude Code keeps, your projects' rules files, and which files git says you've changed. Setup shows you the folders first.
 - **Where she keeps it:** in the `.grace` folder in your home folder. She blanks out the passwords and keys she recognises in a session. For Undo, she also keeps a copy there of each file she changes. Your rules, problem reports and tests are in the project's own `.grace` folder, so they go along when you share the project.

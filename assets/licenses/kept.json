@@ -75,5 +75,11 @@
     "license": "Unlicense",
     "files": ["wouter.txt"],
     "from": "https://github.com/molefrog/wouter/blob/51b55c0dc1b2a16ca07954b8728b395325598d93/LICENSE"
+  },
+  {
+    "packages": ["webpki-roots"],
+    "license": "CDLA-Permissive-2.0",
+    "files": ["cdla-permissive-2.0.txt"],
+    "from": "https://github.com/rustls/webpki-roots/blob/7c519524794b4dda37463b33d81faf64f573e1d1/LICENSE-CCADB"
   }
 ]

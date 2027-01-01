@@ -50,6 +50,7 @@ fn start() -> Server {
         home,
     };
     let options = ApiOptions {
+        keys: Box::leak(Box::<grace_core::keys::InMemory>::default()),
         grace_home: discovery.grace_home.clone(),
         token: TOKEN.into(),
         allowed_origins: vec![WINDOW.into()],

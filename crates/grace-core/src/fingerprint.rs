@@ -98,10 +98,10 @@ pub fn sha256(bytes: &[u8]) -> String {
         padded.push(0);
     }
     padded.extend((bytes.len() as u64 * 8).to_be_bytes());
-    for block in padded.chunks_exact(64) {
+    for block in padded.as_chunks::<64>().0 {
         let mut w = [0_u32; 64];
-        for (word, four) in w.iter_mut().zip(block.chunks_exact(4)) {
-            *word = u32::from_be_bytes([four[0], four[1], four[2], four[3]]);
+        for (word, four) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*four);
         }
         for t in 16..64 {
             let (a, b) = (w[t - 15], w[t - 2]);

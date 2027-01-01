@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M4, Hand-off, on the branch `m4-hand-off` since 2026-12-29, from the plan the maintainer approved that day (`docs/plans/m4.md`; its checkboxes show where it stands). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2026-12-31. M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M5, Ask Grace and Suggest an AI, on the branch `m5-ask-grace` since 2027-01-01, from the plan the maintainer approved that day (`docs/plans/m5.md`). It's built, and waits for the maintainer's OK to merge. Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2027-01-01. M5 was built from start to end ("M5 progress"). The session before, on 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -33,6 +33,10 @@
 - **An early preview first** (maintainer, 2026-12-17). To publish sooner, `v0.2.0` went public as a GitHub pre-release, and the first five-person test runs on it. The maintainer asked for it to be published before their own install check, so the release CLI's first scan was checked on real sessions instead, and the maintainer installs the Windows build before sending the link to anyone. The website, auto-update and the in-app feedback button move to before the public beta. Until then the README is the homepage, with download steps and a "Report a problem" link to a GitHub issue form. Spec §5 updated.
 
 - **Build first, then production** (maintainer, 2026-12-29). Grace gets built to the end, M4 to M9, before any more work on releases, Windows signing, the website, auto-update, testers, the public beta or the launch. It replaces "publish as soon as possible" from 2026-12-17. `0.3.0`, which was nearly out, still gets finished. Spec §5 and §14 updated.
+- **Everything in M5 to M9 stays in** (maintainer, 2027-01-01, passed on by the planning session, like the two below). That includes the browser extension, M8 and support for more AI tools. Publishing waits until it is built. The aim is to have everything built around 10 January, or 15 to 20 January if needed.
+- **No Apple developer account** (maintainer, 2027-01-01): it costs $99 a year. The Chrome Web Store's one-time fee of about $5 is accepted, as an exception to R16.
+- **Medium effort for Grace's sessions** (maintainer, 2027-01-01), from now on.
+- **M5's plan approved** (maintainer, 2027-01-01), with every recommended answer (`docs/plans/m5.md`).
 
 ## Discovery findings (2026-11-27)
 
@@ -395,6 +399,21 @@ Built test-first on `m4-hand-off`, at least one commit per task; `docs/plans/m4.
 - **`serde_json` has one more feature on**, `float_roundtrip`: numbers in Claude Code's own settings come back exactly as they were. No new dependency in M4.
 - **Not tried for real:** the Codex desktop app, macOS and Linux (tests only).
 
+## M5 progress (2027-01-01)
+
+Built test-first on `m5-ask-grace`, a commit or more per task; `docs/plans/m5.md` has the details.
+
+- **Done:** Ask Grace on every screen and as `grace chat`, with no AI, Ollama, or the person's own API key; keys in the system's keychain; the preview; tasks from the chat; Suggest an AI and `grace suggest`.
+- **For real:** Ollama with `qwen3.5:2b` on this laptop, with Grace's way to the internet blocked. It answered from the notes, 9 to 18 s to the first word. A model this small doesn't always name its sources, and Grace says so then. Ollama and the model were deleted afterwards.
+- **Sizes:** the CLI is 12.5 MB on Windows and about 13.9 MB on Linux (limit 15). It was 15.6 MB on Linux until its pages were gzipped, which GitHub's check caught. The Mac's was 8.3 MB without the pages, which add under 1 MB. The Mac installer would be 22.5 MB, over the limit of 20, so the release now compresses it more: 17.3 MB.
+- **Speed:** Home's data 23 ms, slowest 48 (limit 250). A hook's own time 9.5 ms at p95 (limit 30). Search in 100 MB of sessions 16 ms, slowest 25 (limit 100). 100 MB read in 0.8 s from Claude Code and 1.9 s from Codex (limit 10); the whole first scan of 100 MB, with the search index, took 11.7 s. Memory with the window open on setup: 149 MB (limit 250).
+- **The fresh review** found 12 problems, all fixed (`docs/plans/m5.md`, Task 9).
+- **Checked:** 684 Rust tests, 230 UI tests, 43 end-to-end tests, lint, licenses, and the desktop app's lint, on Windows. GitHub runs the Rust tests on all three systems.
+- **The end-to-end check that kept failing on GitHub** (M4's last run on `main` too): the tests that open every screen drew live 3D Grace each time, without a graphics card, and ran out of their minute. They now use her flat picture (`withFlatGrace` in `ui/e2e/accessibility.spec.ts`).
+- **The security checklist's searches** pass on this branch, and no commit has a private email address.
+- **Not tried for real:** a cloud AI (that needs someone's API key; tests use a stand-in), the Mac and Linux apps by hand, and the release step that makes the Mac installer smaller, which first runs with the next release. It worked in a trial on GitHub.
+- **The model catalog ages:** its facts are from 2027-01-01, and Suggest an AI says so when one is older than 60 days. Read them again before a release.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
@@ -419,6 +438,9 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 9. Maintainer: a few clicks that finish M4. They use your own Codex in VS Code, and nothing is sent until you press Enter. `0.3.0` doesn't have these buttons, so do it together with an agent and a test build, or with the next version.
    - Press **Continue in Codex** in Grace, then **Open** if VS Code asks. Is the note in the message box? Does the right folder open when VS Code already has another one open?
    - Press **Trust** on Codex's Hooks page after turning a block on.
+
+10. A model as judge for rules without checks (spec §8.3), left out of M5 with the plan. It would send whole sessions to a model, so it needs its own design first.
+11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 13.9 MB on Linux.
 
 **Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
@@ -471,12 +493,14 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
 - M3 Where you left off: built (`docs/plans/m3.md`).
 - M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
-- M5–M9 as in the spec. Then the public beta and the launch.
+- M5 Ask Grace and Suggest an AI: built (`docs/plans/m5.md`); closes with the maintainer's OK to merge.
+- M6–M9 as in the spec. Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
 
 ## Open questions
 
+- Should Grace supply a free AI key of her own, with a limit, for certain users? Not decided on 2027-01-01, so nothing is built for it. In M5 each person connects their own key.
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the public beta?
 - Does a Claude Code session that's already running pick up a block turned on mid-session? The real-session check asked an idle session, which Claude Code started again after the block was on. If running sessions keep the hooks they started with, the Block switch and Fix it's block should say the block starts with the next session.

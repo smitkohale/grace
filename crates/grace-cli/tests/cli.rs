@@ -14,6 +14,8 @@ use std::time::Duration;
 
 #[path = "../../grace-core/tests/chat/mod.rs"]
 mod chat;
+#[path = "../../grace-core/tests/standin/mod.rs"]
+mod standin;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2092,4 +2094,79 @@ check = { type = "path_forbid", glob = "migrations/**" }
             "{line}"
         );
     }
+}
+
+/// Runs `grace chat` with these lines typed in.
+fn chat_with(home: &FakeHome, args: &[&str], typed: &str) -> String {
+    let mut child = home
+        .grace()
+        .arg("chat")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(typed.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn chat_shows_what_grace_found_and_adds_a_task_without_an_ai() {
+    let home = fake_home();
+    let store = || Store::open(&home.grace_home.join("grace.db")).unwrap();
+    let out = chat_with(&home, &["Add a task: order tiles"], "");
+    assert!(out.contains("Added to Maple & Moss."), "{out}");
+    let out = chat_with(&home, &["tiles?"], "");
+    assert!(out.contains("What I found\n[1] Task, "), "{out}");
+    let out = chat_with(&home, &[], "where did I leave off?\nzebra crossing\n\n");
+    assert!(out.contains("Where you left off, "), "{out}");
+    assert!(out.contains("I found nothing about that"), "{out}");
+    let asked = grace_core::chat::messages(&store()).unwrap();
+    assert_eq!(asked.len(), 4);
+}
+
+#[test]
+fn chat_sends_to_a_cloud_only_after_the_preview_and_a_yes() {
+    let ai = standin::StandIn::new(|_| {
+        standin::Reply::ok(concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Tiles\\u001b[2J [1].\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        ))
+    });
+    let home = fake_home();
+    chat_with(&home, &["Add a task: order tiles"], "");
+    let mut config = grace_core::config::Config::load(&home.grace_home).unwrap();
+    config.ai = Some("other".into());
+    config.providers.insert(
+        "other".into(),
+        grace_core::providers::Provider {
+            id: "other".into(),
+            kind: grace_core::providers::Kind::OpenAi,
+            address: ai.url(),
+            model: "a-model".into(),
+            keyless: true,
+        },
+    );
+    config.save(&home.grace_home).unwrap();
+
+    for no in ["n\n", ""] {
+        let out = chat_with(&home, &["tiles?"], no);
+        assert!(out.contains("Going to 127.0.0.1 (cloud)"), "{out}");
+        assert!(
+            out.contains("Not sent.") && out.contains("What I found"),
+            "{out}"
+        );
+    }
+    assert!(ai.asked().is_empty());
+
+    let out = chat_with(&home, &["tiles?"], "y\n");
+    assert!(out.contains(&ai.asked()[0].body), "shown as sent: {out}");
+    assert!(
+        out.contains("Tiles[2J [1].\n(model opinion, from a-model)"),
+        "{out}"
+    );
 }

@@ -4,6 +4,7 @@
 # Node
 node_modules/
 /ui/dist/
+/ui/dist-packed/
 /ui/public/licenses.json
 /ui/test-results/
 /ui/playwright-report/

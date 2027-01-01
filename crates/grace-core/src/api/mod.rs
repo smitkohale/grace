@@ -6,6 +6,7 @@ use crate::Redactor;
 use crate::config::{Config, ToolConfig};
 use crate::discover::{self, DiscoveryEnv};
 use crate::hooks::Hooks;
+use crate::keys::Keys;
 use crate::scan::{self, ScanReport};
 use crate::store::{SessionQuery, Store};
 use axum::extract::{Path, Query, Request, State};
@@ -23,15 +24,20 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod ask;
+mod chat;
 mod handoffs;
 mod incidents;
 mod left_off;
+mod providers;
 mod rules;
+mod suggest;
 
 /// One file of the web UI, for `grace serve`.
 pub struct UiFile {
     pub bytes: Cow<'static, [u8]>,
     pub mime: &'static str,
+    /// The bytes are gzipped, for the browser to unpack.
+    pub gzip: bool,
 }
 
 /// Looks up a UI file by path (`index.html`, `assets/app.js`, …).
@@ -48,6 +54,8 @@ pub struct ApiOptions {
     /// Grace's CLI, which fixes and blocks copy into Grace's folder for
     /// the AIs' hooks to run; `None` uses the copy already there.
     pub cli: Option<PathBuf>,
+    /// Where the keys of the AIs behind Ask Grace are.
+    pub keys: &'static dyn Keys,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -76,6 +84,8 @@ impl ScanJob {
 struct AppState {
     opts: ApiOptions,
     scan: Mutex<ScanJob>,
+    /// Ask Grace's answers that are on their way.
+    answers: chat::Answers,
 }
 
 impl AppState {
@@ -110,6 +120,7 @@ pub fn router(opts: ApiOptions) -> Router {
     let state: Shared = Arc::new(AppState {
         opts,
         scan: Mutex::new(ScanJob::default()),
+        answers: chat::Answers::default(),
     });
     Router::new()
         .route("/api/health", get(health))
@@ -118,6 +129,22 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/ask", get(ask::list))
         .route("/api/ask/{tool}", post(ask::apply))
         .route("/api/ask/{tool}/preview", get(ask::preview))
+        .route(
+            "/api/chat",
+            get(chat::list).post(chat::ask).delete(chat::clear),
+        )
+        .route("/api/chat/{id}", get(chat::one))
+        .route("/api/chat/{id}/send", post(chat::send))
+        .route("/api/chat/{id}/stop", post(chat::stop))
+        .route("/api/chat/{id}/changes/{at}", put(chat::set_change))
+        .route("/api/ai", get(providers::list))
+        .route("/api/ai/use", put(providers::choose))
+        .route("/api/ai/{id}/models", post(providers::models))
+        .route(
+            "/api/ai/{id}",
+            put(providers::save).delete(providers::remove),
+        )
+        .route("/api/suggest", post(suggest::suggest))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
@@ -525,21 +552,7 @@ async fn ui_file(State(state): State<Shared>, request: Request) -> Response {
         return plain(StatusCode::NOT_FOUND, "Not found.");
     };
     match ui(path) {
-        Some(file) => {
-            let cache = if path == "index.html" {
-                "no-cache"
-            } else {
-                "public, max-age=31536000, immutable"
-            };
-            (
-                [
-                    (header::CONTENT_TYPE, file.mime),
-                    (header::CACHE_CONTROL, cache),
-                ],
-                file.bytes,
-            )
-                .into_response()
-        }
+        Some(file) => served(path, file),
         None if path == "index.html" => (
             [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
             UI_MISSING,
@@ -549,9 +562,44 @@ async fn ui_file(State(state): State<Shared>, request: Request) -> Response {
     }
 }
 
+fn served(path: &str, file: UiFile) -> Response {
+    let cache = if path == "index.html" {
+        "no-cache"
+    } else {
+        "public, max-age=31536000, immutable"
+    };
+    let headers = [
+        (header::CONTENT_TYPE, file.mime),
+        (header::CACHE_CONTROL, cache),
+    ];
+    let mut response = (headers, file.bytes).into_response();
+    if file.gzip {
+        let gzip = header::HeaderValue::from_static("gzip");
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, gzip);
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_which_pages_are_gzipped() {
+        let encoding = |gzip| {
+            let file = UiFile {
+                bytes: Cow::Borrowed(b"x"),
+                mime: "text/css",
+                gzip,
+            };
+            let response = served("assets/app.css", file);
+            response.headers().get(header::CONTENT_ENCODING).cloned()
+        };
+        assert_eq!(encoding(true).unwrap(), "gzip");
+        assert_eq!(encoding(false), None);
+    }
 
     #[test]
     fn local_hosts_only() {

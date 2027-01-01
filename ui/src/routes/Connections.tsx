@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
+import { AiProviders } from "../components/AiProviders";
 import { PreviewSwitch } from "../components/PreviewSwitch";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -36,6 +37,7 @@ export function Connections() {
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.connections.title}</h1>
       <Readers />
       <Askers />
+      <AiProviders />
       <Changes />
     </div>
   );
