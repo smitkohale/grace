@@ -19,7 +19,7 @@ const ADDRESS = "127.0.0.1:4331";
 /** What was sent to the stand-in, in full. */
 const sent: string[] = [];
 let anthropic: Server;
-/** While it's set, answers wait. */
+/** While it's set, every answer after the fourth waits. */
 let held: (() => void)[] | null = null;
 let settings = "";
 let before: string | null = null;
@@ -27,7 +27,7 @@ let problem: number;
 
 function answer(body: string, reply: ServerResponse) {
   const go = () => reply.end(runs(body.includes("npm is fine") ? "npm install" : "pnpm install"));
-  if (held) held.push(go);
+  if (held && sent.length > 4) held.push(go);
   else go();
 }
 
@@ -128,6 +128,8 @@ async function looksRight(page: Page, name: string) {
     await page.emulateMedia({ colorScheme });
     expect(await page.evaluate(contrastProblems), `${name}, ${colorScheme}`).toEqual([]);
     if (process.env.GRACE_SHOTS) {
+      // The page takes a moment to follow the theme.
+      await page.waitForTimeout(400);
       await page.screenshot({
         path: join(process.env.GRACE_SHOTS, `${name}-${colorScheme}.png`),
         fullPage: true,
@@ -200,7 +202,7 @@ test("stop it, and what it knows is kept", async ({ page }) => {
   await open(page, screen());
   await page.getByRole("button", { name: "Send and look" }).click({ timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "I'm looking" })).toBeFocused();
-  await expect(page.getByText(/^0 of at most \d+ answers/)).toBeVisible();
+  await expect(page.getByText(/^4 of at most \d+ answers/)).toBeVisible();
   await looksRight(page, "looking");
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Stopping/ })).toBeVisible();
@@ -208,7 +210,7 @@ test("stop it, and what it knows is kept", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "What I found" })).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.getByText(/^So far I know this much|^I don't know anything/)).toBeVisible();
+  await expect(page.getByText(/^So far I know this much/)).toBeVisible();
   await looksRight(page, "stopped");
 });
 

@@ -506,7 +506,7 @@ function Looking({
           aria-label={t.moment.progressLabel}
           value={running.answers}
           max={running.most_answers}
-          className="block h-2.5 w-full max-w-md appearance-none overflow-hidden rounded-full border border-muted bg-surface [&::-moz-progress-bar]:bg-teal-strong [&::-webkit-progress-bar]:bg-surface [&::-webkit-progress-value]:bg-teal-strong"
+          className="block h-2.5 w-full max-w-md appearance-none overflow-hidden rounded-full border border-muted bg-surface [&::-moz-progress-bar]:bg-teal-strong [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-teal-strong"
         />
         <p className="text-muted">{t.moment.leave}</p>
         <BusyButton
@@ -569,7 +569,7 @@ function Found({
         )}
         {stopped ? (
           <p>
-            {knownSoFar(stopped)} {moment.tried.length > 0 && t.moment.keptNote}
+            {knownSoFar(stopped)} {moment.runs > 0 && t.moment.keptNote}
           </p>
         ) : (
           <p className="text-muted">{t.moment.opinion}</p>
