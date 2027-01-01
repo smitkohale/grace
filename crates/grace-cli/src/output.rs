@@ -138,6 +138,14 @@ pub fn why(detail: &IncidentDetail) -> String {
     out
 }
 
+pub(crate) fn confidence(confidence: Confidence) -> &'static str {
+    match confidence {
+        Confidence::High => "High",
+        Confidence::Medium => "Medium",
+        Confidence::Low => "Low",
+    }
+}
+
 fn break_report(one: &BreakRow) -> String {
     let verdict = &one.verdict;
     let mut out = format!("{}\n\n", verdict.sentence);
@@ -149,11 +157,7 @@ fn break_report(one: &BreakRow) -> String {
         verdict.label(),
         verdict.full_explanation()
     );
-    let confidence = match verdict.confidence {
-        Confidence::High => "High",
-        Confidence::Medium => "Medium",
-        Confidence::Low => "Low",
-    };
+    let confidence = confidence(verdict.confidence);
     out += &format!(
         "Confidence: {confidence}. {}\n",
         verdict.confidence_reasons.join(" ")
@@ -166,7 +170,7 @@ fn break_report(one: &BreakRow) -> String {
 }
 
 /// `What: file, session ID, line N, turn T`.
-fn cite(citation: &Citation) -> String {
+pub(crate) fn cite(citation: &Citation) -> String {
     let place = format!(
         "{}: {}, session {}, line {}",
         citation.what, citation.file, citation.session_id, citation.line

@@ -416,6 +416,39 @@ pub fn find(store: &Store, session_id: &str, rule_id: &str) -> Result<Option<i64
     incident_for(store.conn(), session_id, rule_id)
 }
 
+/// A problem's rule with the check that was on when it broke, or else the
+/// check it has now: a flag can be for a rule that had none. `None` when it
+/// has no check either way.
+pub fn rule_with_check(
+    store: &Store,
+    row: &IncidentRow,
+    broke_at: Option<&str>,
+) -> Result<Option<Rule>> {
+    let (path, name) = (&row.project_path, &row.project_name);
+    if let Some(ms) = broke_at.and_then(timefmt::parse_rfc3339_ms) {
+        // One that can't be read any more is as good as none.
+        let periods = periods(store.conn(), path, name, &mut Vec::new())?;
+        let then = periods.into_iter().rev();
+        let mut then = then.filter(|period| period.rule_id == row.rule_id && period.covers(ms));
+        if let Some(period) = then.next() {
+            return Ok(Some(Rule {
+                id: period.rule_id,
+                text: row.rule_text.clone(),
+                pinned: false,
+                applies_to: period.applies_to,
+                check: Some(period.check),
+            }));
+        }
+    }
+    let rules = match Keep::load(Path::new(path))? {
+        Some(keep) => keep.rules()?,
+        None => Vec::new(),
+    };
+    Ok(rules
+        .into_iter()
+        .find(|rule| rule.id == row.rule_id && rule.check.is_some()))
+}
+
 /// Records the change group that fixed an incident; `None` clears it. The
 /// incident counts as fixed while that group stands.
 pub fn set_fix_group(store: &Store, incident_id: i64, group: Option<i64>) -> Result<()> {
@@ -1010,6 +1043,17 @@ fn continued_calls(conn: &Connection, session: &SessionInfo) -> Result<Option<Ha
         ids.extend(told(detail?)["tool_use_id"].as_str().map(String::from));
     }
     Ok(Some(ids))
+}
+
+/// The calls in a session that a hook refused, so they never ran.
+pub(crate) fn refused_calls(store: &Store, session_ref: i64) -> Result<HashSet<String>> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT MIN(seq) FROM events WHERE session_ref = ?1")?;
+    let first: Option<i64> = statement.query_row([session_ref], |row| row.get(0))?;
+    // Results always come after their calls, so never first.
+    let from = first.unwrap_or_default().max(0) as u64;
+    Ok(call_results(store.conn(), session_ref, from)?.refused)
 }
 
 /// The results recorded after `from_seq`.

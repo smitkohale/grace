@@ -23,6 +23,7 @@
 use crate::checks::{Call, CheckKind, Compiled, OrderState};
 use crate::evidence::{self, ToolInput};
 use crate::fingerprint::{self, Sha256};
+use crate::incidents;
 use crate::keep::Rule;
 use crate::manifest;
 use crate::redact::{Redactor, truncate_chars};
@@ -147,6 +148,8 @@ struct Source {
     messages: Vec<usize>,
     /// How long the system prompt, tools and messages are together.
     bytes: u64,
+    /// The fingerprint it was checked against.
+    digest: String,
 }
 
 impl Points {
@@ -171,6 +174,27 @@ impl Points {
 
     fn model(&self, index: usize) -> &str {
         self.params(index)["model"].as_str().unwrap_or_default()
+    }
+
+    /// Where a search begins, when there's anything to replay.
+    pub fn first(&self) -> Option<usize> {
+        (!self.ready.is_empty()).then_some(self.ready.len() / 2)
+    }
+
+    /// How long a point's system prompt, tools and messages are together.
+    pub fn bytes(&self, index: usize) -> u64 {
+        self.sources[index].bytes
+    }
+
+    pub fn message_count(&self, index: usize) -> usize {
+        self.sources[index].messages.len()
+    }
+
+    /// Stands for every request that can be replayed, whole and in order.
+    pub fn fingerprint(&self) -> String {
+        let requests = self.sources.iter().map(|source| source.digest.as_str());
+        let requests: Vec<&str> = requests.collect();
+        fingerprint::sha256(requests.join("\n").as_bytes())
     }
 
     /// The request at one of the [`Points::ready`] points, read back from the
@@ -220,6 +244,18 @@ pub trait Replayer {
     /// off before its end is an error: it can't be judged.
     fn next_action(&mut self, request: &Request) -> Result<Reply>;
 }
+
+/// What a [`Replayer`] says when the person stopped the search.
+#[derive(Debug)]
+pub struct Halted;
+
+impl std::fmt::Display for Halted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stopped.")
+    }
+}
+
+impl std::error::Error for Halted {}
 
 /// What a model answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -275,12 +311,40 @@ impl Cache for MemoryCache {
 pub struct Prices {
     pub input: u64,
     pub output: u64,
+    /// When long requests cost more.
+    pub long: Option<Long>,
+}
+
+/// What a request of more than `over` tokens costs, all of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Long {
+    pub over: u64,
+    pub input: u64,
+    pub output: u64,
 }
 
 impl Prices {
+    /// Answers that have to be made in the US cost a tenth more.
+    fn in_the_us(self) -> Prices {
+        let more = |price: u64| price + price.div_ceil(10);
+        Prices {
+            input: more(self.input),
+            output: more(self.output),
+            long: self.long.map(|long| Long {
+                input: more(long.input),
+                output: more(long.output),
+                ..long
+            }),
+        }
+    }
+
     fn cost(&self, usage: Usage) -> u64 {
+        let (input, output) = match self.long {
+            Some(long) if usage.input_tokens > long.over => (long.input, long.output),
+            _ => (self.input, self.output),
+        };
         let of = |tokens: u64, price: u64| u128::from(tokens) * u128::from(price);
-        let cost = of(usage.input_tokens, self.input) + of(usage.output_tokens, self.output);
+        let cost = of(usage.input_tokens, input) + of(usage.output_tokens, output);
         u64::try_from(cost.div_ceil(1_000_000)).unwrap_or(u64::MAX)
     }
 }
@@ -313,6 +377,27 @@ impl Settings {
     fn runs(&self) -> u32 {
         self.runs.max(1)
     }
+
+    /// The request with its longest answer filled in, as a search sends it.
+    pub(crate) fn whole(&self, mut request: Request) -> Request {
+        let longest = &mut request.max_output_tokens;
+        longest.get_or_insert(self.max_output_tokens);
+        request
+    }
+
+    /// What an answer to `request` cost.
+    pub(crate) fn cost(&self, request: &Request, usage: Usage) -> u64 {
+        self.prices_for(&request.params)
+            .map_or(0, |prices| prices.cost(usage))
+    }
+
+    fn prices_for(&self, params: &Value) -> Option<Prices> {
+        let prices = self.prices.get(params["model"].as_str()?)?;
+        Some(match params["inference_geo"].as_str() {
+            Some("us") => prices.in_the_us(),
+            _ => *prices,
+        })
+    }
 }
 
 /// What a search can take, before it starts. Costs are in millionths of a US
@@ -327,12 +412,16 @@ pub struct Estimate {
     pub likely: u64,
     /// With the longest answers allowed, from the points that cost the most.
     pub most: u64,
+    /// The most that one answer can cost. A cap below it can stop a search
+    /// before its first answer.
+    pub one_answer: u64,
 }
 
 /// A usual answer: a few words and a tool call.
 const USUAL_OUTPUT_TOKENS: u64 = 1_000;
-/// How many bytes make a token: usually, and at the least that's likely.
-const USUAL_BYTES: u64 = 4;
+/// How many bytes make a token: usually, and at the least that's likely. It was
+/// four until 2026, but newer models cut the same text into up to a third more.
+const USUAL_BYTES: u64 = 3;
 const FEWEST_BYTES: u64 = 2;
 
 /// What looking for the moment in `points` can cost. Nothing is sent. Answers in
@@ -345,6 +434,7 @@ pub fn estimate(points: &Points, settings: &Settings) -> Result<Estimate> {
     let runs = u64::from(settings.runs());
     let mut most: Vec<u64> = costs.iter().map(|cost| cost.most).collect();
     most.sort_unstable_by(|a, b| b.cmp(a));
+    let one_answer = most.first().copied().unwrap_or_default();
     let most = most[..tried].iter().sum::<u64>() * runs;
     let likely = costs.iter().map(|cost| cost.likely).sum::<u64>();
     Ok(Estimate {
@@ -352,6 +442,7 @@ pub fn estimate(points: &Points, settings: &Settings) -> Result<Estimate> {
         runs: (tried as u64 * runs) as u32,
         likely: (likely * tried as u64 * runs).div_ceil(count.max(1) as u64),
         most,
+        one_answer,
     })
 }
 
@@ -365,9 +456,8 @@ struct Cost {
 fn costs(points: &Points, settings: &Settings) -> Result<Vec<Cost>> {
     let mut costs = Vec::new();
     for (index, source) in points.sources.iter().enumerate() {
-        let model = points.model(index);
-        let Some(&prices) = settings.prices.get(model) else {
-            bail!("Grace doesn't know what {model} costs.");
+        let Some(prices) = settings.prices_for(points.params(index)) else {
+            bail!("Grace doesn't know what {} costs.", points.model(index));
         };
         let max = points.params(index)["max_tokens"].as_u64();
         let max = max.unwrap_or(settings.max_output_tokens);
@@ -436,6 +526,8 @@ pub enum Stop {
     CapReached,
     /// What the model's provider said, redacted.
     ModelFailed { error: String },
+    /// The person stopped it.
+    StoppedByYou,
     /// The chat's file isn't what it was when its points were found.
     ChatChanged,
 }
@@ -995,6 +1087,7 @@ impl Reading {
             params: record["params"].clone(),
             messages: list.clone(),
             bytes: of_shape + said.iter().map(|said| said.bytes).sum::<u64>(),
+            digest: expected.to_string(),
         })
     }
 }
@@ -1355,7 +1448,7 @@ fn orders(subject: &Subject, points: &Points, compiled: &Compiled) -> Result<Vec
     let &Subject {
         store, session_ref, ..
     } = subject;
-    let refused = refused(store, session_ref)?;
+    let refused = incidents::refused_calls(store, session_ref)?;
     let calls = evidence::calls_after(store, session_ref, None)?;
     let mut calls = calls
         .iter()
@@ -1378,22 +1471,6 @@ fn orders(subject: &Subject, points: &Points, compiled: &Compiled) -> Result<Vec
         orders.push(order);
     }
     Ok(orders)
-}
-
-/// The calls that a hook refused, so they never ran, as `incidents` tells them
-/// in a Claude Code session.
-fn refused(store: &Store, session_ref: i64) -> Result<HashSet<String>> {
-    let mut statement = store.conn().prepare(
-        "SELECT json_extract(detail, '$.tool_use_id') FROM events
-         WHERE session_ref = ?1 AND kind = 'tool_result' AND json_extract(detail, '$.is_error')
-           AND summary LIKE '%PreToolUse:%' AND summary LIKE '%hook error%'",
-    )?;
-    let ids = statement.query_map([session_ref], |row| row.get::<_, Option<String>>(0))?;
-    Ok(ids
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect())
 }
 
 struct Search<'a> {
@@ -1500,10 +1577,8 @@ impl Search<'_> {
     /// Replays a point, and says whether most runs broke the rule.
     fn breaks(&mut self, index: usize) -> Result<bool, Stop> {
         let request = self.points.request(index);
-        let mut request = request.map_err(|_| Stop::ChatChanged)?;
-        request
-            .max_output_tokens
-            .get_or_insert(self.settings.max_output_tokens);
+        let request = request.map_err(|_| Stop::ChatChanged)?;
+        let request = self.settings.whole(request);
         let key = self.key(index, &request);
         let mut runs = self.cache.get(&key);
         let wanted = self.settings.runs() as usize;
@@ -1552,8 +1627,11 @@ impl Search<'_> {
             return Err(Stop::CapReached);
         }
         let reply = self.replayer.next_action(request);
-        let reply = reply.map_err(|err| Stop::ModelFailed {
-            error: shown(&format!("{err:#}")),
+        let reply = reply.map_err(|err| match err.is::<Halted>() {
+            true => Stop::StoppedByYou,
+            false => Stop::ModelFailed {
+                error: shown(&format!("{err:#}")),
+            },
         })?;
         self.runs += 1;
         self.spent = self.spent.saturating_add(cost.prices.cost(reply.usage));
@@ -1625,6 +1703,7 @@ impl Teller<'_> {
                 match why {
                     Stop::CapReached => "one more replay could have cost more than your limit",
                     Stop::ModelFailed { .. } => "the model didn't answer",
+                    Stop::StoppedByYou => "you stopped it",
                     Stop::ChatChanged => "the chat's file changed",
                 }
             ),

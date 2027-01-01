@@ -157,3 +157,42 @@ pub fn ollama_says(pieces: &[&str]) -> Reply {
     parts.push("{\"message\":{\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\"}\n".into());
     Reply::parts(parts)
 }
+
+/// What Anthropic sends when a model ends with these tool calls, each a name
+/// and its input. It read `tokens.0` tokens and wrote `tokens.1`.
+pub fn claude_calls(calls: &[(&str, serde_json::Value)], tokens: (u64, u64)) -> Reply {
+    let event = |event: serde_json::Value| format!("data: {event}\n\n");
+    let mut parts = vec![event(serde_json::json!({
+        "type": "message_start",
+        "message": { "usage": { "input_tokens": tokens.0, "output_tokens": 1 } },
+    }))];
+    for (index, (name, input)) in calls.iter().enumerate() {
+        parts.push(event(serde_json::json!({
+            "type": "content_block_start", "index": index,
+            "content_block": { "type": "tool_use", "id": "c", "name": name, "input": {} },
+        })));
+        // In two halves, as real ones come in pieces.
+        let input = input.to_string();
+        let half = (0..=input.len() / 2)
+            .rev()
+            .find(|at| input.is_char_boundary(*at))
+            .unwrap_or(0);
+        for part in [&input[..half], &input[half..]] {
+            parts.push(event(serde_json::json!({
+                "type": "content_block_delta", "index": index,
+                "delta": { "type": "input_json_delta", "partial_json": part },
+            })));
+        }
+    }
+    let why = if calls.is_empty() {
+        "end_turn"
+    } else {
+        "tool_use"
+    };
+    parts.push(event(serde_json::json!({
+        "type": "message_delta", "delta": { "stop_reason": why },
+        "usage": { "output_tokens": tokens.1 },
+    })));
+    parts.push(event(serde_json::json!({ "type": "message_stop" })));
+    Reply::parts(parts)
+}
