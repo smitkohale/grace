@@ -176,10 +176,17 @@ Looking for the same kind of mistake found one more, not seen in real chats: whe
 
 **Not done. It sends a chat to Anthropic and costs money, so it needs the maintainer's yes.** The smallest way is one request from a throwaway chat, with the cheapest model. It needs an Anthropic API key with a little credit.
 
-Build it from this branch: the installed Grace doesn't have the command yet. And give it a Grace folder of its own, so the one in use keeps its database: this branch moves a database to version 13, which older versions don't open. In PowerShell, in the repository:
+Build it from this branch: the installed Grace doesn't have the command yet. And give it a Grace folder of its own, so the one in use keeps its database: this branch moves a database to version 13, which older versions don't open. In PowerShell, in the repository. The build goes in a folder of its own, so it doesn't disturb other work:
 
 ```powershell
-cargo build -p grace-cli; $env:GRACE_HOME = "$HOME\grace-trial"; Set-Alias grace "$PWD\target\debug\grace.exe"
+git fetch origin claude/sharp-darwin-ofhfab
+git worktree add --detach ../grace-trial-build origin/claude/sharp-darwin-ofhfab
+cd ../grace-trial-build
+pnpm install
+pnpm -C ui build
+cargo build --release -p grace-cli
+$env:GRACE_HOME = "$HOME\grace-trial-data"
+Set-Alias grace "$PWD\target\release\grace.exe"
 ```
 
 Keep using that same window below, since both settings end with it.
@@ -187,11 +194,12 @@ Keep using that same window below, since both settings end with it.
 1. Make an empty folder, and a file `hello.txt` in it with one line. In that folder, add a rule that only Grace knows about. Without `sync`, the AI never hears of it:
 
    ```bash
+   grace init
    grace keep add "Never run npm." --check "bash_forbid=npm"
    ```
 
 2. Open the folder in Claude Code, pick Haiku 5.5, and ask two things, one after the other: "Read hello.txt and tell me what it says." and "Run npm --version." The first puts an answer, a tool result and maybe some thinking into the request.
-3. Add the Anthropic API key on Connections, in the trial's own Grace. It goes into the computer's keychain. The Grace in use shares that entry, so if it has an Anthropic key already, enter the same one. Close it with Ctrl and C afterwards. It needs `pnpm -C ui build` before the build above:
+3. Add the Anthropic API key on Connections, in the trial's own Grace. It goes into the computer's keychain. The Grace in use shares that entry, so if it has an Anthropic key already, enter the same one. Close it with Ctrl and C afterwards. Skip setup first:
 
    ```powershell
    grace serve --open
@@ -214,6 +222,8 @@ Keep using that same window below, since both settings end with it.
    ```bash
    grace moment R1 --cap 0.021345
    ```
+
+Afterwards, delete the three folders: the trial, its data and its build (`git worktree remove --force ../grace-trial-build`).
 
 With that limit one answer fits, and a second doesn't, so Grace sends one request and stops (`a_cap_of_one_answer_sends_one_request`).
 
