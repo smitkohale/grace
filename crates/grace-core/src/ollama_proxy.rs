@@ -814,7 +814,11 @@ fn serve(app: &TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
         Err(refusal) => return refusal.send(app, &mut from_app),
     };
     let empty = matches!(length, Length::Bytes(0));
-    let blob = path.starts_with("/api/blobs/") && !path.contains("..");
+    // `sha256:…`, and nothing that Ollama could read as another address.
+    let blob = path.strip_prefix("/api/blobs/").is_some_and(|name| {
+        name.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b':')
+    });
     let asked = match empty || blob || NOT_FOR_A_MODEL.contains(&path) {
         true => None,
         false => {
@@ -827,10 +831,15 @@ fn serve(app: &TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
                 Ok(about) => about,
                 Err(refusal) => return refusal.send(app, &mut from_app),
             };
-            if about.cloud && !hold(app, shared, &asked.model)? {
+            let leaves = match about.cloud {
+                true => Some(asked.model.as_str()),
+                false => asked.searches_the_web().then_some(WEB_SEARCH),
+            };
+            if let Some(name) = leaves
+                && !hold(app, shared, name)?
+            {
                 let why = format!(
-                    "{} runs on Ollama's computers, not on this one. Say yes to it in Grace, then try again.",
-                    asked.model
+                    "{name} runs on Ollama's computers, not on this one. Say yes to it in Grace, then try again."
                 );
                 return Refusal(403, why.into()).send(app, &mut from_app);
             }
@@ -922,6 +931,21 @@ impl Asked {
             return Ok(Err(TO_NO_MODEL));
         };
         Ok(Ok(Asked { raw, body, model }))
+    }
+}
+
+/// What the person is asked about when a model on this computer may search the
+/// web. No model has a space in its name.
+const WEB_SEARCH: &str = "web search";
+
+impl Asked {
+    /// Whether the app lets Ollama itself search the web. Ollama does that on
+    /// its own servers, also for a model on this computer, and what it looks
+    /// for comes from the prompt.
+    fn searches_the_web(&self) -> bool {
+        let tools = self.body["tools"].as_array().into_iter().flatten();
+        let mut kinds = tools.filter_map(|tool| tool["type"].as_str());
+        kinds.any(|kind| kind.to_ascii_lowercase().starts_with("web_search"))
     }
 }
 

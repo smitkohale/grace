@@ -177,7 +177,8 @@ pub enum Why {
     TooBig,
     /// Another program has it locked, or the person may not read it.
     Unreadable,
-    /// Its name isn't Unicode.
+    /// Its name isn't Unicode, or is one that git refuses to keep, such as
+    /// `git~1`, which is `.git` on some disks.
     Name,
     /// A link, on Windows, where making one again takes special rights.
     Link,
@@ -248,7 +249,23 @@ pub fn prune(folder: &Path, now_ms: i64) -> Result<usize> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut commands = Vec::new();
     let mut removed = 0;
-    for one in place.all()? {
+    let all = place.all()?;
+    // One that can't be read helps nobody, and can make the person's own
+    // `git gc` fail. It stays for a while, in case it's only out of reach.
+    let readable: BTreeSet<String> = all
+        .iter()
+        .map(|one| format!("{}/{}", one.key, one.checkpoint.id))
+        .collect();
+    for (name, commit) in place.refs()? {
+        let made = name.rsplit('/').next().and_then(|id| id.split_once('-'));
+        let made = made.and_then(|(made, _)| made.parse::<i64>().ok());
+        if !readable.contains(&name) && made.is_some_and(|made| made < now_ms - KEEP_DAYS * DAY_MS)
+        {
+            write!(commands, "delete {REFS}{name}\0{commit}\0")?;
+            removed += 1;
+        }
+    }
+    for one in all {
         let older_than = |days: i64| one.checkpoint.made_ms < now_ms - days * DAY_MS;
         let too_old = if one.checkpoint.reason == Reason::BeforeRestore {
             older_than(KEEP_UNDO_DAYS)
@@ -338,7 +355,8 @@ pub fn preview(folder: &Path, id: &str) -> Result<Preview> {
 /// preview with this `seen` showed and the person said `yes` to it. First
 /// makes a checkpoint to undo it with.
 pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> Result<Restored> {
-    let place = Place::open(folder)?;
+    let mut place = Place::open(folder)?;
+    place.durable = true;
     let target = place.target(id)?;
     let now = place.look(true, &target.paths())?;
     let did = place.compare(&target, &now)?;
@@ -367,8 +385,10 @@ pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> R
     let mut moves = Moves::default();
     let went = place.go(&target, &now, &did, &work, &mut moves);
     let Err(err) = went else {
-        let kept = match place.undo_has(&now, &work, &moves) {
+        let safe = place.undo_has(&undo.id, &now, &work, &moves);
+        let kept = match safe {
             true => {
+                place.reach_the_disk(&target, &now, &moves);
                 work.finish(now_ms);
                 None
             }
@@ -624,6 +644,12 @@ struct Place {
     /// From the top of the repository to the folder: "" or "apps/shop/".
     prefix: String,
     key: String,
+    /// The disk tells `a.txt` from `A.txt`, whatever git's settings say. They
+    /// come along when a repository is copied from Windows or a Mac.
+    tells_capitals: bool,
+    /// What git stores has to be on the disk before it goes on. For the
+    /// checkpoint that can hold the only copy of something.
+    durable: bool,
 }
 
 impl Place {
@@ -657,6 +683,8 @@ impl Place {
         let place = Place {
             root: folder.canonicalize()?,
             key: fnv1a64(format!("{worktree}\n{prefix}").as_bytes()),
+            tells_capitals: fs::symlink_metadata(git_dir.join("head")).is_err(),
+            durable: false,
             git_dir,
             prefix,
         };
@@ -671,7 +699,14 @@ impl Place {
     }
 
     fn command(&self) -> Result<Command> {
-        quiet_git(&self.root_for_git())
+        let mut git = quiet_git(&self.root_for_git())?;
+        if self.tells_capitals {
+            git.args(["-c", "core.ignorecase=false"]);
+        }
+        if self.durable {
+            git.args(["-c", "core.fsync=loose-object,reference"]);
+        }
+        Ok(git)
     }
 
     /// Runs git, and gives what it printed.
@@ -739,7 +774,7 @@ impl Place {
             seen.skipped.insert(Skipped { path, why });
         };
 
-        let mut paths: BTreeSet<String> = also.clone();
+        let mut paths = BTreeSet::new();
         let mut out_of_folder = BTreeSet::new();
         for line in split(&self.git(&["ls-files", "-t", "-s", "-z"], b"")?) {
             let Some(listed) = Listed::read(line)? else {
@@ -795,13 +830,22 @@ impl Place {
         let ignored = split(&ignored).map(|path| String::from_utf8_lossy(path).into_owned());
         seen.ignored = ignored.collect();
 
+        let more = match self.tells_capitals {
+            true => also.clone(),
+            false => without_other_names(also, &paths),
+        };
+        paths.extend(more);
+
         let mut folders = Folders::new(&self.root);
         let mut files = Vec::new();
         for path in paths {
-            let found = match folders.all_real(&path) {
-                true => fs::symlink_metadata(self.on_disk(&path)).ok(),
-                false => None,
-            };
+            let found = fs::symlink_metadata(self.on_disk(&path));
+            // A folder that shows its names, but lets nobody in.
+            if found.as_ref().is_err_and(|err| !is_absent(err)) {
+                skip(&path, Why::Unreadable);
+                continue;
+            }
+            let found = found.ok().filter(|_| folders.all_real(&path));
             let Some(found) = found.filter(|found| !found.is_dir()) else {
                 seen.sparse |= out_of_folder.contains(&path);
                 continue;
@@ -835,7 +879,40 @@ impl Place {
             let mode = mode.to_string();
             seen.files.insert(path, Entry { mode, hash });
         }
+        self.name_refused(&mut seen)?;
         Ok(seen)
+    }
+
+    /// Takes out what git doesn't take into a tree. It only warns about that,
+    /// so the file would be missing from the checkpoint without a word.
+    fn name_refused(&self, seen: &mut Seen) -> Result<()> {
+        let index = TempIndex::new(&self.git_dir)?;
+        let lines = tree_lines(seen);
+        self.git_with(&index, &["update-index", "-z", "--index-info"], &lines)?;
+        let args = ["ls-files", "-z", "--full-name", "--", ":/"];
+        let taken = self.git_with(&index, &args, b"")?;
+        let taken: BTreeSet<&[u8]> = split(&taken).collect();
+        if taken.len() == seen.files.len() + seen.index.len() {
+            return Ok(());
+        }
+        let mut refused = BTreeSet::new();
+        for (part, entries) in [("files", &mut seen.files), ("index", &mut seen.index)] {
+            entries.retain(|path, _| {
+                let is_in = taken.contains(format!("{part}/{path}").as_bytes());
+                if !is_in {
+                    refused.insert(path.clone());
+                }
+                is_in
+            });
+        }
+        // Left alone as a whole, also when git took one of the two.
+        for path in refused {
+            seen.files.remove(&path);
+            seen.index.remove(&path);
+            let why = Why::Name;
+            seen.skipped.insert(Skipped { path, why });
+        }
+        Ok(())
     }
 
     /// What isn't finished, and the branch that a rebase works on.
@@ -981,26 +1058,24 @@ impl Place {
     /// One git tree with the files, what's staged, and what's ignored.
     fn tree(&self, seen: &Seen) -> Result<String> {
         let ignored = self.hash_bytes(seen.ignored.join("\0").as_bytes(), true)?;
-        let mut lines = format!("{FILE} {ignored}\tignored\0");
-        for (part, entries) in [("files", &seen.files), ("index", &seen.index)] {
-            for (path, entry) in entries {
-                lines += &format!("{} {}\t{part}/{path}\0", entry.mode, entry.hash);
-            }
-        }
+        let mut lines = format!("{FILE} {ignored}\tignored\0").into_bytes();
+        lines.extend(tree_lines(seen));
         let index = TempIndex::new(&self.git_dir)?;
-        let run_with = |args: &[&str], input: &[u8]| {
-            let mut git = self.command()?;
-            git.env("GIT_INDEX_FILE", &index.0);
-            let output = run(git, args, input)?;
-            match output.status.success() {
-                true => Ok(output.stdout),
-                false => Err(failed(args[0], &output)),
-            }
-        };
-        run_with(&["update-index", "-z", "--index-info"], lines.as_bytes())?;
+        self.git_with(&index, &["update-index", "-z", "--index-info"], &lines)?;
         // In a partial clone, git hasn't downloaded all that's staged.
-        let tree = run_with(&["write-tree", "--missing-ok"], b"")?;
+        let tree = self.git_with(&index, &["write-tree", "--missing-ok"], b"")?;
         Ok(String::from_utf8(tree)?.trim().to_string())
+    }
+
+    /// [`Place::git`] on an index of Grace's own.
+    fn git_with(&self, index: &TempIndex, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+        let mut git = self.command()?;
+        git.env("GIT_INDEX_FILE", &index.0);
+        let output = run(git, args, input)?;
+        match output.status.success() {
+            true => Ok(output.stdout),
+            false => Err(failed(args[0], &output)),
+        }
     }
 
     fn target(&self, id: &str) -> Result<Target> {
@@ -1208,8 +1283,13 @@ impl Place {
             }
         }
 
-        for path in &moves.held {
-            self.clear_empty_above(path);
+        // A file that only gets other capitals: its folder may get them too, so
+        // the old one goes first.
+        let names: BTreeSet<String> = new.iter().map(|(path, _)| path.to_lowercase()).collect();
+        for file in did.files.iter().filter(|file| file.what == What::Goes) {
+            if !self.tells_capitals && names.contains(&file.path.to_lowercase()) {
+                self.clear_empty_above(&file.path);
+            }
         }
         let olds = moves.held.iter().cloned().enumerate();
         let olds: BTreeMap<String, usize> = olds.map(|(n, path)| (path, n)).collect();
@@ -1228,7 +1308,40 @@ impl Place {
             put(&work.after(n), &to).with_context(|| format!("{path} can't be written"))?;
             moves.placed.push((*path).to_string());
         }
-        self.stage(target, now, did)
+        self.stage(target, now, did)?;
+        // Last, and only where a file goes for good. A folder that's made again
+        // has other rights, and programs that work in it lose their place.
+        for file in did.files.iter().filter(|file| file.what == What::Goes) {
+            self.clear_empty_above(&file.path);
+        }
+        Ok(())
+    }
+
+    /// Waits until the files are on the disk, and what git has of the ones
+    /// from before. After that they go, and a power cut could take both. Git
+    /// syncs only what it stores now, not what it had already. What can't be
+    /// synced, as on Windows, where that needs the right to write, is skipped.
+    fn reach_the_disk(&self, target: &Target, now: &Seen, moves: &Moves) {
+        let sync = |path: PathBuf| drop(File::open(path).and_then(|file| file.sync_all()));
+        let objects = self.ask(&["rev-parse", "--git-path", "objects"]);
+        if let Ok(Some(objects)) = objects {
+            let objects = self.root.join(objects);
+            for path in &moves.held {
+                if let Some((folder, rest)) = now.files[path].hash.split_at_checked(2) {
+                    sync(objects.join(folder).join(rest));
+                    sync(objects.join(folder));
+                }
+            }
+        }
+        let mut folders = BTreeSet::new();
+        for path in &moves.placed {
+            let file = self.on_disk(path);
+            folders.extend(file.parent().map(Path::to_path_buf));
+            if target.files[path].mode != LINK {
+                sync(file);
+            }
+        }
+        folders.into_iter().for_each(sync);
     }
 
     /// Writes files from git into the work folder, and checks them.
@@ -1264,6 +1377,16 @@ impl Place {
     fn read_blobs<'a>(
         &self,
         hashes: impl Iterator<Item = &'a str>,
+        each: impl FnMut(usize, Option<&mut dyn Read>) -> Result<()>,
+    ) -> Result<()> {
+        self.read_objects(" blob ", hashes, each)
+    }
+
+    /// The same for objects of this `kind`.
+    fn read_objects<'a>(
+        &self,
+        kind: &str,
+        hashes: impl Iterator<Item = &'a str>,
         mut each: impl FnMut(usize, Option<&mut dyn Read>) -> Result<()>,
     ) -> Result<()> {
         let hashes: Vec<&str> = hashes.collect();
@@ -1283,7 +1406,7 @@ impl Place {
                 // "3b18e5… blob 12", the bytes, and a line break.
                 let mut about = String::new();
                 output.read_line(&mut about)?;
-                let size = about.trim_end().rsplit_once(" blob ");
+                let size = about.trim_end().rsplit_once(kind);
                 let Some(size) = size.and_then(|(_, size)| size.parse().ok()) else {
                     each(n, None)?;
                     continue;
@@ -1327,7 +1450,15 @@ impl Place {
 
     /// Whether the files that going back took away are in the checkpoint from
     /// before it, just as they are now. Only then can they go.
-    fn undo_has(&self, now: &Seen, work: &Work, moves: &Moves) -> bool {
+    fn undo_has(&self, undo: &str, now: &Seen, work: &Work, moves: &Moves) -> bool {
+        // In the checkpoint itself: git soon forgets what nothing leads to.
+        let Ok(undo) = self.target(undo) else {
+            return false;
+        };
+        let has = |path: &String| undo.files.get(path) == now.files.get(path);
+        if !moves.held.iter().all(has) {
+            return false;
+        }
         let held = moves.held.iter().enumerate();
         self.git_has(
             held.map(|(n, path)| (work.before(n), now.files[path].hash.clone()))
@@ -1358,11 +1489,28 @@ impl Place {
             return Ok(());
         }
         let mut index = Entries::new();
-        for line in split(&self.git(&["ls-files", "-t", "-s", "-z"], b"")?) {
-            let listed = Listed::read(line)?.filter(|listed| !is_credentials(&listed.path));
-            if let Some(listed) = listed {
-                index.insert(listed.path, listed.entry);
+        // Git was told to take no notice of changes to these: `S` is for
+        // skip-worktree, and a small letter for assume-unchanged.
+        let (mut skipped, mut assumed) = (Vec::new(), Vec::new());
+        let refused = now.skipped.iter().filter(|one| one.why == Why::Name);
+        let refused: BTreeSet<&str> = refused.map(|one| one.path.as_str()).collect();
+        for line in split(&self.git(&["ls-files", "-v", "-s", "-z"], b"")?) {
+            let Some(listed) = Listed::read(line)? else {
+                continue;
+            };
+            if is_credentials(&listed.path) || refused.contains(listed.path.as_str()) {
+                continue;
             }
+            if did.staged.contains(&listed.path) && target.index.contains_key(&listed.path) {
+                let name = format!("{}\0", listed.path);
+                if listed.out_of_folder {
+                    skipped.extend(name.bytes());
+                }
+                if line[0].is_ascii_lowercase() {
+                    assumed.extend(name.bytes());
+                }
+            }
+            index.insert(listed.path, listed.entry);
         }
         if index != now.index {
             bail!(Stop::Changed);
@@ -1378,6 +1526,16 @@ impl Place {
         }
         let lines = out + &set;
         self.git(&["update-index", "-z", "--index-info"], lines.as_bytes())?;
+        // The step above took these marks away. What's staged is right by now,
+        // so without them going back still worked.
+        for (mark, paths) in [
+            ("--skip-worktree", skipped),
+            ("--assume-unchanged", assumed),
+        ] {
+            if !paths.is_empty() {
+                let _ = self.git(&["update-index", mark, "-z", "--stdin"], &paths);
+            }
+        }
         Ok(())
     }
 
@@ -1430,21 +1588,48 @@ impl Place {
         Ok(all)
     }
 
-    /// The checkpoints of every folder in the repository, newest first.
+    /// Every checkpoint's name after [`REFS`], and its commit. Asks git for
+    /// nothing in the commits: one that a power cut damaged would end it.
+    fn refs(&self) -> Result<Vec<(String, String)>> {
+        let output = self.git(
+            &["for-each-ref", "--format=%(objectname) %(refname)", REFS],
+            b"",
+        )?;
+        let text = String::from_utf8(output)?;
+        let lines = text.lines().filter_map(|line| {
+            let (commit, name) = line.split_once(' ')?;
+            Some((name.strip_prefix(REFS)?.to_string(), commit.to_string()))
+        });
+        Ok(lines.collect())
+    }
+
+    /// The checkpoints of every folder in the repository, newest first. One
+    /// whose commit can't be read is left out.
     fn all(&self) -> Result<Vec<Kept>> {
-        let format = "--format=%(refname)%00%(objectname)%00%(tree)%00%(contents)%00";
-        let output = self.git(&["for-each-ref", format, REFS], b"")?;
-        let text = String::from_utf8_lossy(&output);
-        let mut parts = text.split('\0');
+        let refs = self.refs()?;
+        let mut texts = vec![String::new(); refs.len()];
+        let commits = refs.iter().map(|(_, commit)| commit.as_str());
+        self.read_objects(" commit ", commits, |n, bytes| {
+            if let Some(bytes) = bytes {
+                let mut text = Vec::new();
+                bytes.read_to_end(&mut text)?;
+                texts[n] = String::from_utf8_lossy(&text).into_owned();
+            }
+            Ok(())
+        })?;
         let mut all = Vec::new();
-        while let (Some(name), Some(commit), Some(tree), Some(message)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        {
-            let name = name.trim_start().strip_prefix(REFS);
-            let Some((key, id)) = name.and_then(|name| name.split_once('/')) else {
+        for ((name, commit), text) in refs.iter().zip(&texts) {
+            let Some((key, id)) = name.split_once('/') else {
                 continue;
             };
-            let about = message.lines().find(|line| line.starts_with('{'));
+            let tree = text
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix("tree "));
+            let Some(tree) = tree else {
+                continue;
+            };
+            let about = text.lines().find(|line| line.starts_with('{'));
             let about = about.and_then(|line| serde_json::from_str::<Checkpoint>(line).ok());
             let Some(mut checkpoint) = about else {
                 continue;
@@ -1490,6 +1675,31 @@ impl Listed {
             out_of_folder: tag.eq_ignore_ascii_case("s"),
         }))
     }
+}
+
+/// `also` without the names that a file in `listed` has with other capitals.
+/// Where capitals don't count, that's the same file. Kept under both, it would
+/// seem that there's nothing to rename.
+fn without_other_names(also: &BTreeSet<String>, listed: &BTreeSet<String>) -> BTreeSet<String> {
+    let names: BTreeSet<String> = listed.iter().map(|path| path.to_lowercase()).collect();
+    let fine = |path: &&String| listed.contains(*path) || !names.contains(&path.to_lowercase());
+    also.iter().filter(fine).cloned().collect()
+}
+
+/// The files and what's staged, as `git update-index --index-info` takes them.
+fn tree_lines(seen: &Seen) -> Vec<u8> {
+    let mut lines = String::new();
+    for (part, entries) in [("files", &seen.files), ("index", &seen.index)] {
+        for (path, entry) in entries {
+            lines += &format!("{} {}\t{part}/{path}\0", entry.mode, entry.hash);
+        }
+    }
+    lines.into_bytes()
+}
+
+/// Whether nothing is there, and not that it can't be looked at.
+fn is_absent(err: &std::io::Error) -> bool {
+    matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// How the files differ, and what's left alone.
@@ -2221,6 +2431,7 @@ mod tests {
         let target = place.target(&id).unwrap();
         let now = place.look(true, &target.paths()).unwrap();
         let did = place.compare(&target, &now).unwrap();
+        let undo = place.save(&now, Reason::BeforeRestore, 2).unwrap().id;
         for late in [false, true] {
             let work = Work::start(&place, 2).unwrap();
             let mut moves = Moves::default();
@@ -2228,7 +2439,7 @@ mod tests {
             if late {
                 fs::write(work.before(0), "now\nand more\n").unwrap();
             }
-            let safe = place.undo_has(&now, &work, &moves);
+            let safe = place.undo_has(&undo, &now, &work, &moves);
             assert_eq!(safe, !late);
             place.put_back(&target, &work, &moves).unwrap();
             work.finish(3);
@@ -2265,6 +2476,18 @@ mod tests {
             changes,
             [("README.md", What::Goes), ("Readme.md", What::Changes)]
         );
+    }
+
+    /// The checkpoint to go back to has `menu.txt`, and it's `Menu.txt` now.
+    #[test]
+    fn one_file_isnt_kept_under_two_names() {
+        let set = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let (also, listed) = (
+            set(&["menu.txt", "gone.txt", "a.txt"]),
+            set(&["Menu.txt", "a.txt"]),
+        );
+        let left: BTreeSet<String> = set(&["gone.txt", "a.txt"]);
+        assert_eq!(without_other_names(&also, &listed), left);
     }
 
     #[test]

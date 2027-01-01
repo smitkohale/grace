@@ -55,7 +55,7 @@ pub struct TaskList {
 }
 
 /// The project's tasks: yours, and the task lists of its sessions active in
-/// the [`LIST_DAYS`] up to its last session. When a session's transcript has
+/// the [`LIST_DAYS`] up to the last work in it. When a session's transcript has
 /// several copies, only the latest counts.
 pub fn list(store: &Store, project_path: &str) -> Result<TaskList> {
     let mut yours = user_tasks(store, project_path, false)?;
@@ -181,13 +181,16 @@ fn user_tasks(store: &Store, project_path: &str, open_only: bool) -> Result<Vec<
 
 fn session_lists(store: &Store, project_path: &str) -> Result<Vec<SessionTasks>> {
     let conn = store.conn();
-    let last: Option<String> = conn.query_row(
-        "SELECT MAX(s.last_active_at) FROM sessions s JOIN projects p ON p.id = s.project_id
-         WHERE p.path = ?1",
-        [project_path],
-        |row| row.get(0),
-    )?;
-    let Some(last) = last.as_deref().and_then(timefmt::parse_rfc3339_ms) else {
+    let sql = "SELECT id FROM projects WHERE path = ?1";
+    let project: Option<i64> = conn
+        .query_row(sql, [project_path], |row| row.get(0))
+        .optional()?;
+    let last = project.map(|id| store.last_worked(id)).transpose()?;
+    let Some(last) = last
+        .flatten()
+        .as_deref()
+        .and_then(timefmt::parse_rfc3339_ms)
+    else {
         return Ok(Vec::new());
     };
     let from = timefmt::format_rfc3339_ms(last - LIST_DAYS * DAY_MS);
