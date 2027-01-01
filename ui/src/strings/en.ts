@@ -983,6 +983,33 @@ export const en = {
       remove: "Remove",
       removeName: (page: string) => `Remove ${page}`,
     },
+    chat: {
+      heading: "What the model got",
+      sent: (model: string, when: string) => `${model}, ${when}`,
+      size: (low: string, high: string, most: string | null) =>
+        `${low === high ? `About ${low}` : `${low} to ${high}`} tokens sent${most ? `, and the model holds ${most}` : ""}.`,
+      fit: {
+        fits: "The whole chat fits.",
+        may_not_fit: "It may not fit. It's too close to tell.",
+        too_long: "It's too long, so Ollama cuts the start.",
+        refused: "It's too long, so Ollama refuses it. The app asked for that.",
+        unknown: "I can't tell if it fits: nothing says how much the model holds.",
+      },
+      cut: "The model doesn't get:",
+      mayCut: "The model may not get:",
+      larger: (app: boolean) =>
+        `Give the model a larger context length in ${app ? "the app that sent this" : "Ollama's settings"}.`,
+      fresh: "This chat is longer than the model was made for. Start a new one.",
+      earlier: (n: number) => (n === 1 ? "1 earlier request" : `${n} earlier requests`),
+      loadError: "I couldn't load what the model got. Your data is safe.",
+      remove: "Delete this chat",
+      sure: "Delete this chat for good?",
+      sureHelp: "I'll remove my copy, and this can't be undone. The chat in the other app stays.",
+      again: "If you go on with it there, I'll keep it again.",
+      yes: "Delete for good",
+      no: "Keep it",
+      error: "I couldn't delete it. Try again.",
+    },
     browser: {
       heading: "Browser extension",
       help: "It puts your context into ChatGPT, Claude or Gemini, and saves a chat when you ask. Pair each browser once.",

@@ -43,6 +43,21 @@ export interface OllamaNow {
   waiting: string[];
 }
 
+/** One request to Ollama, and how much of it the model got. */
+export interface OllamaRequest {
+  at: string;
+  path: string;
+  model: string;
+  size: { low: number; high: number };
+  window: { tokens: number; source: string } | null;
+  /** The largest window the model was made for. */
+  largest: number | null;
+  fit: "fits" | "may_not_fit" | "too_long" | "unknown";
+  /** The app asked Ollama to refuse a prompt that's too long, not to cut it. */
+  refuses: boolean;
+  rules_at_risk: { id: string; text: string; certain: boolean }[];
+}
+
 export interface PairedBrowser {
   id: number;
   name: string;
@@ -76,6 +91,8 @@ export const outside = {
   /** `null` takes an answer back. */
   answerCloud: (model: string, allow: boolean | null) =>
     request<OllamaNow>("/api/ollama/cloud", { method: "PUT", body: body({ model, allow }) }),
+  requests: (session: number) => request<OllamaRequest[]>(`/api/sessions/${session}/requests`),
+  deleteChat: (session: number) => request<void>(`/api/sessions/${session}`, { method: "DELETE" }),
   extension: () => request<ExtensionNow>("/api/extension"),
   showCode: () => request<ExtensionNow>("/api/extension/code", { method: "POST" }),
   hideCode: () => request<ExtensionNow>("/api/extension/code", { method: "DELETE" }),

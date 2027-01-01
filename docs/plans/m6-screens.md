@@ -7,7 +7,7 @@ Started 2027-01-01. The maintainer asked for all sessions to be put to work, whi
 - [x] 1. About you (Connections), and the text for a web chat (a page of its own, linked from the project and Home)
 - [x] 2. Ollama through Grace, with the question about each cloud model (Connections)
 - [x] 3. Browser extension: pair and unpair (Connections)
-- [ ] 4. A chat with Ollama: what its requests lost, and Delete
+- [x] 4. A chat with Ollama: what its requests lost, and Delete
 - [ ] 5. Notifications open the right page
 - [ ] 6. End to end, contrast, 320 px, screenshots, a review of the whole
 
