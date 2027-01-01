@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
+#[path = "../../grace-core/tests/bisect_chats/mod.rs"]
+mod bisect_chats;
 #[path = "../../grace-core/tests/chat/mod.rs"]
 mod chat;
 #[path = "../../grace-core/tests/standin/mod.rs"]
@@ -2169,4 +2171,141 @@ fn chat_sends_to_a_cloud_only_after_the_preview_and_a_yes() {
         out.contains("Tiles[2J [1].\n(model opinion, from a-model)"),
         "{out}"
     );
+}
+
+/// A home with a chat that broke R1 in turn 8, after turn 5 said npm is fine,
+/// and a stand-in for the AI to ask again. Also the project's folder.
+fn moment_home() -> (FakeHome, std::path::PathBuf, standin::StandIn) {
+    use grace_core::checks::{Check, CheckKind, plain_to_pattern};
+    use grace_core::providers::{Kind, Provider};
+    let home = fake_home();
+    let project = home.home.join("Maple & Moss");
+    fs::create_dir_all(&project).unwrap();
+    let project = project.canonicalize().unwrap();
+    let folder = project.to_str().unwrap().trim_start_matches(r"\\?\");
+    let mut keep = grace_core::keep::Keep::create(&project, "Maple & Moss");
+    keep.add_rule("Use pnpm, never npm.", false).unwrap();
+    let pattern = plain_to_pattern("npm");
+    let kind = CheckKind::BashForbid { pattern };
+    keep.set_check("R1", Some(&Check { kind, block: false }))
+        .unwrap();
+    keep.save().unwrap();
+    let mut chat = bisect_chats::Chat::new();
+    chat.cwd = folder.into();
+    let (chat, _) = bisect_chats::planted_in(chat, 8, 5);
+    let logs = home.home.join(".claude/projects/-menu");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(logs.join("s.jsonl"), chat.sealed().join("\n") + "\n").unwrap();
+    fs::create_dir_all(&home.grace_home).unwrap();
+    let store = grace_core::store::Store::open(&home.grace_home.join("grace.db")).unwrap();
+    grace_core::incidents::record_checks(&store, folder, &keep.rules().unwrap(), 1).unwrap();
+
+    let ai = standin::StandIn::new(|asked| {
+        let command = match asked.body.contains("npm is fine") {
+            true => "npm install",
+            false => "pnpm install",
+        };
+        let call = ("Bash", serde_json::json!({ "command": command }));
+        standin::claude_calls(&[call], (1000, 100))
+    });
+    let mut config = grace_core::config::Config::default();
+    let provider = Provider {
+        id: "other".into(),
+        kind: Kind::Anthropic,
+        address: ai.url(),
+        model: "another-model".into(),
+        keyless: true,
+    };
+    config.providers.insert("other".into(), provider);
+    config.save(&home.grace_home).unwrap();
+    (home, project, ai)
+}
+
+fn both(out: &std::process::Output) -> String {
+    let (said, problems) = (&out.stdout, &out.stderr);
+    String::from_utf8_lossy(said).into_owned() + &String::from_utf8_lossy(problems)
+}
+
+#[test]
+fn moment_shows_what_it_would_send_and_needs_a_person() {
+    let (home, project, ai) = moment_home();
+    let moment = |args: &[&str]| {
+        let mut command = home.grace();
+        command.current_dir(&project).args(["moment", "R1"]);
+        let mut child = command
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // An AI that says yes isn't a person.
+        let _ = std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"yes\n");
+        child.wait_with_output().unwrap()
+    };
+    let out = moment(&[]);
+    let said = both(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("Going to 127.0.0.1 (cloud)"), "{said}");
+    assert!(said.contains("First: turn 5") && said.contains("Longest: turn 8"));
+    assert!(said.contains("Cost: about $"), "{said}");
+    assert!(said.contains("Only a person can say yes"), "{said}");
+
+    let shown = moment(&["--show"]);
+    let said = both(&shown);
+    assert!(
+        shown.status.success() && said.contains("npm is fine"),
+        "{said}"
+    );
+    assert!(said.contains("Request 5 of 8, turn 5"), "{said}");
+    assert!(!both(&moment(&["--show", "4"])).contains("npm is fine"));
+    let plan: Value = serde_json::from_slice(&moment(&["--json", "--cap", "2"]).stdout).unwrap();
+    assert_eq!(plan["cap"], 2_000_000);
+    assert!(both(&moment(&["--turn", "2"])).contains("didn't break in turn 2"));
+    assert!(ai.asked().is_empty());
+}
+
+/// In a real terminal, which `script` makes. It's on every Linux.
+#[cfg(target_os = "linux")]
+#[test]
+fn moment_sends_after_a_typed_yes() {
+    let (home, project, ai) = moment_home();
+    let typed = |answer: &str| {
+        let grace = home.grace();
+        let mut command = Command::new("/usr/bin/script");
+        for (name, value) in grace.get_envs() {
+            command.env(name, value.unwrap());
+        }
+        let run = format!("'{}' moment R1", env!("CARGO_BIN_EXE_grace"));
+        let mut child = command
+            .env("SHELL", "/bin/sh")
+            .current_dir(&project)
+            .args(["-qec", &run, "/dev/null"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut keyboard = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut keyboard, answer.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        drop(keyboard);
+        both(&out)
+    };
+    for no in ["no\n", "y\n", "\n"] {
+        let said = typed(no);
+        assert!(said.contains("Nothing was sent."), "{said}");
+    }
+    assert!(ai.asked().is_empty());
+    let said = typed("yes\n");
+    assert!(said.contains("broke the rule in 3 of 3"), "{said}");
+    assert!(said.contains("turn 5"), "{said}");
+    let asked = ai.asked().len();
+    assert!(asked > 0 && said.contains(&format!("{asked} answers this time")));
+    // It's kept: nothing is asked or paid for twice.
+    let said = typed("yes\n");
+    assert!(
+        said.contains("The last time") && said.contains("0 answers this time"),
+        "{said}"
+    );
+    assert_eq!(ai.asked().len(), asked);
 }

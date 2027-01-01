@@ -419,7 +419,8 @@ pub struct Estimate {
 
 /// A usual answer: a few words and a tool call.
 const USUAL_OUTPUT_TOKENS: u64 = 1_000;
-/// How many bytes make a token: usually, and at the least that's likely.
+/// How many bytes make a token: usually, and at the least that's likely. It was
+/// four until 2026, but newer models cut the same text into up to a third more.
 const USUAL_BYTES: u64 = 3;
 const FEWEST_BYTES: u64 = 2;
 

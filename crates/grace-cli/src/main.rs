@@ -8,6 +8,7 @@ mod hook;
 mod left_off;
 mod mcp;
 mod memory;
+mod moment;
 mod output;
 mod pack;
 mod problems;
@@ -145,6 +146,9 @@ enum Command {
         /// claude-code or codex.
         ai: String,
     },
+    /// Find the moment an AI was going to break a rule, by asking the same
+    /// model again. Shows what it would send and cost, then asks you.
+    Moment(moment::Options),
     /// Why a rule broke in a session: the sentence, the verdict, its
     /// confidence and the transcript lines it rests on.
     Why {
@@ -503,6 +507,7 @@ fn main() -> ExitCode {
                 rules::project_dir(project).and_then(|dir| rules::sync(&dir, yes))
             }
         },
+        Command::Moment(options) => return finished(moment::run(options)),
         Command::Why {
             rule,
             last: _,
