@@ -45,4 +45,6 @@ Remove Grace on the extensions page, and close the stand-in's window. It forgets
 
 **Checks:** `pnpm -C extension lint`, `test` and `e2e`. The last one builds first. It uses Playwright's Chromium (`pnpm -C extension exec playwright install chromium`), or the one that `GRACE_CHROMIUM` names.
 
+**For the Chrome Web Store:** `pnpm -C extension for-store` builds the zip, checks it and draws the pictures. `docs/store/` has the rest.
+
 **When a site changes its page,** its file in `lib/sites/` is the one to fix. Change the made-up page in `stand-in/pages/` with it.
