@@ -24,14 +24,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod ask;
+mod beside;
 mod chat;
 mod handoffs;
 mod incidents;
 mod left_off;
+mod ollama;
 mod packs;
 mod providers;
 mod rules;
 mod suggest;
+
+pub use beside::Beside;
 
 /// One file of the web UI, for `grace serve`.
 pub struct UiFile {
@@ -85,6 +89,8 @@ struct AppState {
     scan: Mutex<ScanJob>,
     /// Ask Grace's answers that are on their way.
     answers: chat::Answers,
+    /// The Ollama proxy, which runs beside the API when it's on.
+    ollama: crate::ollama_switch::Switch,
 }
 
 impl AppState {
@@ -116,11 +122,19 @@ pub fn random_token() -> String {
 }
 
 pub fn router(opts: ApiOptions) -> Router {
+    router_with(opts, Beside::default())
+}
+
+/// The same, and says where what runs beside the API listens and whom it
+/// tells. Starts what's switched on.
+pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
     let state: Shared = Arc::new(AppState {
+        ollama: beside.ollama(&opts),
         opts,
         scan: Mutex::new(ScanJob::default()),
         answers: chat::Answers::default(),
     });
+    beside::start(&state);
     Router::new()
         .route("/api/health", get(health))
         .route("/api/doctor", get(doctor))
@@ -147,7 +161,13 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
-        .route("/api/sessions/{id}", get(session_detail))
+        .route(
+            "/api/sessions/{id}",
+            get(session_detail).delete(ollama::delete_chat),
+        )
+        .route("/api/sessions/{id}/requests", get(ollama::requests))
+        .route("/api/ollama", get(ollama::get).put(ollama::put))
+        .route("/api/ollama/cloud", put(ollama::answer))
         .route("/api/sessions/{id}/manifest", get(rules::session_manifest))
         .route("/api/sessions/{id}/flags", post(incidents::flag))
         .route("/api/home", get(left_off::home))

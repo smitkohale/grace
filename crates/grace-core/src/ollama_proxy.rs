@@ -16,8 +16,8 @@ use crate::resume::estimate_tokens;
 use crate::{Redactor, listed, panics, timefmt};
 use anyhow::{Context, Result, bail};
 use regex::Regex;
-use serde::Serialize;
-use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -57,7 +57,7 @@ pub struct Size {
 }
 
 /// What says how large the window is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowSource {
     /// The app asked for it.
@@ -76,7 +76,7 @@ pub struct Window {
     pub source: WindowSource,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
     Fits,
@@ -88,7 +88,7 @@ pub enum Fit {
 }
 
 /// A rule or decision that Ollama cuts, redacted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleAtRisk {
     pub id: String,
     pub text: String,

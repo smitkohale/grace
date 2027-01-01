@@ -334,8 +334,6 @@ pub const MIGRATIONS: &[&str] = &[
 
     CREATE TABLE saved_chats (
         session_ref INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-        -- Random, so the ID of a save that's gone never names a later one.
-        save_id TEXT NOT NULL UNIQUE,
         -- A web chat's page, without its query.
         url TEXT,
         -- A fingerprint of each message, to tell which chat a request to

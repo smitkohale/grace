@@ -22,7 +22,7 @@
 #[cfg(windows)]
 mod web_view;
 
-use grace_core::api::{self, ApiOptions};
+use grace_core::api::{self, ApiOptions, Beside};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
@@ -206,6 +206,11 @@ fn open_window(app: &AppHandle) {
     }
 }
 
+fn notify(app: &AppHandle, title: String, body: String) {
+    eprintln!("Grace notified: {title}");
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
 /// Reads new session data, re-checks rules and looks for broken ones. Notifies
 /// once per lost pinned rule, once per hand-off that lost rules, and once for
 /// all the rules found broken, even when a later step fails. The tray says
@@ -219,15 +224,11 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
         live::check(&mut store, &config, discovery, &mut found)?;
         Latest::read(&store)
     });
-    let notify = |title: String, body: String| {
-        eprintln!("Grace notified: {title}");
-        let _ = app.notification().builder().title(title).body(body).show();
-    };
     for alert in &found.alerts {
-        notify(alert.title(), alert.body());
+        notify(app, alert.title(), alert.body());
     }
     if let Some((title, body)) = incidents::notification(&found.incidents) {
-        notify(title, body);
+        notify(app, title, body);
     }
     if let Some(alert) = found.alerts.last()
         && let Ok(mut lost) = status.lost.lock()
@@ -273,10 +274,16 @@ fn main() {
                 ui: None,
                 cli: cli.clone(),
             };
+            // The Ollama proxy and the browser extension's own address.
+            let teller = app.handle().clone();
+            let beside = Beside {
+                tell: Arc::new(move |notice| notify(&teller, notice.title, notice.body)),
+                ..Beside::default()
+            };
             tauri::async_runtime::spawn(async move {
                 match tokio::net::TcpListener::from_std(listener) {
                     Ok(listener) => {
-                        let router = api::router(options);
+                        let router = api::router_with(options, beside);
                         if let Err(err) = api::run(listener, router, std::future::pending()).await {
                             eprintln!("Grace's engine stopped: {err}");
                         }

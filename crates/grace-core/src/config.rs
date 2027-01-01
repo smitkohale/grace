@@ -2,6 +2,7 @@
 //! anyone editing the file by hand keeps their comments and layout (toml_edit).
 
 use crate::ToolId;
+use crate::ollama_chats::Settings as OllamaProxy;
 use crate::providers::{Kind, Provider};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,9 @@ pub struct Config {
     /// The one that writes Grace's answers now. None at first.
     #[serde(default)]
     pub ai: Option<String>,
+    /// The Ollama proxy: whether it's on, and who may use it for what.
+    #[serde(default)]
+    pub ollama_proxy: OllamaProxy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +43,7 @@ impl Default for Config {
             tools: BTreeMap::new(),
             providers: BTreeMap::new(),
             ai: None,
+            ollama_proxy: OllamaProxy::default(),
         }
     }
 }
@@ -90,6 +95,7 @@ impl Config {
                 }
             }
         }
+        config.ollama_proxy = OllamaProxy::read(&doc);
         Ok(config)
     }
 
@@ -122,6 +128,7 @@ impl Config {
             set_bool(table, "enabled", tool.enabled);
         }
         self.save_ai(&mut doc)?;
+        self.ollama_proxy.write(&mut doc)?;
         let mut text = doc.to_string();
         if existing.is_none() {
             text.insert_str(0, HEADER);
@@ -159,7 +166,7 @@ fn set_bool(table: &mut toml_edit::Table, key: &str, flag: bool) {
 }
 
 /// Sets a value, keeping the comments and spacing around an existing one.
-fn set(table: &mut toml_edit::Table, key: &str, new: impl Into<toml_edit::Value>) {
+pub(crate) fn set(table: &mut toml_edit::Table, key: &str, new: impl Into<toml_edit::Value>) {
     match table.get_mut(key).and_then(|item| item.as_value_mut()) {
         Some(current) => {
             let decor = current.decor().clone();

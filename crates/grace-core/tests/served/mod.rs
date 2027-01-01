@@ -8,10 +8,11 @@ use grace_core::api::{self, ApiOptions};
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const TOKEN: &str = "test-token";
 
@@ -128,5 +129,69 @@ impl Server {
 
     pub fn store(&self) -> Store {
         Store::open(&self.home.join("grace.db")).unwrap()
+    }
+}
+
+/// A stand-in Ollama: `small:2b` runs here and has a window of 2,048 tokens,
+/// and every other model runs elsewhere. Returns where it is, and what it was
+/// asked besides what it says about models.
+pub fn ollama() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                let (mut head, mut length) = (String::new(), 0);
+                while !head.ends_with("\r\n\r\n") {
+                    let from = head.len();
+                    if reader.read_line(&mut head).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let line = head[from..].to_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body = String::from_utf8(body).unwrap();
+                let answer = match head.contains(" /api/show ") {
+                    true if body.contains("small:2b") => r#"{"parameters":"num_ctx 2048"}"#,
+                    true => r#"{"remote_host":"https://ollama.com:443"}"#,
+                    false => {
+                        log.lock().unwrap().push(body);
+                        "{}"
+                    }
+                };
+                let _ = write!(
+                    &stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{answer}",
+                    answer.len()
+                );
+            });
+        }
+    });
+    (addr, asked)
+}
+
+/// A port of this computer that's free right now.
+pub fn free() -> SocketAddr {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.local_addr().unwrap()
+}
+
+/// Looks again until `found` has something.
+pub fn soon<T>(mut found: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "never came");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }

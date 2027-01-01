@@ -21,7 +21,7 @@ Connecting it, from 2027-01-01. The maintainer asked for these parts to be joine
 
 - [x] 5. The profile, `grace pack` and the pack's API route
 - [x] 6. Ollama's cloud models: held until the person says yes
-- [ ] 7. Proxy requests as sessions, `grace proxy ollama`, the setting and its API, notifications
+- [x] 7. Proxy requests as sessions, `grace proxy ollama`, the setting and its API, notifications
 - [ ] 8. Grace's side of the browser extension: listener, pairing, packs, saved chats
 - [ ] 9. Checks and a review of the whole
 

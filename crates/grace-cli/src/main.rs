@@ -10,6 +10,7 @@ mod mcp;
 mod output;
 mod pack;
 mod problems;
+mod proxy;
 mod rules;
 mod suggest;
 
@@ -199,6 +200,12 @@ enum Command {
     /// A brief about a project to paste into ChatGPT, Claude, Gemini or any
     /// other chat: rules, decisions and where you left off.
     Pack(pack::Options),
+    /// Use Ollama through Grace, so she can keep your chats and say when a
+    /// model doesn't get your rules.
+    Proxy {
+        #[command(subcommand)]
+        action: proxy::Action,
+    },
     /// Which AI suits a job, with the facts and how it did in your projects.
     Suggest {
         /// What you want to do, in your own words.
@@ -424,6 +431,7 @@ fn main() -> ExitCode {
             no_scan,
         } => suggest::run(&job, free, local, json, no_scan),
         Command::Pack(options) => pack::run(options),
+        Command::Proxy { action } => proxy::run(action),
         Command::Serve {
             port,
             open,
