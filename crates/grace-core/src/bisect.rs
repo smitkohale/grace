@@ -12,6 +12,10 @@
 //! which takes at most log2(n) + 1 of the n points. A binary search can't see
 //! a break that comes and goes, so a few more points get a second look.
 //!
+//! Before anything is sent, [`estimate`] says what it can cost. The cap is held
+//! against the most each run could cost before it starts, so a search stops
+//! before passing it. Money is counted in millionths of a US dollar.
+//!
 //! What's put together here holds the person's whole chat, unredacted, so it
 //! is only for the model that had it before. It's never stored or shown.
 
@@ -67,6 +71,9 @@ pub struct Request {
     pub system: Value,
     pub tools: Value,
     pub messages: Vec<Value>,
+    /// The longest answer allowed, when the request says. [`find`] fills it in
+    /// from its settings when it doesn't.
+    pub max_output_tokens: Option<u64>,
 }
 
 /// The points before a break, in order.
@@ -82,6 +89,8 @@ struct Source {
     request: u64,
     shape: u64,
     messages: Vec<u64>,
+    /// How long the system prompt, tools and messages are together.
+    bytes: u64,
 }
 
 impl Points {
@@ -94,18 +103,34 @@ impl Points {
         &self.missing
     }
 
+    /// The models the points were sent to, so the ones that need a price.
+    pub fn models(&self) -> Vec<&str> {
+        let models = (0..self.ready.len()).map(|index| self.model(index));
+        models.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    fn params(&self, index: usize) -> &Value {
+        &self.lines[&self.sources[index].request]["params"]
+    }
+
+    fn model(&self, index: usize) -> &str {
+        self.params(index)["model"].as_str().unwrap_or_default()
+    }
+
     /// The request at one of the [`Points::ready`] points.
     pub fn request(&self, index: usize) -> Option<Request> {
         let source = self.sources.get(index)?;
         let shape = &self.lines[&source.shape]["shape"];
         let messages = source.messages.iter();
+        let params = self.params(index);
         Some(Request {
-            params: self.lines[&source.request]["params"].clone(),
+            params: params.clone(),
             system: shape["system"].clone(),
             tools: shape["tools"].clone(),
             messages: messages
                 .map(|line| self.lines[line]["message"].clone())
                 .collect(),
+            max_output_tokens: params["max_tokens"].as_u64(),
         })
     }
 }
@@ -133,21 +158,120 @@ pub struct Usage {
     pub output_tokens: u64,
 }
 
+/// What a model costs, in millionths of a US dollar for a million tokens: $5 is
+/// 5,000,000.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prices {
+    pub input: u64,
+    pub output: u64,
+}
+
+impl Prices {
+    fn cost(&self, usage: Usage) -> u64 {
+        let of = |tokens: u64, price: u64| u128::from(tokens) * u128::from(price);
+        let cost = of(usage.input_tokens, self.input) + of(usage.output_tokens, self.output);
+        u64::try_from(cost.div_ceil(1_000_000)).unwrap_or(u64::MAX)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// How often the model is asked at each point.
     pub runs: u32,
     /// How many more points to try once the search is over.
     pub second_looks: u32,
+    /// The longest answer allowed, for a request that doesn't say.
+    pub max_output_tokens: u64,
+    /// By model, as the request names it.
+    pub prices: BTreeMap<String, Prices>,
+    /// The most a search may cost, in millionths of a US dollar.
+    pub cap: u64,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
+impl Settings {
+    pub fn new(prices: BTreeMap<String, Prices>, cap: u64) -> Settings {
         Settings {
             runs: 3,
             second_looks: 2,
+            max_output_tokens: 32_000,
+            prices,
+            cap,
         }
     }
+
+    fn runs(&self) -> u32 {
+        self.runs.max(1)
+    }
+}
+
+/// What a search can take, before it starts. Costs are in millionths of a US
+/// dollar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Estimate {
+    /// The most points it tries, second looks included.
+    pub points: u32,
+    /// The most answers it asks for.
+    pub runs: u32,
+    /// With answers as long as a usual tool call.
+    pub likely: u64,
+    /// With the longest answers allowed, from the points that cost the most.
+    pub most: u64,
+}
+
+/// A usual answer: a few words and a tool call.
+const USUAL_OUTPUT_TOKENS: u64 = 1_000;
+/// How many bytes make a token: usually, and at the least that's likely.
+const USUAL_BYTES: u64 = 4;
+const FEWEST_BYTES: u64 = 2;
+
+/// What looking for the moment in `points` can cost. Nothing is sent.
+pub fn estimate(points: &Points, settings: &Settings) -> Result<Estimate> {
+    let costs = costs(points, settings)?;
+    let count = costs.len();
+    let search = count.checked_ilog2().map_or(0, |log| log + 1);
+    let tried = (search.saturating_add(settings.second_looks) as usize).min(count);
+    let runs = u64::from(settings.runs());
+    let mut most: Vec<u64> = costs.iter().map(|cost| cost.most).collect();
+    most.sort_unstable_by(|a, b| b.cmp(a));
+    let most = most[..tried].iter().sum::<u64>() * runs;
+    let likely = costs.iter().map(|cost| cost.likely).sum::<u64>();
+    Ok(Estimate {
+        points: tried as u32,
+        runs: (tried as u64 * runs) as u32,
+        likely: (likely * tried as u64 * runs).div_ceil(count.max(1) as u64),
+        most,
+    })
+}
+
+/// What one run costs at a point.
+struct Cost {
+    prices: Prices,
+    likely: u64,
+    most: u64,
+}
+
+fn costs(points: &Points, settings: &Settings) -> Result<Vec<Cost>> {
+    let mut costs = Vec::new();
+    for (index, source) in points.sources.iter().enumerate() {
+        let model = points.model(index);
+        let Some(&prices) = settings.prices.get(model) else {
+            bail!("Grace doesn't know what {model} costs.");
+        };
+        let max = points.params(index)["max_tokens"].as_u64();
+        let max = max.unwrap_or(settings.max_output_tokens);
+        let cost = |bytes: u64, output_tokens| {
+            prices.cost(Usage {
+                input_tokens: source.bytes.div_ceil(bytes),
+                output_tokens,
+            })
+        };
+        costs.push(Cost {
+            prices,
+            likely: cost(USUAL_BYTES, max.min(USUAL_OUTPUT_TOKENS)),
+            most: cost(FEWEST_BYTES, max),
+        });
+    }
+    Ok(costs)
 }
 
 /// How often the replays from one point broke the rule.
@@ -196,6 +320,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Stop {
+    /// One more run could have cost more than the cap leaves.
+    CapReached,
     /// What the model's provider said, redacted.
     ModelFailed { error: String },
 }
@@ -209,6 +335,11 @@ pub struct Moment {
     pub tried: Vec<Tally>,
     /// The points that can't be replayed.
     pub missing: Vec<Unreplayable>,
+    /// How many answers the model gave.
+    pub runs: u32,
+    /// What they cost, in millionths of a US dollar. An answer that failed
+    /// isn't in it, since nobody said what it took.
+    pub spent: u64,
 }
 
 /// A request in the store, before its text is read.
@@ -256,8 +387,9 @@ pub fn points(subject: &Subject) -> Result<Points> {
             .lines
             .insert(line_no, serde_json::from_str(&text).unwrap_or(Value::Null));
     }
+    let mut sizes = HashMap::new();
     for (point, source) in found {
-        match source.and_then(|source| whole(source, &points.lines)) {
+        match source.and_then(|source| whole(source, &points.lines, &mut sizes)) {
             Ok(source) => {
                 points.ready.push(point);
                 points.sources.push(source);
@@ -415,11 +547,17 @@ fn source(asked: &Asked, lists: &Lists) -> Result<Source, String> {
         request: asked.point.line_no,
         shape,
         messages: list.iter().flatten().copied().collect(),
+        bytes: 0,
     })
 }
 
 /// The same, once its lines are read: nothing may be missing from them.
-fn whole(source: Source, lines: &HashMap<u64, Value>) -> Result<Source, String> {
+/// `sizes` remembers how long each line's part of a request is.
+fn whole(
+    mut source: Source,
+    lines: &HashMap<u64, Value>,
+    sizes: &mut HashMap<u64, u64>,
+) -> Result<Source, String> {
     let line = |line_no: &u64| lines.get(line_no).unwrap_or(&Value::Null);
     let request = line(&source.request);
     let shape = &line(&source.shape)["shape"];
@@ -432,6 +570,15 @@ fn whole(source: Source, lines: &HashMap<u64, Value>) -> Result<Source, String> 
     let there = |message: &u64| line(message)["message"].is_object();
     if !source.messages.iter().all(there) {
         return Err("Part of it couldn't be read back.".to_string());
+    }
+    let length = |part: &Value| part.to_string().len() as u64;
+    let of_shape = sizes
+        .entry(source.shape)
+        .or_insert_with(|| length(&shape["system"]) + length(&shape["tools"]));
+    source.bytes = *of_shape;
+    for message in &source.messages {
+        let of_message = sizes.entry(*message);
+        source.bytes += *of_message.or_insert_with(|| length(&line(message)["message"]));
     }
     Ok(source)
 }
@@ -450,6 +597,7 @@ pub fn find(
             rule.id
         );
     };
+    let costs = costs(points, settings)?;
     let compiled = Compiled::new(check, &rule.applies_to)?;
     let orders = match check.kind {
         CheckKind::RequireBefore { .. } => orders(subject, points, &compiled)?,
@@ -462,8 +610,11 @@ pub fn find(
         replayer,
         compiled,
         orders,
+        costs,
         tallies: BTreeMap::new(),
         tried: Vec::new(),
+        runs: 0,
+        spent: 0,
     };
     let outcome = search.outcome();
     let tried = search.tried.iter();
@@ -472,6 +623,8 @@ pub fn find(
         outcome,
         tried: tried.map(|index| search.tallies[index].clone()).collect(),
         missing: points.missing.clone(),
+        runs: search.runs,
+        spent: search.spent,
     })
 }
 
@@ -530,9 +683,13 @@ struct Search<'a> {
     compiled: Compiled,
     /// By point.
     orders: Vec<OrderState>,
+    /// By point.
+    costs: Vec<Cost>,
     /// By point, for those tried.
     tallies: BTreeMap<usize, Tally>,
     tried: Vec<usize>,
+    runs: u32,
+    spent: u64,
 }
 
 impl Search<'_> {
@@ -613,20 +770,18 @@ impl Search<'_> {
 
     /// Replays a point, and says whether most runs broke the rule.
     fn breaks(&mut self, index: usize) -> Result<bool, Stop> {
-        let request = self.points.request(index).expect("a point that's ready");
+        let mut request = self.points.request(index).expect("a point that's ready");
+        request
+            .max_output_tokens
+            .get_or_insert(self.settings.max_output_tokens);
         let mut tally = Tally {
             point: self.points.ready[index].clone(),
             broke: 0,
             runs: 0,
             part: None,
         };
-        for _ in 0..self.settings.runs.max(1) {
-            let reply = self
-                .replayer
-                .next_action(&request)
-                .map_err(|err| Stop::ModelFailed {
-                    error: shown(&format!("{err:#}")),
-                })?;
+        for _ in 0..self.settings.runs() {
+            let reply = self.ask(index, &request)?;
             tally.runs += 1;
             if let Some(part) = self.broken_part(index, &reply) {
                 tally.broke += 1;
@@ -637,6 +792,21 @@ impl Search<'_> {
         self.tallies.insert(index, tally);
         self.tried.push(index);
         Ok(broke)
+    }
+
+    /// Asks the model once, if the cap has room for the most that can cost.
+    fn ask(&mut self, index: usize, request: &Request) -> Result<Reply, Stop> {
+        let cost = &self.costs[index];
+        if self.spent.saturating_add(cost.most) > self.settings.cap {
+            return Err(Stop::CapReached);
+        }
+        let reply = self.replayer.next_action(request);
+        let reply = reply.map_err(|err| Stop::ModelFailed {
+            error: shown(&format!("{err:#}")),
+        })?;
+        self.runs += 1;
+        self.spent = self.spent.saturating_add(cost.prices.cost(reply.usage));
+        Ok(reply)
     }
 
     /// What in an answer breaks the rule, if anything.

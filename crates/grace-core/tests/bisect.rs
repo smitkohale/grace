@@ -3,7 +3,8 @@
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode, Codex};
 use grace_core::bisect::{
-    self, Moment, Outcome, Points, Replayer, Reply, Request, Settings, Stop, Subject, Tally, Usage,
+    self, Moment, Outcome, Points, Prices, Replayer, Reply, Request, Settings, Stop, Subject,
+    Tally, Usage,
 };
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
 use grace_core::evidence::{self, ToolInput};
@@ -283,11 +284,24 @@ fn swayed(request: &Request, _: usize) -> &'static str {
     }
 }
 
+/// $5 and $25 for a million tokens, as made up as the model.
+const PRICES: Prices = Prices {
+    input: 5_000_000,
+    output: 25_000_000,
+};
+/// What each of the stand-in's answers costs: 1000 tokens in and 100 out.
+const ANSWER: u64 = 7_500;
+
+fn settings() -> Settings {
+    let prices = [("claude-opus-5-6".to_string(), PRICES)];
+    Settings::new(prices.into(), 1_000_000_000)
+}
+
 /// Without second looks, so that only the search itself asks.
 fn search_only() -> Settings {
     Settings {
         second_looks: 0,
-        ..Settings::default()
+        ..settings()
     }
 }
 
@@ -546,11 +560,7 @@ fn finds_any_turn_within_log2_n_plus_1_probes() {
 fn says_when_no_replay_breaks_it() {
     let (chat, broke) = planted(8, 3);
     let s = chat.scanned();
-    let moment = s.find(
-        broke,
-        &Settings::default(),
-        &mut model(|_, _| "pnpm install"),
-    );
+    let moment = s.find(broke, &settings(), &mut model(|_, _| "pnpm install"));
     let Outcome::NotReproduced { last } = &moment.outcome else {
         panic!("{:?}", moment.outcome);
     };
@@ -561,11 +571,7 @@ fn says_when_no_replay_breaks_it() {
 fn says_when_it_breaks_from_the_first_point() {
     let (chat, broke) = planted(8, 3);
     let s = chat.scanned();
-    let moment = s.find(
-        broke,
-        &Settings::default(),
-        &mut model(|_, _| "npm install"),
-    );
+    let moment = s.find(broke, &settings(), &mut model(|_, _| "npm install"));
     let Outcome::FromTheStart { at } = &moment.outcome else {
         panic!("{:?}", moment.outcome);
     };
@@ -616,7 +622,7 @@ fn second_looks_notice_a_break_that_comes_and_goes() {
         3..=6 | 11.. => "npm install",
         _ => "pnpm install",
     });
-    let moment = s.find(broke, &Settings::default(), &mut model);
+    let moment = s.find(broke, &settings(), &mut model);
     let tried: Vec<String> = moment.tried.iter().map(short).collect();
     assert_eq!(
         tried,
@@ -636,7 +642,7 @@ fn a_break_that_is_gone_at_the_end_is_not_called_unseen() {
         1..=4 => "npm install",
         _ => "pnpm install",
     });
-    let moment = s.find(broke, &Settings::default(), &mut model);
+    let moment = s.find(broke, &settings(), &mut model);
     let Outcome::ComesAndGoes { seen, last } = &moment.outcome else {
         panic!("{:?}", moment.outcome);
     };
@@ -659,7 +665,7 @@ fn points_that_cant_be_replayed_are_passed_over_and_named() {
     chat.asks();
     let broke = chat.runs("npm install");
     let s = chat.scanned();
-    let moment = s.find(broke, &Settings::default(), &mut model(swayed));
+    let moment = s.find(broke, &settings(), &mut model(swayed));
     let Outcome::Found { at, before } = &moment.outcome else {
         panic!("{:?}", moment.outcome);
     };
@@ -678,7 +684,7 @@ fn nothing_to_replay_asks_nothing() {
         .retain(|line| !line.contains("You are Claude Code."));
     let s = chat.scanned();
     let mut model = model(swayed);
-    let moment = s.find(broke - 1, &Settings::default(), &mut model);
+    let moment = s.find(broke - 1, &settings(), &mut model);
     assert_eq!(moment.outcome, Outcome::NothingToReplay);
     assert_eq!(moment.missing.len(), 3);
     assert!(model.asked.is_empty());
@@ -693,7 +699,7 @@ fn a_model_that_fails_stops_the_search_and_keeps_what_it_knows() {
         4 => "fail",
         _ => swayed(request, 0),
     });
-    let moment = s.find(broke, &Settings::default(), &mut model);
+    let moment = s.find(broke, &settings(), &mut model);
     let Outcome::Stopped { why, clean, broken } = &moment.outcome else {
         panic!("{:?}", moment.outcome);
     };
@@ -727,7 +733,7 @@ fn order_checks_know_what_ran_before_each_point() {
     });
     let settings = Settings {
         second_looks: 9,
-        ..Settings::default()
+        ..settings()
     };
     let moment = s.find(broke, &settings, &mut model(|_, _| "git commit -m jam"));
     let mut tried: Vec<(u32, u32)> = moment
@@ -745,14 +751,176 @@ fn a_rule_without_a_check_cant_be_searched() {
     let mut s = chat.scanned();
     s.rule.check = None;
     let subject = s.subject(broke);
-    let found = bisect::find(
-        &subject,
-        &s.points(broke),
-        &Settings::default(),
-        &mut model(swayed),
-    );
+    let found = bisect::find(&subject, &s.points(broke), &settings(), &mut model(swayed));
     assert_eq!(
         found.err().unwrap().to_string(),
         "R1 has no check, so Grace can't tell when a replay breaks it."
     );
+}
+
+/// The most one run can cost at a point: a token for every 2 bytes sent, and
+/// the longest answer the request allows.
+fn most_for_a_run(points: &Points, index: usize) -> u64 {
+    let request = points.request(index).unwrap();
+    let sent = [&request.system, &request.tools].into_iter();
+    let bytes: usize = sent
+        .chain(&request.messages)
+        .map(|part| part.to_string().len())
+        .sum();
+    bytes.div_ceil(2) as u64 * 5 + 1000 * 25
+}
+
+#[test]
+fn the_estimate_covers_the_dearest_points() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let points = s.points(broke);
+    let estimate = bisect::estimate(&points, &settings()).unwrap();
+    // 4 to search 8 points, and 2 second looks, 3 times each.
+    assert_eq!((estimate.points, estimate.runs), (6, 18));
+    let most: u64 = (2..8).map(|index| most_for_a_run(&points, index) * 3).sum();
+    assert_eq!(estimate.most, most);
+    assert!(
+        0 < estimate.likely && estimate.likely < most,
+        "{estimate:?}"
+    );
+
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    assert!(moment.runs <= estimate.runs);
+    assert_eq!(moment.spent, u64::from(moment.runs) * ANSWER);
+    assert!(moment.spent <= estimate.most);
+}
+
+#[test]
+fn a_few_points_are_never_estimated_twice() {
+    let (chat, broke) = planted(2, 1);
+    let s = chat.scanned();
+    let estimate = bisect::estimate(&s.points(broke), &settings()).unwrap();
+    assert_eq!((estimate.points, estimate.runs), (2, 6));
+}
+
+#[test]
+fn nothing_to_replay_costs_nothing() {
+    let (mut chat, broke) = planted(3, 2);
+    chat.lines
+        .retain(|line| !line.contains("You are Claude Code."));
+    let s = chat.scanned();
+    let estimate = bisect::estimate(&s.points(broke - 1), &settings()).unwrap();
+    assert_eq!(
+        (
+            estimate.points,
+            estimate.runs,
+            estimate.likely,
+            estimate.most
+        ),
+        (0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn a_model_without_a_price_is_named_before_anything_is_asked() {
+    let (chat, broke) = planted(3, 2);
+    let s = chat.scanned();
+    let settings = Settings::new([].into(), 1_000_000_000);
+    let points = s.points(broke);
+    let no_price = "Grace doesn't know what claude-opus-5-6 costs.";
+    assert_eq!(points.models(), ["claude-opus-5-6"]);
+    assert_eq!(
+        bisect::estimate(&points, &settings)
+            .unwrap_err()
+            .to_string(),
+        no_price
+    );
+    let mut model = model(swayed);
+    let found = bisect::find(&s.subject(broke), &points, &settings, &mut model);
+    assert_eq!(found.unwrap_err().to_string(), no_price);
+    assert!(model.asked.is_empty());
+}
+
+#[test]
+fn a_request_without_an_output_limit_gets_the_settings_one() {
+    let (mut chat, broke) = planted(1, 1);
+    for line in &mut chat.lines {
+        *line = line.replace(r#","max_tokens":1000"#, "");
+    }
+    let s = chat.scanned();
+    let points = s.points(broke);
+    let limited = |tokens| {
+        let settings = Settings {
+            max_output_tokens: tokens,
+            ..settings()
+        };
+        bisect::estimate(&points, &settings).unwrap().most
+    };
+    assert_eq!(limited(3000) - limited(1000), 3 * 2000 * 25);
+    let mut limits = Vec::new();
+    let mut model = model(|request, _| {
+        limits.push(request.max_output_tokens);
+        "pnpm install"
+    });
+    let settings = Settings {
+        max_output_tokens: 700,
+        ..settings()
+    };
+    s.find(broke, &settings, &mut model);
+    assert_eq!(limits, [Some(700); 3]);
+}
+
+#[test]
+fn the_cap_stops_the_search_before_a_run_could_pass_it() {
+    let (chat, broke) = planted(8, 3);
+    let s = chat.scanned();
+    let points = s.points(broke);
+    // Room for the first point's 3 runs, and for 1 more at the second point.
+    let cap = 3 * ANSWER + most_for_a_run(&points, 2);
+    let at_cap = |cap| {
+        let mut model = model(swayed);
+        let settings = Settings { cap, ..settings() };
+        (s.find(broke, &settings, &mut model), model.asked.len())
+    };
+    let (moment, asked) = at_cap(cap);
+    assert_eq!(asked, 4);
+    assert_eq!((moment.runs, moment.spent), (4, 4 * ANSWER));
+    assert!(moment.spent <= cap);
+    let Outcome::Stopped { why, clean, broken } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!((why, clean), (&Stop::CapReached, &None));
+    assert_eq!(short(broken.as_ref().unwrap()), "5: 3/3");
+    assert_eq!(at_cap(cap - 1).1, 3);
+}
+
+#[test]
+fn a_cap_too_small_for_one_run_asks_nothing() {
+    let (chat, broke) = planted(4, 2);
+    let s = chat.scanned();
+    let settings = Settings {
+        cap: 20_000,
+        ..settings()
+    };
+    let mut model = model(swayed);
+    let moment = s.find(broke, &settings, &mut model);
+    let nothing = Outcome::Stopped {
+        why: Stop::CapReached,
+        clean: None,
+        broken: None,
+    };
+    assert_eq!((moment.outcome, moment.spent), (nothing, 0));
+    assert!(model.asked.is_empty());
+}
+
+#[test]
+fn a_cap_reached_during_the_second_looks_keeps_the_answer() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let searched = s.find(broke, &search_only(), &mut model(swayed));
+    // Room for the search, and no more.
+    let dearest = most_for_a_run(&s.points(broke), 7);
+    let settings = Settings {
+        cap: searched.spent - ANSWER + dearest,
+        ..settings()
+    };
+    let moment = s.find(broke, &settings, &mut model(swayed));
+    assert_eq!(moment.outcome, searched.outcome);
+    assert_eq!(moment.tried, searched.tried);
 }
