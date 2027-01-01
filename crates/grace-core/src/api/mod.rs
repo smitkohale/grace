@@ -95,6 +95,8 @@ struct AppState {
     scan: Mutex<ScanJob>,
     /// Ask Grace's answers that are on their way.
     answers: chat::Answers,
+    /// The Quick checks that are being asked, and how they went.
+    checks: quick_check::Checks,
     /// The Ollama proxy, which runs beside the API when it's on.
     ollama: crate::ollama_switch::Switch,
     /// What the browser extension talks to, on an address of its own.
@@ -142,6 +144,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         opts,
         scan: Mutex::new(ScanJob::default()),
         answers: chat::Answers::default(),
+        checks: quick_check::Checks::default(),
     });
     beside::start(&state);
     Router::new()
@@ -253,6 +256,11 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         .route(
             "/api/projects/{id}/quick-check",
             get(quick_check::recent).post(quick_check::ask),
+        )
+        .route("/api/projects/{id}/quick-check/now", get(quick_check::now))
+        .route(
+            "/api/projects/{id}/quick-check/stop",
+            post(quick_check::stop),
         )
         .route(
             "/api/projects/{id}/quick-check/plan",

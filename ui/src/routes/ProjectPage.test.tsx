@@ -27,6 +27,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       addRule: vi.fn(),
       overview: vi.fn(),
       tasks: vi.fn(),
+      memory: vi.fn(async () => ({ findings: [], unread: [] })),
+      quickNow: vi.fn(async () => ({ now: null, offer: null })),
       startScan: vi.fn(async () => ({ started: true })),
       scanStatus: vi.fn(async () => ({
         running: false,

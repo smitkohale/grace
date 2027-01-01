@@ -5,9 +5,10 @@
 
 use crate::incidents::{self, IncidentState};
 use crate::manifest::{self, Status};
+use crate::memory_check::Source;
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
 use crate::{BoundaryKind, Redactor, TaskStatus, ToolId, timefmt};
-use crate::{handoff, paths, process, redact, tasks};
+use crate::{handoff, memory_watch, paths, process, redact, tasks};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -29,7 +30,7 @@ const DAY_MS: i64 = 86_400_000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Home {
     /// Open problems, then the rules lost today: in a hand-off, or pinned
-    /// ones at another context change.
+    /// ones at another context change. Then memories that go against a rule.
     pub needs_a_look: Vec<NeedsALook>,
     /// Rules were checked today, and every one reached the AI at each context
     /// change since midnight, and at each session's latest one.
@@ -66,6 +67,14 @@ pub enum NeedsALook {
         mark: String,
         tool: ToolId,
         rules: Vec<LostRule>,
+        project_id: i64,
+        project: String,
+    },
+    /// An AI's memory that goes against rules or decisions (spec §8.8).
+    Memory {
+        source: Source,
+        /// Their IDs.
+        rules: Vec<String>,
         project_id: i64,
         project: String,
     },
@@ -279,6 +288,7 @@ pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
         }
         needs_a_look.extend(in_handoff);
         needs_a_look.extend(lost_today(store, project, &today, &named)?);
+        needs_a_look.extend(against_rules(store, project)?);
     }
     Ok(Home {
         all_reached_today: needs_a_look.is_empty() && all_reached(store, &today)?,
@@ -587,6 +597,18 @@ fn lost_in_handoff(
         project_id: project.id,
         project: project.name.clone(),
     }))
+}
+
+/// The AIs whose memory goes against the project's rules, one thing each.
+fn against_rules(store: &Store, project: &ProjectRow) -> Result<Vec<NeedsALook>> {
+    let open = memory_watch::worth_a_look(store, &project.path)?;
+    let named = open.into_iter().map(|(source, rules)| NeedsALook::Memory {
+        source,
+        rules,
+        project_id: project.id,
+        project: project.name.clone(),
+    });
+    Ok(named.collect())
 }
 
 /// The pinned rules a project's latest session has lost, except the ones in

@@ -15,6 +15,7 @@ import { PickBrain } from "./routes/PickBrain";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
+import { QuickCheck } from "./routes/QuickCheck";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
 import { Suggest } from "./routes/Suggest";
@@ -113,6 +114,13 @@ export function App() {
             {(params) => (
               <AppShell>
                 <HandoffPage key={params.mark} mark={params.mark} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/quick-check">
+            {(params) => (
+              <AppShell>
+                <QuickCheck key={params.id} id={Number(params.id)} />
               </AppShell>
             )}
           </Route>

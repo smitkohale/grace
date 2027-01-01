@@ -247,6 +247,12 @@ function look(item: NeedsALook): { key: string; href: string; text: string } {
           item.project,
         ),
       };
+    case "memory":
+      return {
+        key: `memory-${item.project_id}-${item.source}`,
+        href: `/projects/${item.project_id}`,
+        text: t.memory.look(t.memory.sources[item.source], item.rules, item.project),
+      };
   }
 }
 

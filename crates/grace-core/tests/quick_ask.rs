@@ -472,3 +472,35 @@ fn knows_how_long_a_chat_is() {
     s.codex_chat(&[used, compacted]);
     assert_eq!(chat(&s, ToolId::Codex), None, "it's shorter now");
 }
+
+#[test]
+fn offers_a_check_after_a_compaction_until_its_checked() {
+    let mut s = Setup::new();
+    let offer = |s: &Setup| quick::offer(&s.store, &s.config, &s.project()).unwrap();
+    let off = ToolConfig { enabled: false };
+    s.config.tools.insert("codex".into(), off);
+    assert_eq!(offer(&s), None, "it wasn't compacted");
+    s.claude_chat(&[json!({
+        "type": "system", "subtype": "compact_boundary", "uuid": "c1",
+        "sessionId": CLAUDE_CHAT, "cwd": s.project, "version": "2.1.330",
+        "timestamp": "2027-01-01T09:30:00.000Z", "content": "Conversation compacted",
+        "compactMetadata": { "trigger": "auto", "preTokens": 150_000, "postTokens": 9_000 },
+    })]);
+    let offered = offer(&s).unwrap();
+    assert_eq!(offered.ai, ToolId::ClaudeCode);
+    assert_eq!(offered.session.session_id, CLAUDE_CHAT);
+    assert_eq!(offered.compacted_at, "2027-01-01T09:30:00.000Z");
+
+    let asked = |at: &str| {
+        let sql = "INSERT INTO quick_checks
+            (project_path, session_id, ai, asked_at, asked, knew, missed, counts)
+            VALUES (?1, ?2, 'claude_code', ?3, 2, 2, '[]', 1)";
+        let path = s.project().path;
+        let conn = rusqlite::Connection::open(s.env.grace_home.join("grace.db")).unwrap();
+        conn.execute(sql, [path.as_str(), CLAUDE_CHAT, at]).unwrap();
+    };
+    asked("2027-01-01T09:10:00.000Z");
+    assert!(offer(&s).is_some(), "that was before");
+    asked("2027-01-01T09:40:00.000Z");
+    assert_eq!(offer(&s), None);
+}

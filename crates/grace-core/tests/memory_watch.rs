@@ -10,6 +10,7 @@ use grace_core::keep::Keep;
 use grace_core::live;
 use grace_core::memory_check as mem;
 use grace_core::memory_watch::{self as watch, Look};
+use grace_core::resume::{self, NeedsALook};
 use grace_core::scan;
 use grace_core::store::Store;
 use std::fs;
@@ -381,4 +382,96 @@ fn the_live_check_looks_at_memories_too() {
     let mut again = live::Found::default();
     live::check(&mut s.store, &s.config, &s.env, &mut again).unwrap();
     assert!(again.memories.is_empty(), "{again:?}");
+}
+
+// Home and the notification.
+
+const SURE: &str = "# Memory\n\n- Use npm.\n";
+
+impl Setup {
+    /// What Home says about memories: whose, and which rules.
+    fn on_home(&self) -> Vec<(mem::Source, Vec<String>)> {
+        let home = resume::home(&self.store, 1_800_000_000_000, 0).unwrap();
+        let named = home.needs_a_look.into_iter().filter_map(|item| match item {
+            NeedsALook::Memory {
+                source,
+                rules,
+                project,
+                ..
+            } => {
+                assert_eq!(project, "Maple & Moss");
+                Some((source, rules))
+            }
+            _ => None,
+        });
+        named.collect()
+    }
+}
+
+#[test]
+fn home_names_what_grace_is_sure_about_until_its_dealt_with() {
+    let mut s = Setup::new();
+    s.claude(NPM);
+    s.look();
+    assert_eq!(s.on_home(), [], "only likely");
+
+    s.claude(SURE);
+    let found = s.look().findings.remove(0);
+    let named = [(mem::Source::ClaudeCode, vec!["R1".to_string()])];
+    assert_eq!(s.on_home(), named);
+
+    for dismissed in [true, false] {
+        watch::dismiss(&s.store, &s.project, &found.finding.key, "R1", dismissed).unwrap();
+        assert_eq!(s.on_home().is_empty(), dismissed);
+    }
+
+    let (places, home) = (s.places(), s.env.grace_home.clone());
+    let key = &found.finding.key;
+    let plan = mem::plan_removal(&places, &s.project, key).unwrap();
+    let project = s.project.clone();
+    let removed = watch::take_out(&mut s.store, &home, &places, &project, key, &plan.token);
+    assert_eq!(s.on_home(), [], "taken out, and not looked at since");
+    s.look();
+    assert_eq!(s.on_home(), []);
+
+    changes::undo_group(&mut s.store, &home, removed.unwrap().group_id).unwrap();
+    s.look();
+    assert_eq!(s.on_home(), named);
+}
+
+#[test]
+fn home_names_an_ai_once_with_every_rule() {
+    let s = Setup::new();
+    s.rules(|keep| {
+        keep.add_rule("Use tabs, never spaces.", false).unwrap();
+    });
+    s.claude("# Memory\n\n- Use npm.\n- Always use npm.\n- Use spaces.\n");
+    assert!(s.look().findings.len() >= 2);
+    let rules = vec!["R1".to_string(), "R2".to_string()];
+    assert_eq!(s.on_home(), [(mem::Source::ClaudeCode, rules)]);
+}
+
+#[test]
+fn notifies_once_and_only_when_sure() {
+    let mut s = Setup::new();
+    let check = |s: &mut Setup| {
+        let mut found = live::Found::default();
+        live::check(&mut s.store, &s.config, &s.env, &mut found).unwrap();
+        watch::notification(&found.memories)
+    };
+    s.claude(NPM);
+    assert_eq!(check(&mut s), None, "only likely");
+    s.claude(SURE);
+    let (title, body) = check(&mut s).unwrap();
+    assert_eq!(title, "Claude Code's memory goes against R1");
+    assert_eq!(
+        body,
+        "Maple & Moss: it says “Use npm.” Open Grace to see what to do."
+    );
+    assert_eq!(check(&mut s), None, "said once");
+
+    s.claude("# Memory\n\n- Use npm.\n- Always use npm.\n- Use only npm.\n");
+    let (title, body) = check(&mut s).unwrap();
+    assert_eq!(title, "2 memories go against your rules");
+    assert_eq!(body, "In Maple & Moss. Open Grace to see what to do.");
 }
