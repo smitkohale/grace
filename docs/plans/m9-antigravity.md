@@ -32,7 +32,7 @@
 
 **Judging**
 - **Nothing is remembered from earlier looks.** Grace could keep "arrived" from when she saw an earlier request, but that proof is gone from the file, so she says "not on record".
-- **The AI's own words don't count as proof.** A tool's result does, as with Codex.
+- **Only the instructions and the requests count as proof.** The AI's own words don't, nor does a tool's result: that one could be Grace's own refusal, which quotes the rule. For Codex a tool's result does count, which may be worth another look.
 - **PowerShell or Bash:** Antigravity doesn't say which shell it uses, so a project on a drive means PowerShell, as for Codex.
 
 **Settings**
@@ -56,7 +56,9 @@
 - A command's output is shown only if Antigravity's log has it.
 - When a refused call is made again later with the same input, Grace can take the second for refused too, because the hook isn't told the call's ID. Claude Code has the same problem when its ID is missing.
 - After a compaction, pinned rules aren't sent again: Antigravity has no event for it.
-- Undoing the Fix it that added the hook takes the hook out, even if another project has come to rely on it.
+- When Antigravity's index can't be read, Grace reads no chats from that product until it can, and says so. Otherwise a helper's words could pass for the person's.
+- A helper chat that isn't in the index yet counts as the person's until the next scan. A broken rule found meanwhile stays on the list.
+- Undoing the Fix it that added the hook leaves the hook while any project still has a block or the note on.
 
 ## To try in the real app, on Windows
 
