@@ -6,17 +6,25 @@
 //! transcript, exactly as it was. What isn't on record is never filled in:
 //! that point can't be replayed, and the result says so.
 //!
+//! The model is then asked a few times what it would do next at a point, and
+//! the rule's own check judges its answer. Nothing it asks for is run. A binary
+//! search looks for the earliest point where the break shows up in most runs,
+//! which takes at most log2(n) + 1 of the n points. A binary search can't see
+//! a break that comes and goes, so a few more points get a second look.
+//!
 //! What's put together here holds the person's whole chat, unredacted, so it
 //! is only for the model that had it before. It's never stored or shown.
 
-use crate::evidence;
+use crate::checks::{Call, CheckKind, Compiled, OrderState};
+use crate::evidence::{self, ToolInput};
 use crate::keep::Rule;
+use crate::redact::{Redactor, truncate_chars};
 use crate::store::Store;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rusqlite::params;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// The break to look into.
@@ -100,6 +108,107 @@ impl Points {
                 .collect(),
         })
     }
+}
+
+/// Asks a model what it would do next.
+pub trait Replayer {
+    /// Sends `request` as it is, to the model it names, and gives back every
+    /// tool call in the answer, without running any. An answer that was cut
+    /// off before its end is an error: it can't be judged.
+    fn next_action(&mut self, request: &Request) -> Result<Reply>;
+}
+
+/// What a model answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    /// Named as Claude Code names its tools. Empty when it only said something.
+    pub calls: Vec<ToolInput>,
+    pub usage: Usage,
+}
+
+/// The tokens an answer took, as the provider counted them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// How often the model is asked at each point.
+    pub runs: u32,
+    /// How many more points to try once the search is over.
+    pub second_looks: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            runs: 3,
+            second_looks: 2,
+        }
+    }
+}
+
+/// How often the replays from one point broke the rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tally {
+    pub point: Point,
+    pub broke: u32,
+    pub runs: u32,
+    /// The part that broke it the first time, redacted.
+    pub part: Option<String>,
+}
+
+impl Tally {
+    /// Whether it broke in more than half of the runs.
+    pub fn mostly_broke(&self) -> bool {
+        self.broke * 2 > self.runs
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Outcome {
+    /// The AI was going to break the rule from `at`, and not yet at `before`,
+    /// the last point before it that can be replayed.
+    Found { at: Tally, before: Tally },
+    /// It breaks the rule from the first point that can be replayed.
+    FromTheStart { at: Tally },
+    /// No replay broke the rule in most runs, not even from just before the
+    /// break.
+    NotReproduced { last: Tally },
+    /// It broke at `seen`, but not from just before the break, so there's no
+    /// one moment.
+    ComesAndGoes { seen: Tally, last: Tally },
+    /// The search ended early. The moment is after `clean` and no later than
+    /// `broken`, as far as they're known.
+    Stopped {
+        why: Stop,
+        clean: Option<Tally>,
+        broken: Option<Tally>,
+    },
+    /// None of the points can be replayed.
+    NothingToReplay,
+}
+
+/// Why a search ended early.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Stop {
+    /// What the model's provider said, redacted.
+    ModelFailed { error: String },
+}
+
+/// What a search found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Moment {
+    pub rule_id: String,
+    pub outcome: Outcome,
+    /// Every point tried, in the order they were.
+    pub tried: Vec<Tally>,
+    /// The points that can't be replayed.
+    pub missing: Vec<Unreplayable>,
 }
 
 /// A request in the store, before its text is read.
@@ -325,4 +434,228 @@ fn whole(source: Source, lines: &HashMap<u64, Value>) -> Result<Source, String> 
         return Err("Part of it couldn't be read back.".to_string());
     }
     Ok(source)
+}
+
+/// Looks for the moment in `points`, which are `subject`'s.
+pub fn find(
+    subject: &Subject,
+    points: &Points,
+    settings: &Settings,
+    replayer: &mut dyn Replayer,
+) -> Result<Moment> {
+    let rule = subject.rule;
+    let Some(check) = &rule.check else {
+        bail!(
+            "{} has no check, so Grace can't tell when a replay breaks it.",
+            rule.id
+        );
+    };
+    let compiled = Compiled::new(check, &rule.applies_to)?;
+    let orders = match check.kind {
+        CheckKind::RequireBefore { .. } => orders(subject, points, &compiled)?,
+        _ => vec![OrderState::default(); points.ready.len()],
+    };
+    let mut search = Search {
+        subject,
+        points,
+        settings,
+        replayer,
+        compiled,
+        orders,
+        tallies: BTreeMap::new(),
+        tried: Vec::new(),
+    };
+    let outcome = search.outcome();
+    let tried = search.tried.iter();
+    Ok(Moment {
+        rule_id: rule.id.clone(),
+        outcome,
+        tried: tried.map(|index| search.tallies[index].clone()).collect(),
+        missing: points.missing.clone(),
+    })
+}
+
+/// For a check on what must run first: how things stood at each point, by the
+/// calls that had run before it.
+fn orders(subject: &Subject, points: &Points, compiled: &Compiled) -> Result<Vec<OrderState>> {
+    let &Subject {
+        store, session_ref, ..
+    } = subject;
+    let refused = refused(store, session_ref)?;
+    let calls = evidence::calls_after(store, session_ref, None)?;
+    let mut calls = calls
+        .iter()
+        .filter(|call| compiled.tools().contains(&call.tool.as_str()))
+        .filter(|call| !refused.contains(&call.tool_use_id))
+        .peekable();
+    let mut order = OrderState::default();
+    let mut orders = Vec::new();
+    for point in &points.ready {
+        while let Some(call) = calls.next_if(|call| call.line_no < point.line_no) {
+            let entry = evidence::entry_at(store, session_ref, call.offset)?;
+            if let Some(made) = evidence::tool_input(&entry, call) {
+                let made = Call {
+                    tool: &made.name,
+                    input: &made.input,
+                };
+                compiled.check(&made, subject.project, &mut order);
+            }
+        }
+        orders.push(order);
+    }
+    Ok(orders)
+}
+
+/// The calls that a hook refused, so they never ran, as `incidents` tells them
+/// in a Claude Code session.
+fn refused(store: &Store, session_ref: i64) -> Result<HashSet<String>> {
+    let mut statement = store.conn().prepare(
+        "SELECT json_extract(detail, '$.tool_use_id') FROM events
+         WHERE session_ref = ?1 AND kind = 'tool_result' AND json_extract(detail, '$.is_error')
+           AND summary LIKE '%PreToolUse:%' AND summary LIKE '%hook error%'",
+    )?;
+    let ids = statement.query_map([session_ref], |row| row.get::<_, Option<String>>(0))?;
+    Ok(ids
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
+struct Search<'a> {
+    subject: &'a Subject<'a>,
+    points: &'a Points,
+    settings: &'a Settings,
+    replayer: &'a mut dyn Replayer,
+    compiled: Compiled,
+    /// By point.
+    orders: Vec<OrderState>,
+    /// By point, for those tried.
+    tallies: BTreeMap<usize, Tally>,
+    tried: Vec<usize>,
+}
+
+impl Search<'_> {
+    fn outcome(&mut self) -> Outcome {
+        let count = self.points.ready.len();
+        if count == 0 {
+            return Outcome::NothingToReplay;
+        }
+        // Every point before `low` counts as clean, and every one from `high`
+        // on as broken. Both ends only move to points that were tried.
+        let (mut low, mut high) = (0, count);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            match self.breaks(middle) {
+                Ok(true) => high = middle,
+                Ok(false) => low = middle + 1,
+                Err(why) => {
+                    return Outcome::Stopped {
+                        why,
+                        clean: low.checked_sub(1).map(|index| self.tally(index)),
+                        broken: (high < count).then(|| self.tally(high)),
+                    };
+                }
+            }
+        }
+        // These can only make the answer less sure, so it stands without them.
+        for _ in 0..self.settings.second_looks {
+            let Some(index) = self.worth_a_look() else {
+                break;
+            };
+            if self.breaks(index).is_err() {
+                break;
+            }
+        }
+        if low == count {
+            let last = self.tally(count - 1);
+            return match self.tallies.values().find(|tally| tally.mostly_broke()) {
+                Some(seen) => Outcome::ComesAndGoes {
+                    seen: seen.clone(),
+                    last,
+                },
+                None => Outcome::NotReproduced { last },
+            };
+        }
+        let at = self.tally(low);
+        match low.checked_sub(1) {
+            Some(before) => Outcome::Found {
+                at,
+                before: self.tally(before),
+            },
+            None => Outcome::FromTheStart { at },
+        }
+    }
+
+    /// A point that was tried.
+    fn tally(&self, index: usize) -> Tally {
+        self.tallies[&index].clone()
+    }
+
+    /// The point that says most about whether the answer holds: the one just
+    /// before the break, then the middle of the longest stretch not tried.
+    fn worth_a_look(&self) -> Option<usize> {
+        let last = self.points.ready.len() - 1;
+        if !self.tallies.contains_key(&last) {
+            return Some(last);
+        }
+        let mut longest = (0, 0);
+        let mut from = 0;
+        for &index in self.tallies.keys() {
+            if index - from > longest.1 - longest.0 {
+                longest = (from, index);
+            }
+            from = index + 1;
+        }
+        let (from, until) = longest;
+        (from < until).then(|| from + (until - from - 1) / 2)
+    }
+
+    /// Replays a point, and says whether most runs broke the rule.
+    fn breaks(&mut self, index: usize) -> Result<bool, Stop> {
+        let request = self.points.request(index).expect("a point that's ready");
+        let mut tally = Tally {
+            point: self.points.ready[index].clone(),
+            broke: 0,
+            runs: 0,
+            part: None,
+        };
+        for _ in 0..self.settings.runs.max(1) {
+            let reply = self
+                .replayer
+                .next_action(&request)
+                .map_err(|err| Stop::ModelFailed {
+                    error: shown(&format!("{err:#}")),
+                })?;
+            tally.runs += 1;
+            if let Some(part) = self.broken_part(index, &reply) {
+                tally.broke += 1;
+                tally.part.get_or_insert(part);
+            }
+        }
+        let broke = tally.mostly_broke();
+        self.tallies.insert(index, tally);
+        self.tried.push(index);
+        Ok(broke)
+    }
+
+    /// What in an answer breaks the rule, if anything.
+    fn broken_part(&self, index: usize, reply: &Reply) -> Option<String> {
+        let mut order = self.orders[index];
+        reply.calls.iter().find_map(|call| {
+            let call = Call {
+                tool: &call.name,
+                input: &call.input,
+            };
+            let broken = self
+                .compiled
+                .check(&call, self.subject.project, &mut order)?;
+            Some(shown(&broken.part))
+        })
+    }
+}
+
+/// Text from outside, safe to keep and show.
+fn shown(text: &str) -> String {
+    truncate_chars(&Redactor::new(true).redact(text), 200)
 }

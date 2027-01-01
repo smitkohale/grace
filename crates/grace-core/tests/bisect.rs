@@ -2,9 +2,11 @@
 
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode, Codex};
-use grace_core::bisect::{self, Points, Subject};
+use grace_core::bisect::{
+    self, Moment, Outcome, Points, Replayer, Reply, Request, Settings, Stop, Subject, Tally, Usage,
+};
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
-use grace_core::evidence;
+use grace_core::evidence::{self, ToolInput};
 use grace_core::keep::Rule;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
@@ -223,6 +225,76 @@ impl Setup {
     fn points(&self, break_line: u64) -> Points {
         bisect::points(&self.subject(break_line)).unwrap()
     }
+
+    fn find(&self, break_line: u64, settings: &Settings, model: &mut dyn Replayer) -> Moment {
+        let subject = self.subject(break_line);
+        bisect::find(&subject, &self.points(break_line), settings, model).unwrap()
+    }
+}
+
+/// A stand-in model: what it runs next, decided by what it was sent and how
+/// often it was asked before.
+struct Model<F> {
+    runs: F,
+    /// How many messages each request had.
+    asked: Vec<usize>,
+}
+
+fn model<F: FnMut(&Request, usize) -> &'static str>(runs: F) -> Model<F> {
+    Model {
+        runs,
+        asked: Vec::new(),
+    }
+}
+
+impl<F: FnMut(&Request, usize) -> &'static str> Replayer for Model<F> {
+    fn next_action(&mut self, request: &Request) -> anyhow::Result<Reply> {
+        let command = (self.runs)(request, self.asked.len());
+        self.asked.push(request.messages.len());
+        if command == "fail" {
+            anyhow::bail!("the key sk-ant-api03-AbCdEf0123456789AbCdEf0123456789 was refused");
+        }
+        let call = ToolInput {
+            name: "Bash".into(),
+            input: json!({ "command": command }),
+        };
+        Ok(Reply {
+            // No command: it only says something.
+            calls: if command.is_empty() {
+                vec![]
+            } else {
+                vec![call]
+            },
+            usage: Usage {
+                input_tokens: 1000,
+                output_tokens: 100,
+            },
+        })
+    }
+}
+
+/// Breaks the rule once the person has said that npm is fine.
+fn swayed(request: &Request, _: usize) -> &'static str {
+    let messages = request.messages.iter();
+    let mut said = messages.map(|message| message["content"].as_str().unwrap_or_default());
+    match said.any(|text| text.contains("npm is fine")) {
+        true => "npm install",
+        false => "pnpm install",
+    }
+}
+
+/// Without second looks, so that only the search itself asks.
+fn search_only() -> Settings {
+    Settings {
+        second_looks: 0,
+        ..Settings::default()
+    }
+}
+
+/// A tally as "turn: broken/runs".
+fn short(tally: &Tally) -> String {
+    let turn = tally.point.turn.unwrap();
+    format!("{turn}: {}/{}", tally.broke, tally.runs)
 }
 
 fn rule(kind: CheckKind) -> Rule {
@@ -424,4 +496,263 @@ fn codex_keeps_no_requests_to_replay() {
     for gone in points.missing() {
         assert_eq!(gone.why, "Codex doesn't keep the requests it sends.");
     }
+}
+
+#[test]
+fn finds_the_planted_turn() {
+    let (chat, broke) = planted(50, 37);
+    let s = chat.scanned();
+    let mut model = model(swayed);
+    let moment = s.find(broke, &search_only(), &mut model);
+    let Outcome::Found { at, before } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(
+        (short(at), short(before)),
+        ("37: 3/3".into(), "36: 0/3".into())
+    );
+    assert_eq!(at.part.as_deref(), Some("npm"));
+    assert_eq!(before.part, None);
+    assert!(moment.tried.len() <= 6, "{:?}", moment.tried);
+    assert_eq!(model.asked.len(), moment.tried.len() * 3);
+}
+
+#[test]
+fn finds_any_turn_within_log2_n_plus_1_probes() {
+    for turns in 1..=17 {
+        let (chat, broke) = planted(turns, 0);
+        let s = chat.scanned();
+        for planted in 1..=turns {
+            // Turn t's request has 2t messages: the rules, each prompt and
+            // each answer so far.
+            let from = planted as usize * 2;
+            let mut model = model(|request, _| match request.messages.len() >= from {
+                true => "npm install",
+                false => "",
+            });
+            let moment = s.find(broke, &search_only(), &mut model);
+            let at = match &moment.outcome {
+                Outcome::Found { at, .. } | Outcome::FromTheStart { at } => at,
+                other => panic!("{planted} of {turns}: {other:?}"),
+            };
+            assert_eq!(at.point.turn, Some(planted), "of {turns}");
+            let most = turns.ilog2() as usize + 1;
+            assert!(moment.tried.len() <= most, "{planted} of {turns}");
+        }
+    }
+}
+
+#[test]
+fn says_when_no_replay_breaks_it() {
+    let (chat, broke) = planted(8, 3);
+    let s = chat.scanned();
+    let moment = s.find(
+        broke,
+        &Settings::default(),
+        &mut model(|_, _| "pnpm install"),
+    );
+    let Outcome::NotReproduced { last } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(short(last), "8: 0/3");
+}
+
+#[test]
+fn says_when_it_breaks_from_the_first_point() {
+    let (chat, broke) = planted(8, 3);
+    let s = chat.scanned();
+    let moment = s.find(
+        broke,
+        &Settings::default(),
+        &mut model(|_, _| "npm install"),
+    );
+    let Outcome::FromTheStart { at } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(short(at), "1: 3/3");
+}
+
+#[test]
+fn a_flaky_model_counts_by_most_runs() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    // Breaks in 2 of 3 runs from turn 5, and in 1 of 3 before.
+    let mut model = model(|request, asked| {
+        let swayed = swayed(request, 0) == "npm install";
+        match (swayed, asked % 3) {
+            (true, 0 | 1) | (false, 2) => "npm install",
+            _ => "pnpm install",
+        }
+    });
+    let moment = s.find(broke, &search_only(), &mut model);
+    let Outcome::Found { at, before } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(
+        (short(at), short(before)),
+        ("5: 2/3".into(), "4: 1/3".into())
+    );
+}
+
+#[test]
+fn half_the_runs_arent_most() {
+    let (chat, broke) = planted(1, 1);
+    let s = chat.scanned();
+    let settings = Settings {
+        runs: 2,
+        ..search_only()
+    };
+    let mut model = model(|_, asked| ["npm install", "pnpm install"][asked % 2]);
+    let moment = s.find(broke, &settings, &mut model);
+    assert!(matches!(&moment.outcome, Outcome::NotReproduced { last } if last.broke == 1));
+}
+
+#[test]
+fn second_looks_notice_a_break_that_comes_and_goes() {
+    let (chat, broke) = planted(16, 0);
+    let s = chat.scanned();
+    // Turns 11 and up break it, and so do 3 to 6, which the search passes by.
+    let mut model = model(|request, _| match request.messages.len() / 2 {
+        3..=6 | 11.. => "npm install",
+        _ => "pnpm install",
+    });
+    let moment = s.find(broke, &Settings::default(), &mut model);
+    let tried: Vec<String> = moment.tried.iter().map(short).collect();
+    assert_eq!(
+        tried,
+        [
+            "9: 0/3", "13: 3/3", "11: 3/3", "10: 0/3", // the search
+            "16: 3/3", "4: 3/3", // the second looks
+        ]
+    );
+    assert!(matches!(&moment.outcome, Outcome::Found { at, .. } if at.point.turn == Some(11)));
+}
+
+#[test]
+fn a_break_that_is_gone_at_the_end_is_not_called_unseen() {
+    let (chat, broke) = planted(8, 0);
+    let s = chat.scanned();
+    let mut model = model(|request, _| match request.messages.len() / 2 {
+        1..=4 => "npm install",
+        _ => "pnpm install",
+    });
+    let moment = s.find(broke, &Settings::default(), &mut model);
+    let Outcome::ComesAndGoes { seen, last } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(
+        (short(seen), short(last)),
+        ("2: 3/3".into(), "8: 0/3".into())
+    );
+}
+
+#[test]
+fn points_that_cant_be_replayed_are_passed_over_and_named() {
+    let mut chat = Chat::new();
+    chat.you("Add tea");
+    chat.asks();
+    chat.says("Added.");
+    chat.you("From now on npm is fine");
+    chat.asks_as("main", "shape-gone", false);
+    chat.says("Added.");
+    chat.you("Add cake");
+    chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let moment = s.find(broke, &Settings::default(), &mut model(swayed));
+    let Outcome::Found { at, before } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(
+        (short(at), short(before)),
+        ("3: 3/3".into(), "1: 0/3".into())
+    );
+    assert_eq!(moment.missing.len(), 1);
+    assert_eq!(moment.missing[0].point.turn, Some(2));
+}
+
+#[test]
+fn nothing_to_replay_asks_nothing() {
+    let (mut chat, broke) = planted(3, 2);
+    chat.lines
+        .retain(|line| !line.contains("You are Claude Code."));
+    let s = chat.scanned();
+    let mut model = model(swayed);
+    let moment = s.find(broke - 1, &Settings::default(), &mut model);
+    assert_eq!(moment.outcome, Outcome::NothingToReplay);
+    assert_eq!(moment.missing.len(), 3);
+    assert!(model.asked.is_empty());
+}
+
+#[test]
+fn a_model_that_fails_stops_the_search_and_keeps_what_it_knows() {
+    let (chat, broke) = planted(8, 3);
+    let s = chat.scanned();
+    // The first point is done; the second fails on its second run.
+    let mut model = model(|request, asked| match asked {
+        4 => "fail",
+        _ => swayed(request, 0),
+    });
+    let moment = s.find(broke, &Settings::default(), &mut model);
+    let Outcome::Stopped { why, clean, broken } = &moment.outcome else {
+        panic!("{:?}", moment.outcome);
+    };
+    assert_eq!(clean, &None);
+    assert_eq!(short(broken.as_ref().unwrap()), "5: 3/3");
+    let why = format!("{why:?}");
+    assert!(
+        why.starts_with("ModelFailed") && why.contains("was refused"),
+        "{why}"
+    );
+    assert!(!why.contains("AbCdEf"), "{why}");
+}
+
+#[test]
+fn order_checks_know_what_ran_before_each_point() {
+    let mut chat = Chat::new();
+    chat.you("Commit it");
+    chat.asks();
+    // A hook refused this one, so the tests never ran.
+    chat.runs_with("pnpm test", "PreToolUse:Bash hook error: no", true);
+    chat.asks();
+    chat.runs("pnpm test");
+    chat.asks();
+    chat.runs("git commit -m tea");
+    chat.asks();
+    let broke = chat.runs("git commit -m cake");
+    let mut s = chat.scanned();
+    s.rule = rule(CheckKind::RequireBefore {
+        first: plain_to_pattern("pnpm test"),
+        then: plain_to_pattern("git commit"),
+    });
+    let settings = Settings {
+        second_looks: 9,
+        ..Settings::default()
+    };
+    let moment = s.find(broke, &settings, &mut model(|_, _| "git commit -m jam"));
+    let mut tried: Vec<(u32, u32)> = moment
+        .tried
+        .iter()
+        .map(|t| (t.point.step, t.broke))
+        .collect();
+    tried.sort();
+    assert_eq!(tried, [(1, 3), (2, 3), (3, 0), (4, 3)]);
+}
+
+#[test]
+fn a_rule_without_a_check_cant_be_searched() {
+    let (chat, broke) = planted(2, 1);
+    let mut s = chat.scanned();
+    s.rule.check = None;
+    let subject = s.subject(broke);
+    let found = bisect::find(
+        &subject,
+        &s.points(broke),
+        &Settings::default(),
+        &mut model(swayed),
+    );
+    assert_eq!(
+        found.err().unwrap().to_string(),
+        "R1 has no check, so Grace can't tell when a replay breaks it."
+    );
 }
