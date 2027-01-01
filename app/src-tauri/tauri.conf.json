@@ -7,7 +7,7 @@
     "frontendDist": "../../ui/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "node ../scripts/prepare-sidecar.mjs && pnpm -C ../ui dev",
-    "beforeBuildCommand": "node ../scripts/licenses.mjs && node ../scripts/prepare-sidecar.mjs && pnpm -C ../ui build"
+    "beforeBuildCommand": "node ../scripts/licenses.mjs && pnpm -C ../ui build && node ../scripts/prepare-sidecar.mjs"
   },
   "app": {
     "windows": [

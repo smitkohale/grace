@@ -21,6 +21,10 @@ Ask Grace about your work on any screen, and see which AI suits a job. It works 
 - Grace reads your sessions again once after this update, so she can search them.
 - After this update, an older Grace can't open her data any more.
 
+### Fixed
+
+- `grace serve` from an installed Grace opened a page that said her web UI isn't built yet. It now opens Grace.
+
 ## Not released yet: Hand-off
 
 Start in Claude Code, carry on in Codex, and see that your rules came along. Grace now reads Codex too, and shows where a rule got lost between the two. None of this uses AI.
