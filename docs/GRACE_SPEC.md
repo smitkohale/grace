@@ -181,7 +181,7 @@ grace/
   - CLI commands for power users and automation.
   - `grace hook <tool> <event>`: the fast path that agent hooks call.
   - `grace mcp claude-code|codex`: MCP server over stdio, which those AIs start with each chat.
-  - `grace serve`: local API plus the embedded UI (`ui/dist` via `rust-embed`), for headless or remote machines.
+  - `grace serve`: local API plus the embedded UI (`ui/dist-packed` via `rust-embed`, gzipped), for headless or remote machines.
   - `grace proxy ollama` (M6).
 - **Desktop app (Tauri):**
   - Tray icon and main window.

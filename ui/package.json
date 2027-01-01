@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/pack.mjs",
     "preview": "vite preview",
     "lint": "biome check .",
     "format": "biome check --write .",

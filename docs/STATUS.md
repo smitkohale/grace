@@ -405,10 +405,11 @@ Built test-first on `m5-ask-grace`, a commit or more per task; `docs/plans/m5.md
 
 - **Done:** Ask Grace on every screen and as `grace chat`, with no AI, Ollama, or the person's own API key; keys in the system's keychain; the preview; tasks from the chat; Suggest an AI and `grace suggest`.
 - **For real:** Ollama with `qwen3.5:2b` on this laptop, with Grace's way to the internet blocked. It answered from the notes, 9 to 18 s to the first word. A model this small doesn't always name its sources, and Grace says so then. Ollama and the model were deleted afterwards.
-- **Sizes:** the CLI is 14.1 MB on Windows, 12.7 MB on Linux and 8.3 MB on a Mac (limit 15). The Mac installer would be 22.5 MB, over the limit of 20, so the release now compresses it more: 17.3 MB.
+- **Sizes:** the CLI is 12.5 MB on Windows and about 13.9 MB on Linux (limit 15). It was 15.6 MB on Linux until its pages were gzipped, which GitHub's check caught. The Mac's was 8.3 MB without the pages, which add under 1 MB. The Mac installer would be 22.5 MB, over the limit of 20, so the release now compresses it more: 17.3 MB.
 - **Speed:** Home's data 23 ms, slowest 48 (limit 250). A hook's own time 9.5 ms at p95 (limit 30). Search in 100 MB of sessions 16 ms, slowest 25 (limit 100). 100 MB read in 0.8 s from Claude Code and 1.9 s from Codex (limit 10); the whole first scan of 100 MB, with the search index, took 11.7 s. Memory with the window open on setup: 149 MB (limit 250).
 - **The fresh review** found 12 problems, all fixed (`docs/plans/m5.md`, Task 9).
-- **Checked:** 684 Rust tests, 230 UI tests, 43 end-to-end tests, lint, licenses, and the desktop app's lint, on Windows. GitHub runs them on all three systems with the pull request.
+- **Checked:** 684 Rust tests, 230 UI tests, 43 end-to-end tests, lint, licenses, and the desktop app's lint, on Windows. GitHub runs the Rust tests on all three systems.
+- **The end-to-end check that kept failing on GitHub** (M4's last run on `main` too): the tests that open every screen drew live 3D Grace each time, without a graphics card, and ran out of their minute. They now use her flat picture (`withFlatGrace` in `ui/e2e/accessibility.spec.ts`).
 - **The security checklist's searches** pass on this branch, and no commit has a private email address.
 - **Not tried for real:** a cloud AI (that needs someone's API key; tests use a stand-in), the Mac and Linux apps by hand, and the release step that makes the Mac installer smaller, which first runs with the next release. It worked in a trial on GitHub.
 - **The model catalog ages:** its facts are from 2027-01-01, and Suggest an AI says so when one is older than 60 days. Read them again before a release.
@@ -439,7 +440,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
    - Press **Trust** on Codex's Hooks page after turning a block on.
 
 10. A model as judge for rules without checks (spec §8.3), left out of M5 with the plan. It would send whole sessions to a model, so it needs its own design first.
-11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 12.7 MB.
+11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 13.9 MB on Linux.
 
 **Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.

@@ -1,10 +1,11 @@
-//! The web UI (`ui/dist`), embedded into the binary for `grace serve`.
+//! The web UI embedded into the binary for `grace serve`.
+//! `ui/scripts/pack.mjs` makes `ui/dist-packed`, with the larger files gzipped.
 
 use grace_core::api::{UiAssets, UiFile};
 use std::sync::Arc;
 
 #[derive(rust_embed::RustEmbed)]
-#[folder = "../../ui/dist"]
+#[folder = "../../ui/dist-packed"]
 #[allow_missing = true]
 struct Ui;
 
@@ -12,6 +13,7 @@ pub fn ui() -> UiAssets {
     Arc::new(|path: &str| {
         let file = Ui::get(path)?;
         Some(UiFile {
+            gzip: file.data.starts_with(&[0x1f, 0x8b]),
             bytes: file.data,
             mime: mime_for(path),
         })

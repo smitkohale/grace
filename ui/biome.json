@@ -5,6 +5,7 @@
       "**",
       "!**/node_modules",
       "!**/dist",
+      "!**/dist-packed",
       "!**/test-results",
       "!**/playwright-report",
       "!public/licenses.json"
