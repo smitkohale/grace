@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull request 12), from the plan the maintainer approved that day (`docs/plans/m5.md`). Next: M6, which starts with a plan and the maintainer's OK. Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2027-01-01. M5 was built from start to end ("M5 progress"). The session before, on 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** the engine parts of M6 (Everywhere), M7 (Safety) and M8 (Find the moment) are built and joined on `claude/join-m6-m7-m8`, in one pull request to `main` that waits for the maintainer's yes. They have no screens yet ("M6, M7 and M8 progress"). M9's scoreboard engine is being built on a branch of its own, `claude/m9-scoreboard`. Next: that yes, the tries on a real computer (Queue item 12), and the screens. Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2027-01-01. The five branches with M6, M7 and M8's engine parts were joined and reviewed ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -37,6 +37,8 @@
 - **No Apple developer account** (maintainer, 2027-01-01): it costs $99 a year. The Chrome Web Store's one-time fee of about $5 is accepted, as an exception to R16.
 - **Medium effort for Grace's sessions** (maintainer, 2027-01-01), from now on.
 - **M5's plan approved** (maintainer, 2027-01-01), with every recommended answer (`docs/plans/m5.md`).
+- **M6, M7, M8 and M9's engine parts started side by side** (maintainer, 2027-01-01), each in its own session, ahead of rule R2's usual plan and OK for each milestone. Their plans were written as they were built. The maintainer also approved joining the five branches for M6 to M8 into one pull request. Merging that into `main` needs their own yes.
+- **Rust 1.89 is the oldest version that builds Grace** (2027-01-01), up from 1.88, for Safe stop's file locks.
 
 ## Discovery findings (2026-11-27)
 
@@ -415,6 +417,32 @@ Built test-first on `m5-ask-grace`, a commit or more per task; `docs/plans/m5.md
 - **Found at the end, and fixed:** the installers' own CLI was built before Grace's pages, so `grace serve` from an installed Grace, 0.3.0 included, only says that they aren't built yet. The window was never affected. The pages are built first now, and `scripts/prepare-sidecar.mjs` stops a release without them. Each installer grows by up to 0.8 MB, and the Mac's, which holds two CLIs, by up to 1.6 MB: about 19 MB by my estimate, still within 20.
 - **The model catalog ages:** its facts are from 2027-01-01, and Suggest an AI says so when one is older than 60 days. Read them again before a release.
 
+## M6, M7 and M8 progress (2027-01-01)
+
+Built in five sessions side by side, then joined on `claude/join-m6-m7-m8`. Everything works through the API and mostly on the command line. **There are no screens**, so nothing is in the changelog yet.
+
+| Part | What works | Plan |
+|---|---|---|
+| M6 packs, Ollama proxy, the extension's side of Grace | `grace pack`, `grace proxy ollama`, pairing, saved chats | `docs/plans/m6-packs-proxy.md` |
+| M6 browser extension | Inserting a pack and saving a chat, in Chromium on made-up pages | `docs/plans/m6-extension.md` |
+| M7 Memory check, Quick check | After each scan; `grace memory`, `grace quick-check` | `docs/plans/m7-memory-quick.md`; screens in `m7-screens.md` |
+| M7 Safe stop | The switch, hooks in both AIs, `grace safe-stop`, `grace checkpoints`, the MCP tool | `docs/plans/m7-safe-stop.md` |
+| M8 Find the moment, the core | Rebuilds requests and searches, with a stand-in model. Nothing uses it yet | `docs/plans/m8-core.md` |
+
+- **M8 on real chats:** on the maintainer's real Claude Code chats, `87d8c36` rebuilt 6,578 of 6,578 requests in 16 chats with none missed, in 24.7 seconds, printing only counts. Whether a provider accepts a rebuilt request is untested, and needs the maintainer's yes.
+- **Where the branches clashed:** the lists of modules, commands and routes (both sides stay), the database's migrations (M6 has 11, Memory check 12), and `fingerprint.rs` (M8's hashing in parts, with `main`'s newer way to cut blocks). A test takes a database from M5 up and compares it with a fresh one.
+- **Two parts that each worked, but not together,** each fixed with a test: saving a web chat hid a project's open tasks, and hid on Home that a hand-off had lost rules.
+- **The review of the whole** found more, all fixed with tests:
+  - Safe stop: going back could delete a file whose name git refuses to keep, such as `git~1`, while the undo didn't have it. Six smaller ones are in its plan.
+  - Secrets in quotes inside a tool call's arguments stayed readable in the chats Grace keeps from Ollama. The fix is in the redactor, so it counts for every AI. What Grace stored before isn't redacted again.
+  - Ollama may search the web for a model on this computer, which would send words out. Such a request now waits for a yes too.
+  - A saved web chat could be marked as breaking a rule, and got a made-up reason. It can't be marked any more.
+- **The real extension with the real Grace,** by hand on made-up pages: pairing, inserting, saving, Undo and unpairing worked for all three sites.
+- **Checked on Linux:** 1,060 Rust tests, 231 UI tests, 43 end-to-end tests, the extension's 60 tests and 11 end to end, lint, licenses, and the desktop app's lint. One Rust test, `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, fails for root, which the cloud container runs as, and passes there as an ordinary user. Windows and macOS: only GitHub's checks on the pull request.
+- **The CLI was too large:** 15.67 MB on Linux, over the limit of 15. Releases are now built for size (`opt-level = "s"`): 11.50 MB. Reading takes about an eighth longer, far from any limit: 100 MB from Claude Code in 0.8 s and from Codex in 1.5 s (limit 10), a hook's own time 6.3 ms at p95 (limit 30), search 16 ms at most (limit 100). With Safe stop on or off, its hook takes 4.3 ms when there's nothing to do. A checkpoint of 10,000 files takes 0.9 s, and going back with 1,000 changed files 1.2 s, syncing included.
+- **Found while checking dependencies:** three new advisories for zbus, Linux only, which `main` has too (the security checklist). None of these branches added a Rust dependency.
+- **The app doesn't notify** about memories yet, and a notification about Ollama opens the app but not the right page.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
@@ -443,6 +471,34 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 10. A model as judge for rules without checks (spec §8.3), left out of M5 with the plan. It would send whole sessions to a model, so it needs its own design first.
 11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 13.9 MB on Linux.
 
+12. Maintainer, together with an agent: try the parts of M6, M7 and M8 on a real computer. Use throwaway projects and chats. Items marked "yes" spend tokens or send something, so they need your yes first.
+    - **Context packs:** paste one into ChatGPT, Claude and Gemini, and look whether its size suits them.
+    - **Ollama proxy,** with a real Ollama:
+      - a long chat with rules in the first message, and one with rules in the system message. Compare Grace's report with `ollama ps`;
+      - a cloud model (yes): nothing may leave before the yes;
+      - whether Ollama searches the web for a local model when a request has a `web_search` tool, which Grace holds from memory of how it works.
+    - **Browser extension,** on the real chatgpt.com, claude.ai and gemini.google.com, signed in, in Chrome or Edge: the 15 minutes of steps in `extension/README.md`. Does it find every message, does a long pack go in whole, and does Ctrl+Z take out only the pack?
+    - **Memory check,** on that computer only (R9):
+      - the name of Claude Code's memory folder for a project with spaces, accents, a worktree and a Windows drive letter;
+      - which of Codex's two folders is there, whether `applies_to` has the whole path, and whether an entry that was taken out comes back;
+      - what claude-mem's `project` holds, and reading its database while it runs;
+      - how many of the findings are right.
+    - **Quick check** (yes), with Claude Code and with Codex:
+      - the original chat's file stays byte for byte the same, no new chat shows up, and the real tokens are close to the estimate;
+      - the copy has what the chat had, and doesn't load the rules again;
+      - on Windows, `claude.cmd` and `codex.cmd` start with the empty argument and the JSON setting intact, and stopping stops what they started;
+      - on a Mac, the app finds `claude` and `codex` although it was opened from the Dock.
+    - **Safe stop,** above all on Windows:
+      - going back while a file is open in Word or Excel, or locked by the virus scanner: everything is put back;
+      - paths over 260 letters, a network share, OneDrive, a worktree on another drive, read-only files, and `readme.md` renamed to `README.md`;
+      - `core.autocrlf=true` with files of both kinds;
+      - the first checkpoint of a big project with the virus scanner on. When one takes over 2 seconds, the command goes ahead on time, no `git.exe` stays behind, and the note is there;
+      - the three hooks started by Claude Code and by Codex for real, with a space in the user's name, and no console window flashing up;
+      - whether both know `"async": true`;
+      - `grace safe-stop back` in PowerShell, Command Prompt and Git Bash, which may not count as a terminal;
+      - Undo of the switch, and uninstalling, with Safe stop on in two projects.
+    - **Find the moment** (yes): whether a provider accepts a rebuilt request as it is.
+
 **Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
 - Auto-update: Tauri's updater with signed manifests on GitHub Releases, checking at most once a day.
@@ -450,7 +506,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - Docs: a README demo GIF. Done 2026-12-11: `CHANGELOG.md`, from 0.0.1 to 0.2.0 (each release dates its entry when it's tagged), and `docs/ARCHITECTURE.md`, how the code fits together as of 0.2.0, which replaces `docs/HANDOFF.md` §4 as the code map.
 - Pick the registry name before the first published package.
 - A faster first start: the window took 1.46 s and the page 2.43 s when Windows didn't have the web view in memory yet, against the 1 s budget (M2 progress, "The Windows install check"). Not looked into yet. One idea: the first check of your sessions may compete with the web view for the disk.
-- Maintainer: OK the zbus update, for the Linux finding in the security checklist. It raises the Rust version needed to build Grace from 1.85 to 1.87 and adds one crate, `zcheapstr`. The same Rust version lets field-offset, also Linux only, move off the version its authors withdrew.
+- Maintainer: OK the zbus update, for the Linux finding in the security checklist. It adds one crate, `zcheapstr`. The Rust version it needs (1.87) is no obstacle any more, since Grace needs 1.89. The same goes for field-offset, also Linux only, which can move off the version its authors withdrew.
 - Found on 2026-12-29, while preparing the signing application:
   - **Crash reports.** Done 2026-12-31, not released yet. On Windows, if the web view that draws Grace's window crashed, its report could go to Microsoft and hold some of what was open. Grace now makes the WebView2 environment herself (`app/src-tauri/src/web_view.rs`) with `IsCustomCrashReportingEnabled` on, so WebView2 keeps the reports on the computer. The maintainer OK'd `webview2-com` and `windows` as direct dependencies (R6) and unsafe code in that one file; the app's `Cargo.toml` denies it everywhere else. No new crates, and the app's program grew by 23.5 KB.
     - **Checked on this machine,** in release builds with made-up data, against the version before it (WebView2 159). The web view's own command line gained `--edge-webview-disable-crash-reporting=1` and nothing else changed in it. A forced crash of the page left a 5.8 MB report in `EBWebView\Crashpad\reports`, and Grace kept running.
@@ -495,12 +551,16 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M3 Where you left off: built (`docs/plans/m3.md`).
 - M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
 - M5 Ask Grace and Suggest an AI: built (`docs/plans/m5.md`), on `main` since 2027-01-01.
-- M6–M9 as in the spec. Then the public beta and the launch.
+- M6 Everywhere, M7 Safety, M8 Find the moment: the engine parts are built and joined, in a pull request. Left: their screens, Find the moment's connection to the AIs, and Queue item 12.
+- M9 Scoreboard: its engine is being built on `claude/m9-scoreboard`. Support for more AI tools is still to come.
+- Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
 
 ## Open questions
 
+- M7's screens: the four questions in `docs/plans/m7-screens.md`.
+- Safe stop's limits: are 2 seconds, 50 checkpoints, 7 and 30 days, and 100 MB right?
 - Should Grace supply a free AI key of her own, with a limit, for certain users? Not decided on 2027-01-01, so nothing is built for it. In M5 each person connects their own key.
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
 - macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the public beta?

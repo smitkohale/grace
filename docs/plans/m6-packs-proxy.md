@@ -93,6 +93,8 @@ Rules are found as Grace writes them: `[R1] …` at the start of a line, in AGEN
 - **At most 64 connections** at once; the next gets a 503.
 - **The sink gets what was asked, not the answer.** An app sends the whole chat each time, so earlier answers are in it, and only the last one is missing.
 
+- **Ollama can search the web for a model,** also one on this computer, by asking its own servers. A request with such a tool (`web_search…`) is held like one to a cloud model, under the name "web search". That newer versions do this is from memory and wasn't tried.
+
 ## Known limits
 
 - **Ollama's own word** is all Grace has for where a model runs. If a later version names it in another way, and the model's name doesn't say so either, Grace won't notice. Look at this again with each large release of Ollama.
@@ -128,7 +130,8 @@ Tried by hand on 2027-01-01, not in the tests: the built extension from `claude/
 ## Limits of these parts
 
 - **Deleting `grace.db` by hand** leaves the files in `chats/` behind, and nothing reads them back in.
-- **A saved web chat counts as the project's last session.** The card then has no changed files, as for any session without edits.
+- **A saved web chat counts as the project's last session.** The card then has no changed files, as for any session without edits. Open tasks and a hand-off that lost rules stay, since 2027-01-01's review.
+- **A saved web chat can't be said to break a rule,** because nothing says what it received.
 - **`grace proxy ollama` and the app** can't both have the proxy's address. The second one says so.
 - **The address of a saved web chat** is stored, but no API returns it yet.
 - **`config.toml`** has no lock. Two changes in the same instant from two places (the app and the CLI) can lose one. That was so before.

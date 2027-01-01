@@ -54,7 +54,7 @@ If a step fails, everything is moved back. If even that fails, the message names
 - **Only the project's folder.** In a bigger repository, files outside the folder are neither kept nor changed.
 - **Going back stops** on another branch than the checkpoint's, during a merge, rebase, cherry-pick or revert, with unsolved conflicts, in a sparse checkout, and when something Grace doesn't keep is in the way.
 - **A checkpoint made during a merge or rebase** brings back the files, and leaves what's staged alone.
-- **What isn't in a checkpoint is never touched by going back either:** ignored files, credential files, other repositories inside the project (submodules too), files over 100 MB, files that can't be read, names that aren't Unicode, and on Windows, links.
+- **What isn't in a checkpoint is never touched by going back either:** ignored files, credential files, other repositories inside the project (submodules too), files over 100 MB, files that can't be read, names that aren't Unicode or that git refuses, and on Windows, links.
 - **Credential files** are those in `paths::is_credential_file`, and also private keys and the logins of common tools (`.npmrc`, `.netrc`, `id_rsa`, `*.pem` and so on), by name. Grace doesn't open them.
 - **`.grace/` stays as it is.** So does any `.claude/settings.local.json`, which holds Grace's hooks. Rules are the person's. One they added because of what the AI did shouldn't vanish when they go back.
 - **Limits:** the newest 50 checkpoints for each folder, and every one from the last 7 days. The ones made before going back are kept for 30 days and aren't counted, since they can hold the only copy of someone's work.
@@ -75,6 +75,20 @@ If a step fails, everything is moved back. If even that fails, the message names
 - **`git stash drop` and `git stash clear`** lose the stashes. A checkpoint holds files, not stashes.
 - **A worktree that was removed.** Its checkpoints stay for a while, but only git can show them.
 - **Not the contents, but what's around them:** for a file that appears again, who may read it goes back to the system's default. Times, extra attributes and empty folders aren't kept. `git add -N` comes back as an empty staged file.
+
+- **A clock that is wrong by weeks.** Checkpoints go by their time. If it's far ahead while `prune` runs, old ones go too early; if it was ahead once, later ones carry that date.
+
+## Found in the review of the joined parts (2027-01-01), and fixed
+
+Each has a test in `checkpoints.rs` or `safe_stop.rs`, except the syncing, which was only checked to work.
+
+- Git leaves a file called `git~1`, `.git.` and the like out of a tree with only a warning. Going back then deleted it, and the undo didn't have it. Such files are named now and left alone.
+- Nothing was synced to the disk before the originals went. Going back now syncs the undo checkpoint and the files first. Windows can't sync what git had stored earlier.
+- One checkpoint that a power cut damaged hid all the others. Now only that one is missing, and its name goes after 7 days.
+- A folder whose only file changed was made again, with looser rights.
+- Files in a folder that can be listed but not entered, and files that differ from another only in capitals in a repository copied from Windows, were left out without a word.
+- Going back lost git's `skip-worktree` and `assume-unchanged` marks.
+- Going back to another checkpoint hid that an earlier one had been cut off.
 
 ## Good to know
 

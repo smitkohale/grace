@@ -403,9 +403,15 @@ pub fn go_back(
     card: Option<&Card>,
     now_ms: i64,
 ) -> Result<WentBack> {
+    // Whether this brings back what one that was cut off had taken away. After
+    // any other, those files are still missing, and Grace goes on saying so.
+    let left = checkpoints::cut_off(folder).unwrap_or_default();
+    let brings_back = left.iter().any(|one| one.undo.as_deref() == Some(id));
     let restored = checkpoints::restore(folder, id, seen, yes, now_ms)?;
-    // The person saw what was left of one that was cut off, and chose this.
-    let settled = checkpoints::settle(folder).map(drop);
+    let settled = match brings_back {
+        true => checkpoints::settle(folder).map(drop),
+        false => Ok(()),
+    };
     let told = tell(grace_home, folder, id, &restored, card, now_ms);
     let problem = settled.and(told).err().map(|err| format!("{err:#}"));
     Ok(WentBack { restored, problem })

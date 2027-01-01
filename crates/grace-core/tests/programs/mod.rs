@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A folder of stand-ins, to use as the only one on PATH.
 pub struct Programs(pub PathBuf);
@@ -45,7 +45,7 @@ impl Programs {
 
     #[cfg(unix)]
     fn install(&self, name: &str) {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../grace-core/tests/programs/ai.sh")
             .canonicalize()
             .unwrap();
