@@ -17,12 +17,12 @@
 - [x] 5. Broken rules, "Where I left off", "Continue in…".
 - [x] 6. Hooks and Grace's MCP server: off, shown, backed up, undoable, "not tried in the real app".
 - [x] 7. The command line, the API, and names in the UI's lists.
-- [ ] 8. Checks, the speed of a large scan, and the documents.
+- [x] 8. Checks, the speed of a large scan, and the documents.
 
 ## Choices, for the maintainer to change
 
 **Reading**
-- **A chat is read whole each time it changes.** Antigravity changes steps it has already written, so reading on from the end would miss that. One changed chat of about 1 MB takes 37 ms.
+- **A chat is read whole each time it changes.** Antigravity changes steps it has already written, so reading on from the end would miss that. One changed chat of about 1 MB takes 29 ms.
 - **Grace reads a copy.** Even a read-only look at a database in use can write beside it, so she copies the `.db` and its `-wal` to a private temporary folder, reads that and deletes it. A copy that a stopped Grace left is deleted after an hour.
 - **A finding cites Antigravity's own step number,** counted from 0 as in its files, where the other tools have a line.
 - **Helper chats are left out,** as Codex's are. Only Antigravity's index says which they are. In an index of a newer version Grace still trusts the column `parent_conversation_id`, since its name says what it is.
@@ -70,7 +70,18 @@
 6. Let Antigravity ask Grace, under Connections. Does it start `grace mcp antigravity` in the project's folder? If not, Grace can't tell which project is meant.
 7. **Continue in Antigravity**, with the note pasted by hand. Does the hand-off's page say what arrived?
 
-RESULTS_HERE
+## What was checked
+
+On Linux, in a cloud container, with made-up chats only:
+
+- **Passed:** formatting, clippy, 765 Rust tests, 232 UI tests, lint, 43 end-to-end tests in Chromium, licenses, and clippy for the Linux desktop app.
+- **Known failure:** `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, because the container runs as root.
+- **Clippy for Windows** passes for the engine, the CLI and their tests. SQLite and the other C code were replaced by stand-ins, so no Windows program was built or run.
+- **Speed** (release build): 200 made-up chats, 237 MB with their logs, were scanned for the first time in 4.5 s. With nothing new it took 5 ms, and with one chat changed 29 ms. 100 MB of Claude Code's sessions took 0.5 s, and of Codex's 1.2 s. Home's data: 16 ms. A hook's own time, measured with Claude Code's: 2.8 ms at p95.
+- **Size:** the Linux CLI is 14.1 MB of 15.
+- **A fresh review** found seven problems, all fixed, six of them with tests. The seventh, a busy chat copied again for every call, has none.
+
+Not checked: the tests on Windows and macOS, memory with the window open, `cargo deny` (not installed here), the Windows desktop app, and anything in a real Antigravity. Opening a pull request would run GitHub's checks on all three systems.
 
 ## For STATUS.md
 
