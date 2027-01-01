@@ -193,8 +193,7 @@ test("a Quick check says what's missing, then its cost, asks, and names what was
 
   // Pinned rules are asked about first, so R2 is.
   standIn("1. R2\n2. I don't know");
-  await open(page, `#/projects/${project.id}/quick-check`);
-  await page.reload();
+  await page.getByRole("button", { name: "Try again" }).click();
   const ask = page.getByRole("button", { name: "Ask now" });
   await expect(ask).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(/^About 9,\d+ tokens: 9,000 for your chat so far/)).toBeVisible();

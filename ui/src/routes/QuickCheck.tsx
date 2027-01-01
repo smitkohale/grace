@@ -211,6 +211,16 @@ function Before({
             {t.quick.ask}
           </BusyButton>
         )}
+        {plan.isError && (
+          <BusyButton
+            size="lg"
+            icon={RefreshCw}
+            busy={plan.isFetching}
+            onClick={() => void plan.refetch()}
+          >
+            {t.start.retry}
+          </BusyButton>
+        )}
         <Button asChild variant="ghost" size="lg">
           <Link href={`/projects/${id}`}>{t.quick.notNow}</Link>
         </Button>

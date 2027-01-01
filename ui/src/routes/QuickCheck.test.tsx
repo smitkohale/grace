@@ -153,6 +153,12 @@ describe("QuickCheck", () => {
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent("couldn't find the `claude`");
     expect(screen.queryByRole("button", { name: "Ask now" })).not.toBeInTheDocument();
+
+    // Once it's installed.
+    vi.mocked(api.quickPlan).mockResolvedValue(plan);
+    fireEvent.click(await button("Try again"));
+    expect(await button("Ask now")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows the new cost when something changed after it was shown", async () => {
