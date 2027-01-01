@@ -1,6 +1,6 @@
 # Grace M7: the screens for Memory check and Quick check
 
-> Built 2027-01-01. The planning session passed on the maintainer's "ok put all sessions to work". It also chose the recommended answer to all four questions, so those are **provisional until the maintainer answers them**. The engine and the commands came before: `docs/plans/m7-memory-quick.md`. Safe stop's screen belongs to its own session.
+> Built 2027-01-01. The planning session passed on the maintainer's "ok put all sessions to work". It also chose the recommended answer to all four questions, and the maintainer confirmed all four the same day ("Keep all four"). The engine and the commands came before: `docs/plans/m7-memory-quick.md`. Safe stop's screen belongs to its own session.
 
 **Goal:** you see when an AI's own notes go against your rules, and take the note out with one press. And you can ask an AI whether it still knows your rules, knowing the cost first.
 
@@ -10,7 +10,7 @@
 
 ## Questions for the maintainer
 
-Built with "yes" to all four, provisionally. Where to change each one:
+Answered on 2027-01-01: yes to all four, as recommended. Where to change each one, if that ever changes:
 
 | Question | Where |
 |---|---|
@@ -149,7 +149,7 @@ Each is test-first, and pushed when it's done.
 
 **ARCHITECTURE:** "`api/quick_check.rs` keeps each project's latest Quick check in memory: asking, done, stopped or failed. `quick_ask::Stop` stops its program. `memory_watch::worth_a_look` gives Home its line, from the database alone."
 
-**STATUS:** "M7: the screens for Memory check and Quick check are built, with four provisional answers in `docs/plans/m7-screens.md`. Not tried yet: a real Quick check, the notification, and Windows and macOS."
+**STATUS:** "M7: the screens for Memory check and Quick check are built, and the maintainer confirmed the four choices in `docs/plans/m7-screens.md`. Not tried yet: a real Quick check, the notification, and Windows and macOS."
 
 **CHANGELOG:** "Grace tells you when an AI's own notes go against your rules, and takes them out with Undo. And a Quick check asks an AI whether it still knows your rules, with the cost shown first."
 
