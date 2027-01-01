@@ -245,7 +245,7 @@ With that limit one answer fits, and a second doesn't, so Grace sends one reques
 On `claude/sharp-darwin-ofhfab`, with the newest `claude/join-m6-m7-m8` merged:
 
 - `cargo fmt --all --check`, and clippy for `grace-core` and `grace-cli` with warnings as errors: clean.
-- `cargo test -p grace-core -p grace-cli`: 1,099 passed, 1 failed, 14 ignored.
+- `cargo test -p grace-core -p grace-cli`: 1,100 passed, 1 failed, 14 ignored.
 - The failure is `a_project_folder_that_cannot_be_listed_keeps_its_sessions` in `tests/scan.rs`. It fails only as root, as this cloud container runs: root can open a locked folder.
 - UI: lint clean, 231 tests passed. End-to-end: 43 passed, in the container's Chromium. Both before the last merge, which changed no UI.
 - Licenses: both checks passed. No new dependency. The release CLI is 12.4 MB (budget 15 MB).
