@@ -115,6 +115,20 @@ describe("Session detail", () => {
     expect(api.projectRules).not.toHaveBeenCalled();
   });
 
+  it("doesn't offer it in a saved web chat", async () => {
+    vi.mocked(api.session).mockResolvedValue({
+      session: { ...session, tool: "chatgpt" },
+      boundaries: [],
+      events: [event(1, "user_message", 1)],
+      next_after: null,
+    });
+    renderWithQuery(<SessionDetail id={4} />);
+    expect(await screen.findByText("user_message 1")).toBeInTheDocument();
+    await waitFor(() => expect(api.projectRules).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("button", { name: /broke a rule/ })).toBeNull();
+  });
+
   it("names the AI, and links a hand-off to what arrived", async () => {
     vi.mocked(api.session).mockResolvedValue({
       session: { ...session, tool: "codex", version: "0.180.0" },

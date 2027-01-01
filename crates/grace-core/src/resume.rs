@@ -437,7 +437,6 @@ fn build_from(
     };
     let (started, ended) = (last.started_at.as_deref(), last.last_active_at.as_deref());
     let duration_ms = timefmt::elapsed_ms(started, ended);
-    let ended = ended.and_then(timefmt::parse_rfc3339_ms);
     let mut card = Card {
         project: ProjectRef {
             id: project.id,
@@ -446,7 +445,7 @@ fn build_from(
         },
         last_asked: last_asked(store, last.id)?,
         files_changed,
-        open_tasks: open_tasks(store, project.id, ended)?,
+        open_tasks: open_tasks(store, project.id)?,
         your_tasks: tasks::open(store, &project.path)?,
         open_problems: problems
             .iter()
@@ -497,12 +496,14 @@ fn last_asked(store: &Store, session_ref: i64) -> Result<Option<Asked>> {
 }
 
 /// The open tasks in the task lists of the sessions active in the
-/// [`TASK_DAYS`] up to the project's last session, so a project left weeks
+/// [`TASK_DAYS`] up to the last work in the project, so a project left weeks
 /// ago still shows where it stopped. In progress first, then still to do,
 /// newest session first. When a session's transcript has several copies,
 /// only the latest counts, and so does the newest of two sessions with the
 /// same task: an AI that carries on from another one takes over its list.
-fn open_tasks(store: &Store, project_id: i64, last_ms: Option<i64>) -> Result<Vec<OpenTask>> {
+fn open_tasks(store: &Store, project_id: i64) -> Result<Vec<OpenTask>> {
+    let last = store.last_worked(project_id)?;
+    let last_ms = last.as_deref().and_then(timefmt::parse_rfc3339_ms);
     let from = last_ms.map(|ms| timefmt::format_rfc3339_ms(ms - TASK_DAYS * DAY_MS));
     let mut statement = store.conn().prepare_cached(
         "SELECT t.session_ref, t.text, t.status, t.line_no, t.turn
@@ -555,8 +556,8 @@ fn lost_in_handoff(
         return Ok(None);
     };
     let active = lost.last_active_at.as_deref().unwrap_or_default();
-    let latest = project.last_active_at.as_deref().unwrap_or_default();
-    if active < today || active < latest {
+    let latest = store.last_worked(project.id)?.unwrap_or_default();
+    if active < today || active < latest.as_str() {
         return Ok(None);
     }
     // An AI can read its files again, and then it has them after all.

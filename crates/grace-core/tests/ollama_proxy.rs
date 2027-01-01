@@ -789,3 +789,65 @@ fn a_sink_that_crashes_does_not_touch_the_answer() {
     assert_eq!(status(&sends(&ollama)), "403");
     assert!(ollama.requests().is_empty());
 }
+
+/// Ollama can search the web for a model on this computer, on its own servers.
+#[test]
+fn a_model_that_may_search_the_web_waits_for_a_yes_too() {
+    let ollama = Ollama::plain();
+    let running = run(&ollama);
+    let body = |kind: &str| json!({ "model": "small", "tools": [{ "type": kind }] });
+    *running.sink.leave.lock().unwrap() = Leave::No;
+    for kind in ["web_search_20250305", "web_search", "Web_Search_preview"] {
+        let answer = running.post("/v1/messages", &body(kind));
+        assert_eq!(status(&answer), "403", "{kind}");
+        assert!(answer.contains("web search runs on Ollama's computers"));
+    }
+    assert!(ollama.requests().is_empty());
+    assert_eq!(running.sink.asked.lock().unwrap()[0], "web search");
+    // The app's own tools run in the app.
+    let answer = running.post("/v1/messages", &body("function"));
+    assert_eq!(status(&answer), "200");
+}
+
+#[test]
+fn a_blobs_address_that_could_be_read_as_another_is_checked() {
+    let ollama = cloud();
+    let running = run(&ollama);
+    *running.sink.leave.lock().unwrap() = Leave::No;
+    let body = json!({ "model": "big", "input": "secret plan" });
+    for path in [
+        "/api/blobs/%2e%2e/chat",
+        "/api/blobs/../chat",
+        "/api/blobs//chat",
+    ] {
+        assert_eq!(status(&running.post(path, &body)), "403", "{path}");
+    }
+    assert!(ollama.requests().is_empty());
+}
+
+/// What a tool is asked is JSON, where a quote has a `\` before it.
+#[test]
+fn secrets_in_what_a_tool_is_asked_are_taken_out() {
+    let ollama = Ollama::plain();
+    let running = run(&ollama);
+    let file = "PASSWORD = \"hunter2secret\"\nAPI_TOKEN=\"abcd1234efgh5678ijkl\"";
+    let nested = json!({ "body": { "password": "hunter2secret" } }).to_string();
+    for arguments in [
+        json!({ "content": file }),
+        json!(json!({ "content": file }).to_string()),
+        json!({ "data": nested }),
+    ] {
+        let call = json!({ "function": { "name": "write", "arguments": arguments } });
+        let message = json!({ "role": "assistant", "content": "", "tool_calls": [call] });
+        running.post(
+            "/api/chat",
+            &json!({ "model": "small", "messages": [message] }),
+        );
+        let text = &running.seen().messages[0].text;
+        assert!(text.contains("write"), "{text}");
+        assert!(
+            !text.contains("hunter2") && !text.contains("abcd1234"),
+            "{text}"
+        );
+    }
+}

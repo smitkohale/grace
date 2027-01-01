@@ -93,7 +93,9 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
     queryFn: () => api.projectRules(project?.id ?? 0),
     enabled: project?.has_rules === true,
   });
-  const flagRules = rules.data?.has_rules ? rules.data.rules : [];
+  // Grace can't see what a web chat received, so she couldn't say why it broke a rule.
+  const isWeb = session !== undefined && ["chatgpt", "claude", "gemini"].includes(session.tool);
+  const flagRules = rules.data?.has_rules && !isWeb ? rules.data.rules : [];
   // The first event of each turn, where its flag goes.
   const turnStarts = new Map<number, number>();
   for (const event of events) {

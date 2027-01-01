@@ -481,6 +481,19 @@ impl Store {
             .optional()?)
     }
 
+    /// When an AI last worked in the project. A chat saved from a web page is no
+    /// work there: it has no tasks, and no rules reach it.
+    pub fn last_worked(&self, project_id: i64) -> Result<Option<String>> {
+        let web = ToolId::ALL.iter().filter(|tool| tool.is_web());
+        let web: Vec<String> = web.map(|tool| format!("'{}'", tool.as_str())).collect();
+        let sql = format!(
+            "SELECT MAX(last_active_at) FROM sessions WHERE project_id = ?1 AND tool NOT IN ({})",
+            web.join(", ")
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        Ok(statement.query_row([project_id], |row| row.get(0))?)
+    }
+
     /// A session with its context changes and up to `limit` events after `after_seq`.
     pub fn session_detail(
         &self,
