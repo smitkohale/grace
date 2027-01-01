@@ -1,14 +1,15 @@
 //! Notifications that lead to what they're about.
 //!
 //! Tauri's plugin shows notifications on a computer, but doesn't say when one
-//! is clicked. On Windows Grace shows them herself, so that a click opens the
-//! right page. Elsewhere, and whenever that fails, the plugin shows them. And
-//! on all three: when Grace is opened soon after a notification, which says
+//! is clicked. On Windows and Linux Grace shows them herself, so that a click
+//! opens the right page. On macOS, and whenever that fails, the plugin shows
+//! them. And on all three: when Grace is opened soon after a notification, which says
 //! "Open Grace", she opens at the page it was about.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 
 /// How long after a notification opening Grace still means "show me that".
@@ -36,13 +37,59 @@ impl Last {
 pub fn notify(app: &AppHandle, title: String, body: String, page: String) {
     eprintln!("Grace notified: {title}");
     app.state::<Last>().set(page.clone());
+    #[cfg(target_os = "linux")]
+    show(app, title, body, page);
     #[cfg(windows)]
     match toast::show(app, &title, &body, page) {
         Ok(true) => return,
         Ok(false) => {}
         Err(err) => eprintln!("Grace couldn't show a notification she can follow: {err}"),
     }
+    #[cfg(not(target_os = "linux"))]
     let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// Opens Grace at the page of a notification that was clicked.
+#[cfg(not(target_os = "macos"))]
+fn follow(app: &AppHandle, page: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        handle.state::<Last>().set(page);
+        crate::open_window(&handle);
+    });
+}
+
+/// What Linux desktops call a click on the notification itself.
+#[cfg(target_os = "linux")]
+const CLICK: &str = "default";
+
+/// The word also comes when the notification was closed, or its time was up.
+#[cfg(target_os = "linux")]
+fn is_click(action: &str) -> bool {
+    action == CLICK
+}
+
+/// As the plugin shows them, with the click that it leaves out. Waiting for
+/// one takes a thread, until the notification is gone.
+#[cfg(target_os = "linux")]
+fn show(app: &AppHandle, title: String, body: String, page: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let shown = notify_rust::Notification::new()
+            .summary(&title)
+            .body(&body)
+            .auto_icon()
+            .action(CLICK, "Open Grace")
+            .show();
+        match shown {
+            Ok(shown) => shown.wait_for_action(|action| {
+                if is_click(action) {
+                    follow(&app, page);
+                }
+            }),
+            Err(err) => eprintln!("Grace couldn't show a notification: {err}"),
+        }
+    });
 }
 
 /// What the window runs to go to a page.
@@ -60,10 +107,9 @@ pub fn hash(page: &str) -> String {
 /// Windows' own notifications, which say when they're clicked.
 #[cfg(windows)]
 mod toast {
-    use super::Last;
     use std::collections::VecDeque;
     use std::sync::Mutex;
-    use tauri::{AppHandle, Manager};
+    use tauri::AppHandle;
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -84,11 +130,7 @@ mod toast {
         let toast = ToastNotification::CreateToastNotification(&document)?;
         let app_handle = app.clone();
         toast.Activated(&TypedEventHandler::new(move |_, _| {
-            let (app, page) = (app_handle.clone(), page.clone());
-            let _ = app_handle.run_on_main_thread(move || {
-                app.state::<Last>().set(page);
-                crate::open_window(&app);
-            });
+            super::follow(&app_handle, page.clone());
             Ok(())
         }))?;
         let name = HSTRING::from(&app.config().identifier);
@@ -147,6 +189,14 @@ mod tests {
         last.set("/sessions/2".into());
         assert_eq!(last.take().as_deref(), Some("/sessions/2"));
         assert_eq!(last.take(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn closing_a_notification_is_no_click() {
+        assert!(is_click("default"));
+        // What notify-rust says when it was closed or its time was up.
+        assert!(!is_click("__closed"));
     }
 
     #[test]

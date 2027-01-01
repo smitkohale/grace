@@ -25,13 +25,14 @@ Started 2027-01-01. The maintainer asked for all sessions to be put to work, whi
 4. **"Keep it here" is the main button for a cloud model**: it's also what happens when nobody answers. An answer holds for that model until "Ask me again".
 5. **"Keep it" is the main button before Delete**, and has the keyboard's focus.
 6. **A pairing code stops working when the page is left**, as nobody sees it any more. Closing the whole window doesn't do that; the code then ends after its five minutes.
-7. **Notifications, without a new crate.** Tauri's plugin doesn't say when a notification is clicked. On Windows Grace shows them through the `windows` crate she already has (three more of its features, which Tauri's plugin already uses), and a click opens the page. If that fails, the plugin shows it as before. On every system, opening Grace within five minutes of a notification goes to its page, once.
-   - Clicks on macOS and Linux wait until after the Windows release. `notify-rust` (4.17.0, already in `Cargo.lock`, so no new package) is approved for it. It reports clicks on Linux only: on macOS it drops them, and `mac-notification-sys`, which it uses there, would have to be named too. That one isn't approved yet.
+7. **Notifications, without a new package.** Tauri's plugin doesn't say when a notification is clicked. On Windows Grace shows them through the `windows` crate she already has (three more of its features, which Tauri's plugin already uses), and a click opens the page. If that fails, the plugin shows it as before. On every system, opening Grace within five minutes of a notification goes to its page, once.
+   - On Linux Grace shows them through `notify-rust`, and a click opens the page. The maintainer approved naming it on 2027-01-01. It's 4.17.0, which Tauri's plugin already brings, so no package is new. Size: 31 KB more in the Linux app (15.39 to 15.42 MB, release build); nothing on Windows and macOS.
+   - On macOS a click doesn't open the page yet: `notify-rust` drops clicks there. It would take naming `mac-notification-sys`, which also comes with the plugin but isn't approved.
 8. **Where each leads**: a lost rule to its project, a hand-off to its report, one broken rule to its problem (several to Problems), a cut rule to the chat, a cloud model to its question on Connections.
 
 ## Tried by hand
 
-The desktop app on Linux, with made-up sessions: after a notification about a lost rule, opening Grace went to that project, with the window open and with it closed.
+The desktop app on Linux, with made-up sessions: after a notification about a lost rule, opening Grace went to that project, with the window open and with it closed. The same for a click, with a stand-in for the desktop's notification service. Closing the notification without a click left Grace where she was.
 
 ## Not tried
 
@@ -41,9 +42,9 @@ The desktop app on Linux, with made-up sessions: after a notification about a lo
 
 ## Text for the shared documents
 
-**STATUS.md, done:** "M6's screens: the text for ChatGPT, Claude and Gemini with what was left out; About you; Ollama through Grace with the question about each cloud model; browser pairing; what a chat's model got, and Delete; notifications that open the right page (a click on Windows, opening Grace soon after on every system). See `docs/plans/m6-screens.md`."
+**STATUS.md, done:** "M6's screens: the text for ChatGPT, Claude and Gemini with what was left out; About you; Ollama through Grace with the question about each cloud model; browser pairing; what a chat's model got, and Delete; notifications that open the right page (a click on Windows and Linux, opening Grace soon after on every system). See `docs/plans/m6-screens.md`."
 
-**STATUS.md, next:** "Try a notification click on Windows. After the Windows release: notification clicks on Linux and macOS (`notify-rust` is approved)."
+**STATUS.md, next:** "Try a notification click on Windows. Decide on `mac-notification-sys` for notification clicks on macOS."
 
 **CHANGELOG.md, added:**
 
@@ -54,7 +55,7 @@ The desktop app on Linux, with made-up sessions: after a notification about a lo
 - Delete a chat that Grace keeps.
 - Notifications open the page they're about.
 
-**DESIGN.md, Notifications:** replace "the notification plugin has no click event on desktop" with "On Windows a click opens the page it's about. On every system, opening Grace within five minutes of a notification goes there, once."
+**DESIGN.md, Notifications:** replace "the notification plugin has no click event on desktop" with "On Windows and Linux a click opens the page it's about. On every system, opening Grace within five minutes of a notification goes there, once."
 
 **DESIGN.md, Connections:** add About you, Ollama through Grace (the question about a cloud model comes first, and "Keep it here" is its main button) and Browser extension.
 

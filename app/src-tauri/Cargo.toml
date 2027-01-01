@@ -29,6 +29,10 @@ tauri-plugin-single-instance = "2.4.5"
 webview2-com = "0.38"
 windows = { version = "0.61", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_System_Com"] }
 
+# Comes with the notification plugin, which drops its word of a click.
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4.11"
+
 # The workspace forbids unsafe code, which can't be lifted for one file. Here
 # it's denied instead, and only src/web_view.rs allows it, to call Windows.
 [lints.rust]
