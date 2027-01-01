@@ -11,6 +11,7 @@ import { ContinueIn } from "./routes/ContinueIn";
 import { FindTools } from "./routes/FindTools";
 import { HandoffPage } from "./routes/HandoffPage";
 import { Home } from "./routes/Home";
+import { PackPage } from "./routes/PackPage";
 import { PickBrain } from "./routes/PickBrain";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
@@ -106,6 +107,13 @@ export function App() {
             {(params) => (
               <AppShell>
                 <ContinueIn project={Number(params.id)} to={params.to as ToolId} />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/pack">
+            {(params) => (
+              <AppShell>
+                <PackPage key={params.id} id={Number(params.id)} />
               </AppShell>
             )}
           </Route>

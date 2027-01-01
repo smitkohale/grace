@@ -200,7 +200,7 @@ async function resolveInfo(): Promise<ApiInfo> {
   return { baseUrl: "", token: sessionStorage.getItem(TOKEN_KEY) ?? "" };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   info ??= resolveInfo();
   const { baseUrl, token } = await info;
   const response = await fetch(`${baseUrl}${path}`, {
@@ -214,6 +214,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw new ApiError(response.status, await response.text());
   }
+  // "No content" has nothing to read.
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 

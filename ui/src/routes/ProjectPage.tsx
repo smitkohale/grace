@@ -4,6 +4,7 @@ import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
 import { ContinueButton } from "../components/ContinueButton";
 import { HookHelp } from "../components/HookHelp";
+import { PackLink } from "../components/PackLink";
 import { RuleAdvanced } from "../components/RuleAdvanced";
 import { RulesPicker } from "../components/RulesPicker";
 import { StatusCube } from "../components/StatusCube";
@@ -70,7 +71,10 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
           {project && <p className="mt-1 font-mono text-xs break-all text-muted">{project.path}</p>}
         </div>
         {project?.exists && (
-          <ContinueButton project={id} name={project.name} last={project.last_tool} />
+          <div className="space-y-2">
+            <ContinueButton project={id} name={project.name} last={project.last_tool} />
+            <PackLink project={id} name={project.name} />
+          </div>
         )}
       </header>
       <nav aria-label={t.project.tabs} className="mt-6 border-b border-line">

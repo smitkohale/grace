@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
+import { AboutYou } from "../components/AboutYou";
 import { AiProviders } from "../components/AiProviders";
 import { PreviewSwitch } from "../components/PreviewSwitch";
 import { Button } from "../components/ui/button";
@@ -38,6 +39,7 @@ export function Connections() {
       <Readers />
       <Askers />
       <AiProviders />
+      <AboutYou />
       <Changes />
     </div>
   );
