@@ -39,6 +39,7 @@ pub mod pack;
 pub mod panics;
 pub mod paths;
 pub mod process;
+pub mod profile;
 pub mod providers;
 pub mod redact;
 pub mod regression;

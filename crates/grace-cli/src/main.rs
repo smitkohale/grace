@@ -8,6 +8,7 @@ mod hook;
 mod left_off;
 mod mcp;
 mod output;
+mod pack;
 mod problems;
 mod rules;
 mod suggest;
@@ -195,6 +196,9 @@ enum Command {
     /// Enter. Exits with 1 when some rules wouldn't arrive and you haven't
     /// said what to do about them.
     Handoff(handoff::Options),
+    /// A brief about a project to paste into ChatGPT, Claude, Gemini or any
+    /// other chat: rules, decisions and where you left off.
+    Pack(pack::Options),
     /// Which AI suits a job, with the facts and how it did in your projects.
     Suggest {
         /// What you want to do, in your own words.
@@ -419,6 +423,7 @@ fn main() -> ExitCode {
             json,
             no_scan,
         } => suggest::run(&job, free, local, json, no_scan),
+        Command::Pack(options) => pack::run(options),
         Command::Serve {
             port,
             open,

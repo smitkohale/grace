@@ -79,10 +79,10 @@ fn migrations_are_idempotent() {
     let path = dir.path().join("new folder").join("grace.db");
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 10);
+        assert_eq!(store.schema_version().unwrap(), 11);
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 10);
+    assert_eq!(store.schema_version().unwrap(), 11);
 }
 
 /// On a first run, a scan and a screen open the new database at the same
@@ -109,7 +109,7 @@ fn a_new_database_opened_twice_at_once_is_migrated_once() {
                 .join()
                 .unwrap()
                 .unwrap_or_else(|err| panic!("round {round}: {err:#}"));
-            assert_eq!(version, 10);
+            assert_eq!(version, 11);
         }
     }
 }

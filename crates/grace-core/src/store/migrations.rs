@@ -322,4 +322,62 @@ pub const MIGRATIONS: &[&str] = &[
         changes TEXT NOT NULL DEFAULT '[]'
     );
     ",
+    // v11 (M6): what web chats and apps that use Ollama need. Their chats are
+    // sessions like any other, read from a transcript Grace writes herself.
+    r"
+    -- What the person lets Grace say about them in context packs.
+    CREATE TABLE profile (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        text TEXT NOT NULL,
+        approved_at TEXT NOT NULL
+    );
+
+    CREATE TABLE saved_chats (
+        session_ref INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        -- Random, so the ID of a save that's gone never names a later one.
+        save_id TEXT NOT NULL UNIQUE,
+        -- A web chat's page, without its query.
+        url TEXT,
+        -- A fingerprint of each message, to tell which chat a request to
+        -- Ollama goes on with: a JSON list.
+        messages TEXT NOT NULL DEFAULT '[]'
+    );
+
+    -- What each request to Ollama held, and how much of it the model got.
+    CREATE TABLE proxy_requests (
+        id INTEGER PRIMARY KEY,
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        path TEXT NOT NULL,
+        model TEXT NOT NULL,
+        size_low INTEGER NOT NULL,
+        size_high INTEGER NOT NULL,
+        window INTEGER,
+        window_source TEXT,
+        largest INTEGER,
+        fit TEXT NOT NULL,
+        refuses INTEGER NOT NULL,
+        -- A JSON list of {id, text, certain}.
+        rules_at_risk TEXT NOT NULL
+    );
+    CREATE INDEX proxy_requests_session ON proxy_requests(session_ref);
+
+    -- The cut rules the person was told about, so each chat tells them once.
+    CREATE TABLE proxy_told (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        rule_id TEXT NOT NULL,
+        told_at TEXT NOT NULL,
+        PRIMARY KEY (session_ref, rule_id)
+    ) WITHOUT ROWID;
+
+    -- The browsers whose extension may talk to Grace.
+    CREATE TABLE browsers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        -- SHA-256 of a random 256-bit token. Grace doesn't keep the token.
+        token_hash TEXT NOT NULL UNIQUE,
+        paired_at TEXT NOT NULL
+    );
+    ",
 ];

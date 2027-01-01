@@ -8,7 +8,7 @@
 use crate::keep::Keep;
 use crate::resume::{self, Card, estimate_tokens};
 use crate::store::{ProjectRow, Store};
-use crate::{Redactor, TaskStatus, handoff, listed, one_line, timefmt};
+use crate::{Redactor, TaskStatus, handoff, listed, one_line, profile, timefmt};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -159,6 +159,22 @@ struct Part {
     /// The rule or decision it is.
     entry: Option<Entry>,
     included: bool,
+}
+
+/// A pack for a project, with the profile the person approved.
+pub fn for_project(
+    store: &Store,
+    project: &ProjectRow,
+    target: Target,
+    budget: Option<usize>,
+    now_ms: i64,
+) -> Result<Pack> {
+    let ask = Ask {
+        target,
+        budget,
+        profile: profile::get(store)?.map(|profile| profile.text),
+    };
+    build(store, project, &ask, now_ms)
 }
 
 /// A pack for a project. Without a session yet, it has what there is.

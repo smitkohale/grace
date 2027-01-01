@@ -28,6 +28,7 @@ mod chat;
 mod handoffs;
 mod incidents;
 mod left_off;
+mod packs;
 mod providers;
 mod rules;
 mod suggest;
@@ -179,6 +180,8 @@ pub fn router(opts: ApiOptions) -> Router {
         .route("/api/handoffs/{mark}", get(handoffs::detail))
         .route("/api/handoffs/{mark}/open", post(handoffs::open))
         .route("/api/codex/hooks/open", post(handoffs::open_codex_hooks))
+        .route("/api/profile", get(packs::profile).put(packs::save_profile))
+        .route("/api/projects/{id}/pack", get(packs::pack))
         .route("/api/projects", get(rules::list_projects))
         .route("/api/projects/{id}/hooks", get(rules::project_hooks))
         .route(
