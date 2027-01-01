@@ -94,6 +94,11 @@ const screens: {
     ready: (page) => page.getByRole("button", { name: "Continue in Codex" }),
   },
   {
+    name: "Continue in a web chat",
+    go: (page) => open(page, `#/projects/${project}/pack`),
+    ready: (page) => page.getByRole("button", { name: "Copy for ChatGPT" }),
+  },
+  {
     // One that nobody has pasted yet.
     name: "Hand-off",
     go: (page) => open(page, `#/handoffs/${mark}`),
@@ -282,6 +287,7 @@ test("each screen has its own title", async ({ page }) => {
     Overview: "Maple & Moss: Overview · Grace",
     Tasks: "Maple & Moss: Tasks · Grace",
     "Continue in Codex": "Continue in Codex: Maple & Moss · Grace",
+    "Continue in a web chat": "Continue in ChatGPT: Maple & Moss · Grace",
     "Hand-off": "Hand-off to Codex: Maple & Moss · Grace",
     Connections: "Connections · Grace",
     Problems: "Problems · Grace",

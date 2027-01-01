@@ -411,6 +411,9 @@ impl Setup {
     fn told(&mut self) -> Vec<[String; 2]> {
         self.scan();
         let alerts = live::new_alerts(&self.store).unwrap();
+        for one in alerts.iter().filter(|one| one.kind == "handoff") {
+            assert!(one.page.starts_with("/handoffs/"), "{one:?}");
+        }
         alerts.iter().map(|one| [one.title(), one.body()]).collect()
     }
 

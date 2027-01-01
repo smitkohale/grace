@@ -9,7 +9,7 @@ use crate::ollama_proxy::{
 };
 use crate::saved_chats::{self, Chat, Role, Said};
 use crate::store::Store;
-use crate::{Redactor, ToolId, listed, one_line, truncate_chars};
+use crate::{Redactor, ToolId, listed, one_line, pages, truncate_chars};
 use anyhow::{Context, Result};
 use rusqlite::params;
 use serde::de::DeserializeOwned;
@@ -137,6 +137,8 @@ pub fn answer_about(grace_home: &Path, model: &str, answer: Option<bool>) -> Res
 pub struct Notice {
     pub title: String,
     pub body: String,
+    /// Where Grace's window shows it.
+    pub page: String,
     /// The model that waits for a yes, when that's what it's about.
     pub cloud_model: Option<String>,
 }
@@ -183,20 +185,21 @@ impl Keeper {
             .collect()
     }
 
-    fn keep(&self, seen: &Seen) -> Result<Vec<String>> {
+    /// The chat, and the rules cut in it that the person wasn't told about yet.
+    fn keep(&self, seen: &Seen) -> Result<(i64, Vec<String>)> {
         let _turn = lock(&self.one_at_a_time);
         let mut store = Store::open(&self.grace_home.join("grace.db"))?;
         let chat = Going::with(&store, seen)?;
         let session_ref = chat.write(&mut store, &self.grace_home, seen)?;
         record(&store, session_ref, seen)?;
-        untold(&store, session_ref, seen)
+        Ok((session_ref, untold(&store, session_ref, seen)?))
     }
 }
 
 impl Sink for Keeper {
     fn request(&self, seen: Seen) {
-        let cut = match self.keep(&seen) {
-            Ok(cut) => cut,
+        let (session_ref, cut) = match self.keep(&seen) {
+            Ok(kept) => kept,
             Err(err) => return eprintln!("Grace couldn't keep a chat with Ollama: {err:#}"),
         };
         // Only what the person wasn't told yet in this chat.
@@ -209,6 +212,7 @@ impl Sink for Keeper {
             (self.tell)(Notice {
                 title,
                 body,
+                page: pages::session(session_ref),
                 cloud_model: None,
             });
         }
@@ -238,6 +242,7 @@ impl Sink for Keeper {
             (self.tell)(Notice {
                 title: format!("An app wants to use {model}"),
                 body: "It runs on Ollama's computers, so what you write would leave this computer. Open Grace to say yes or no.".into(),
+                page: pages::CONNECTIONS.into(),
                 cloud_model: Some(model),
             });
         }
