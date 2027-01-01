@@ -1,5 +1,7 @@
 //! Tool discovery with a hand-built environment.
 
+mod agy;
+
 use grace_core::config::{Config, ToolConfig};
 use grace_core::discover::{DiscoveryEnv, doctor, readers};
 use grace_core::{ToolId, scan};
@@ -127,10 +129,15 @@ fn offers_a_tool_until_the_person_decides() {
             .collect()
     };
     let (claude, codex) = (ToolId::ClaudeCode, ToolId::Codex);
+    let antigravity = ToolId::Antigravity;
     let none = [false, false, false];
     assert_eq!(
         about(&config),
-        [(claude, [false, true, false]), (codex, none)]
+        [
+            (claude, [false, true, false]),
+            (codex, none),
+            (antigravity, none)
+        ]
     );
 
     // Only its extension for VS Code is here so far.
@@ -142,6 +149,37 @@ fn offers_a_tool_until_the_person_decides() {
         config.tools.insert(codex.as_str().to_string(), choice);
         assert_eq!(about(&config)[1], (codex, [true, enabled, false]));
     }
+    fs::create_dir_all(env.gemini_home.join("antigravity-ide")).unwrap();
+    assert_eq!(about(&config)[2], (antigravity, [true, false, true]));
+}
+
+/// The app, the CLI and the IDE each have a folder of their own.
+#[test]
+fn doctor_names_every_antigravity_folder_and_counts_its_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_for(dir.path());
+    let gemini = &env.gemini_home;
+    let button = || vec![agy::you("Add a blue button"), agy::said("Done.", &[])];
+    agy::chat(1, button()).write(&gemini.join("antigravity"));
+    agy::chat(2, button()).write(&gemini.join("antigravity-cli"));
+    agy::chat(3, button()).write_log(&gemini.join("antigravity-ide"));
+    fs::create_dir_all(gemini.join("antigravity-unified-session")).unwrap();
+
+    let found = doctor(&env).tools.remove(2);
+    assert_eq!(found.tool, ToolId::Antigravity);
+    assert!(found.found && found.readable_now);
+    assert_eq!(found.sessions, Some(3));
+    let folders = found.data_dir.unwrap();
+    let folder = |name: &str| gemini.join(name).display().to_string();
+    let here = ["antigravity", "antigravity-cli", "antigravity-ide"].map(folder);
+    assert_eq!(folders, here.join(", "));
+    assert_eq!(
+        found.notes,
+        ["Found Antigravity's app, CLI and IDE."],
+        "nothing about a later update"
+    );
+    let reader = readers(&env, &Config::default()).remove(2);
+    assert_eq!(reader.folder, folders);
 }
 
 /// Codex is a new folder for Grace to read, so she waits to be asked.
@@ -167,4 +205,17 @@ fn reads_and_watches_only_the_tools_switched_on() {
     let codex = ["sessions", "archived_sessions"].map(|name| env.codex_home.join(name));
     let both = [vec![claude], codex.to_vec()].concat();
     assert_eq!(scan::folders_for(&config, &env), both);
+
+    let on = ToolConfig { enabled: true };
+    let antigravity = ToolId::Antigravity;
+    config.tools.insert(antigravity.as_str().to_string(), on);
+    assert_eq!(
+        tools(&config),
+        [ToolId::ClaudeCode, ToolId::Codex, antigravity]
+    );
+    let chats = env
+        .gemini_home
+        .join("antigravity-ide")
+        .join("conversations");
+    assert!(scan::folders_for(&config, &env).contains(&chats));
 }

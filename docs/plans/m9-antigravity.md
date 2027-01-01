@@ -8,10 +8,10 @@
 
 ## Tasks
 
-- [ ] 1. Find the chats, in every product folder; correct `discover.rs`.
-- [ ] 2. Read them: a small protobuf reader, a safe copy of the database, the log as the fallback.
-- [ ] 3. Put them into Grace: project, times, model, requests, answers, calls, results, tasks. Helpers, forks and the voice agent kept apart.
-- [ ] 4. Rules: arrived, or not on record.
+- [x] 1. Find the chats, in every product folder; correct `discover.rs`.
+- [x] 2. Read them: a small protobuf reader, a safe copy of the database, the log as the fallback.
+- [x] 3. Put them into Grace: project, times, model, requests, answers, calls, results, tasks. Helpers, forks and the voice agent kept apart.
+- [x] 4. Rules: arrived, or not on record.
 - [ ] 5. Broken rules, "Where I left off", "Continue in…".
 - [ ] 6. Hooks and Grace's MCP server: off, shown, backed up, undoable, "not tried in the real app".
 - [ ] 7. The command line, the API, and names in the UI's lists.

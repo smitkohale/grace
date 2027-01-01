@@ -738,6 +738,7 @@ impl Judge<'_> {
         let Some(first) = calls.first() else {
             return Ok(());
         };
+        let _held = evidence::hold(self.store, session.id)?;
         let results = call_results(conn, session.id, first.seq)?;
         let prompted = last_prompt(conn, session.id, first.seq)?;
         let continued = continued_calls(conn, session)?;
@@ -975,10 +976,10 @@ fn has_call(ids: &HashSet<String>, call: &str) -> bool {
     ids.contains(call) || program.is_some_and(|program| ids.contains(program))
 }
 
-/// The calls of the chat that a Codex session goes on from, if it does. A fork
-/// in the older format repeats them.
+/// The calls of the chat that a session goes on from, if it does. A fork in
+/// Codex's older format repeats them.
 fn continued_calls(conn: &Connection, session: &SessionInfo) -> Result<Option<HashSet<String>>> {
-    if session.tool != ToolId::Codex {
+    if !matches!(session.tool, ToolId::Codex | ToolId::Antigravity) {
         return Ok(None);
     }
     let told = |detail: String| serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null);
@@ -994,10 +995,11 @@ fn continued_calls(conn: &Connection, session: &SessionInfo) -> Result<Option<Ha
     };
     let mut statement = conn.prepare(
         "SELECT e.detail FROM events e JOIN sessions s ON s.id = e.session_ref
-         WHERE s.session_id = ?1 AND s.tool = 'codex' AND e.kind = 'tool_call'",
+         WHERE s.session_id = ?1 AND s.tool = ?2 AND e.kind = 'tool_call'",
     )?;
     let from = from["from_session"].as_str().unwrap_or_default();
-    let calls = statement.query_map([from], |row| row.get::<_, String>(0))?;
+    let of = params![from, session.tool.as_str()];
+    let calls = statement.query_map(of, |row| row.get::<_, String>(0))?;
     let mut ids = HashSet::new();
     for detail in calls {
         ids.extend(told(detail?)["tool_use_id"].as_str().map(String::from));

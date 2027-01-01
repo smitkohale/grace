@@ -2,10 +2,10 @@
 //! "Find your tools" step). It reads session files' first lines and runs
 //! `--version` on known executables. It never opens credential files (R8).
 
-use crate::adapters::{Adapter, ClaudeCode, Codex};
+use crate::adapters::{Adapter, Antigravity, ClaudeCode, Codex};
 use crate::config::Config;
 use crate::process;
-use crate::{ToolId, open_in, paths};
+use crate::{ToolId, listed, open_in, paths};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -109,6 +109,11 @@ impl DiscoveryEnv {
         Codex::new(self.codex_home.clone())
     }
 
+    /// The Antigravity adapter for this environment.
+    pub fn antigravity(&self) -> Antigravity {
+        Antigravity::new(self.gemini_home.clone())
+    }
+
     pub(crate) fn find_executable(&self, name: &str) -> Option<PathBuf> {
         let names: Vec<String> = if cfg!(windows) {
             vec![format!("{name}.exe"), format!("{name}.cmd")]
@@ -146,7 +151,9 @@ pub fn doctor(env: &DiscoveryEnv) -> DoctorReport {
     }
 }
 
-/// The tools whose sessions Grace reads on this computer.
+/// The tools that Grace's own switches for blocks and notes cover, and whose
+/// sessions she reads on this computer. Antigravity's hooks have a switch of
+/// their own (`antigravity_settings`).
 pub fn reads(env: &DiscoveryEnv, config: &Config) -> Vec<ToolId> {
     let mut tools = vec![ToolId::ClaudeCode, ToolId::Codex];
     tools.retain(|tool| config.tool_enabled(*tool) && is_here(*tool, env));
@@ -173,6 +180,7 @@ pub fn readers(env: &DiscoveryEnv, config: &Config) -> Vec<Reader> {
     vec![
         reader(ToolId::ClaudeCode, env.claude_code().root(), 0),
         reader(ToolId::Codex, &env.codex_home.join("sessions"), compressed),
+        reader(ToolId::Antigravity, Path::new(&antigravity_folders(env)), 0),
     ]
 }
 
@@ -188,8 +196,33 @@ fn is_here(tool: ToolId, env: &DiscoveryEnv) -> bool {
                 || env.find_executable("codex").is_some()
                 || vscode_extension(env, "openai.chatgpt-").is_some()
         }
+        ToolId::Antigravity => {
+            !env.antigravity().products().is_empty() || antigravity_cli(env).is_some()
+        }
         _ => false,
     }
+}
+
+fn antigravity_cli(env: &DiscoveryEnv) -> Option<PathBuf> {
+    env.find_executable("agy")
+        .or_else(|| env.local(&["agy", "bin", "agy.exe"]))
+}
+
+/// Where Antigravity's chats are. Each of its products has its own folder, and
+/// the app's stands for them while there's none.
+fn antigravity_folders(env: &DiscoveryEnv) -> String {
+    let mut folders = env.antigravity().products();
+    // One that isn't used has nothing in it.
+    folders.retain(|folder| {
+        folder
+            .read_dir()
+            .is_ok_and(|mut inside| inside.next().is_some())
+    });
+    if folders.is_empty() {
+        folders.push(env.gemini_home.join("antigravity"));
+    }
+    let folders = folders.iter().map(|folder| folder.display().to_string());
+    folders.collect::<Vec<_>>().join(", ")
 }
 
 fn status(tool: ToolId) -> ToolStatus {
@@ -201,7 +234,10 @@ fn status(tool: ToolId) -> ToolStatus {
         data_dir: None,
         sessions: None,
         executable: None,
-        readable_now: matches!(tool, ToolId::ClaudeCode | ToolId::Codex),
+        readable_now: matches!(
+            tool,
+            ToolId::ClaudeCode | ToolId::Codex | ToolId::Antigravity
+        ),
         compressed: 0,
         notes: Vec::new(),
     }
@@ -278,26 +314,29 @@ fn codex(env: &DiscoveryEnv) -> ToolStatus {
 
 fn antigravity(env: &DiscoveryEnv) -> ToolStatus {
     let mut s = status(ToolId::Antigravity);
-    let cli_dir = env.gemini_home.join("antigravity-cli");
-    let ide_dir = env.gemini_home.join("antigravity");
-    let data_dir = if cli_dir.is_dir() || !ide_dir.is_dir() {
-        cli_dir
-    } else {
-        ide_dir.clone()
-    };
-    s.data_dir = Some(data_dir.display().to_string());
-    let exe = env
-        .find_executable("agy")
-        .or_else(|| env.local(&["agy", "bin", "agy.exe"]));
-    let ide = env.local(&["Programs", "Antigravity", "Antigravity.exe"]);
+    s.data_dir = Some(antigravity_folders(env));
+    let exe = antigravity_cli(env);
+    let app = env.local(&["Programs", "Antigravity", "Antigravity.exe"]);
     s.executable = exe.as_ref().map(|p| p.display().to_string());
-    s.found = data_dir.is_dir() || ide_dir.is_dir() || exe.is_some() || ide.is_some();
+    s.found = is_here(ToolId::Antigravity, env) || app.is_some();
+    // The CLI's own. The chats don't say which version wrote them.
     s.version = exe.as_deref().and_then(command_version);
-    if ide.is_some() || ide_dir.is_dir() {
-        s.notes.push("Found the Antigravity app.".into());
+    if s.found {
+        s.sessions = Some(env.antigravity().discover().sessions.len() as u64);
     }
-    s.notes
-        .push("Grace reads Antigravity sessions from a later update.".into());
+    let has = |name: &str| env.gemini_home.join(name).is_dir();
+    let mut parts = Vec::new();
+    for (part, here) in [
+        ("app", app.is_some() || has("antigravity")),
+        ("CLI", exe.is_some() || has("antigravity-cli")),
+        ("IDE", has("antigravity-ide")),
+    ] {
+        parts.extend(here.then_some(part));
+    }
+    if !parts.is_empty() {
+        s.notes
+            .push(format!("Found Antigravity's {}.", listed(&parts)));
+    }
     s
 }
 

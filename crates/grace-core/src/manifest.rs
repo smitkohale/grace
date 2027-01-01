@@ -10,6 +10,10 @@
 //! - `lost`: it isn't there;
 //! - `not_on_record`: it isn't there, but some of what the model was given
 //!   isn't on record.
+//!
+//! Antigravity keeps only its last request (`antigravity`).
+
+pub(crate) mod antigravity;
 
 use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::adapters::codex::context::{self, Missing};
@@ -423,6 +427,9 @@ pub fn check_session(
     rules: &[Rule],
     project: Option<&Path>,
 ) -> Result<Manifest> {
+    if evidence::tool_of(store, session_ref)? == Some(ToolId::Antigravity) {
+        return antigravity::check_session(store, session_ref, rules, project);
+    }
     let codex = evidence::is_codex(store, session_ref)?;
     let loads = evidence::instruction_loads(store, session_ref)?;
     let checks = check_changes(store, session_ref, rules, codex, &loads, None)?;
@@ -460,6 +467,10 @@ pub(crate) fn check_change(
     rules: &[Rule],
     boundary_idx: i64,
 ) -> Result<Option<Check>> {
+    if evidence::tool_of(store, session_ref)? == Some(ToolId::Antigravity) {
+        let only = Some(boundary_idx);
+        return Ok(antigravity::check_changes(store, session_ref, rules, only)?.pop());
+    }
     let codex = evidence::is_codex(store, session_ref)?;
     let loads = evidence::instruction_loads(store, session_ref)?;
     let only = Some(boundary_idx);

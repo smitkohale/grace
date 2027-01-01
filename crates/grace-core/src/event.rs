@@ -61,6 +61,15 @@ impl ToolId {
             ToolId::Cursor => "Cursor",
         }
     }
+
+    /// What its sessions are counted in: Antigravity's in its own steps, the
+    /// others in lines of their file.
+    pub fn place(self) -> &'static str {
+        match self {
+            ToolId::Antigravity => "step",
+            _ => "line",
+        }
+    }
 }
 
 str_enum! {

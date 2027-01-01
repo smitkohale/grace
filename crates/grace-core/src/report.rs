@@ -4,6 +4,7 @@
 //! call that broke it, and the person's own note on a flag.
 
 use crate::connect::PlannedChange;
+use crate::evidence;
 use crate::fixes::{FixKind, FixPlan};
 use crate::incidents::{IncidentDetail, TimelineItem};
 use crate::manifest::{self, Status};
@@ -118,8 +119,12 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "- {}: {}, session {}, line {}{turn}",
-            citation.what, citation.file, citation.session_id, citation.line
+            "- {}: {}, session {}, {} {}{turn}",
+            citation.what,
+            citation.file,
+            citation.session_id,
+            evidence::place_in(&citation.file),
+            citation.line
         );
     }
     if seen.is_empty() {

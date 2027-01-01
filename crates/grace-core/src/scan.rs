@@ -68,6 +68,9 @@ pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>
     if config.tool_enabled(ToolId::Codex) {
         adapters.push(Box::new(env.codex()));
     }
+    if config.tool_enabled(ToolId::Antigravity) {
+        adapters.push(Box::new(env.antigravity()));
+    }
     adapters
 }
 
@@ -189,6 +192,7 @@ fn scan_session(
         // Grew since last time: carry on from where the last read stopped.
         Some(s)
             if same_start
+                && !adapter.rereads()
                 && session.size >= s.file_size
                 && s.state
                     .as_ref()

@@ -740,7 +740,7 @@ fn says_when_there_is_nothing_to_carry_on() {
     );
     assert_eq!(
         s.refused(ToolId::Ollama, None),
-        "Grace can't carry on in Ollama yet, only in Claude Code or Codex."
+        "Grace can't carry on in Ollama yet, only in Claude Code, Codex or Antigravity."
     );
     // The folder was moved or deleted since.
     let folder = s.folder().display().to_string();

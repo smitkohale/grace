@@ -43,9 +43,12 @@ pub struct Options {
 }
 
 fn ai() -> impl TypedValueParser<Value = ToolId> {
-    PossibleValuesParser::new(["claude-code", "codex"]).map(|name| match name.as_str() {
-        "codex" => ToolId::Codex,
-        _ => ToolId::ClaudeCode,
+    PossibleValuesParser::new(["claude-code", "codex", "antigravity"]).map(|name| {
+        match name.as_str() {
+            "codex" => ToolId::Codex,
+            "antigravity" => ToolId::Antigravity,
+            _ => ToolId::ClaudeCode,
+        }
     })
 }
 

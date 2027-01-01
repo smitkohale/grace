@@ -212,7 +212,15 @@ fn readable(store: &Store, session_ref: Option<i64>, rule_text: &str, entry: &Va
         return request_text(store, session_ref, request_id, rule_text)
             .unwrap_or_else(|err| format!("Grace couldn't rebuild this request: {err:#}"));
     }
-    evidence::line_text(entry)
+    let said = evidence::line_text(entry);
+    match entry["sent"].as_str() {
+        // What Antigravity sent its model for this step.
+        Some(sent) if !rule_text.is_empty() && sent.contains(rule_text) => format!(
+            "{said}\n\nWhat the model was sent for it, around the rule:\n{}",
+            excerpt(sent, rule_text)
+        ),
+        _ => said,
+    }
 }
 
 /// What a request sent the model: how many messages, and the one with the
