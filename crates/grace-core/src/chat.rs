@@ -535,7 +535,7 @@ pub fn send(
     }
 }
 
-fn keys_for(
+pub(crate) fn keys_for(
     keys: &dyn Keys,
     provider: &Provider,
 ) -> std::result::Result<Option<crate::keys::Key>, (String, Trouble)> {

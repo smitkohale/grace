@@ -3,8 +3,8 @@
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode, Codex};
 use grace_core::bisect::{
-    self, Cache, MemoryCache, Moment, Outcome, Points, Prices, Replayer, Reply, Request, Settings,
-    Stop, Subject, Tally, Usage,
+    self, Cache, Long, MemoryCache, Moment, Outcome, Points, Prices, Replayer, Reply, Request,
+    Settings, Stop, Subject, Tally, Usage,
 };
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
 use grace_core::evidence::{self, ToolInput};
@@ -14,7 +14,6 @@ use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::verdict::{Citation, Confidence};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -161,6 +160,7 @@ fn swayed(request: &Request, _: usize) -> &'static str {
 const PRICES: Prices = Prices {
     input: 5_000_000,
     output: 25_000_000,
+    long: None,
 };
 /// What each of the stand-in's answers costs: 1000 tokens in and 100 out.
 const ANSWER: u64 = 7_500;
@@ -1152,6 +1152,86 @@ fn the_estimate_covers_the_dearest_points() {
     assert!(moment.runs <= estimate.runs);
     assert_eq!(moment.spent, u64::from(moment.runs) * ANSWER);
     assert!(moment.spent <= estimate.most);
+}
+
+#[test]
+fn the_estimate_says_what_one_answer_can_cost() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let points = s.points(broke);
+    let estimate = bisect::estimate(&points, &settings()).unwrap();
+    assert_eq!(estimate.one_answer, most_for_a_run(&points, 7));
+    // With exactly that, the first answer comes. With less, none does.
+    let with_cap = |cap| {
+        let settings = Settings { cap, ..settings() };
+        s.find(broke, &settings, &mut model(swayed)).runs
+    };
+    assert!(with_cap(estimate.one_answer) > 0);
+    assert_eq!(with_cap(most_for_a_run(&points, 4) - 1), 0);
+}
+
+#[test]
+fn long_requests_and_answers_from_the_us_can_cost_more() {
+    let (mut chat, broke) = planted(1, 1);
+    let cost = |chat: &Chat, prices: Prices| {
+        let settings = Settings::new([("claude-opus-5-6".into(), prices)].into(), u64::MAX);
+        let s = chat.scanned();
+        let spent = s.find(broke, &settings, &mut model(swayed)).spent;
+        (spent, s.points(broke).bytes(0))
+    };
+    let long = |over| Prices {
+        long: Some(Long {
+            over,
+            input: 10_000_000,
+            output: 50_000_000,
+        }),
+        ..PRICES
+    };
+    // Each answer read 1000 tokens, which isn't over 1000.
+    assert_eq!(cost(&chat, long(1000)).0, 3 * ANSWER);
+    assert_eq!(cost(&chat, long(999)).0, 3 * 2 * ANSWER);
+    for line in &mut chat.lines {
+        *line = line.replace(
+            r#""max_tokens":1000"#,
+            r#""inference_geo":"us","max_tokens":1000"#,
+        );
+    }
+    assert_eq!(cost(&chat, PRICES).0, 3 * ANSWER * 11 / 10);
+}
+
+#[test]
+fn says_when_the_person_stopped_it() {
+    struct Stops(usize);
+    impl Replayer for Stops {
+        fn next_action(&mut self, request: &Request) -> anyhow::Result<Reply> {
+            if self.0 == 0 {
+                return Err(bisect::Halted.into());
+            }
+            self.0 -= 1;
+            model(swayed).next_action(request)
+        }
+    }
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let moment = s.find(broke, &search_only(), &mut Stops(4));
+    let Outcome::Stopped { why, .. } = &moment.outcome else {
+        panic!("{moment:?}");
+    };
+    assert_eq!((why, moment.runs), (&Stop::StoppedByYou, 4));
+    assert_eq!(
+        moment.sentence,
+        "Grace stopped before finding the moment, because you stopped it."
+    );
+}
+
+#[test]
+fn the_fingerprint_stands_for_every_request() {
+    let (chat, broke) = planted(4, 2);
+    let print = |chat: &Chat, line| chat.scanned().points(line).fingerprint();
+    assert_eq!(print(&chat, broke), print(&chat, broke));
+    assert_ne!(print(&chat, broke), print(&planted(4, 3).0, broke));
+    // One request fewer.
+    assert_ne!(print(&chat, broke), print(&chat, broke - 2));
 }
 
 #[test]

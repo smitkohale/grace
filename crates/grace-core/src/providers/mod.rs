@@ -398,6 +398,11 @@ pub struct Replay {
     pub body: String,
 }
 
+/// Where a recorded request goes when it's sent again.
+pub fn replay_address(provider: &Provider) -> String {
+    format!("{}/v1/messages", provider.address)
+}
+
 /// Puts a recorded request the way it was sent. Only Anthropic's own API takes
 /// Claude Code's requests. The model is the request's, not the provider's.
 pub fn replay(provider: &Provider, request: &crate::bisect::Request) -> Result<Replay> {

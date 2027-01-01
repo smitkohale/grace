@@ -195,7 +195,7 @@ pub(super) fn replay(provider: &Provider, request: &Request) -> Checked<Replay> 
     }
     body.insert("stream".into(), true.into());
     Ok(Replay {
-        to: format!("{}/v1/messages", provider.address),
+        to: super::replay_address(provider),
         betas: betas.join(","),
         body: Value::Object(body).to_string(),
     })

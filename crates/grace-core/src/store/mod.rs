@@ -960,7 +960,7 @@ mod tests {
             .unwrap();
         assert_eq!(kept, ("s1".to_string(), "shop".to_string()));
 
-        // What M6 and M7 each added is there, as in a new database.
+        // What M6, M7 and M8 each added is there, as in a new database.
         let schema = schema(&store.conn);
         for table in [
             "profile",
@@ -968,6 +968,8 @@ mod tests {
             "browsers",
             "memory_findings",
             "quick_checks",
+            "moment_runs",
+            "moments",
         ] {
             assert!(schema.iter().any(|(name, _)| name == table), "{table}");
         }

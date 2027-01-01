@@ -429,4 +429,25 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX quick_checks_project ON quick_checks(project_path, id);
     ",
+    // v13 (M8): Find the moment. The answers that were paid for, so the same
+    // question never costs twice, and what the last search of each problem
+    // found. Neither holds the chat: a key is a fingerprint, and a part that
+    // broke a rule is redacted.
+    r"
+    CREATE TABLE moment_runs (
+        -- Stands for one whole request and the check that judged its answers.
+        key TEXT PRIMARY KEY,
+        -- For each answer, the part that broke the rule, if any: a JSON list.
+        runs TEXT NOT NULL,
+        kept_at TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    CREATE TABLE moments (
+        incident_id INTEGER PRIMARY KEY REFERENCES incidents(id) ON DELETE CASCADE,
+        -- The break it looked into.
+        break_id INTEGER NOT NULL,
+        found_at TEXT NOT NULL,
+        result TEXT NOT NULL
+    );
+    ",
 ];

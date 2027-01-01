@@ -37,6 +37,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod memory_check;
 pub mod memory_watch;
+pub mod moment;
 pub mod ollama_chats;
 pub mod ollama_proxy;
 pub mod ollama_switch;
