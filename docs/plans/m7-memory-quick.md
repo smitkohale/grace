@@ -1,12 +1,14 @@
-# Grace M7: Memory check and Quick check, the engine part
+# Grace M7: Memory check and Quick check, without the screens
 
-> Started 2027-01-01 at the maintainer's request, ahead of the usual wait (R2). It covers the engine only: two new modules in `grace-core`, with nothing connected yet. Safe stop, M7's third part, has its own session.
+> Started 2027-01-01 at the maintainer's request, ahead of the usual wait (R2). Steps 1 to 5 made the engine, and steps 6 to 10 connected it to scans, the database, the AIs, the API and the command line, on top of M5. The screens come next. Safe stop, M7's third part, has its own session.
 
 **Goal**
 - **Memory check:** Grace reads the notes that AIs write for themselves, and says when one goes against a rule or a decision: "Claude Code's memory says “Use npm for installs.” R1 says “Use pnpm, never npm.”" One press takes the note out, after showing it, with Undo.
 - **Quick check:** a few short questions ("Which rule covers `migrations/`?") show whether an AI still knows the rules. The chat you're working in isn't touched, and you see the cost first.
 
-**Spec:** `docs/GRACE_SPEC.md` §4, §8.8, §11, §12. **New dependencies:** none. **New tables:** none.
+**Spec:** `docs/GRACE_SPEC.md` §4, §8.8, §11, §12. **New dependencies:** none. **New tables:** four, in one migration.
+
+> **Before merging: the migration must become number 12.** M6 takes 11. Migrations are a list without gaps, so this branch has it as 11 for now. When M6 is in, put M6's first and this one after it, change "v11" in its comment to "v12", and the three numbers in `tests/store.rs` to 12. A database that this branch opened has to be deleted then, because it counts itself as 11 already. No released Grace has it.
 
 ## Steps
 
@@ -15,6 +17,12 @@
 - [x] 3. Memory check: take an entry out, with Undo
 - [x] 4. Quick check: questions, cost and scoring
 - [x] 5. Full checks, and this plan brought up to date
+- [x] 6. The database tables, in one migration
+- [x] 7. The Memory check after each scan, for the tools switched on
+- [x] 8. Asking Claude Code and Codex through their own commands, tested with stand-ins
+- [x] 9. The API and the command line
+- [x] 10. Full checks, and this plan brought up to date
+- [ ] 11. The screens (not started)
 
 Each step is test-first, and pushed when it's done.
 
@@ -67,21 +75,21 @@ Each finding has the memory's file and line (or row), the rule's line in `keep.t
 
 ## Separate sessions for the Quick check
 
-No AI is started by this code or its tests. This is what the connecting step should run, and only after a yes.
+No AI is started by this code or its tests. These are the commands that `quick_ask.rs` runs, and only after a yes. The tests put a script in their place.
 
 ### Claude Code
 
 Source: [CLI reference](https://code.claude.com/docs/en/cli-reference), [sessions](https://code.claude.com/docs/en/sessions#branch-a-session), [headless](https://code.claude.com/docs/en/headless), [settings reference](https://code.claude.com/docs/en/settings-reference#disableallhooks).
 
 ```
-claude -p --resume <session id> --fork-session --no-session-persistence --tools "" --disallowedTools "mcp__*" --max-turns 1 --settings '{"disableAllHooks":true}' --output-format json
+claude -p --resume <session id> --fork-session --no-session-persistence --tools "" --disallowedTools "mcp__*" --strict-mcp-config --max-turns 1 --settings '{"disableAllHooks":true}' --output-format json
 ```
 
 - `--fork-session`: "When resuming, create a new session ID instead of reusing the original". For a branch, "the original is unchanged on disk".
 - `--no-session-persistence`: "In print mode only, skip writing the session's transcript to disk". Without it, Grace would read the copy as one of the person's sessions.
-- `--tools ""` turns off the built-in tools and `--disallowedTools "mcp__*"` the others, so the AI can't look the answers up.
+- `--tools ""` turns off the built-in tools and `--disallowedTools "mcp__*"` the others, so the AI can't look the answers up. `--strict-mcp-config` keeps the person's MCP servers from being started for nothing.
 - `disableAllHooks` matters: a fork starts the `SessionStart` hooks, and Grace's own could send the rules again and spoil the check.
-- `--max-turns 1` and `--max-budget-usd` cap it. `--output-format json` gives `usage` and `total_cost_usd`; for a resumed chat, that's the whole chat's total.
+- `--max-turns 1` and `--max-budget-usd` cap it. `--output-format json` gives `usage` and `total_cost_usd`. For a resumed chat, the cost is the whole chat's total, but `usage` "covers only its own turn" ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking)). So Grace shows the tokens from `usage`, and no cost.
 - For a new chat instead of a copy, leave out `--resume` and `--fork-session`. Not `--bare`: it skips CLAUDE.md.
 
 ### Codex
@@ -104,7 +112,6 @@ codex exec --ephemeral --sandbox read-only --json --skip-git-repo-check -C <proj
 
 Each is the simplest one that fits the spec. The maintainer can change any of them.
 
-- **Nothing is stored yet.** `new_entries` takes the keys seen before, so the connecting step decides where to keep them. A key is a hash of the redacted text, never the text.
 - **Opposite words in one entry, or a sentence Grace can't follow, mean no finding.** That misses some real contradictions.
 - **What's taken out:** a line in an index goes with everything indented under it. A Claude Code memory with a file of its own is emptied, not deleted, because `changes::write` can't delete a file. Its line in `MEMORY.md` goes too.
 - **Undo** puts back the exact file. If the AI wrote more in the meantime, a single line goes back at the end of the file (`Structural::AddLine`, which was there already). Anything longer refuses, as Undo does today, and says where the copy is.
@@ -112,40 +119,59 @@ Each is the simplest one that fits the spec. The maintainer can change any of th
 - **Scoring is strict.** An answer that names a wrong rule beside the right one is wrong. Another rule that covers the same thing is right too.
 - **The cost is a floor, not a promise.** It uses `resume::estimate_tokens`, and says what it leaves out.
 
-No file outside the brief was changed.
+Made while connecting:
 
-## To connect, once M5 is on `main`
+- **The database holds no words** from a memory or an AI: only keys (a hash of the redacted text), rule IDs, and when. What a screen shows is read from the memory files again each time.
+- **A memory can be in several projects,** because Codex's general preferences are shared. So the tables go by project and key, not by key alone. They name the project by its folder, as the other tables do: its number changes when its sessions go and come back.
+- **A finding is new once.** It's news again if the memory changed or the rule got other words. "It's fine" lasts until the rule says something else.
+- **What Grace took out isn't news after Undo.** If the AI writes the same thing down again by itself, the finding says so (`came_back`).
+- **claude-mem goes with Claude Code's switch.** It's an add-on for it, and has no switch of its own in Grace.
+- **`CLAUDE_MEM_DATA_DIR` is read in `paths.rs`,** not kept in `DiscoveryEnv`. A new field there would break the tests that the M6 and Safe stop sessions are writing. It counts only for the person's own home folder, so a test never finds someone's real memories.
+- **claude-mem's database isn't watched.** It changes with every step of a session, so that would mean a check every few seconds. New rows are found at the next scan. Codex's memory folders are watched, and Claude Code's are among its sessions, which were watched already.
+- **The yes is a token.** The plan for a Quick check has one that stands for the AI, the chat, the questions and the cost. Asking needs the same token. So if the chat grew or a rule changed in between, Grace asks nothing and shows the new cost.
+- **A chat's size** is its last request with the answer to it, or what a compaction left. Codex doesn't say after a compaction, so then the cost sentence says that Grace can't tell.
+- **Three minutes,** then Grace stops the AI and what it started. One Quick check at a time in each project, so pressing twice costs once.
+- **No `--yes` for `grace quick-check`.** It spends tokens, so a person has to say yes each time.
+- **An AI that's switched off in Grace isn't asked,** and its chats aren't offered.
+- **A check that fails isn't saved.** It may still have cost tokens, if the AI had started to answer.
 
-**Database** (the next free migration)
-- `memory_entries`: `key` (primary key), `project_id`, `source`, `first_seen`. Only keys, no text.
-- `memory_findings`: `key`, `project_id`, `rule_id`, `sureness`, `found_at`, `dismissed_at`, `group_id` (the removal, so an undo brings the finding back).
-- `quick_checks`: `project_id`, `session_id`, `ai`, `asked_at`, `asked`, `right`, `missed`, `counts`, `tokens`.
+**Shared files changed,** each by the few lines that register the new code: `api/mod.rs` (routes, and one line after the scan), `lib.rs`, `live.rs`, `scan.rs` (the folders to watch), `paths.rs`, `store/migrations.rs`, and the CLI's `main.rs`, `chat.rs` and `rules.rs` (two helpers opened up). The tests `store.rs` (the migration number) and `discover.rs` (the folders).
 
-**Engine**
-- Add `claude_mem_home` to `DiscoveryEnv`, from `CLAUDE_MEM_DATA_DIR`. `Places::new` uses the usual folder until then.
-- Leave out the tools the person switched off in Grace (`Config::tool_enabled`).
-- Run `read`, `new_entries` and `compare` after each scan, and watch the memory folders. A changed rule means comparing every entry again, not only new ones.
-- Two real `Asker`s that run the commands above through `process::command`, with a time limit. They send the prompt on stdin, set `looked_up` from the events in Codex's `--json`, and never read a login file.
-- `chat_tokens`: the last request's size from the session, or `postTokens` right after a compaction.
+## What's there now
+
+**After each scan,** in the app and in `grace serve`, `memory_watch::check_all` compares new memories with the rules, or all of them when a rule changed. What can't be checked is logged, and stops nothing. `live::Found` has the new findings in `memories`; **the app doesn't notify about them yet.**
 
 **API**
-- `GET /api/projects/{id}/memory`: findings, and what couldn't be read.
-- `GET /api/projects/{id}/memory/{key}/removal`: the plan. `POST` to the same address with its `token`: take it out.
-- `POST /api/projects/{id}/quick-check/plan` with the AI and the way, then `POST /api/projects/{id}/quick-check` with the agreed cost. The server builds the plan again and compares.
 
-**CLI**
-- `grace memory [--project PATH] [--json]`, exit code 1 when something is found. `grace memory remove KEY` shows the change and asks; `--yes` skips the question.
-- `grace quick-check [--project PATH] [--ai claude-code|codex] [--session ID | --new]`, which shows the cost and asks.
+| Address | What it does |
+|---|---|
+| `GET /api/projects/{id}/memory` | `findings` (each with `key`, `source`, `rule_id`, `sureness`, `summary`, `because`, `memory` and `rule` with path and line, `can_take_out`, `found_at`, `dismissed`, `came_back`) and `unread` |
+| `GET /api/projects/{id}/memory/{key}/removal` | What taking it out changes: `summary`, `parts`, `note`, `token` |
+| `POST` to the same, with `{token}` | Takes it out. Gives `group_id` for `POST /api/change-groups/{id}/undo`. 409 when the memory changed since |
+| `PUT /api/projects/{id}/memory/{key}/dismissed`, with `{rule_id, dismissed}` | "It's fine", or not after all. Gives the findings again |
+| `POST /api/projects/{id}/quick-check/plan`, with `{ai?, session?, new_chat?}` | `ai`, `session`, `questions`, `prompt`, `cost` (with `sentence`), `token`. Asks nothing |
+| `POST /api/projects/{id}/quick-check`, with the same and `token` | Asks, and waits up to three minutes. `summary`, `answers` (with `mark` and `said`), `right`, `missed`, `counts`, `tokens`. 409 when the cost or the questions changed |
+| `GET /api/projects/{id}/quick-check` | The last 20 checks |
 
-**Screens**
-- Memory check: a card on the project's Rules tab and a line in "Needs a look" on Home. Say what both sides say, "Sure" or "Likely", and why. One action: **Take it out** (preview, then Undo on Connections), or for claude-mem "Delete it in claude-mem". A quieter "It's fine" hides the finding. Notify only when it's sure.
-- Quick check: a button on the Rules tab, and an offer after a compaction. Show `cost.sentence` and `prompt` first. Then the result for each rule, with the AI's words labelled "model opinion" (R10). One action when it missed a rule: pin it, or start a new chat if it's pinned already.
+**Command line**
+- `grace memory [--project PATH] [--json]`: exits with 1 when there's something, and 2 when it couldn't look.
+- `grace memory remove KEY [--yes]` and `grace memory dismiss KEY [--undo]`.
+- `grace quick-check [--project NAME] [--ai claude-code|codex] [--session ID | --new]`: shows the questions and the cost, and asks. Exits with 1 when the AI missed a rule.
+
+## What the screens need
+
+- **Memory check:** a card on the project's Rules tab and a line in "Needs a look" on Home. Say what both sides say, "Sure" or "Likely", and why. One action: **Take it out** (preview, then Undo on Connections), or for claude-mem "Delete it in claude-mem". A quieter "It's fine" hides the finding. When `came_back` is true, say so, and say to tell the AI to forget it.
+- **Home** needs the open findings of all projects at once. The API gives them for one project at a time, so that needs one more route, or a field in `/api/home`.
+- **Notify** only when it's sure: a few lines in the app's `main.rs`, from `found.memories`.
+- **Quick check:** a button on the Rules tab, and an offer after a compaction. Show `cost.sentence` and `prompt` first. While it runs, say that it can take a few minutes; it can't be stopped from a screen yet. Then the result for each rule, with the AI's words labelled "model opinion" (R10). One action when it missed a rule: pin it, or start a new chat if it's pinned already.
+- **When the command is missing,** the plan answers with a sentence that says what to install. Many people only have the desktop app, so this will be common. The screen should show it before the button is pressed, or hide the button.
 
 ## For the shared documents
 
-- **STATUS:** "M7, started 2027-01-01: the engine of Memory check and Quick check is done, with tests and nothing connected (`docs/plans/m7-memory-quick.md`)." The checks on a real computer go in the Queue.
+- **STATUS:** "M7, started 2027-01-01: Memory check and Quick check work in the engine, after each scan, through the API and on the command line. Their screens are next (`docs/plans/m7-memory-quick.md`)." The checks on a real computer go in the Queue.
 - **Spec §7.6:** where each tool keeps its memory, as above. **§8.8:** Codex writes its memory again by itself, and claude-mem's can't be undone by Grace; the Quick check's commands; a check where the AI looked something up doesn't count. **§8.3:** the "Ignored" fix can offer the Quick check.
-- **ARCHITECTURE:** `memory_check.rs` (read, compare, take out through `changes.rs`) and `quick_check.rs` (questions, cost, scoring; AIs behind `Asker`).
+- **Spec §7.2:** the commands `grace memory` and `grace quick-check`.
+- **ARCHITECTURE:** `memory_check.rs` (read, compare, take out through `changes.rs`) and `memory_watch.rs` (after each scan, and what the database remembers); `quick_check.rs` (questions, cost, scoring; AIs behind `Asker`) and `quick_ask.rs` (which chat, the yes, and the AIs' own commands); `api/memory.rs` and `api/quick_check.rs`; the tables of the migration.
 - **DESIGN §3 and §4:** the two screens, and the words Sure and Likely.
 - **CHANGELOG:** nothing until people can use it.
 - **Security checklist §4:** the Quick check starts the person's own AI after a yes, and sends only the prompt it showed.
@@ -157,3 +183,5 @@ No file outside the brief was changed.
 3. claude-mem: what `project` holds, and reading the database while claude-mem is running.
 4. How many findings are right on the maintainer's own memories. Look at them on that computer only (R9).
 5. The Quick check's commands, as listed under "To check, both" above. This spends tokens, so it needs the maintainer's yes.
+6. On Windows, that the Quick check starts `claude.cmd` and `codex.cmd` with an empty argument and the JSON setting intact, and that stopping it also stops what they started (`taskkill /T`). The Windows stand-in for the tests is written, but hasn't run yet.
+7. On a Mac, that the app finds `claude` and `codex`. An app started from the Dock gets a short PATH, without Homebrew's or npm's folder.
