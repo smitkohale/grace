@@ -27,7 +27,8 @@ use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
 use grace_core::{
-    incidents, live, memory_watch, panics, paths, resume, scan, sidecar, timefmt, window_theme,
+    incidents, live, memory_watch, panics, paths, resume, safe_stop, scan, sidecar, timefmt,
+    window_theme,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -234,6 +235,12 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
     }
     if let Some((title, body)) = memory_watch::notification(&found.memories) {
         notify(app, title, body);
+    }
+    match safe_stop::untold(&discovery.grace_home) {
+        Ok(asked) => asked
+            .into_iter()
+            .for_each(|notice| notify(app, notice.title, notice.body)),
+        Err(err) => eprintln!("Grace couldn't look for an AI's request: {err:#}"),
     }
     if let Some(alert) = found.alerts.last()
         && let Ok(mut lost) = status.lost.lock()

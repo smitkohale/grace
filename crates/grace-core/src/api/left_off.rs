@@ -2,7 +2,7 @@
 //! its uncommitted changes and its brief for new sessions.
 
 use super::rules::{SwitchQuery, SwitchRequest, bad_input};
-use super::{ApiError, ApiResult, Shared, blocking_api};
+use super::{ApiError, ApiResult, Shared, blocking_api, safe_stop};
 use crate::briefs;
 use crate::fixes::{AppliedSwitch, SwitchPlan};
 use crate::overview::{self, Overview};
@@ -36,7 +36,9 @@ pub(super) async fn home(
             })?,
         };
         let store = Store::open(&db)?;
-        Ok(Json(resume::home(&store, now, today_from)?))
+        let mut home = resume::home(&store, now, today_from)?;
+        safe_stop::add_requests(&store, &state.opts.grace_home, &mut home)?;
+        Ok(Json(home))
     })
     .await
 }

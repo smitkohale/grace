@@ -312,7 +312,7 @@ export const en = {
   },
   project: {
     tabs: "Project",
-    tab: { overview: "Overview", rules: "Rules", tasks: "Tasks" },
+    tab: { overview: "Overview", rules: "Rules", tasks: "Tasks", "safe-stop": "Safe stop" },
     pageTitle: (name: string, tab: string) => `${name}: ${tab}`,
     rulesHeading: "Rules",
     rulesHelp: "One cube per AI: did each rule reach it after the latest context change?",
@@ -381,6 +381,170 @@ export const en = {
     finished: (n: number) => `${n} done`,
     loadError: "I couldn't load this project's tasks. Your data is safe. Try again.",
     saveError: "I couldn't save that. Your tasks are as they were. Try again.",
+  },
+  safeStop: {
+    loadError: "I couldn't check Safe stop here. Your files are safe. Try again.",
+    look: (tool: string | null, project: string) =>
+      `${tool ?? "An AI"} asks you for Safe stop in ${project}.`,
+    // The switch.
+    label: "Keep a way back",
+    name: "Safe stop: keep a way back",
+    help: "I keep a copy of this project's files when an AI session starts and before an AI runs a risky command, such as deleting files. If something goes wrong, you can go back.",
+    on: "Done. I made the first checkpoint.",
+    off: "Done. The checkpoints that are there stay.",
+    problem: (why: string) => `It's on, but I couldn't make the first checkpoint. ${why}`,
+    cant: "Safe stop can't work in this folder",
+    // What's left to do before an AI runs its hooks.
+    hooks: {
+      label: "Left to do for Safe stop",
+      waiting: "Now press Trust in Codex",
+      waitingMeans:
+        "Until then, Codex makes no checkpoints. Once is enough for all projects, and there are three entries.",
+      switchedOff: "Safe stop is switched off in Codex",
+      switchedOffMeans: "So Codex makes no checkpoints.",
+      press: "Press Trust beside each of these:",
+      switchOn: "Switch each of these on:",
+      /** What Codex calls them on that page (safe_stop/settings.rs). */
+      entries: [
+        "Saving your files with Grace",
+        "Saving your files with Grace before a risky command",
+        "Asking Grace whether you went back",
+      ],
+      missing: (tool: string) => `${tool} makes no checkpoints yet`,
+      add: (tool: string) => `Add Safe stop to ${tool}`,
+      done: "Codex makes checkpoints now, in every new chat.",
+    },
+    // What needs the person.
+    cutOff: {
+      title: "Going back was cut off",
+      body: "Some files may be missing from the project. Nothing is lost: I still have them.",
+      noCheckpoint:
+        "Some files may be missing from the project. I can't find the checkpoint with them, but I kept them here:",
+      bring: "Bring them back",
+      folders: "Where they are",
+      fine: "Nothing is missing",
+      stays: "Some of these files aren't in any checkpoint, so I keep them.",
+      error: "I couldn't check that. Your files are as they were. Try again.",
+    },
+    asked: {
+      title: (tool: string | null) => `${tool ?? "An AI"} asks you to step in`,
+      says: (tool: string | null, text: string) => `${tool ?? "The AI"} says: “${text}”`,
+      silent: "It didn't say why.",
+      kept: "I kept the files as they were when it asked. It can't go back by itself: that's up to you.",
+      look: "Look at the checkpoint from before",
+      none: "There's no checkpoint from before it asked.",
+      dismiss: "I don't need it",
+      error: "I couldn't save that. Your files are safe. Try again.",
+    },
+    missed: {
+      title: (n: number) =>
+        n === 1
+          ? "Once in the last 7 days, I made no checkpoint"
+          : `${n} times in the last 7 days, I made no checkpoint`,
+      body: "The AI went on without one. You can't go back to just before that.",
+      next: "If your files are fine now, make a checkpoint below.",
+      when: "When and why",
+      command: (tool: string) => `Before a command in ${tool}`,
+      session: (tool: string) => `At the start of a ${tool} session`,
+      anAi: "an AI",
+    },
+    // The list.
+    heading: "Checkpoints",
+    make: "Make a checkpoint now",
+    made: "Done. Your files are kept as they are now.",
+    same: "Your files haven't changed since the newest checkpoint, so that one has them.",
+    makeError: "I couldn't make a checkpoint. Your files are safe. Try again.",
+    empty: "No checkpoints yet.",
+    emptyOff: "No checkpoints yet. Turn on the switch above, or make one now.",
+    reason: {
+      session_start: "A session started",
+      risky_command: "Before a risky command",
+      before_restore: "Before you went back",
+      asked: "You or an AI asked for it",
+    },
+    branch: (name: string) => `on ${name}`,
+    see: "See what would change",
+    seeFrom: (when: string, why: string) => `See what would change: ${why}, ${when}`,
+    showAll: (n: number) => `Show all ${n}`,
+    limits:
+      "I keep the newest 50 and everything from the last 7 days. What undoes going back stays for 30 days. They're on this computer, in the project's own git folder.",
+    // What a checkpoint leaves out.
+    leavesOut: {
+      heading: "What a checkpoint leaves out",
+      intro: "I can't bring these back, and going back doesn't touch them:",
+      items: [
+        "Files that git ignores, such as build output",
+        "Passwords and keys: .env files, private keys and logins",
+        "Files over 100 MB",
+        "Other repositories inside this one",
+        "Anything outside this project: databases, other folders, what was sent online",
+        "What changed between two checkpoints",
+      ],
+      also: "A checkpoint isn't a backup. If the project's folder is deleted, its checkpoints go with it.",
+    },
+    // Going back.
+    back: {
+      pageTitle: (project: string) => `Go back: ${project}`,
+      title: "Go back to this checkpoint?",
+      undoTitle: "Undo going back?",
+      from: (when: string, why: string) => `${why}, ${when}`,
+      summary: (n: number) => (n === 1 ? "1 file would change." : `${n} files would change.`),
+      onlyStaged: "No file would change, only what's staged in git.",
+      nothing: "Your files are already as they were then, so there's nothing to go back to.",
+      groups: {
+        changes: (n: number) =>
+          n === 1 ? "1 file goes back to how it was" : `${n} files go back to how they were`,
+        appears: (n: number) => `${plural(n, "file comes", "files come")} back`,
+        goes: (n: number) =>
+          `${plural(n, "file goes", "files go")} away, because ${n === 1 ? "it wasn't" : "they weren't"} there then`,
+      },
+      staged: (n: number) => `What's staged in git changes for ${plural(n, "file", "files")}.`,
+      filesOnly:
+        "What's staged in git stays as it is, because the checkpoint was made during a merge or a rebase.",
+      commits: (n: number) =>
+        n === 0
+          ? "You're on another commit now than then. You stay on it."
+          : `${plural(n, "commit", "commits")} made since then ${n === 1 ? "stays" : "stay"}.`,
+      leftAlone: (n: number) =>
+        `${plural(n, "thing stays", "things stay")} as ${n === 1 ? "it is" : "they are"}, because checkpoints leave ${n === 1 ? "it" : "them"} out`,
+      why: {
+        credentials: "can hold passwords or keys",
+        other_repository: "a repository of its own",
+        too_big: "over 100 MB",
+        unreadable: "I couldn't read it",
+        name: "a name I can't store",
+        link: "a link",
+        ignored: "git ignores it",
+        graces: "your rules or settings",
+      },
+      stopFirst: "Stop the AI in this project first, so that it doesn't change files meanwhile.",
+      safe: "I keep your files as they are now, so you can undo this for 30 days.",
+      go: "Go back",
+      goUndo: "Undo going back",
+      cancel: "Not now",
+      changed:
+        "Your files changed since you looked, so I changed nothing. This is what would change now.",
+      loadError: "I couldn't work out what would change. Your files are as they were. Try again.",
+      error: "I couldn't go back. Your files are as they were. Try again.",
+      retry: "Try again",
+      toList: "To the checkpoints",
+      done: "Done. Your files are as they were then.",
+      undone: "Undone. Your files are as they were before you went back.",
+      undo: "Undo",
+      undoHelp: "You'll see what changes first.",
+      told: "The AI hears about it with your next message.",
+      toldUndo: "If the AI already heard that you went back, it hears about this too.",
+      notTold: (why: string) => `Tell the AI yourself that you went back. ${why}`,
+      kept: "I couldn't be sure that the undo has every file just so, so I also kept the originals in:",
+      failed: "Going back was cut off partway. I still have the files:",
+    },
+    agents: {
+      title: "AGENTS.md doesn't have your latest rules any more",
+      body: "Going back changed it too. I can write them again. This is what I'd change:",
+      write: "Write them again",
+      done: "Done. Your AIs get your latest rules again.",
+      error: "I couldn't write them. Your files are as they were. Try again.",
+    },
   },
   // The AIs whose sessions Grace reads, and asking for one more.
   readers: {

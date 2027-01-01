@@ -29,6 +29,7 @@ export default defineConfig({
         /handoff\.spec\.ts/,
         /ask\.spec\.ts/,
         /memory-quick\.spec\.ts/,
+        /safe-stop\.spec\.ts/,
       ],
       dependencies: ["rules flow"],
     },
@@ -42,6 +43,8 @@ export default defineConfig({
       testMatch: /memory-quick\.spec\.ts/,
       dependencies: ["ask grace"],
     },
+    // With a server of its own, since it needs git.
+    { name: "safe stop", testMatch: /safe-stop\.spec\.ts/ },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

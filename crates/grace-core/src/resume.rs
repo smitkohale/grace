@@ -78,6 +78,12 @@ pub enum NeedsALook {
         project_id: i64,
         project: String,
     },
+    /// An AI asked the person for Safe stop.
+    SafeStop {
+        project_id: i64,
+        project: String,
+        tool: Option<ToolId>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
