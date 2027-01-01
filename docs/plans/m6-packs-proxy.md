@@ -12,7 +12,7 @@ No other file changes and no new dependencies.
 
 ## Steps
 
-- [ ] 1. Context packs
+- [x] 1. Context packs
 - [ ] 2. Proxy: reading a request, and what Ollama will cut
 - [ ] 3. Proxy: listening, guarding, forwarding, streaming
 - [ ] 4. Checks and a review of the whole

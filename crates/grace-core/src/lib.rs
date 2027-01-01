@@ -30,6 +30,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod open_in;
 pub mod overview;
+pub mod pack;
 pub mod panics;
 pub mod paths;
 pub mod process;
