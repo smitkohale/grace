@@ -774,7 +774,7 @@ impl Place {
             seen.skipped.insert(Skipped { path, why });
         };
 
-        let mut paths: BTreeSet<String> = also.clone();
+        let mut paths = BTreeSet::new();
         let mut out_of_folder = BTreeSet::new();
         for line in split(&self.git(&["ls-files", "-t", "-s", "-z"], b"")?) {
             let Some(listed) = Listed::read(line)? else {
@@ -829,6 +829,12 @@ impl Place {
         let ignored = self.git(&[&["ls-files"], &args[..]].concat(), b"")?;
         let ignored = split(&ignored).map(|path| String::from_utf8_lossy(path).into_owned());
         seen.ignored = ignored.collect();
+
+        let more = match self.tells_capitals {
+            true => also.clone(),
+            false => without_other_names(also, &paths),
+        };
+        paths.extend(more);
 
         let mut folders = Folders::new(&self.root);
         let mut files = Vec::new();
@@ -1277,6 +1283,14 @@ impl Place {
             }
         }
 
+        // A file that only gets other capitals: its folder may get them too, so
+        // the old one goes first.
+        let names: BTreeSet<String> = new.iter().map(|(path, _)| path.to_lowercase()).collect();
+        for file in did.files.iter().filter(|file| file.what == What::Goes) {
+            if !self.tells_capitals && names.contains(&file.path.to_lowercase()) {
+                self.clear_empty_above(&file.path);
+            }
+        }
         let olds = moves.held.iter().cloned().enumerate();
         let olds: BTreeMap<String, usize> = olds.map(|(n, path)| (path, n)).collect();
         for (n, (path, entry)) in new.iter().enumerate() {
@@ -1661,6 +1675,15 @@ impl Listed {
             out_of_folder: tag.eq_ignore_ascii_case("s"),
         }))
     }
+}
+
+/// `also` without the names that a file in `listed` has with other capitals.
+/// Where capitals don't count, that's the same file. Kept under both, it would
+/// seem that there's nothing to rename.
+fn without_other_names(also: &BTreeSet<String>, listed: &BTreeSet<String>) -> BTreeSet<String> {
+    let names: BTreeSet<String> = listed.iter().map(|path| path.to_lowercase()).collect();
+    let fine = |path: &&String| listed.contains(*path) || !names.contains(&path.to_lowercase());
+    also.iter().filter(fine).cloned().collect()
 }
 
 /// The files and what's staged, as `git update-index --index-info` takes them.
@@ -2453,6 +2476,18 @@ mod tests {
             changes,
             [("README.md", What::Goes), ("Readme.md", What::Changes)]
         );
+    }
+
+    /// The checkpoint to go back to has `menu.txt`, and it's `Menu.txt` now.
+    #[test]
+    fn one_file_isnt_kept_under_two_names() {
+        let set = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let (also, listed) = (
+            set(&["menu.txt", "gone.txt", "a.txt"]),
+            set(&["Menu.txt", "a.txt"]),
+        );
+        let left: BTreeSet<String> = set(&["gone.txt", "a.txt"]);
+        assert_eq!(without_other_names(&also, &listed), left);
     }
 
     #[test]

@@ -1036,6 +1036,20 @@ fn a_name_that_only_changed_its_capitals_goes_back_too() {
 }
 
 #[test]
+fn a_folder_that_only_changed_its_capitals_goes_back_too() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.git(&["mv", "src", "other"]);
+    repo.git(&["mv", "other", "Src"]);
+    there_and_back(&repo, &made.id);
+    go_back(&repo, &made.id);
+    assert_eq!(
+        repo.files().keys().collect::<Vec<_>>(),
+        ["menu.txt", "src/app.js"]
+    );
+}
+
+#[test]
 fn commits_and_the_branch_stay_where_they_are() {
     let repo = Repo::new();
     let made = repo.make();
