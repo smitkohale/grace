@@ -139,8 +139,13 @@ pub fn hooks_path(codex_home: &Path) -> PathBuf {
 /// PowerShell or cmd, and only a path whose parts are quoted one by one starts
 /// a program in both.
 pub fn hook_command(cli: &Path, event: &str) -> String {
+    format!("{} {MARK} {event}", program(cli))
+}
+
+/// A program's path, quoted for the shells that can run a hook.
+pub(crate) fn program(cli: &Path) -> String {
     let path = cli.to_string_lossy();
-    let program = match cfg!(windows) {
+    match cfg!(windows) {
         true => {
             let plain = |c: char| c.is_alphanumeric() || ".-_~:".contains(c);
             let parts = path.split(['/', '\\']).map(|part| match part {
@@ -150,8 +155,7 @@ pub fn hook_command(cli: &Path, event: &str) -> String {
             parts.collect::<Vec<_>>().join("\\")
         }
         false => hooks_file::quoted(&path),
-    };
-    format!("{program} {MARK} {event}")
+    }
 }
 
 /// Codex's hooks with exactly the `wanted` ones as Grace's, or `None` when
@@ -358,7 +362,7 @@ fn covers(matcher: Option<&str>, tool: &str) -> bool {
 
 /// A command as [`hook_command`] writes it, split into words. `None` for one
 /// that a shell would read something else into.
-fn split(command: &str) -> Option<Vec<String>> {
+pub(crate) fn split(command: &str) -> Option<Vec<String>> {
     if !cfg!(windows) {
         return split_command(command);
     }

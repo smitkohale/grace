@@ -1224,6 +1224,49 @@ fn who_can_ask_grace_through_the_api() {
     );
 }
 
+/// Antigravity asks Grace through its own two files, each after a yes.
+#[test]
+fn antigravitys_switches_through_the_api() {
+    let server = start();
+    let gemini = server._dir.path().join("Test User/.gemini");
+    std::fs::create_dir_all(gemini.join("antigravity/conversations")).unwrap();
+    let tools = server.ok("GET", "/api/tools", None);
+    assert_eq!(tools[2]["name"], "Antigravity");
+    assert_eq!(tools[2]["offer"], true);
+
+    let there = server.ok("GET", "/api/ask", None);
+    let names: Vec<_> = there
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["name"])
+        .collect();
+    assert!(names.contains(&&json!("Antigravity")), "{there}");
+    let hooks = "/api/antigravity/hooks";
+    for (path, apply, file) in [
+        (
+            "/api/ask/antigravity/preview",
+            "/api/ask/antigravity",
+            "mcp_config.json",
+        ),
+        (hooks, hooks, "hooks.json"),
+    ] {
+        let plan = || server.ok("GET", &format!("{path}?on=true"), None);
+        let shown = plan();
+        assert_eq!(files(&shown["changes"]), [file], "{shown}");
+        let summary = shown["summary"].as_str().unwrap();
+        assert!(summary.contains("Not tried in the real app"), "{summary}");
+        assert!(!gemini.join("config").join(file).exists(), "only shown");
+
+        let applied = server.ok("POST", apply, Some(json!({ "on": true })));
+        assert!(gemini.join("config").join(file).exists());
+        assert_eq!(plan()["changes"], json!([]));
+        let undo = format!("/api/change-groups/{}/undo", applied["group_id"]);
+        server.ok("POST", &undo, None);
+        assert!(!gemini.join("config").join(file).exists());
+    }
+}
+
 /// Carrying on in Codex: from the button to what arrived.
 #[test]
 fn a_hand_off_through_the_api() {

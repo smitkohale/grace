@@ -155,10 +155,12 @@ pub fn prepare(store: &Store, config: &Config, incident: i64, wanted: Wanted) ->
         break_line: one.line_no,
     })?;
     let Some(first) = points.first() else {
-        let why = match points.missing().last() {
-            Some(gone) => format!(" {}", gone.why),
-            None => String::new(),
+        let gone = points.missing().last().map(|gone| gone.why.clone());
+        let why = match gone {
+            None => bisect::keeps_none(store, session_ref)?,
+            gone => gone,
         };
+        let why = why.map(|why| format!(" {why}")).unwrap_or_default();
         bail!("Grace can't replay this chat.{why}");
     };
     let models: Vec<String> = points.models().into_iter().map(String::from).collect();

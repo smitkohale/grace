@@ -317,7 +317,7 @@ pub(super) async fn project_manifest(
         let store = Store::open(&db)?;
         let row = project(&store, id)?;
         let mut sessions = Vec::new();
-        for tool in [ToolId::ClaudeCode, ToolId::Codex] {
+        for tool in [ToolId::ClaudeCode, ToolId::Codex, ToolId::Antigravity] {
             sessions.extend(store.list_sessions(&SessionQuery {
                 project: Some(row.path.clone()),
                 tool: Some(tool),

@@ -6,7 +6,7 @@ use clap::Args;
 use grace_core::scoreboard::{self, Ai, Comparison, DAYS, Kind, Measure, Of, Row, Scope};
 use grace_core::scoreboard::{Scoreboard, Spot};
 use grace_core::timefmt::now_ms;
-use grace_core::{handoff, listed, manifest};
+use grace_core::{evidence, handoff, listed, manifest};
 
 /// How many places each tool's number names before "and 4 more".
 const PLACES: usize = 3;
@@ -174,12 +174,14 @@ fn cited(board: &Scoreboard, measure: &Measure, indent: &str) -> String {
 fn place(board: &Scoreboard, spot: &Spot) -> String {
     let rules: Vec<&str> = spot.rules.iter().map(String::as_str).collect();
     let mut parts = Vec::new();
+    let mut place = "line";
     if let Some(session) = spot.session.and_then(|at| board.sessions.get(at)) {
+        place = evidence::place_in(&session.source_file);
         let file = session.source_file.rsplit(['/', '\\']).next();
         parts.push(file.unwrap_or_default().to_string());
         parts.push(format!("session {}", session.session_id));
     }
-    parts.extend(spot.line_no.map(|line| format!("line {line}")));
+    parts.extend(spot.line_no.map(|line| format!("{place} {line}")));
     parts.extend(spot.turn.map(|turn| format!("turn {turn}")));
     parts.extend(
         spot.hand_off

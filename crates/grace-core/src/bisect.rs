@@ -20,6 +20,7 @@
 //! What's put together here holds the person's whole chat, unredacted, so it
 //! is only for the model that had it before. It's never stored or shown.
 
+use crate::ToolId;
 use crate::checks::{Call, CheckKind, Compiled, OrderState};
 use crate::evidence::{self, ToolInput};
 use crate::fingerprint::{self, Sha256};
@@ -563,6 +564,22 @@ struct Asked {
     shape: Option<u64>,
 }
 
+/// Why none of a session's requests can be sent again, when its tool doesn't
+/// keep them.
+pub(crate) fn keeps_none(store: &Store, session_ref: i64) -> Result<Option<String>> {
+    Ok(match evidence::tool_of(store, session_ref)? {
+        None | Some(ToolId::ClaudeCode) => None,
+        // The one it keeps has no form that could be sent again.
+        Some(ToolId::Antigravity) => {
+            Some("Antigravity keeps only the last request it sent.".to_string())
+        }
+        Some(tool) => Some(format!(
+            "{} doesn't keep the requests it sends.",
+            tool.display_name()
+        )),
+    })
+}
+
 /// Finds the points before a break, and reads back what was sent at each.
 pub fn points(subject: &Subject) -> Result<Points> {
     let &Subject {
@@ -576,11 +593,10 @@ pub fn points(subject: &Subject) -> Result<Points> {
         places: Vec::new(),
     };
     let asked = asked(subject)?;
-    if evidence::is_codex(store, session_ref)? {
-        let why = "Codex doesn't keep the requests it sends.";
+    if let Some(why) = keeps_none(store, session_ref)? {
         points.missing = asked
             .into_iter()
-            .map(|asked| unreplayable(asked.point, why))
+            .map(|asked| unreplayable(asked.point, &why))
             .collect();
         return Ok(points);
     }

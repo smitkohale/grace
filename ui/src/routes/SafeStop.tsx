@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Camera } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "wouter";
+import { NotInAntigravity } from "../components/NotInAntigravity";
 import { PreviewSwitch } from "../components/PreviewSwitch";
 import { SafeStopHooks } from "../components/SafeStopHooks";
 import { SafeStopNotices } from "../components/SafeStopNotices";
@@ -49,6 +50,7 @@ export function SafeStop({ id }: { id: number }) {
         <>
           <SafeStopNotices projectId={id} state={state.data} />
           <OnOff id={id} state={state.data} />
+          {state.data.on && <NotInAntigravity about="safeStop" />}
           {!state.data.unavailable && <Checkpoints id={id} state={state.data} />}
           <LeavesOut />
         </>

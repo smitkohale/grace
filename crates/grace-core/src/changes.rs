@@ -19,7 +19,7 @@ use crate::fingerprint::fnv1a64;
 use crate::hooks_file::read_text;
 use crate::keep::{self, Keep};
 use crate::store::Store;
-use crate::{ToolId, briefs, hooks, safe_stop, sidecar, timefmt};
+use crate::{ToolId, antigravity_settings, briefs, hooks, safe_stop, sidecar, timefmt};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,13 @@ pub enum Structural {
     /// Safe stop's hook entries in an AI's settings, and whether any were
     /// there before. Undo keeps Codex's while a project still needs them.
     SafeStopHooks { ai: ToolId, before: bool },
+    /// The same in Antigravity's `mcp_config.json`, and whether that listed
+    /// servers before. It can hold keys, so Grace keeps no copy of it: this is
+    /// all there is to undo by.
+    AntigravityServer { before: Option<Entry>, listed: bool },
+    /// Grace's group in Antigravity's `hooks.json`, and whether it was there
+    /// before.
+    AntigravityHooks { before: bool },
 }
 
 /// One file for Grace to write.
@@ -146,6 +153,10 @@ pub fn write(store: &mut Store, grace_home: &Path, w: &Write) -> Result<Option<C
     }
     let made_at = timefmt::now_rfc3339();
     let backup = match &before {
+        // No path: there was a file, and Grace keeps no copy of it.
+        Some(bytes) if ask::holds_others_keys(w.path) && !bytes.trim_ascii().is_empty() => {
+            Some(PathBuf::new())
+        }
         Some(bytes) => Some(back_up(grace_home, w.path, bytes)?),
         None => None,
     };
@@ -449,6 +460,7 @@ impl Undoing<'_> {
                     || before.pre_tool_use.is_none() && after.pre_tool_use.is_none()
                     || before.pre_tool_use == self.hook_needed(path)?
             }
+            Structural::AntigravityHooks { .. } => !self.keeps_antigravitys()?,
             Structural::RemoveCodexHooks { before, after } => {
                 !self.switches()
                     || *before == codex_settings::undone(*after, *before, *after, self.in_codex()?)
@@ -477,6 +489,13 @@ impl Undoing<'_> {
                 || path.ends_with(".grace/keep.toml")
                 || path.ends_with(".claude/settings.local.json")
         })
+    }
+
+    /// Whether Grace's hooks stay in Antigravity's settings: undoing a fix
+    /// leaves them while another block or note needs them. Undoing their own
+    /// switch takes them out.
+    fn keeps_antigravitys(&self) -> Result<bool> {
+        Ok(self.switches() && self.in_codex()? != CodexHooks::default())
     }
 
     /// The hooks that the projects need in Codex once the undo is done.
@@ -526,7 +545,11 @@ fn turn(change: &Stored) -> u8 {
         .as_deref()
         .and_then(|json| serde_json::from_str(json).ok());
     match structural {
-        Some(Structural::RemoveCodexHooks { .. } | Structural::SafeStopHooks { .. }) => 2,
+        Some(
+            Structural::RemoveCodexHooks { .. }
+            | Structural::SafeStopHooks { .. }
+            | Structural::AntigravityHooks { .. },
+        ) => 2,
         Some(Structural::RemoveClaudeHooks { .. } | Structural::RenderBlock) => 1,
         _ => 0,
     }
@@ -537,7 +560,9 @@ fn plan_undo(found: &Stored, current: Option<Vec<u8>>, undoing: &Undoing) -> Res
     let structural = found.structural.as_deref();
     let structural = structural.map(serde_json::from_str::<Structural>);
     let as_left = current.as_deref().map(fnv1a64).as_deref() == Some(found.after_hash.as_str());
+    let no_copy = found.backup.as_deref() == Some("");
     let exactly = match &structural {
+        _ if no_copy => false,
         Some(Ok(structural)) => as_left && undoing.can_go_back(structural, path)?,
         _ => as_left,
     };
@@ -603,6 +628,7 @@ fn refusal(found: &Stored) -> String {
     let saved = found
         .backup
         .as_deref()
+        .filter(|backup| !backup.is_empty())
         .map(|b| format!(" The copy from before is at {b}."))
         .unwrap_or_default();
     format!(
@@ -657,6 +683,15 @@ fn without_graces_part(
             undoing.safe_stop(*ai, *before),
         ),
         Structural::RemoveNewFile => Ok(None),
+        Structural::AntigravityServer { before, listed } => {
+            ask::in_antigravity(Some(text), before.as_ref(), *listed)
+        }
+        Structural::AntigravityHooks { before: true } => Ok(None),
+        Structural::AntigravityHooks { .. } if undoing.keeps_antigravitys()? => Ok(None),
+        Structural::AntigravityHooks { before: false } => {
+            let cli = sidecar::installed_cli(undoing.grace_home);
+            antigravity_settings::with_hooks(Some(text), &cli, false)
+        }
         Structural::AskEntry { ai, before } => ask::with_entry(*ai, Some(text), before.as_ref()),
         Structural::RemoveBlock => Ok(keep::without_block(text)),
         Structural::RenderBlock => {
@@ -706,7 +741,9 @@ fn remove_line(text: &str, line: &str) -> Option<String> {
 }
 
 fn apply(grace_home: &Path, path: &Path, step: &Step) -> Result<()> {
-    if let Some(current) = &step.keep_copy {
+    if let Some(current) = &step.keep_copy
+        && !ask::holds_others_keys(path)
+    {
         back_up(grace_home, path, current)?;
     }
     match &step.result {

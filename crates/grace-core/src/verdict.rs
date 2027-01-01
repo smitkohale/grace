@@ -21,8 +21,9 @@
 //! rest is cited by file, session, line and turn.
 //!
 //! What a tool keeps on record differs, so how the evidence is gathered does
-//! too: here for Claude Code, in `codex` for Codex.
+//! too: here for Claude Code, in `codex` for Codex, and in `antigravity`.
 
+mod antigravity;
 mod codex;
 
 use crate::ToolId;
@@ -281,6 +282,9 @@ struct Judge<'a> {
     file: String,
     tool: &'static str,
     codex: bool,
+    antigravity: bool,
+    /// What a place in its file is: a line, or a step.
+    place: &'static str,
     /// Where the model lost what it had, or got it again.
     changes: Vec<ContextChange>,
     /// Where a note from another AI came.
@@ -313,6 +317,8 @@ impl<'a> Judge<'a> {
             file: manifest::file_name(&source_file).to_string(),
             tool: ToolId::parse(&tool).map_or("The AI", ToolId::display_name),
             codex: tool == ToolId::Codex.as_str(),
+            antigravity: tool == ToolId::Antigravity.as_str(),
+            place: ToolId::parse(&tool).map_or("line", ToolId::place),
             changes,
             handoffs,
             requests: evidence::requests(cx.store, cx.session_ref)?,
@@ -322,9 +328,10 @@ impl<'a> Judge<'a> {
 
     fn decide(&self, block: Option<&HookOutcome>, at: &BreakPoint) -> Result<Verdict> {
         let id = self.rule.id.as_str();
-        let found = match self.codex {
-            true => codex::found(self, at)?,
-            false => self.found(at)?,
+        let found = match (self.codex, self.antigravity) {
+            (true, _) => codex::found(self, at)?,
+            (_, true) => antigravity::found(self, at)?,
+            _ => self.found(at)?,
         };
         let mut citations = vec![self.cite(what_broke(&at.broke, id), at.line_no, at.turn)];
         citations.extend(found.citations);
@@ -376,8 +383,8 @@ impl<'a> Judge<'a> {
                 confidence = Confidence::Medium;
             }
             confidence_reasons.push(format!(
-                "This rests on a pattern: line {} matches {id}'s check.",
-                found.line
+                "This rests on a pattern: {} {} matches {id}'s check.",
+                self.place, found.line
             ));
         }
 
@@ -481,8 +488,9 @@ impl<'a> Judge<'a> {
             VerdictKind::LostAtContextChange,
             Some(kind.to_string()),
             format!(
-                "{id} reached it earlier, but was lost {} on line {line}.",
-                lost_how(kind)
+                "{id} reached it earlier, but was lost {} on {} {line}.",
+                lost_how(kind),
+                self.place
             ),
         )
     }
@@ -580,6 +588,17 @@ impl<'a> Judge<'a> {
                 Some(answer) => codex::had(self, answer.line_no, what),
                 None => Ok(None),
             };
+        }
+        if self.antigravity {
+            let had = request.map_or(Ok(None), |answer| antigravity::had(self, answer))?;
+            let Some(step) = had else {
+                return Ok(None);
+            };
+            let turn = self.turn_at(last as u64)?;
+            return Ok(Some((
+                self.cite(what, step, turn),
+                vec![self.session_id.clone()],
+            )));
         }
         let last = request.map_or(last as u64, |request| request.seq);
         let mut changes = self.changes.iter().rev();
@@ -732,19 +751,19 @@ impl<'a> Judge<'a> {
             if !self.asks_for_it(&compiled, &text) {
                 continue;
             }
-            let line = candidate.line_no;
+            let (line, place) = (candidate.line_no, self.place);
             let (what, source) = match &candidate.source {
                 Source::Message { meta: false, .. } => (
                     format!("The user message that contradicted {id}"),
-                    format!("a user message on line {line}"),
+                    format!("a user message on {place} {line}"),
                 ),
                 Source::Message { meta: true, .. } => (
                     format!("The injected message that contradicted {id}"),
-                    format!("an injected message on line {line}"),
+                    format!("an injected message on {place} {line}"),
                 ),
                 Source::ToolResult { .. } => (
                     format!("The tool result that contradicted {id}"),
-                    format!("a tool result on line {line}"),
+                    format!("a tool result on {place} {line}"),
                 ),
                 Source::File(index) => {
                     let name = manifest::file_name(&self.loads[*index].path);

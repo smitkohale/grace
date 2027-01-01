@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { ContinueButton } from "../components/ContinueButton";
 import { HookHelp } from "../components/HookHelp";
 import { MemoryFindings } from "../components/MemoryFindings";
+import { NotInAntigravity } from "../components/NotInAntigravity";
 import { PackLink } from "../components/PackLink";
 import { QuickCheckOffer } from "../components/QuickCheckOffer";
 import { RuleAdvanced } from "../components/RuleAdvanced";
@@ -162,6 +163,7 @@ function ProjectRules({ id }: { id: number }) {
           <p className="text-muted">{t.project.rulesHelp}</p>
           <QuickCheckOffer projectId={id} />
           <MemoryFindings projectId={id} />
+          <NotInAntigravity about="rules" />
           {manifest.data?.map(
             ({ session, manifest: { shadowing } }) =>
               shadowing && (

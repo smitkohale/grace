@@ -29,6 +29,10 @@ const startIn = (tools: string[], sentence: (tools: string) => string) =>
 /** Rules and decisions by their IDs, as long as that says more than how many there are. */
 const named = (ids: string[]) =>
   ids.length > 5 ? `${ids.length} of your rules and decisions` : and(ids);
+/** What a place in an AI's session is: Antigravity counts steps, the others lines. */
+const placeOf = (tool?: ToolId) => (tool === "antigravity" ? "step" : "line");
+/** The same by the session's file (evidence.rs, place_in). */
+const placeIn = (file: string) => (/\.db$|^transcript_full\.jsonl$/.test(file) ? "step" : "line");
 
 export const en = {
   appName: "Grace",
@@ -225,7 +229,7 @@ export const en = {
       "Moments the AI's context changed: when the session started, compactions, model switches, resumes and hand-offs.",
     events: "What happened",
     turn: (n: number) => `Turn ${n}`,
-    line: (n: number) => `line ${n}`,
+    line: (n: number, tool?: ToolId) => `${placeOf(tool)} ${n}`,
     more: "Show more",
     source: "Source file",
     models: "Model",
@@ -234,7 +238,7 @@ export const en = {
     started: "Started",
     lastActive: "Last active",
     notFound: "I couldn't find this session. It may have been deleted.",
-    fromLine: (line: number) => `Starting at line ${line}.`,
+    fromLine: (line: number, tool?: ToolId) => `Starting at ${placeOf(tool)} ${line}.`,
     fromStart: "Show from the start",
     boundary: {
       session_start: "Session started",
@@ -329,9 +333,12 @@ export const en = {
           `I haven't checked a session for this project yet. Start a chat in ${one} here and I'll check it.`,
       ),
     evidence: "Show evidence",
-    /** Codex keeps no copy of what it asks its model, so its first answer is the proof. */
+    /** Codex keeps no copy of what it asks its model, so its first answer is the proof.
+     * Antigravity keeps its last request only. */
     evidenceLine: (change: string, line: number, tool: ToolId, proof: number) =>
-      `${change} at line ${line}. First ${tool === "codex" ? "answer" : "request"} after it: line ${proof}.`,
+      tool === "antigravity"
+        ? `${change} at step ${line}. I looked at step ${proof}.`
+        : `${change} at line ${line}. First ${tool === "codex" ? "answer" : "request"} after it: line ${proof}.`,
     agentsOutdated: "AGENTS.md doesn't have your latest rules yet.",
     claudeImportMissing: "AGENTS.md has your latest rules, but CLAUDE.md doesn't load it yet.",
     review: "Review changes",
@@ -383,6 +390,14 @@ export const en = {
     finished: (n: number) => `${n} done`,
     loadError: "I couldn't load this project's tasks. Your data is safe. Try again.",
     saveError: "I couldn't save that. Your tasks are as they were. Try again.",
+  },
+  /** What doesn't work with Antigravity yet, where someone would look for it. */
+  notInAntigravity: {
+    rules:
+      "Antigravity: I read its chats, but not what it writes down for itself, and I can't ask it a Quick check.",
+    safeStop:
+      "I can't make checkpoints by myself in Antigravity yet, and it won't hear from me that you went back. Make a checkpoint here before you start it.",
+    quick: "I can't ask Antigravity yet.",
   },
   safeStop: {
     loadError: "I couldn't check Safe stop here. Your files are safe. Try again.",
@@ -723,9 +738,16 @@ export const en = {
       project: string | null;
       file: string;
       line: number | null;
+      /** Antigravity's chats have steps where the others have lines. */
+      inSteps?: boolean;
       turn: number | null;
     }) =>
-      [at.project, at.file, at.line && `line ${at.line}`, at.turn && `turn ${at.turn}`]
+      [
+        at.project,
+        at.file,
+        at.line !== null && `${at.inSteps ? "step" : "line"} ${at.line}`,
+        at.turn && `turn ${at.turn}`,
+      ]
         .filter(Boolean)
         .join(" · "),
     sessionGone: "The session isn't on this computer any more.",
@@ -1135,19 +1157,21 @@ export const en = {
     // What an AI says is its opinion, not evidence (spec §4).
     itsNote: (tool: string, note: string) => `${tool}'s note (model opinion): ${note}`,
     breaks: (rule: string, n: number) => `${rule} broke ${n} times in this session.`,
-    breakAt: (line: number, turn: number | null) =>
-      turn === null ? `Line ${line}` : `Line ${line}, turn ${turn}`,
+    breakAt: (line: number, turn: number | null, tool?: ToolId) => {
+      const place = tool === "antigravity" ? "Step" : "Line";
+      return turn === null ? `${place} ${line}` : `${place} ${line}, turn ${turn}`;
+    },
     timeline: "Timeline",
     timelineHelp: (rule: string, tool: string) =>
       `Each context change in the session, whether ${rule} reached ${tool} there, and where it broke.`,
     brokeHere: (rule: string) => `${rule} broke here`,
-    at: (line: number, turn: number | null) =>
-      turn === null ? `line ${line}` : `line ${line}, turn ${turn}`,
+    at: (line: number, turn: number | null, tool?: ToolId) =>
+      turn === null ? `${placeOf(tool)} ${line}` : `${placeOf(tool)} ${line}, turn ${turn}`,
     evidence: "Show evidence",
     evidenceLoading: "Reading the transcript…",
     evidenceError: "I couldn't read the transcript. Your data is safe.",
     evidenceSource: (file: string, line: number, turn: number | null) =>
-      turn === null ? `${file}, line ${line}` : `${file}, line ${line}, turn ${turn}`,
+      `${file}, ${placeIn(file)} ${line}${turn === null ? "" : `, turn ${turn}`}`,
     fixHeading: "Fix it",
     fixIt: "Fix it",
     notNow: "Not now",

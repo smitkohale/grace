@@ -6,6 +6,7 @@ use anyhow::Result;
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use grace_core::config::Config;
+use grace_core::connect::PlannedChange;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::handoff::{self, Plan};
 use grace_core::open_in::App;
@@ -43,9 +44,12 @@ pub struct Options {
 }
 
 fn ai() -> impl TypedValueParser<Value = ToolId> {
-    PossibleValuesParser::new(["claude-code", "codex"]).map(|name| match name.as_str() {
-        "codex" => ToolId::Codex,
-        _ => ToolId::ClaudeCode,
+    PossibleValuesParser::new(["claude-code", "codex", "antigravity"]).map(|name| {
+        match name.as_str() {
+            "codex" => ToolId::Codex,
+            "antigravity" => ToolId::Antigravity,
+            _ => ToolId::ClaudeCode,
+        }
     })
 }
 
@@ -127,14 +131,17 @@ fn left_behind(plan: &Plan) -> Option<String> {
     }
     text += "\nGrace would change this first:\n";
     for change in &plan.changes {
-        text += &format!("\n  {}\n", change.path);
-        let before = change.before.as_deref().unwrap_or_default();
-        for line in changed_lines(before, &change.after) {
-            text += &format!("    {line}\n");
-        }
+        text += &format!("\n  {}\n{}", change.path, changed(change));
     }
     text += "\nNothing was changed or opened. Run this again with --yes to change it and carry on (you can undo it later), or go on without them with --without-rules.";
     Some(text)
+}
+
+/// What a change takes out and puts in, for the terminal.
+pub(crate) fn changed(change: &PlannedChange) -> String {
+    let before = change.before.as_deref().unwrap_or_default();
+    let lines = changed_lines(before, &change.after).into_iter();
+    lines.map(|line| format!("    {line}\n")).collect()
 }
 
 /// The lines a change takes out and puts in, from the first one that differs

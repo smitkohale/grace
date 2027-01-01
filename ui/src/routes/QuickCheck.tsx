@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
+import { NotInAntigravity } from "../components/NotInAntigravity";
 import { BusyButton } from "../components/ui/busy-button";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -149,6 +150,7 @@ function Before({
 
   return (
     <div className="space-y-5">
+      <NotInAntigravity about="quick" />
       <Choices legend={t.quick.where}>
         <Choice
           name="where"

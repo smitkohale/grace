@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 /// Answers until the AI closes stdin.
 pub fn serve(ai: &str) -> Result<()> {
-    let ai = hook::ai(OsStr::new(ai)).context("Name the AI: claude-code or codex.")?;
+    let ai = hook::ai(OsStr::new(ai)).context("Name the AI: claude-code, codex or antigravity.")?;
     let set = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
     let folder = match set("CLAUDE_PROJECT_DIR") {
         Some(folder) => PathBuf::from(folder),

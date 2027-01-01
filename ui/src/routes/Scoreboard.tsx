@@ -386,6 +386,9 @@ function Places({
   );
 }
 
+/** Antigravity's log of a chat, where its database is gone. It counts in steps. */
+const LOG = "transcript_full.jsonl";
+
 function Place({
   name,
   spot,
@@ -402,6 +405,7 @@ function Place({
         project: source.project_path && lastPart(source.project_path),
         file: lastPart(source.source_file),
         line: spot.line_no,
+        inSteps: source.source_file.endsWith(".db") || lastPart(source.source_file) === LOG,
         turn: spot.turn,
       })
     : t.scoreboard.sessionGone;

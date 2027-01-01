@@ -3,6 +3,7 @@
 //! Everything here works without any AI model (spec §4, principle 4).
 
 pub mod adapters;
+pub mod antigravity_settings;
 #[cfg(feature = "server")]
 pub mod api;
 pub mod ask;
@@ -30,6 +31,7 @@ pub mod hooklog;
 pub mod hooks;
 mod hooks_file;
 pub mod incidents;
+mod json_text;
 pub mod keep;
 pub mod keys;
 pub mod live;

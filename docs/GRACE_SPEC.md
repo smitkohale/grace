@@ -271,6 +271,19 @@ Verify each on a real machine before coding its adapter: formats change between 
 - Never store the account fields (`account_scoped`, `creator_user_id`, `creator_account_id`, or the plan and limits in `token_count`), and never open `~/.codex/auth.json`.
 - `~/.codex/state_5.sqlite` is only an index (the number changes between releases). Hooks are in §9.
 
+**Antigravity (app, CLI, IDE)**
+- Checked on 2027-01-01 from copies of real chats, by structure only: the app 2.41.3 and the CLI `agy` 1.1.5 on Windows (`docs/plans/m9-antigravity-format.md`). The IDE, macOS and Linux are unchecked.
+- Each product has a folder in `~/.gemini`: `antigravity/` is the app's, `antigravity-cli/` the CLI's and `antigravity-ide/` the IDE's. A chat is `conversations/<uuid>.db`, with a log in `brain/<uuid>/.system_generated/logs/transcript_full.jsonl`.
+- **The database is the source.** Its blobs are protobuf without a published schema, so fields go by number, and Grace reads only `user_version` 1. The log is the fallback, and has the words of results, which nobody has found in the database yet.
+- **Read it from a copy.** The newest steps are in the `-wal`, and SQLite can write beside a database even for a reader. Antigravity also changes steps it has written, so a chat that changed is read from its first step again.
+- **Only the last request is kept**, in the last `gen_metadata` row: the instructions and the messages, whole. So a rule arrived when its own words are in there, and for anything earlier Grace says it isn't on record. The file name `AGENTS.md` proves nothing: Antigravity's own instructions explain that file.
+- **A `CHECKPOINT` step isn't a compaction.** Most dropped nothing. It counts as one when the next answer's context, new and cached tokens, is half or less of what it was.
+- **What the person said** is the text in `<USER_REQUEST>`, without `<talker_agent_context>`, which comes from the voice agent.
+- **Helper chats** have a parent in `conversation_summaries.db`, and Grace leaves them out. A forked chat names its parent in `parent_references` and repeats its steps, which Grace leaves to the parent.
+- **Rules files** (documented, not seen arriving): `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` from the folder up to the repository's root, and global ones in `~/.gemini/config/`. Not CLAUDE.md. A file is cut at 24,000 bytes, and all of them share 20,000 tokens.
+- A finding cites the step's own number, which counts from 0, where the other tools have a line.
+- Never open `~/.gemini/oauth_creds.json` or `google_accounts.json`. Hooks are in §9.
+
 **Ollama**
 - Local API at `http://localhost:11434`, plus an OpenAI-compatible `/v1` API.
 - The default context window depends on VRAM (4,096 tokens below ~23 GiB). In a chat that's too long, whole messages go first, oldest first, but never a system message or the last one. Only if those alone don't fit is the prompt itself cut from the front. So rules in a system message survive a long chat, and rules in the first user message don't. It happens silently, with only a server log line. The proxy (M6) makes it visible. (From the source of Ollama's `chatPrompt` as others quote it; not tried on a real Ollama yet.)
@@ -286,7 +299,6 @@ Verify each on a real machine before coding its adapter: formats change between 
 - Grace can't see what these apps send to their models, so it can't prove delivery there. Support them with context packs and, later, the browser extension (user-initiated only).
 
 **Later:**
-- Antigravity: the CLI is `agy` (on Windows under `%LOCALAPPDATA%\agy\bin`) and inherits hooks from Gemini CLI. Data lives in `~/.gemini/antigravity/` (IDE) and `~/.gemini/antigravity-cli/` (CLI), with `conversations/`, `brain/` and `knowledge/` folders. Transcript format still unverified.
 - Cursor: local storage format unverified.
 
 ---
@@ -560,6 +572,9 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
   - `vscode://openai.chatgpt/settings/hooks-settings` opens the Hooks page. The entry is under "User config", with Trust beside it.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).
+- **Antigravity hooks and server (M9), documented but not tried in the real app.** Everything that offers them says so.
+  - **Hooks** go in `~/.gemini/config/hooks.json`, in a group called `grace`: `PreToolUse` refuses with `{"decision": "deny", "reason": …}`, and `PreInvocation` gives a new chat its note once (`injectSteps` with `systemMessage`). `SessionStart` isn't in the guide of CLI 1.1.5, and there's no compaction hook. When Grace has nothing to say she answers `{}`, never "allow", which could skip a question the person should get. One entry covers every project. The Block switch doesn't add it: the person does, with its own switch, or with Fix it for a rule that Antigravity ignored.
+  - **Grace's server** goes in `~/.gemini/config/mcp_config.json`. That file can hold other servers' keys, so Grace changes her own entry in the text, leaves every other byte as it is, shows only her entry, and keeps no copy of the file: undo takes out her entry.
 - **Every change** is recorded in the `changes` table with a backup, shown in plain words ("Grace will add 2 hooks and 1 tool to Claude Code"), with the exact diff on request, and can be undone from Connections.
 - **Disconnect** restores backups and removes plugins. **Remove Grace completely** undoes every connection and deletes Grace's data after confirmation.
 - **Plugins as a second way in:** someone who installs Grace's plugin inside Claude Code or Codex first gets a `/grace setup` command that offers to install the app or the CLI, with consent.

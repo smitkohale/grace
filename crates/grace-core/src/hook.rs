@@ -2,7 +2,7 @@
 //! claude-code pre-tool-use` before each tool call the project's blocks
 //! cover, and `grace hook claude-code session-start` after a compaction, or
 //! when a session starts in a project with the brief on. What's different for
-//! Codex is in [`codex`].
+//! Codex is in [`codex`], and for Antigravity in [`antigravity`].
 //!
 //! The hook reads only the project's `.grace/keep.toml` and its brief, writes
 //! only its log and per-session notes under `~/.grace`, and never opens the
@@ -10,6 +10,7 @@
 //! When something of Grace's own goes wrong, the call goes ahead and the
 //! error goes to the log: a broken Grace never stops someone's work.
 
+pub mod antigravity;
 pub mod codex;
 mod sample;
 
@@ -172,14 +173,21 @@ pub fn self_test(ai: ToolId, project: &Path, installed: Installed) -> Result<Vec
             };
             let (tool, tool_input) = match ai {
                 ToolId::Codex => codex::as_codex_asks(tool, &tool_input),
+                ToolId::Antigravity => antigravity::as_antigravity_asks(tool, &tool_input),
                 _ => (tool, tool_input),
             };
             let id = format!("grace-self-test-{n}");
-            let input = json!({
-                "session_id": id, "transcript_path": "", "cwd": project,
-                "hook_event_name": "PreToolUse", "permission_mode": "default",
-                "tool_name": tool, "tool_input": tool_input, "tool_use_id": id,
-            });
+            let input = match ai {
+                ToolId::Antigravity => json!({
+                    "conversationId": id, "transcriptPath": "", "workspacePaths": [project],
+                    "toolCall": { "name": tool, "args": tool_input },
+                }),
+                _ => json!({
+                    "session_id": id, "transcript_path": "", "cwd": project,
+                    "hook_event_name": "PreToolUse", "permission_mode": "default",
+                    "tool_name": tool, "tool_input": tool_input, "tool_use_id": id,
+                }),
+            };
             let (refused, message) = match installed(tool) {
                 Ok(command) => run_hook(ai, &command, &input, &home.0),
                 Err(why) => (false, why),
@@ -536,6 +544,9 @@ fn run_hook(ai: ToolId, command: &[String], input: &Value, grace_home: &Path) ->
         Err(why) => return (false, why),
     };
     if let Ok(reply) = serde_json::from_str::<Value>(&answer.stdout) {
+        if ai == ToolId::Antigravity && reply["decision"] == "deny" {
+            return (true, reply["reason"].as_str().unwrap_or_default().into());
+        }
         let output = &reply["hookSpecificOutput"];
         if output["permissionDecision"] == "deny" {
             let reason = output["permissionDecisionReason"]

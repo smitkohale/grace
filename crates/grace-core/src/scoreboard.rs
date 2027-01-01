@@ -1124,10 +1124,11 @@ impl<'a> Tally<'a> {
     }
 
     /// The line of the first request after the note, as the delivery check
-    /// takes it: for Codex, where the model first answered.
+    /// takes it: where the model first answered, for the tools that keep no
+    /// requests in order.
     fn answer(&self, chat: &Chat) -> Result<Option<u64>> {
         let found = match chat.session.tool {
-            ToolId::Codex => {
+            ToolId::Codex | ToolId::Antigravity => {
                 "+kind IN ('assistant_message', 'tool_call')
                  AND COALESCE(json_extract(detail, '$.asked'), line_no)"
             }
