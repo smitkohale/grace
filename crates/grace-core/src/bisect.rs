@@ -33,7 +33,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -95,16 +95,20 @@ pub struct Points {
 }
 
 /// Where a message is in the transcript.
-#[derive(Clone)]
 enum Place {
     /// A copy that Claude Code kept for the request.
     Copy(u64),
+    /// A line of the chat.
+    Line(u64),
+    /// Lines of the chat that were sent as one message.
+    Lines(Vec<u64>),
 }
 
 impl Place {
     fn lines(&self) -> &[u64] {
         match self {
-            Place::Copy(line) => std::slice::from_ref(line),
+            Place::Copy(line) | Place::Line(line) => std::slice::from_ref(line),
+            Place::Lines(lines) => lines,
         }
     }
 
@@ -113,6 +117,21 @@ impl Place {
         let message = |line| Some(&lines.get(line)?["message"]).filter(|said| said.is_object());
         match self {
             Place::Copy(line) => message(line).cloned(),
+            Place::Line(line) => {
+                let message = message(line)?;
+                Some(json!({ "role": message["role"], "content": message["content"] }))
+            }
+            Place::Lines(lines) => {
+                let mut blocks = Vec::new();
+                for line in lines {
+                    match in_blocks(message(line)?["content"].clone()) {
+                        Value::Array(more) => blocks.extend(more),
+                        _ => return None,
+                    }
+                }
+                let role = &message(lines.first()?)?["role"];
+                Some(json!({ "role": role, "content": blocks }))
+            }
         }
     }
 }
@@ -569,7 +588,6 @@ struct Lists {
 
 /// A message as a request names it.
 struct Named {
-    #[expect(dead_code, reason = "for the messages without a copy, next")]
     hash: String,
     /// The line of its copy, when Claude Code kept one.
     copy: Option<u64>,
@@ -657,6 +675,45 @@ struct Said {
     bytes: u64,
 }
 
+/// The chat's line, as far as a message needs it.
+#[derive(Deserialize)]
+struct ChatLine {
+    message: Value,
+}
+
+/// What kind of line it is, without the rest.
+#[derive(Deserialize)]
+struct Kind<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+}
+
+/// Chat lines that may have been sent as one message.
+#[derive(Default)]
+struct Joined {
+    /// An answer's `message.id`. Empty for tools' results.
+    answer: String,
+    lines: Vec<u64>,
+    /// Their blocks, as [`sorted`] writes them, with commas between.
+    blocks: Vec<u8>,
+    /// How many of its lines were there when it was last looked up.
+    looked_up: usize,
+}
+
+impl Joined {
+    fn add(&mut self, line_no: u64, blocks: &[u8]) {
+        if !self.blocks.is_empty() && !blocks.is_empty() {
+            self.blocks.push(b',');
+        }
+        self.blocks.extend_from_slice(blocks);
+        self.lines.push(line_no);
+    }
+}
+
+/// How many answers can have lines still to come. They hardly ever mix, so
+/// this is only what keeps a long chat out of memory.
+const OPEN_ANSWERS: usize = 16;
+
 /// One pass over a transcript, which finds the parts of every request and
 /// checks each request as its line comes by. A part is on record before the
 /// first request that has it, and it's let go after the last, so no more is in
@@ -672,6 +729,12 @@ struct Reading {
     shape_until: HashMap<u64, usize>,
     /// The messages with a copy, by its line.
     copies: HashMap<u64, usize>,
+    /// The messages without one that aren't found yet, by hash.
+    wanted: HashMap<String, usize>,
+    /// Answers that were read, the newest last, and the results since the
+    /// last one.
+    answers: VecDeque<Joined>,
+    results: Joined,
     /// The last request with each message, by number.
     until: Vec<usize>,
     /// By number, for messages that were read.
@@ -689,11 +752,11 @@ impl Reading {
         messages: Vec<Named>,
     ) -> Reading {
         let mut until = vec![0; messages.len()];
-        let mut wanted = vec![false; messages.len()];
+        let mut sent = vec![false; messages.len()];
         for (request, list) in lists.iter().enumerate() {
             for &number in list.iter().flatten() {
                 until[number] = request;
-                wanted[number] = true;
+                sent[number] = true;
             }
         }
         let mut shape_until = HashMap::new();
@@ -702,11 +765,18 @@ impl Reading {
         }
         let mut copies = HashMap::new();
         let mut places = Vec::new();
+        let mut wanted = HashMap::new();
         for (number, message) in messages.into_iter().enumerate() {
-            let copy = message.copy;
-            places.push(Place::Copy(copy.unwrap_or_default()));
-            if let (Some(line), true) = (copy, wanted[number]) {
-                copies.insert(line, number);
+            // Until it's found.
+            places.push(Place::Lines(Vec::new()));
+            match message.copy {
+                _ if !sent[number] => {}
+                Some(line) => {
+                    copies.insert(line, number);
+                }
+                None => {
+                    wanted.insert(message.hash, number);
+                }
             }
         }
         Reading {
@@ -718,6 +788,9 @@ impl Reading {
             shape_lines: asked.iter().map(|asked| asked.shape).collect(),
             shape_until,
             copies,
+            wanted,
+            answers: VecDeque::new(),
+            results: Joined::default(),
             until,
             said: HashMap::new(),
             shapes: HashMap::new(),
@@ -740,6 +813,7 @@ impl Reading {
                 break;
             }
             if let Some(&request) = self.requests.get(&line_no) {
+                self.look_up_runs();
                 let record = serde_json::from_slice(&line).unwrap_or_default();
                 self.found[request] = Some(self.check(request, line_no, &record));
                 self.let_go(request);
@@ -747,7 +821,8 @@ impl Reading {
                 let mut entry: Value = serde_json::from_slice(&line).unwrap_or_default();
                 let message = entry["message"].take();
                 if message.is_object() {
-                    self.keep(number, Place::Copy(line_no), message);
+                    let bytes = message.to_string().len();
+                    self.keep(number, Place::Copy(line_no), plain(message), bytes);
                 }
             } else if self.shape_until.contains_key(&line_no) {
                 let entry: Value = serde_json::from_slice(&line).unwrap_or_default();
@@ -764,14 +839,97 @@ impl Reading {
                         },
                     );
                 }
+            } else if !self.wanted.is_empty()
+                && let Ok(Kind { kind }) = serde_json::from_slice(&line)
+            {
+                match &*kind {
+                    "user" | "assistant" => self.chat_line(line_no, &kind, &line),
+                    // Another of Claude Code's own, such as for a title.
+                    "api-request" => self.look_up_runs(),
+                    _ => {}
+                }
             }
         }
         Ok(())
     }
 
-    fn keep(&mut self, number: usize, place: Place, message: Value) {
-        let bytes = message.to_string().len() as u64;
-        let text = plain(message);
+    /// Looks a chat line up as a message of its own, and adds it to the lines
+    /// it may have been sent with.
+    fn chat_line(&mut self, line_no: u64, kind: &str, line: &[u8]) {
+        if kind == "assistant" {
+            let results = std::mem::take(&mut self.results);
+            self.look_up(results);
+        }
+        let Ok(ChatLine { mut message }) = serde_json::from_slice(line) else {
+            return;
+        };
+        if message["role"] != kind || message["content"].is_null() {
+            return;
+        }
+        let sent = json!({ "role": kind, "content": message["content"].take() });
+        let blocks = sent["content"].as_array();
+        let is_result = blocks.is_some_and(|all| all.iter().any(|b| b["type"] == "tool_result"));
+        let bytes = sent.to_string().len();
+        let text = plain(sent);
+        let run = match message["id"].as_str() {
+            Some(id) if kind == "assistant" => Some(self.answer(id)),
+            _ if is_result => Some(&mut self.results),
+            _ => None,
+        };
+        if let Some(run) = run {
+            let (before, after) = around(kind);
+            run.add(line_no, &text[before.len()..text.len() - after.len()]);
+        }
+        if let Some(number) = self.wanted.remove(&fingerprint::sha256(&text)) {
+            self.keep(number, Place::Line(line_no), text, bytes);
+        }
+    }
+
+    /// The lines of an answer so far.
+    fn answer(&mut self, id: &str) -> &mut Joined {
+        let known = self.answers.iter().rposition(|run| run.answer == id);
+        let index = known.unwrap_or_else(|| {
+            if self.answers.len() == OPEN_ANSWERS
+                && let Some(oldest) = self.answers.pop_front()
+            {
+                self.look_up(oldest);
+            }
+            self.answers.push_back(Joined {
+                answer: id.to_string(),
+                ..Joined::default()
+            });
+            self.answers.len() - 1
+        });
+        &mut self.answers[index]
+    }
+
+    /// Looks up every run as it is before a request.
+    fn look_up_runs(&mut self) {
+        let answers = std::mem::take(&mut self.answers);
+        self.answers = answers.into_iter().map(|run| self.look_up(run)).collect();
+        let results = std::mem::take(&mut self.results);
+        self.results = self.look_up(results);
+    }
+
+    /// Looks a run up as one message. One line was looked up on its own.
+    fn look_up(&mut self, mut run: Joined) -> Joined {
+        if run.lines.len() > 1 && run.lines.len() > run.looked_up {
+            let (before, after) = around(match run.answer.is_empty() {
+                true => "user",
+                false => "assistant",
+            });
+            let text = [before.as_bytes(), &run.blocks, after.as_bytes()].concat();
+            if let Some(number) = self.wanted.remove(&fingerprint::sha256(&text)) {
+                let bytes = text.len();
+                self.keep(number, Place::Lines(run.lines.clone()), text, bytes);
+            }
+        }
+        run.looked_up = run.lines.len();
+        run
+    }
+
+    fn keep(&mut self, number: usize, place: Place, text: Vec<u8>, bytes: usize) {
+        let bytes = bytes as u64;
         self.said.insert(number, Said { text, bytes });
         self.places[number] = place;
     }
@@ -823,6 +981,11 @@ impl Reading {
             bytes: of_shape + said.iter().map(|said| said.bytes).sum::<u64>(),
         })
     }
+}
+
+/// What [`sorted`] writes before and after the blocks of a message from `role`.
+fn around(role: &str) -> (&'static str, String) {
+    (r#"{"content":["#, format!(r#"],"role":"{role}"}}"#))
 }
 
 /// The fingerprint Claude Code takes of a whole request (`requestDigest`),
@@ -906,12 +1069,18 @@ fn steps(path: &Value) -> Vec<String> {
 /// marks for the cache are left out.
 fn plain(mut message: Value) -> Vec<u8> {
     if let Some(content) = message.get_mut("content") {
-        match content {
-            Value::String(text) => *content = json!([{ "type": "text", "text": text }]),
-            _ => unmark(content),
-        }
+        *content = in_blocks(content.take());
+        unmark(content);
     }
     sorted(&message)
+}
+
+/// A message's content as blocks.
+fn in_blocks(content: Value) -> Value {
+    match content {
+        Value::String(text) => json!([{ "type": "text", "text": text }]),
+        blocks => blocks,
+    }
 }
 
 /// Takes the cache marks off blocks, and off those in a tool's result. What a
@@ -973,9 +1142,47 @@ fn write_text(text: &str, out: &mut Vec<u8>) {
     serde_json::to_writer(out, text).expect("text can always be written");
 }
 
-/// A number as JavaScript writes it.
+/// A number as JavaScript writes it: with all its digits from a millionth up
+/// to 21 digits, and with an exponent beyond that.
 fn written(number: &serde_json::Number) -> String {
-    number.to_string()
+    /// Up to here, JavaScript has every whole number.
+    const WHOLE: u64 = 1 << 53;
+    let small = number
+        .as_i64()
+        .filter(|whole| whole.unsigned_abs() <= WHOLE);
+    if let Some(whole) = small {
+        return whole.to_string();
+    }
+    let value = number.as_f64().unwrap_or_default();
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    // The fewest digits that give the number back, as in JavaScript.
+    let shortest = format!("{:e}", value.abs());
+    let (digits, exponent) = shortest.split_once('e').expect("it's asked for");
+    let exponent: i32 = exponent.parse().expect("a whole number");
+    let digits = digits.replace('.', "");
+    let count = digits.len() as i32;
+    let text = match exponent {
+        0..=20 if count <= exponent + 1 => digits + &"0".repeat((exponent + 1 - count) as usize),
+        0..=20 => {
+            let (whole, rest) = digits.split_at(exponent as usize + 1);
+            format!("{whole}.{rest}")
+        }
+        -6..=-1 => {
+            format!("0.{}{digits}", "0".repeat((-exponent - 1) as usize))
+        }
+        _ => {
+            let (first, rest) = digits.split_at(1);
+            let point = if rest.is_empty() { "" } else { "." };
+            let sign = if exponent > 0 { "+" } else { "" };
+            format!("{first}{point}{rest}e{sign}{exponent}")
+        }
+    };
+    match value < 0.0 {
+        true => format!("-{text}"),
+        false => text,
+    }
 }
 
 /// Looks for the moment in `points`, which are `subject`'s.
@@ -1559,8 +1766,10 @@ impl Teller<'_> {
             .iter()
             .filter(|one| !from.messages.contains(one));
         let copies: BTreeSet<u64> = new
-            .map(|number| match self.points.places[*number] {
-                Place::Copy(line_no) => line_no,
+            .filter_map(|number| match self.points.places[*number] {
+                Place::Copy(line_no) => Some(line_no),
+                // These are in the chat.
+                Place::Line(_) | Place::Lines(_) => None,
             })
             .collect();
         for (line_no, line) in evidence::lines_at(&self.file, &copies)? {
@@ -1569,8 +1778,13 @@ impl Teller<'_> {
                 changed.push(self.cite(ADDED, line_no, self.turn_at(line_no)?));
             }
         }
+        // Results can be sent again with more of them.
+        let lines = |number: &usize| self.points.places[*number].lines();
+        let kept: HashSet<&u64> = to.messages.iter().flat_map(lines).collect();
         let left_out = from.messages.iter();
-        let left_out = left_out.filter(|one| !to.messages.contains(one)).count();
+        let left_out = left_out
+            .filter(|number| !lines(number).iter().all(|line| kept.contains(line)))
+            .count();
         if left_out > 0 && !restarted {
             let what = match left_out {
                 1 => "1 earlier message was left out".to_string(),
