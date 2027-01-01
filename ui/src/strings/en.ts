@@ -689,6 +689,120 @@ export const en = {
     files: (n: number) => plural(n, "file", "files"),
   },
   // DESIGN §4: the verdict labels, exactly.
+  // The Memory check and the Quick check (M7).
+  memory: {
+    heading: "Your AIs' memories",
+    help: "What your AIs wrote down for themselves that goes against your rules.",
+    sources: { claude_code: "Claude Code", codex: "Codex", claude_mem: "claude-mem" },
+    says: (source: string, text: string) => `${source}'s memory says “${text}”`,
+    ruleSays: (rule: string, text: string) => `${rule} says “${text}”`,
+    sure: { sure: "Sure", likely: "Likely" },
+    evidence: "Show where it says so",
+    inMemory: "The memory",
+    inRules: "The rule",
+    place: (path: string, line: number | null, row: number | null) =>
+      row !== null ? `${path}, number ${row}` : line !== null ? `${path}, line ${line}` : path,
+    takeOut: "Take it out",
+    takeOutLabel: (text: string) => `Take it out: “${text}”`,
+    fine: "It's fine",
+    fineLabel: (text: string) => `It's fine: “${text}”`,
+    goes: "This goes:",
+    lines: (path: string, first: number, last: number) =>
+      first === last ? `${path}, line ${first}` : `${path}, lines ${first} to ${last}`,
+    moved: "The memory changed in the meantime, so I changed nothing. Here's how it is now.",
+    cancel: "Cancel",
+    taken: (source: string) => `Done. It's out of ${source}'s memory.`,
+    undo: "Undo",
+    undone: "It's back as it was.",
+    cameBack: (source: string) =>
+      `You took this out before, and ${source} wrote it down again. Tell ${source} to forget it.`,
+    elsewhere: (row: number | null) =>
+      row === null
+        ? "I can't change claude-mem's memory. Delete it there."
+        : `I can't change claude-mem's memory. Delete number ${row} there.`,
+    put: "I've put it away. It's under the ones that are fine.",
+    dismissed: (n: number) => (n === 1 ? "1 that you said is fine" : `${n} that you said are fine`),
+    showAgain: "Show it again",
+    showAgainLabel: (text: string) => `Show it again: “${text}”`,
+    unread: "I couldn't read this memory:",
+    loadError: "I couldn't check your AIs' memories. Nothing was changed. Try again.",
+    planError: "I couldn't look at that memory. Nothing was changed. Try again.",
+    error: "I couldn't change that memory. It's as it was. Try again.",
+    look: (source: string, rules: string[], project: string) =>
+      `${source}'s memory goes against ${rules.length > 3 ? `${rules.length} rules` : and(rules)} in ${project}.`,
+  },
+  quick: {
+    title: "Quick check",
+    pageTitle: (project: string) => `Quick check: ${project}`,
+    offer: "See whether an AI still knows these rules.",
+    compacted: (tool: string, when: string) =>
+      `${tool}'s chat was compacted ${when}. Does it still know your rules?`,
+    going: (tool: string) => `${tool} is answering a Quick check.`,
+    seeGoing: "See how it's going",
+    subtitle:
+      "I ask an AI a few short questions about your rules. Your own chat stays as it is, and so do your files.",
+    where: "Where to ask",
+    copyOf: (title: string | null) =>
+      title === null ? "In a copy of your latest chat" : `In a copy of “${title}”`,
+    copyMeans: "Shows what's left of your rules in that chat.",
+    newChat: "In a new chat",
+    newMeans: "Shows whether your rules arrive at all.",
+    which: "Which AI to ask",
+    cost: "What it costs",
+    prompt: "Show exactly what I'd ask",
+    ask: "Ask now",
+    notNow: "Not now",
+    changed: "Your chat or your rules changed, so I asked nothing. Here's the new cost.",
+    planError: "I couldn't work out what to ask. I asked nothing. Try again.",
+    askError: "I couldn't start the check. Try again.",
+    noRules: "This project has no rules to ask about yet.",
+    toRules: "Go to the rules",
+    asking: (tool: string) => `${tool} is answering.`,
+    askingHelp: "This can take up to three minutes. You can leave this page: I'll keep the answer.",
+    stop: "Stop",
+    stopping: "Stopping…",
+    stopError: "I couldn't stop it. Try again.",
+    knewAll: (tool: string, n: number) =>
+      n === 1
+        ? `${tool} knew the rule I asked about.`
+        : `${tool} knew all ${n} rules I asked about.`,
+    knew: (tool: string, right: number, asked: number, missed: string[]) =>
+      `${tool} knew ${right} of ${plural(asked, "rule", "rules")}. It missed ${and(missed)}.`,
+    lookedUp: (tool: string) =>
+      `${tool} looked something up before it answered, so this check doesn't count.`,
+    inCopy: (title: string | null, when: string) =>
+      title === null ? `In a copy of your chat, ${when}.` : `In a copy of “${title}”, ${when}.`,
+    inNew: (when: string) => `In a new chat, ${when}.`,
+    took: (n: number) => `It took ${n.toLocaleString("en")} tokens.`,
+    answers: "Rule by rule",
+    mark: {
+      right: "Right",
+      wrong: "Wrong",
+      didnt_know: "Didn't know",
+      no_answer: "No answer",
+    },
+    opinion: "Model opinion",
+    copyMissed: (n: number) => (n === 1 ? "Copy the missed rule" : "Copy the missed rules"),
+    /** What the person pastes into their chat. */
+    reminder: (rules: { id: string; text: string }[]) =>
+      `Please keep to these project rules from now on:\n${rules.map((rule) => `- [${rule.id}] ${rule.text}`).join("\n")}`,
+    pasteHelp: "Paste it into your chat, and the AI has it again. It changes no files.",
+    copied: (keys: string) => `Copied. Paste it into your chat with ${keys}.`,
+    copyFailed: "I couldn't copy it. Select the text below and copy it yourself.",
+    arrived: "See whether they arrived",
+    arrivedHelp: "A new chat should have your rules. The Rules tab shows which ones reached it.",
+    again: "Ask again",
+    stopped: "You stopped it.",
+    failed: "The check didn't work.",
+    nothingElse: "Nothing in your chat or your files changed. It may have used some tokens.",
+    details: "Show details",
+    earlier: "Earlier checks",
+    earlierKnew: (tool: string, right: number, asked: number, missed: string[]) =>
+      missed.length === 0
+        ? `${tool} knew ${asked === 1 ? "the rule" : `all ${asked} rules`}.`
+        : `${tool} knew ${right} of ${asked}. It missed ${and(missed)}.`,
+    earlierDoesntCount: (tool: string) => `${tool} looked something up, so it didn't count.`,
+  },
   verdict: {
     never_loaded: "Never loaded",
     not_on_record: "Not on record",

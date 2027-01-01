@@ -4,6 +4,8 @@ import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
 import { ContinueButton } from "../components/ContinueButton";
 import { HookHelp } from "../components/HookHelp";
+import { MemoryFindings } from "../components/MemoryFindings";
+import { QuickCheckOffer } from "../components/QuickCheckOffer";
 import { RuleAdvanced } from "../components/RuleAdvanced";
 import { RulesPicker } from "../components/RulesPicker";
 import { StatusCube } from "../components/StatusCube";
@@ -152,6 +154,8 @@ function ProjectRules({ id }: { id: number }) {
       {rules.data?.has_rules && (
         <>
           <p className="text-muted">{t.project.rulesHelp}</p>
+          <QuickCheckOffer projectId={id} />
+          <MemoryFindings projectId={id} />
           {manifest.data?.map(
             ({ session, manifest: { shadowing } }) =>
               shadowing && (
