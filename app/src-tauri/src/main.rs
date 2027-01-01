@@ -26,7 +26,9 @@ use grace_core::api::{self, ApiOptions, Beside};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
-use grace_core::{incidents, live, panics, paths, resume, scan, sidecar, timefmt, window_theme};
+use grace_core::{
+    incidents, live, memory_watch, panics, paths, resume, scan, sidecar, timefmt, window_theme,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -228,6 +230,9 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
         notify(app, alert.title(), alert.body());
     }
     if let Some((title, body)) = incidents::notification(&found.incidents) {
+        notify(app, title, body);
+    }
+    if let Some((title, body)) = memory_watch::notification(&found.memories) {
         notify(app, title, body);
     }
     if let Some(alert) = found.alerts.last()
