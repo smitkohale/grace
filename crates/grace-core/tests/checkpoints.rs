@@ -1709,7 +1709,8 @@ fn a_file_that_git_refuses_to_keep_is_named_and_left_alone() {
     let made = repo.make();
     repo.write("menu.txt", "changed\n");
     let names: &[&str] = match cfg!(windows) {
-        true => &["git~1"],
+        // Beside `.git`, that is the folder itself.
+        true => &["vendor/git~1"],
         false => &["git~1", ".git.", "vendor/.git /config"],
     };
     for name in names {
