@@ -13,8 +13,8 @@
 - [x] 1. Memory check: find and read the memory files
 - [x] 2. Memory check: compare with rules and decisions
 - [x] 3. Memory check: take an entry out, with Undo
-- [ ] 4. Quick check: questions, cost and scoring
-- [ ] 5. Full checks, and this plan brought up to date
+- [x] 4. Quick check: questions, cost and scoring
+- [x] 5. Full checks, and this plan brought up to date
 
 Each step is test-first, and pushed when it's done.
 
@@ -99,3 +99,61 @@ codex exec --ephemeral --sandbox read-only --json --skip-git-repo-check -C <proj
 - For a new chat, leave out `fork <session id>`. Not `--ignore-user-config`: the check should see what the person's chats see.
 
 **To check, both:** that the original file stays byte for byte the same; that the copy has what the chat had, and doesn't load the rules files again (that would hide a loss); that nothing new shows up in the list of chats; and the real number of tokens against the estimate.
+
+## Choices made
+
+Each is the simplest one that fits the spec. The maintainer can change any of them.
+
+- **Nothing is stored yet.** `new_entries` takes the keys seen before, so the connecting step decides where to keep them. A key is a hash of the redacted text, never the text.
+- **Opposite words in one entry, or a sentence Grace can't follow, mean no finding.** That misses some real contradictions.
+- **What's taken out:** a line in an index goes with everything indented under it. A Claude Code memory with a file of its own is emptied, not deleted, because `changes::write` can't delete a file. Its line in `MEMORY.md` goes too.
+- **Undo** puts back the exact file. If the AI wrote more in the meantime, a single line goes back at the end of the file (`Structural::AddLine`, which was there already). Anything longer refuses, as Undo does today, and says where the copy is.
+- **The backup holds the file as it was**, a secret included if the AI wrote one down. That's how every backup in `~/.grace/backups` works. What Grace shows is redacted.
+- **Scoring is strict.** An answer that names a wrong rule beside the right one is wrong. Another rule that covers the same thing is right too.
+- **The cost is a floor, not a promise.** It uses `resume::estimate_tokens`, and says what it leaves out.
+
+No file outside the brief was changed.
+
+## To connect, once M5 is on `main`
+
+**Database** (the next free migration)
+- `memory_entries`: `key` (primary key), `project_id`, `source`, `first_seen`. Only keys, no text.
+- `memory_findings`: `key`, `project_id`, `rule_id`, `sureness`, `found_at`, `dismissed_at`, `group_id` (the removal, so an undo brings the finding back).
+- `quick_checks`: `project_id`, `session_id`, `ai`, `asked_at`, `asked`, `right`, `missed`, `counts`, `tokens`.
+
+**Engine**
+- Add `claude_mem_home` to `DiscoveryEnv`, from `CLAUDE_MEM_DATA_DIR`. `Places::new` uses the usual folder until then.
+- Leave out the tools the person switched off in Grace (`Config::tool_enabled`).
+- Run `read`, `new_entries` and `compare` after each scan, and watch the memory folders. A changed rule means comparing every entry again, not only new ones.
+- Two real `Asker`s that run the commands above through `process::command`, with a time limit. They send the prompt on stdin, set `looked_up` from the events in Codex's `--json`, and never read a login file.
+- `chat_tokens`: the last request's size from the session, or `postTokens` right after a compaction.
+
+**API**
+- `GET /api/projects/{id}/memory`: findings, and what couldn't be read.
+- `GET /api/projects/{id}/memory/{key}/removal`: the plan. `POST` to the same address with its `token`: take it out.
+- `POST /api/projects/{id}/quick-check/plan` with the AI and the way, then `POST /api/projects/{id}/quick-check` with the agreed cost. The server builds the plan again and compares.
+
+**CLI**
+- `grace memory [--project PATH] [--json]`, exit code 1 when something is found. `grace memory remove KEY` shows the change and asks; `--yes` skips the question.
+- `grace quick-check [--project PATH] [--ai claude-code|codex] [--session ID | --new]`, which shows the cost and asks.
+
+**Screens**
+- Memory check: a card on the project's Rules tab and a line in "Needs a look" on Home. Say what both sides say, "Sure" or "Likely", and why. One action: **Take it out** (preview, then Undo on Connections), or for claude-mem "Delete it in claude-mem". A quieter "It's fine" hides the finding. Notify only when it's sure.
+- Quick check: a button on the Rules tab, and an offer after a compaction. Show `cost.sentence` and `prompt` first. Then the result for each rule, with the AI's words labelled "model opinion" (R10). One action when it missed a rule: pin it, or start a new chat if it's pinned already.
+
+## For the shared documents
+
+- **STATUS:** "M7, started 2027-01-01: the engine of Memory check and Quick check is done, with tests and nothing connected (`docs/plans/m7-memory-quick.md`)." The checks on a real computer go in the Queue.
+- **Spec §7.6:** where each tool keeps its memory, as above. **§8.8:** Codex writes its memory again by itself, and claude-mem's can't be undone by Grace; the Quick check's commands; a check where the AI looked something up doesn't count. **§8.3:** the "Ignored" fix can offer the Quick check.
+- **ARCHITECTURE:** `memory_check.rs` (read, compare, take out through `changes.rs`) and `quick_check.rs` (questions, cost, scoring; AIs behind `Asker`).
+- **DESIGN §3 and §4:** the two screens, and the words Sure and Likely.
+- **CHANGELOG:** nothing until people can use it.
+- **Security checklist §4:** the Quick check starts the person's own AI after a yes, and sends only the prompt it showed.
+
+## To check on a real computer
+
+1. Claude Code's memory folder: its name for a real project, with spaces, accents, a worktree and a Windows drive letter.
+2. Codex: which of the two folders is there, that `applies_to` holds the folder's full path, and whether an entry that was taken out comes back.
+3. claude-mem: what `project` holds, and reading the database while claude-mem is running.
+4. How many findings are right on the maintainer's own memories. Look at them on that computer only (R9).
+5. The Quick check's commands, as listed under "To check, both" above. This spends tokens, so it needs the maintainer's yes.

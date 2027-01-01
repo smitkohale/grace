@@ -34,6 +34,7 @@ pub mod overview;
 pub mod panics;
 pub mod paths;
 pub mod process;
+pub mod quick_check;
 pub mod redact;
 pub mod regression;
 pub mod report;
