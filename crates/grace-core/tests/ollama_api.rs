@@ -11,6 +11,7 @@ use grace_core::ollama_chats::Notice;
 use serde_json::{Value, json};
 use served::{Server, soon};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
 
 struct Grace {
@@ -239,4 +240,38 @@ fn only_whole_addresses_of_pages_are_taken() {
     };
     assert_eq!(from("http://localhost:3000"), 200);
     assert_eq!(from("http://localhost:3001"), 403);
+}
+
+#[test]
+fn off_stays_off_while_a_page_is_looking() {
+    let grace = start();
+    let port = grace.server.port;
+    let (done, stop) = std::sync::mpsc::channel::<()>();
+    let stop = Arc::new(Mutex::new(stop));
+    let looking: Vec<_> = (0..4)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let request = format!(
+                    "GET /api/ollama HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+                    served::TOKEN
+                );
+                let open = || stop.lock().unwrap().try_recv() == Err(TryRecvError::Empty);
+                while open() {
+                    served::send(port, request.as_bytes());
+                }
+            })
+        })
+        .collect();
+    let mut wrong = 0;
+    for _ in 0..40 {
+        grace.switch(true);
+        grace.switch(false);
+        wrong += usize::from(grace.listens());
+    }
+    drop(done);
+    for thread in looking {
+        thread.join().unwrap();
+    }
+    assert_eq!(wrong, 0, "times it ran after it was switched off");
 }

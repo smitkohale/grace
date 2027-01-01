@@ -6,13 +6,14 @@ use crate::ollama_proxy::{self, Options, Proxy};
 use anyhow::{Result, bail};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub struct Switch {
     keeper: Arc<Keeper>,
     listen: SocketAddr,
     ollama: SocketAddr,
     now: Mutex<Now>,
+    settling: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -30,11 +31,18 @@ impl Switch {
             listen,
             ollama,
             now: Mutex::default(),
+            settling: Mutex::default(),
         }
     }
 
     pub fn address(&self) -> SocketAddr {
         self.listen
+    }
+
+    /// Hold this from reading or changing the settings until `follow` is done.
+    /// Otherwise someone who read them just before could switch the proxy back.
+    pub fn settle(&self) -> MutexGuard<'_, ()> {
+        self.settling.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether it runs, and if it should but doesn't, why.

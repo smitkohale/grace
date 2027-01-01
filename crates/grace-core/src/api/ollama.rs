@@ -26,6 +26,7 @@ pub(super) struct Now {
     waiting: Vec<String>,
 }
 
+/// Hold `settle` for this.
 fn now(state: &Shared) -> Result<Now, ApiError> {
     let settings = Config::load(&state.opts.grace_home)?.ollama_proxy;
     // Also tries again when it couldn't start; what's wrong is in `trouble`.
@@ -41,7 +42,11 @@ fn now(state: &Shared) -> Result<Now, ApiError> {
 }
 
 pub(super) async fn get(State(state): State<Shared>) -> ApiResult<Now> {
-    blocking_api(move || now(&state).map(Json)).await
+    blocking_api(move || {
+        let _settling = state.ollama.settle();
+        now(&state).map(Json)
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +59,7 @@ pub(super) struct Change {
 /// can't start stays off.
 pub(super) async fn put(State(state): State<Shared>, Json(change): Json<Change>) -> ApiResult<Now> {
     blocking_api(move || {
+        let _settling = state.ollama.settle();
         let home = &state.opts.grace_home;
         let mut config = Config::load(home)?;
         let before = config.ollama_proxy.clone();
@@ -88,6 +94,7 @@ pub(super) async fn answer(
         if answer.model.trim().is_empty() {
             return Err(ApiError::BadRequest("Name the model.".into()));
         }
+        let _settling = state.ollama.settle();
         ollama_chats::answer_about(&state.opts.grace_home, &answer.model, answer.allow)?;
         now(&state).map(Json)
     })

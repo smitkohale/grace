@@ -42,8 +42,10 @@ impl Beside {
 /// Starts what the person has switched on. What can't start says so on
 /// Connections, and the rest of Grace works without it.
 pub(super) fn start(state: &Shared) {
+    let settling = state.ollama.settle();
     let proxy = Config::load(&state.opts.grace_home)
         .and_then(|config| state.ollama.follow(&config.ollama_proxy));
+    drop(settling);
     if let Err(err) = proxy {
         eprintln!("Grace's Ollama proxy didn't start: {err:#}");
     }

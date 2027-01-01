@@ -1,14 +1,20 @@
-# M6, engine core: context packs and the Ollama proxy
+# M6: context packs, the Ollama proxy and the extension's side of Grace
 
-Started 2027-01-01, ahead of the rest of M6, because the maintainer asked for it (this replaces R2's wait for this part). Engine only: no screens, API routes, CLI commands or database changes yet. What those must do is under "To connect later".
+Started 2027-01-01, ahead of the rest of M6, because the maintainer asked for it (this replaces R2's wait for this part). Everything but the screens is joined to the real Grace. What the screens need is under "For the screens".
 
 ## Files
 
-- `crates/grace-core/src/pack.rs`, tests in `crates/grace-core/tests/pack.rs`
-- `crates/grace-core/src/ollama_proxy.rs`, tests in `crates/grace-core/tests/ollama_proxy.rs`
-- two lines in `crates/grace-core/src/lib.rs`
+In `crates/grace-core/src/`, each with tests in `tests/` or beside it:
 
-No other file changes and no new dependencies.
+- `pack.rs`, `profile.rs`, `api/packs.rs`: packs and the approved profile
+- `ollama_proxy.rs`: the proxy itself. `ollama_chats.rs`: what Grace keeps, tells and asks. `ollama_switch.rs`, `api/ollama.rs`: on and off
+- `saved_chats.rs`: chats Grace keeps the transcript of herself
+- `browsers.rs`, `web_chats.rs`, `api/extension.rs`: the browser extension
+- `api/beside.rs`: starts what runs beside the API
+
+In `crates/grace-cli/src/`: `pack.rs`, `proxy.rs`.
+
+Small changes elsewhere: registering lines in `lib.rs`, `api/mod.rs`, both `main.rs`; migration 11; the settings in `config.rs`; three web chats in `event.rs` and the UI's names; quoting in `resume.rs`; `manifest::latest_session`. No new dependencies.
 
 ## Steps
 
@@ -23,7 +29,7 @@ Connecting it, from 2027-01-01. The maintainer asked for these parts to be joine
 - [x] 6. Ollama's cloud models: held until the person says yes
 - [x] 7. Proxy requests as sessions, `grace proxy ollama`, the setting and its API, notifications
 - [x] 8. Grace's side of the browser extension: listener, pairing, packs, saved chats
-- [ ] 9. Checks and a review of the whole
+- [x] 9. Checks and a review of the whole
 
 ## Context packs
 
@@ -94,15 +100,57 @@ Rules are found as Grace writes them: `[R1] …` at the start of a line, in AGEN
 - **Rules without Grace's IDs** aren't found in a prompt.
 - Nothing was tried on a real Ollama. Before release: a long chat with rules in the first message, one with rules in the system message, and `ollama ps` beside what Grace reports.
 
-## To connect later
+## Chats Grace keeps herself
 
-- **Profile:** store it, with a screen where the person writes and approves it. `Ask.profile` takes the approved text and nothing else.
-- **CLI:** `grace pack [project] --for chatgpt|claude|gemini|generic [--budget N]` prints the pack, and on stderr its size and what was left out. `grace proxy ollama` runs `ollama_proxy::start` with `Options::default()` until Ctrl+C, and prints the address to use and each `Seen::warning`.
-- **API:** `GET /api/projects/{id}/pack?for=…&budget=…` returns `Pack`, for the app and, once paired, the browser extension. Turning the proxy on and off goes with the settings.
-- **Screens:** "Continue in ChatGPT / Claude / Gemini" on the project card and page copies `Pack.text`, after showing it with what was left out. An offer to set up the proxy, off at first, says which address to give the other app. The desktop app keeps the `Proxy` handle.
-- **Database:** one migration, for proxy sessions: tool `ollama`, the app's path, model, messages, size, window, fit and rules at risk. The sink that writes them has to tell which requests are one chat: each has the earlier messages in it. It calls `Seen::warning` and sends one notification for each chat and rule, not for each request.
-- **Verdict:** a rule that's certain to be cut is evidence for "Cut short" (§8.3), and its fix is a larger context window.
-- **M5's HTTP client isn't needed** for either part. If M5 adds an Ollama client that reads `/api/show`, the two should share that.
+What apps ask Ollama and web chats people save have no transcript of their own. Grace writes one, redacted, at `chats/<32 hex digits>.jsonl` in her folder, in lines her evidence reader already knows, and stores it as a session. So search, evidence with line numbers and where you left off work without special cases.
+
+- **Which requests are one chat:** an app sends the whole chat each time. Grace compares fingerprints with the 50 latest chats. It's the same one when the request has all its messages and maybe more, or when only the last one differs and at least two are the same, or when it starts with at least the last three (an app that left out the oldest). Two chats that start with the same single question and nothing else become one.
+- **Single prompts** (`/api/generate`, `/v1/completions`) share a session per model and day, at most 200 in one. An editor that completes code sends one for every few letters.
+- **Chats with Ollama have no project.** The request doesn't say which folder it's about.
+- **Deleting:** `DELETE /api/sessions/{id}` removes a chat and its file, only for chats Grace keeps herself. It can't be undone, since the person wants it gone, so the screen must ask first.
+- **A cloud model** brings one notification, and again after ten minutes if apps keep trying. Settings that can't be read count as no answer yet.
+
+## Grace's side of the extension
+
+The contract is in `m6-extension.md`. Chosen here, where it left room:
+
+- **She listens only when needed:** once a browser is paired or a code is asked for, and then until Grace quits.
+- **Everything but GET needs an Origin,** and it has to be the paired one. Two `Host`, `Origin` or `Authorization` headers are refused. Only Chromium's extensions can pair.
+- **The token is checked before the chat is read.** A chat over 10 MB is still read to its end, up to 64 MB, so the browser sees the 413.
+- **`url`** has to be on the site the chat says it's from, over https, since a screen can show it as a link.
+- **Projects whose folder is gone** aren't offered, and a pack or save for one is a 404.
+- **Quoted:** a pack's current task from a web chat reads "From a ChatGPT chat I saved: “…”", and a hand-off doesn't ask an AI to carry on with it.
+- **Rule delivery** looks at the latest session with an AI that gets rules, so a web chat saved after it hides nothing.
+- **Emails in a saved chat** follow the person's redaction setting, as in any session. Chats with Ollama always have them redacted.
+
+Tried by hand on 2027-01-01, not in the tests: the built extension from `claude/amazing-thompson-pj2edd` in Chromium with this Grace, on its made-up pages. Pairing, inserting, saving, undoing and unpairing worked for all three sites. Run its `e2e` against the real Grace once both are on main.
+
+## Limits of these parts
+
+- **Deleting `grace.db` by hand** leaves the files in `chats/` behind, and nothing reads them back in.
+- **A saved web chat counts as the project's last session.** The card then has no changed files, as for any session without edits.
+- **`grace proxy ollama` and the app** can't both have the proxy's address. The second one says so.
+- **The address of a saved web chat** is stored, but no API returns it yet.
+- **`config.toml`** has no lock. Two changes in the same instant from two places (the app and the CLI) can lose one. That was so before.
+
+## For the screens
+
+All under `/api`, with the main token.
+
+- **Profile:** `GET /profile` gives `null` or `{text, approved_at}`. `PUT /profile {text}` gives `{profile, before}`; put `before.text` back for Undo. Empty text removes it. At most 2,000 characters.
+- **Continue in ChatGPT, Claude or Gemini:** `GET /projects/{id}/pack?for=chatgpt|claude|gemini|generic&budget=N` gives `{target, text, tokens, budget, left_out}`. Show the text and what was left out before copying.
+- **Ollama proxy, on Connections:** `GET /ollama` gives `{on, pages, cloud, running, trouble, address, waiting}`. `PUT /ollama {on, pages}`, each optional; 409 when it can't start, 400 for a page that isn't an address. Say which address to give the other app, and that it's off until switched on.
+- **The question about a cloud model:** look at `GET /ollama` every second or two while the page is open. For each name in `waiting`, ask whether requests to it may leave this computer, then `PUT /ollama/cloud {model, allow}`. An app waits two minutes. `cloud` lists earlier answers; `allow: null` takes one back.
+- **A chat with Ollama:** `GET /sessions/{id}/requests` gives each request's `size`, `window`, `fit`, `refuses` and `rules_at_risk` (`certain` or not). `DELETE /sessions/{id}`, after asking.
+- **Browser extension, on Connections:** `GET /extension` gives `{address, listening, trouble, code, browsers}`. `POST /extension/code` shows a code (`{digits, expires_at}`), 409 when the address is taken; look again every second or two to see the browser appear. `DELETE /extension/code` when the person closes it. `DELETE /extension/browsers/{id}` unpairs.
+- **Sessions** can now have `chatgpt`, `claude` and `gemini` as their `tool`. The names are in `en.ts`.
+- **Notifications** open the app but not yet the right page.
+
+## Still to do
+
+- The screens above, and **Verdict**: a rule that's certain to be cut is evidence for "Cut short" (§8.3), and its fix is a larger context window.
+- A try on a real Ollama, as listed under "Known limits", with a cloud model too.
+- A try of the extension on the real sites by someone signed in.
 
 ## For the shared documents
 
@@ -110,5 +158,8 @@ Rules are found as Grace writes them: `[R1] …` at the start of a line, in AGEN
 - **Spec §8.7 and DESIGN:** the sizes for each chat, what goes first, and the words in `pack.rs` and `Seen::warning`.
 - **ARCHITECTURE:** `pack.rs` and `ollama_proxy.rs` in §3; the proxy out of "planned, not built"; in §6, "No network" gains the proxy: loopback on both sides, known pages only.
 - **SECURITY_CHECKLIST:** "Every outgoing connection is local" now also finds `ollama_proxy.rs`, where `start` refuses any address but this computer's.
-- **CHANGELOG:** nothing until people can use it.
-- **STATUS:** M6's packs and proxy have their engine core, on `claude/brave-cerf-12ft6h`; the rest of this plan is open.
+- **CHANGELOG:** "`grace pack` puts your rules and where you left off into a text for any chat", "`grace proxy ollama` keeps your chats with Ollama and says when a model doesn't get your rules"; the rest once it has screens.
+- **Spec §6 and §7.2:** the extension's own address, 127.0.0.1:24723. **§8.7:** cloud models are held until a yes. **§12:** Ollama's cloud models are the one way words could leave through the proxy, and need that yes.
+- **SECURITY_CHECKLIST, new:** the extension's listener (`api/extension.rs`, guards in `tests/extension.rs`); tokens of browsers only as hashes; chats Grace keeps are redacted in `chats/`.
+- **ARCHITECTURE:** the files above; migration 11; `chats/` in Grace's folder; what runs beside the API and on which addresses (11435 and 24723).
+- **STATUS:** M6's packs and proxy and the extension's side of Grace work without screens, on `claude/brave-cerf-12ft6h`.
