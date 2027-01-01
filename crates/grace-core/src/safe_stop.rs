@@ -18,7 +18,7 @@ use crate::hooks_file::read_text;
 use crate::resume::Card;
 use crate::store::{ProjectRow, Store};
 use crate::{Redactor, ToolId, claude_settings, keep, one_line, paths, sidecar, timefmt};
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
@@ -362,21 +362,23 @@ fn brief_path(grace_home: &Path, folder: &Path) -> PathBuf {
     dir(grace_home).join(format!("{}.md", fnv1a64(key.as_bytes())))
 }
 
-/// What the AI in `cwd` should read, the first time anyone asks.
+/// What the AI in `cwd` should read, the first time anyone asks. A worktree
+/// or another repository inside the project didn't go back with it.
 fn take_brief(grace_home: &Path, cwd: &Path) -> Option<String> {
-    cwd.ancestors().find_map(|folder| {
-        let path = brief_path(grace_home, folder);
-        let written = fs::metadata(&path)
-            .and_then(|found| found.modified())
-            .ok()?;
-        // A rename happens once, also when two chats ask together.
-        let mine = path.with_extension(format!("{}.sent", std::process::id()));
-        fs::rename(&path, &mine).ok()?;
-        let text = fs::read_to_string(&mine).ok();
-        let _ = fs::remove_file(&mine);
-        let old = written.elapsed().is_ok_and(|age| age > TELL_WITHIN);
-        text.filter(|_| !old)
-    })
+    let folder = cwd
+        .ancestors()
+        .find(|folder| brief_path(grace_home, folder).exists() || folder.join(".git").exists())?;
+    let path = brief_path(grace_home, folder);
+    let written = fs::metadata(&path)
+        .and_then(|found| found.modified())
+        .ok()?;
+    // A rename happens once, also when two chats ask together.
+    let mine = path.with_extension(format!("{}.sent", std::process::id()));
+    fs::rename(&path, &mine).ok()?;
+    let text = fs::read_to_string(&mine).ok();
+    let _ = fs::remove_file(&mine);
+    let old = written.elapsed().is_ok_and(|age| age > TELL_WITHIN);
+    text.filter(|_| !old)
 }
 
 /// What going back did, and whether the AI will hear of it.
@@ -433,6 +435,9 @@ fn tell(
     // Undone before any AI heard of it: for them, nothing happened.
     if path.exists() && last.is_some_and(|last| last.undo.as_deref() == Some(id)) {
         return Ok(fs::remove_file(&path)?);
+    }
+    if !is_on(grace_home, folder) {
+        bail!("Safe stop is off in this project, so no hook tells the AI.");
     }
     let text = checkpoints::brief(folder, &restored.did, card, now_ms)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));

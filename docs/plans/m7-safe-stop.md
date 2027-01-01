@@ -1,18 +1,24 @@
-# M7: Safe stop and retry, the engine core
+# M7: Safe stop and retry, without the screens
 
-*Started 2027-01-01 at the maintainer's request. Spec §8.8. This is the engine only: nothing here is connected to a hook, a screen, a command or an MCP tool yet.*
+*Started 2027-01-01 at the maintainer's request. Spec §8.8. The engine came first, then the switch, the hooks, the API, the commands and the MCP tool. There are no screens yet.*
 
 **The rule above all others:** uncommitted work is never lost without an explicit yes.
 
 ## What gets built
 
-Everything is in `crates/grace-core/src/checkpoints.rs`, with its tests in `crates/grace-core/tests/checkpoints.rs`.
+The engine is `crates/grace-core/src/checkpoints.rs`. What connects it is in `safe_stop.rs`, `safe_stop/settings.rs` and `api/safe_stop.rs` beside it, and in `crates/grace-cli/src/safe_stop.rs`. Each has its own tests.
 
 - [x] `make`, `list`, `prune`: make a checkpoint, list them, remove old ones
 - [x] `preview`: what going back would change
 - [x] `restore`: go back to what the preview showed
 - [x] `due`: whether now is the time for a checkpoint
 - [x] `brief`: what the AI reads after going back
+- [x] A second review for ways to lose work, with a test for each fix
+- [x] The switch per project, off by default, shown first, with Undo
+- [x] The hooks: at session start, before a risky command, and with the next prompt after going back
+- [x] Cleanup of old checkpoints, and finding a restore that was cut off
+- [x] The API, `grace safe-stop`, `grace checkpoints`, and the MCP tool `safe_stop`
+- [ ] The screens
 
 ## How it works
 
@@ -50,18 +56,24 @@ If a step fails, everything is moved back. If even that fails, the message names
 - **A checkpoint made during a merge or rebase** brings back the files, and leaves what's staged alone.
 - **What isn't in a checkpoint is never touched by going back either:** ignored files, credential files, other repositories inside the project (submodules too), files over 100 MB, files that can't be read, names that aren't Unicode, and on Windows, links.
 - **Credential files** are those in `paths::is_credential_file`, and also private keys and the logins of common tools (`.npmrc`, `.netrc`, `id_rsa`, `*.pem` and so on), by name. Grace doesn't open them.
-- **`.grace/` stays as it is.** Rules are the person's. One they added because of what the AI did shouldn't vanish when they go back.
-- **Limits:** the newest 50 checkpoints for each folder. The ones made before going back are kept for 30 days and aren't counted, since they can hold the only copy of someone's work.
+- **`.grace/` stays as it is.** So does any `.claude/settings.local.json`, which holds Grace's hooks. Rules are the person's. One they added because of what the AI did shouldn't vanish when they go back.
+- **Limits:** the newest 50 checkpoints for each folder, and every one from the last 7 days. The ones made before going back are kept for 30 days and aren't counted, since they can hold the only copy of someone's work.
 - **Nothing changed, nothing new:** if the newest checkpoint holds the same, `make` returns that one.
-- **When a checkpoint is due:** a session starts (not after a compaction, where the same work goes on), or a command is about to run that can take away or replace files: `rm`, `mv`, `git reset`, `git checkout`, `sed -i`, `Remove-Item` and the like. Grace looks for these words anywhere in the command, so she sometimes makes one too many. She doesn't count `>` or a script that deletes files itself.
+- **When a checkpoint is due:** a session starts (not after a compaction, where the same work goes on), or a command is about to run that can take away or replace files: `rm`, `mv`, `git reset`, `git checkout`, `sed -i`, `Remove-Item` and the like. Grace looks for these words anywhere in the command, so she sometimes makes one too many. Since the review, copying over files, unpacking archives and `>` into a file count too. A script that deletes files itself doesn't.
 - **A file that git ignores by now, but that the checkpoint holds,** goes into the undo checkpoint, since going back overwrites it. It's the only way an ignored file gets into one.
+- **One going back at a time.** A lock that the system lets go of when Grace ends keeps two apart. It needs Rust 1.89, so `rust-version` went up from 1.88.
+- **If the undo checkpoint can't give the same bytes back,** the originals stay in a folder, and the answer names it (`kept`).
 
 ## How work could still be lost
 
 - **What was never in a checkpoint.** Going back leaves it alone, but can't bring it back either: ignored files, `.env` and keys, files over 100 MB, changes inside submodules, and what happened between two checkpoints.
 - **A program that keeps writing to a file it has open** while Grace goes back, such as a log. What it writes after Grace checked the file is lost.
 - **After 30 days,** the undo checkpoint goes, if `prune` runs. Deleting the repository's `.git` folder takes all of them.
-- **A power cut while going back** leaves some files missing from the project. They're in the undo checkpoint and in `.git/grace/going-back`. Nothing tells the person yet (`cut_off` finds them; see below), and going back again works after 10 minutes.
+- **A power cut while going back** leaves some files missing from the project. They're in the undo checkpoint and in `.git/grace/going-back`. Safe stop's state names both, and `grace safe-stop` shows them. The app shows it once there are screens.
+- **A command that doesn't wait.** After 2 seconds without a checkpoint, a risky command runs anyway, and Grace writes down that there's none. In a big project that can be every time.
+- **The first second of a session.** That checkpoint is made in the background, so a very quick AI can change a file before it's in.
+- **`git stash drop` and `git stash clear`** lose the stashes. A checkpoint holds files, not stashes.
+- **A worktree that was removed.** Its checkpoints stay for a while, but only git can show them.
 - **Not the contents, but what's around them:** for a file that appears again, who may read it goes back to the system's default. Times, extra attributes and empty folders aren't kept. `git add -N` comes back as an empty staged file.
 
 ## Good to know
@@ -71,30 +83,59 @@ If a step fails, everything is moved back. If even that fails, the message names
 - `git push` doesn't send checkpoints. `git push --mirror` does, and `git log --all` and some git apps show them.
 - Measured on Linux with 10,000 small text files with Windows line endings: 1.3 s for the first checkpoint, 0.5 s when nothing changed, 1.1 s to go back with 1,000 files changed. That's far over the hook's 30 ms.
 
-## Left to connect
+## How it's connected
+
+**The switch** is a list of folders in `~/.grace/safe-stop-projects.txt`, plus three hook entries of their own in each AI's settings. They're apart from Grace's other hooks, so nothing gets slower where Safe stop is off.
+
+| Hook | What it does |
+|---|---|
+| Session start | Makes a checkpoint and removes old ones, in the background (`"async": true`). Not after a compaction. |
+| Before a command | If the command is risky, makes a checkpoint first. |
+| With a prompt | Hands over what happened after going back, once. |
+
+Every one of them exits with 0 and never refuses anything.
+
+**Choices made:**
+
+- **Two seconds,** counted from the moment the hook's program starts. Then Grace stops git, lets the command go, and writes a note. The note says why, which session and which call, never the command. Notes are in `~/.grace/safe-stop/log-YYYY-MM.jsonl`, this month's and the last one's.
+- **The first checkpoint is made when Safe stop is turned on.** It's the slowest, so better then than before a command.
+- **Turning it off keeps the checkpoints.**
+- **Codex has one list of hooks for all projects.** Its entries stay while any project needs them. So while Safe stop is on somewhere, Codex starts Grace's hook in every project, which then leaves at once. Codex also asks for Trust for each of the three.
+- **A worktree or repository inside the project** gets its own checkpoints when an AI works in it.
+- **The AI can only ask.** `safe_stop` makes a checkpoint, notes why, and tells the AI to stop and wait. Where Safe stop is off it only says so.
+- **Going back in the terminal has no `--yes`.** It takes a typed yes at a real terminal, so an AI's shell is refused. This is a guard rail and not a wall: a program that runs as the person could imitate a terminal. Even then, the undo checkpoint is made first.
+- **The message to the AI** goes to the first prompt in the project within 7 days, in either AI. Going back and undoing it before then sends nothing. When Safe stop is off, the answer says that the AI won't hear of it.
+- **Cleanup** runs at session start and whenever the project's Safe stop state is read.
+- **The uninstaller** (`grace hook remove --all`) takes these hooks out too.
+- **No database migration** was needed.
+
+Measured on Linux, start to exit: 3.7 ms at p95 where there's nothing to do, with Safe stop on or off. The other hook is at 6.5 ms. The limit is 30 ms.
+
+## What the screens need
 
 | Part | What it must do |
 |---|---|
-| Hook | Ask `due` at session start and before each tool call. Call `make` from a separate process at session start, since it takes longer than the hook may. Before a risky command it has to finish first: decide how long the person waits, and let the command run if it fails. The hook covers only projects with a block today, so its settings must cover the command tools where Safe stop is on. |
-| Opt-in | A switch per project on Connections, with the change shown first and Undo, as for the brief. |
-| `prune` | Run it after a scan, or when the app starts. |
-| `cut_off` | Look when a project opens. If there's something, say so, with "Bring it back" as the one action: the newest checkpoint from before going back. |
-| API | `GET` the checkpoints and a preview, `POST` a restore with `id`, `seen` and `yes`, all behind the token. Turn each `Stop` into its own answer: for `Changed`, show the new preview. |
-| Screens | "Safe stop" on the project page: the preview in plain words (changes, appears, goes, left alone, commits that stay), one button to go back, then Undo. Tell the person to stop the AI first. Words in `strings`. |
-| MCP `safe_stop` | Make a checkpoint (`Asked`), tell the AI to stop, and notify the person. **It mustn't go back on its own:** the yes is the person's. Change the stub's text and description in `mcp.rs`. |
-| Brief | After a restore, hand `brief` to the AI on the next prompt (a `UserPromptSubmit` hook, or the brief on start for a new chat), once. |
-| CLI | `grace checkpoints`, `grace safe-stop [--to ID]`, which shows the preview and stops unless `--yes` is there. |
-| Database | Nothing is needed: git holds it all. The `checkpoints` table in spec §7.5 can go, unless the timeline wants one. |
+| State | `GET /api/projects/{id}/safe-stop`: `on`, `unavailable` (why it can't work), `runs` for each AI, `checkpoints`, `cut_off`, `asked`, `missed`. Ask when the project opens. |
+| Switch | `GET …/safe-stop/preview?on=`, then `POST …/safe-stop` with `on` and `files` (the optional ones that were ticked), like the brief's switch. `problem` says why the first checkpoint failed. For Codex in `waiting`, show how to press Trust. |
+| Make one now | `POST …/checkpoints`. |
+| Go back | `GET …/checkpoints/{id}` for the preview, then `POST …/checkpoints/{id}/restore` with its `seen` and `yes: true`. Tell the person to stop the AI first. |
+| Preview in words | `files` (changes, appears, goes), `staged`, `files_only`, `left_alone` with why, `head_moved`, `commits_since` (those stay). |
+| After it | Undo is going back to `undo.id`, with its own preview. If there's `kept`, say where the originals are. If there's `problem`, say that the AI wasn't told. |
+| Refusals | `{"error", "stop": {"kind", "about"}}`, status 409, or 404 for `gone`. For `changed`, load the preview again and say so. |
+| `cut_off` | Say that files may be missing, with "Bring them back" as the one action, which goes back to `bring_back`. Without it, show `folders`. `POST …/safe-stop/settle` clears what checkpoints hold as well. |
+| `asked` | The AI's own words, labelled as the AI's, with "Look at the checkpoints" and a way to dismiss (`POST …/safe-stop/dismiss`). A notification on the desktop belongs here. |
+| `missed` | "No checkpoint was made", when and why. |
 | AGENTS.md | If going back changed Grace's block there, offer to write it again from `keep.toml`, which stays. |
 
 ## What the shared documents should say
 
-- **STATUS:** M7's Safe stop engine is built on its branch and isn't connected. Next is the table above. Open: how long a risky command may wait for its checkpoint, and whether 50 checkpoints, 30 days and 100 MB are right.
-- **Spec §8.8:** the hook makes checkpoints; only the person goes back, after a preview. The branch never moves. Name what a checkpoint leaves out, and the limits.
-- **Spec §7.5:** no `checkpoints` table.
-- **ARCHITECTURE:** `checkpoints.rs` holds Safe stop: one commit for each checkpoint under `refs/grace/checkpoints`, git's filters and hooks off, files moved and never overwritten.
+- **STATUS:** Safe stop works from the terminal, the API and both AIs, and has no screens. Next are the screens, then Windows by hand. Open: whether 2 seconds, 50 checkpoints, 7 and 30 days and 100 MB are right.
+- **Spec §8.8:** the hook makes checkpoints; only the person goes back, after a preview. The branch never moves. A risky command waits 2 seconds at most. Name what a checkpoint leaves out, and the limits.
+- **Spec §7.5:** no `checkpoints` table. **§7.2:** `grace safe-stop [on|off|back ID]` and `grace checkpoints`.
+- **Spec, MCP tools:** `safe_stop` takes `what_happened`, and never goes back.
+- **ARCHITECTURE:** `checkpoints.rs` holds the engine: one commit for each checkpoint under `refs/grace/checkpoints`, git's filters and hooks off, files moved and never overwritten. `safe_stop.rs` connects it. Its hooks run as `grace safe-stop-for AI EVENT`, apart from `grace hook`.
 - **DESIGN:** words for the preview and for each `Stop`. Their text in `checkpoints.rs` is a first draft.
-- **CHANGELOG:** nothing until it's connected.
+- **CHANGELOG:** "Safe stop: keep a project's files as they are before risky commands, and go back", once there are screens.
 
 ## To test on Windows
 
@@ -107,4 +148,9 @@ The Windows code compiles and passes clippy from Linux, but nothing has run ther
 - a worktree on another drive than the repository;
 - files marked read-only;
 - how long the first checkpoint of a big project takes, with the virus scanner on;
-- no console window flashing up.
+- no console window flashing up, for the hooks too;
+- a big project where the checkpoint takes over 2 seconds: the command goes ahead on time, no `git.exe` stays behind, and the note is there;
+- the three hooks in Claude Code and in Codex, started for real, with a space in the user's name. Here they only ran with made-up input;
+- whether the installed Claude Code and Codex know `"async": true`. An older Claude Code may wait for the checkpoint at session start, and an older Codex may skip it;
+- `grace safe-stop back` in PowerShell, Command Prompt and Git Bash. Git Bash may not count as a terminal, so it would refuse;
+- Undo of the switch, and uninstalling, with Safe stop on in two projects.

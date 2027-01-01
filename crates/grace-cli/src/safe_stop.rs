@@ -120,6 +120,12 @@ pub fn checkpoints(project: Option<String>, json: bool, no_scan: bool) -> Result
     Ok(())
 }
 
+/// "1 file", "3 files".
+fn many(count: usize, what: &str) -> String {
+    let end = if count == 1 { "" } else { "s" };
+    format!("{count} {what}{end}")
+}
+
 fn when(ms: i64) -> String {
     let at = timefmt::format_rfc3339_ms(ms);
     format!("{} {} UTC", &at[..10], &at[11..16])
@@ -181,15 +187,15 @@ fn print_details(state: &State) {
     if let Some(newest) = state.missed.first() {
         let why = newest.text.as_deref().unwrap_or_default();
         println!(
-            "In the last 7 days, {} went ahead without a checkpoint. The latest: {why}",
+            "Times in the last 7 days that work went ahead without a checkpoint: {}. The latest: {why}",
             state.missed.len()
         );
     }
     match state.checkpoints.as_slice() {
         [] => {}
         [newest, ..] => println!(
-            "{} checkpoints, the newest from {}. `grace checkpoints` lists them.",
-            state.checkpoints.len(),
+            "{}, the newest from {}. `grace checkpoints` lists them.",
+            many(state.checkpoints.len(), "checkpoint"),
             when(newest.made_ms)
         ),
     }
@@ -247,13 +253,16 @@ fn print_preview(preview: &Preview) {
         .checked_sub(SHOWN)
         .filter(|&more| more > 0)
     {
-        println!("  and {more} more files");
+        println!("  and {} more", many(more, "file"));
     }
     if !preview.staged.is_empty() {
-        println!("What's staged changes for {} files.", preview.staged.len());
+        println!(
+            "What's staged changes for {}.",
+            many(preview.staged.len(), "file")
+        );
     }
     if preview.commits_since > 0 {
-        println!("{} commits made since then stay.", preview.commits_since);
+        println!("Commits made since then stay: {}.", preview.commits_since);
     }
     let left = preview
         .left_alone

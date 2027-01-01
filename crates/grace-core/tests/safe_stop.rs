@@ -518,6 +518,43 @@ fn the_ai_hears_about_going_back_once() {
     assert_eq!(s.prompt(ToolId::ClaudeCode, &s.folder), None);
 }
 
+/// Its files are another copy, which didn't go back.
+#[test]
+fn a_chat_in_a_worktree_leaves_it_to_the_projects_chat() {
+    let mut s = setup();
+    let on = s.switch(true);
+    let side = s.folder.join("side");
+    git(
+        &s.folder,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            side.to_str().unwrap(),
+        ],
+    );
+    s.write("menu.txt", "broken\n");
+    s.back(&on.checkpoint.unwrap().id);
+    assert_eq!(s.prompt(ToolId::ClaudeCode, &side), None);
+    assert!(s.prompt(ToolId::ClaudeCode, &s.folder).is_some());
+}
+
+/// Checkpoints stay when it's turned off, and nobody tells the AI then.
+#[test]
+fn going_back_while_it_is_off_says_that_the_ai_wont_hear() {
+    let mut s = setup();
+    let on = s.switch(true);
+    s.switch(false);
+    s.write("menu.txt", "broken\n");
+    let went = s.back(&on.checkpoint.unwrap().id);
+    assert_eq!(s.read("menu.txt"), "tea\n");
+    assert!(went.problem.unwrap().contains("Safe stop is off"));
+    s.switch(true);
+    assert_eq!(s.prompt(ToolId::ClaudeCode, &s.folder), None);
+}
+
 #[test]
 fn undoing_it_before_the_ai_heard_leaves_nothing_to_tell() {
     let mut s = setup();
