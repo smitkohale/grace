@@ -106,7 +106,7 @@ export function PackPage({ id }: { id: number }) {
               {words.usual}
             </Button>
           ) : (
-            <LeftOut pack={pack.data} site={site} includeAll={() => setAll(true)} />
+            <LeftOut pack={pack.data} includeAll={() => setAll(true)} />
           )}
           <TheText text={pack.data.text} />
           <p className="mt-3">
@@ -147,7 +147,7 @@ function TheText({ text }: { text: string }) {
 }
 
 /** What didn't fit. The rules are the ones to look at: the chat won't have them. */
-function LeftOut({ pack, site, includeAll }: { pack: Pack; site: string; includeAll: () => void }) {
+function LeftOut({ pack, includeAll }: { pack: Pack; includeAll: () => void }) {
   const headingId = useId();
   if (nothing(pack)) return null;
   const { rules, decisions, profile, left_off } = pack.left_out;
@@ -165,7 +165,7 @@ function LeftOut({ pack, site, includeAll }: { pack: Pack; site: string; include
           <TriangleAlert className="size-4 shrink-0 text-amber-strong" aria-hidden="true" />
           {words.leftOut}
         </h2>
-        {rules.length > 0 && <p className="mt-1 text-muted">{words.leftOutHelp(site)}</p>}
+        {rules.length > 0 && <p className="mt-1 text-muted">{words.leftOutHelp}</p>}
         {groups.map((group) => (
           <div key={group.name} className="mt-2">
             <h3 className="text-sm text-muted">{group.name}</h3>
