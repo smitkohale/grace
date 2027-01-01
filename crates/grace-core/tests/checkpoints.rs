@@ -1,6 +1,11 @@
 //! Safe stop's checkpoints (spec §8.8), on throwaway repositories only.
 
-use grace_core::checkpoints::{self, Reason, Stop, What, Why};
+mod common;
+
+use common::{Fixture, Spec, ms};
+use grace_core::checkpoints::{self, Moment, Reason, Stop, What, Why};
+use grace_core::keep::Keep;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1291,9 +1296,9 @@ fn what_a_cut_off_restore_held_is_kept_and_found() {
     assert!(checkpoints::cut_off(&repo.dir).unwrap().is_empty());
     // As Grace leaves it when the computer stops in the middle.
     repo.write(".git/grace/going-back/before/0", "held\n");
-    let folder = fs::File::open(repo.path(".git/grace/going-back")).unwrap();
     let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    if folder.set_modified(long_ago).is_err() {
+    let folder = fs::File::open(repo.path(".git/grace/going-back"));
+    if folder.and_then(|it| it.set_modified(long_ago)).is_err() {
         return; // Windows opens no folder this way.
     }
     go_back(&repo, &made.id);
@@ -1325,4 +1330,182 @@ fn a_folder_that_cannot_be_changed_puts_everything_back() {
         assert!(matches!(stop(back), Stop::PutBack { .. }));
         assert_eq!(repo.everything(), before);
     }
+}
+
+// ---- When one is due ----
+
+#[test]
+fn a_session_that_starts_is_due_a_checkpoint() {
+    for source in ["startup", "resume", "clear", "fork"] {
+        let due = checkpoints::due(&Moment::SessionStart { source });
+        assert_eq!(due, Some(Reason::SessionStart), "{source}");
+    }
+    // The same work goes on.
+    let compact = Moment::SessionStart { source: "compact" };
+    assert_eq!(checkpoints::due(&compact), None);
+}
+
+fn due_before(tool: &str, command: &str) -> bool {
+    let input = json!({ "command": command });
+    let due = checkpoints::due(&Moment::ToolCall {
+        tool,
+        input: &input,
+    });
+    assert!(matches!(due, None | Some(Reason::RiskyCommand)));
+    due.is_some()
+}
+
+#[test]
+fn commands_that_can_lose_work_are_due_a_checkpoint() {
+    for command in [
+        "rm -rf src",
+        "cd app && rm old.txt",
+        "sudo rm x",
+        "/bin/rm x",
+        "bash -c 'rm -rf build'",
+        "ls\nrm x",
+        "mv a b",
+        "git reset --hard",
+        "git -C app checkout -- .",
+        "git.exe clean -fdx",
+        "git stash",
+        "git pull --rebase",
+        "git restore menu.txt",
+        "find . -name '*.js' -delete",
+        "find . -name x | xargs rm",
+        "sed -i 's/a/b/' menu.txt",
+        "sed -E -i.bak s/a/b/ menu.txt",
+        "perl -pi -e s/a/b/ menu.txt",
+        "truncate -s 0 menu.txt",
+        "rsync -a --delete a/ b/",
+        "del /q menu.txt",
+        "rmdir /s /q src",
+    ] {
+        assert!(due_before("Bash", command), "{command}");
+    }
+    for command in [
+        "Remove-Item -Recurse src",
+        "Get-ChildItem | remove-item",
+        "ri src",
+        "Move-Item a b",
+        "Set-Content menu.txt x",
+        "Clear-Content menu.txt",
+    ] {
+        assert!(due_before("PowerShell", command), "{command}");
+    }
+}
+
+#[test]
+fn harmless_commands_are_not() {
+    for command in [
+        "ls -la",
+        "pnpm test",
+        "cargo build --release",
+        "git status",
+        "git diff",
+        "git log --oneline",
+        "git add -A",
+        "git commit -m 'Add the form'",
+        "cat farm.txt",
+        "sed -n 1,5p menu.txt",
+        "grep -rn alarm src",
+        "find . -name '*.js'",
+        "docker run --rm app",
+    ] {
+        assert!(!due_before("Bash", command), "{command}");
+    }
+    assert!(!due_before("Read", "rm -rf src"), "it's no command");
+    let none = json!({});
+    let call = Moment::ToolCall {
+        tool: "Bash",
+        input: &none,
+    };
+    assert_eq!(checkpoints::due(&call), None);
+}
+
+// ---- What the AI reads afterwards ----
+
+#[test]
+fn the_brief_has_what_happened_the_rules_and_the_work() {
+    let mut f = Fixture::new();
+    let folder = f.project("Maple & Moss");
+    f.session(
+        &folder,
+        Spec {
+            id: "m1",
+            started: "2026-12-17T08:00:00.000Z",
+            ended: "2026-12-17T09:00:00.000Z",
+            prompts: &[("Make the tea menu printable", 2)],
+            ..Spec::default()
+        },
+    );
+    let mut keep = Keep::create(&folder, "Maple & Moss");
+    let id = keep.add_rule("Use pnpm, never npm.", false).unwrap();
+    keep.add_decision("Use PostgreSQL.", "2026-12-16").unwrap();
+    keep.save().unwrap();
+    git_in(&folder, &["init", "-q"]);
+    let made = checkpoints::make(
+        &folder,
+        Reason::SessionStart,
+        ms("2026-12-17T08:00:00.000Z"),
+    );
+    let made = made.unwrap();
+    fs::write(folder.join("mess.txt"), "x").unwrap();
+    let preview = checkpoints::preview(&folder, &made.id).unwrap();
+    let went = checkpoints::restore(&folder, &made.id, &preview.seen, true, NOW).unwrap();
+
+    let card = f.card("Maple & Moss");
+    let now = ms("2026-12-17T10:00:00.000Z");
+    let brief = checkpoints::brief(&folder, &went.did, Some(&card), now).unwrap();
+
+    assert!(
+        brief.contains("checkpoint from 2026-12-17 08:00 UTC"),
+        "{brief}"
+    );
+    assert!(
+        brief.contains(&format!("[{id}] Use pnpm, never npm.")),
+        "{brief}"
+    );
+    assert!(brief.contains("Use PostgreSQL."), "{brief}");
+    assert!(brief.contains("Make the tea menu printable"), "{brief}");
+    assert!(!brief.contains("commit"), "none was made since: {brief}");
+}
+
+#[test]
+fn the_brief_says_that_commits_stayed_and_works_without_rules_or_sessions() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "two\n");
+    repo.commit("Two");
+    let went = go_back(&repo, &made.id);
+    let brief = checkpoints::brief(&repo.dir, &went.did, None, NOW).unwrap();
+    assert!(
+        brief.contains("1 commit made since is still there"),
+        "{brief}"
+    );
+    assert!(!brief.contains("## Project rules"), "{brief}");
+}
+
+/// The files of the last session aren't changed any more.
+#[test]
+fn the_brief_names_no_files_as_changed() {
+    let mut f = Fixture::new();
+    let folder = f.project("Maple & Moss");
+    f.session(
+        &folder,
+        Spec {
+            id: "m1",
+            started: "2026-12-17T08:00:00.000Z",
+            ended: "2026-12-17T09:00:00.000Z",
+            edits: &[("src/broken.js", 3)],
+            ..Spec::default()
+        },
+    );
+    let card = f.card("Maple & Moss");
+    assert_eq!(card.files_changed.total, 1);
+    git_in(&folder, &["init", "-q"]);
+    let made = checkpoints::make(&folder, Reason::Asked, NOW).unwrap();
+    let preview = checkpoints::preview(&folder, &made.id).unwrap();
+    let brief = checkpoints::brief(&folder, &preview, Some(&card), NOW).unwrap();
+    assert!(!brief.contains("broken.js"), "{brief}");
 }

@@ -7,16 +7,22 @@
 //! staged, their stash or their files. Git's filters stay off, so every byte
 //! comes back as it was and no program named in a repository's settings runs.
 
+use crate::checks::COMMAND_TOOLS;
 use crate::fingerprint::{fnv1a64, sha256};
-use crate::{paths, process};
+use crate::keep::{self, Keep};
+use crate::resume::{self, Card};
+use crate::{paths, process, timefmt};
 use anyhow::{Context as _, Result, anyhow, bail};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -32,6 +38,7 @@ pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// The modes git has for a file, a program, a link and another repository.
 const FILE: &str = "100644";
+#[cfg(unix)]
 const PROGRAM: &str = "100755";
 const LINK: &str = "120000";
 const REPOSITORY: &str = "160000";
@@ -388,6 +395,85 @@ pub fn cut_off(folder: &Path) -> Result<Vec<PathBuf>> {
     }
     left.sort();
     Ok(left)
+}
+
+/// What an AI is about to do.
+#[derive(Debug, Clone, Copy)]
+pub enum Moment<'a> {
+    /// A session starts. `source` is what the AI's hook calls it: `startup`,
+    /// `resume`, `clear`, `fork` or `compact`.
+    SessionStart { source: &'a str },
+    /// A tool runs, such as `Bash`, with what it was given.
+    ToolCall { tool: &'a str, input: &'a Value },
+}
+
+/// Commands that can take away or replace files, wherever they are in the
+/// line. Better one checkpoint too many: when nothing changed, it's free.
+static RISKY: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+    [
+        // The command itself, also by its path, in quotes or after a pipe.
+        r#"(?im)(?:^|[\s;&|(`'"{/\\])(?:rm|rmdir|unlink|shred|mv|truncate|dd|del|erase|rd|ri|mi|remove-item|move-item|clear-content|set-content|out-file)(?:\.exe)?(?:[\s;)'"]|$)"#,
+        r"(?im)\bgit(?:\.exe)?\b[^;&|\n]*\s(?:checkout|switch|restore|reset|clean|stash|rebase|merge|pull|cherry-pick|revert|am|apply|filter-branch|filter-repo|read-tree|worktree\s+remove)\b",
+        // Edits in place.
+        r"(?m)\b(?:sed|perl)\b[^;&|\n]*\s(?:-[a-zA-Z]*i|--in-place)",
+        // `find … -delete` and `rsync --delete`.
+        r"(?m)\s--?delete\b",
+    ]
+    .map(|pattern| Regex::new(pattern).unwrap())
+});
+
+/// Whether now is the time for a checkpoint, and why: when a session starts,
+/// and before a command that can lose work. After a compaction the same work
+/// goes on, so that isn't a start.
+pub fn due(moment: &Moment) -> Option<Reason> {
+    match moment {
+        Moment::SessionStart { source: "compact" } => None,
+        Moment::SessionStart { .. } => Some(Reason::SessionStart),
+        Moment::ToolCall { tool, input } => {
+            let command = input["command"].as_str()?;
+            let risky = COMMAND_TOOLS.contains(tool)
+                && RISKY.iter().any(|pattern| pattern.is_match(command));
+            risky.then_some(Reason::RiskyCommand)
+        }
+    }
+}
+
+/// What the AI reads after going back (spec §8.8): what happened, the
+/// project's rules and decisions, and where the person left off, from `card`.
+pub fn brief(folder: &Path, did: &Preview, card: Option<&Card>, written_ms: i64) -> Result<String> {
+    let made = timefmt::format_rfc3339_ms(did.checkpoint.made_ms);
+    let mut text = format!(
+        "The person used Grace's Safe stop: the last try was stopped, and this project's files are back at the checkpoint from {} {} UTC. Read a file again before you rely on what you remember of it. Don't repeat what went wrong. If you get stuck, or can only go on by breaking a rule, say so and stop.",
+        &made[..10],
+        &made[11..16],
+    );
+    match did.commits_since {
+        0 => {}
+        1 => {
+            text +=
+                " 1 commit made since is still there, so git shows the difference as uncommitted."
+        }
+        some => {
+            text += &format!(
+                " {some} commits made since are still there, so git shows the difference as uncommitted."
+            );
+        }
+    }
+    if let Some(keep) = Keep::load(folder)? {
+        let (rules, decisions) = (keep.rules()?, keep.decisions()?);
+        if !rules.is_empty() || !decisions.is_empty() {
+            text += &format!("\n\n{}", keep::render_block(&rules, &decisions));
+        }
+    }
+    if let Some(card) = card {
+        // They're as they were at the checkpoint now.
+        let mut card = card.clone();
+        card.files_changed.total = 0;
+        card.files_changed.recent.clear();
+        card.uncommitted = None;
+        text += &format!("\n\n{}", resume::brief(&card, written_ms));
+    }
+    Ok(text)
 }
 
 /// A file as git has it: its kind, and the hash of what's in it.
