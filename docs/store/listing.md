@@ -17,7 +17,7 @@ These two come from the extension itself, and the form doesn't let you edit them
 > You need the free Grace app on the same computer. The extension does nothing without it.
 >
 > INSERT CONTEXT
-> Pick a project and press one button. Its rules, decisions and where you left off go in the chat box. You can look at the text first. The extension never sends it: you read it, then send it yourself.
+> Pick a project and press one button. Its rules, decisions and where you left off go in the chat box, as much as fits. So does the short profile you wrote in Grace, if you did. You can look at the text first. The extension never sends it: you read it, then send it yourself.
 >
 > SAVE THIS CHAT
 > Press the button to save the open conversation to the Grace app, under the project you picked. It saves the messages the page has loaded. Changed your mind? Undo is right there.
@@ -29,7 +29,7 @@ These two come from the extension itself, and the form doesn't let you edit them
 > • Before you pair it, it tells you what it reads and asks you to agree.
 >
 > WHERE IT WORKS
-> On the websites of ChatGPT, Claude and Gemini. Their makers didn't make this extension and don't endorse or support it. If one of them changes its page, a button can stop working there until an update. The extension then tells you so.
+> On the websites of ChatGPT, Claude and Gemini. Their makers didn't make this extension and don't endorse or support it. If one of them changes its page, a button can stop working there until an update. When the extension notices, it tells you so.
 >
 > Grace is open source: https://github.com/smitkohale/grace
 
@@ -72,7 +72,7 @@ These two come from the extension itself, and the form doesn't let you edit them
 
 Answer **No**.
 
-> All code is in the package. It loads no scripts from elsewhere and doesn't turn text into code. From the Grace app it gets only data: project names and the text to insert.
+> All code is in the package. It loads no scripts from elsewhere and doesn't turn text into code. From the Grace app it gets only data, such as project names and the text to insert.
 
 ## Data use
 
@@ -83,7 +83,7 @@ The store counts data that never leaves the computer too, so "we collect nothing
 | Website content | **Yes** | Save this chat reads the messages, title and address of the open chat. |
 | Personal communications | **Yes** | A saved chat is a conversation. An AI chat may not be what the store means, but ticking it is the safe choice. |
 | Authentication information | **Yes** | It handles Grace's own pairing code and key, and sends them to the Grace app. It never touches a website's password or login. This one is a judgement: the safe choice is to declare it. |
-| Personally identifiable information | No | It asks for none. |
+| Personally identifiable information | No | It asks for none. The context can include the short profile the person wrote in Grace, and the extension only passes it to the chat box. |
 | Health, financial and payment information | No | It asks for none. |
 | Location | No | It never asks for it. |
 | Web history | No | It keeps no list of visited pages. Only a saved chat's own address is kept, as part of that chat. |

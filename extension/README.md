@@ -2,7 +2,7 @@
 
 Puts your project's context into ChatGPT, Claude or Gemini, and saves a chat to Grace when you ask. The plan, the contract with Grace and the choices made are in `docs/plans/m6-extension.md`.
 
-Grace's side is built, and the two work together. But her app has no screen yet that shows the pairing code, so for now a stand-in with made-up projects takes her place.
+Pair it from **Connections** in the Grace app. To try the extension without the app, a stand-in with made-up projects can take her place.
 
 ## Try it on the real sites
 
@@ -10,7 +10,7 @@ This takes about 15 minutes, in Chrome or Edge, signed in as usual. Use a new, t
 
 ### Get ready
 
-The first two steps need a terminal, until the Grace app has that screen.
+The first two steps need a terminal. Quit Grace first, because the stand-in listens at her address.
 
 1. With this branch checked out, open a terminal in the `grace` folder and run `pnpm install`, then `pnpm -C extension build`.
 2. Run `pnpm -C extension stand-in` and leave that window open. It shows a six-digit pairing code, and a new one every five minutes. Use the latest.

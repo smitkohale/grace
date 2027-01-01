@@ -13,11 +13,11 @@ This is about the browser extension "Grace: context for your AI chats". It works
 
 ## What it handles, and when
 
-**When you open it.** Your browser lets it see the open tab, and no other. It looks at that tab's address to check whether it's one of the three chat sites it works on. It doesn't keep the address or pass it on. Once it's paired, it also gets the names of your projects from the Grace app.
+**When you open it.** Before you pair it, it looks at no page. After that, clicking its icon lets it reach the tab you're on. It looks at that tab's address to check whether it's one of the three chat sites it works on. It doesn't keep the address or pass it on. On those sites, it also gets the names of your projects from the Grace app.
 
-**When you pair it.** It sends the six-digit code you type to the Grace app and gets a key back. As with any request, your browser also says which browser it is and which extension is asking. Grace keeps the browser's name, the extension's ID, the time, and a fingerprint of the key that can't be turned back into it.
+**When you pair it.** It sends the six-digit code you type to the Grace app and gets a key back. As with any request, your browser also says which browser it is and which extension is asking. Grace keeps the names of the browser and the system (such as "Chrome on Windows"), the extension's ID, the time, and a fingerprint of the key that can't be turned back into it.
 
-**When you press Insert context or See what goes in.** It gets your project's context from the Grace app. To insert it, it puts the text in the site's chat box, and looks at the box to check that all of it arrived. It doesn't save or pass on what's in the box. It never sends the message. Once text is in the chat box, the site can read it, as with anything you type there, and the site's own privacy policy applies.
+**When you press Insert context or See what goes in.** It gets your project's context from the Grace app: your rules and decisions, where you left off, and the short profile you wrote about yourself, if you did. To insert it, it puts the text in the site's chat box, and looks at the box to check that all of it arrived. It doesn't save or pass on what's in the box. It never sends the message. Once text is in the chat box, the site can read it, as with anything you type there, and the site's own privacy policy applies.
 
 **When you press Save this chat.** It reads the messages on the page, the chat's title and its address, and sends them to the Grace app with the project you picked. A chat can include anything you or the AI wrote in it, private things too.
 
@@ -42,7 +42,7 @@ Grace's use of the information the extension receives follows the [Chrome Web St
 ## Your choices
 
 - **Take back a save:** press **Undo** right after saving.
-- **Delete a saved chat later:** Grace has no button for this yet. Deleting the `.grace` folder while Grace is closed removes every saved chat, along with everything else she keeps in that folder.
+- **Delete a saved chat later:** open it in Grace and choose **Delete this chat**. If you saved it more than once, an earlier save can show up again. Delete it the same way.
 - **Stop:** choose **Unpair this browser**, or remove the extension. Chats you saved before stay in the Grace app.
 
 ## Changes

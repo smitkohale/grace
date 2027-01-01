@@ -11,7 +11,7 @@ Nothing has been published, and no account was made. **Don't submit it yet:** th
 
 ## What could make the store refuse it
 
-1. **A reviewer can't make it work.** The extension needs Grace on the same computer. No public release has the extension's side, and Grace has no screen yet that shows the pairing code. The store refuses features that don't work.
+1. **A reviewer can't make it work.** The extension needs Grace on the same computer. No public release has the extension's side, or the screen that shows the pairing code. The store refuses features that don't work.
 2. **The privacy policy isn't public, and has blanks.** Its address works once this folder is on `main`. It needs a contact and a date.
 3. **A site may have changed its page.** The extension has never been tried on the real sites. If a button fails for the reviewer, that's a broken feature.
 4. **Two buttons could look like two purposes.** The wording in `listing.md` ties them together. A reviewer decides.
@@ -21,7 +21,6 @@ Nothing has been published, and no account was made. **Don't submit it yet:** th
 - **The real ChatGPT, Claude and Gemini pages.** All tests use made-up pages. `extension/README.md` has the 15-minute try.
 - **The fee.** The store's page names no amount. You'll see it before you pay.
 - **Some labels in the store's forms.** The public pages don't list the data boxes or the categories word for word.
-- **Deleting a saved chat later.** Grace has no button for it, and the policy says so. A button would be better for people, and easier to defend.
 
 ## Before you start
 
