@@ -1,6 +1,6 @@
 # Status
 
-**Current milestone:** M5, Ask Grace and Suggest an AI, on the branch `m5-ask-grace` since 2027-01-01, from the plan the maintainer approved that day (`docs/plans/m5.md`). It's built, and waits for the maintainer's OK to merge. Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Current milestone:** M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull request 12), from the plan the maintainer approved that day (`docs/plans/m5.md`). Next: M6, which starts with a plan and the maintainer's OK. Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
 **Last session:** 2027-01-01. M5 was built from start to end ("M5 progress"). The session before, on 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
@@ -412,6 +412,7 @@ Built test-first on `m5-ask-grace`, a commit or more per task; `docs/plans/m5.md
 - **The end-to-end check that kept failing on GitHub** (M4's last run on `main` too): the tests that open every screen drew live 3D Grace each time, without a graphics card, and ran out of their minute. They now use her flat picture (`withFlatGrace` in `ui/e2e/accessibility.spec.ts`).
 - **The security checklist's searches** pass on this branch, and no commit has a private email address.
 - **Not tried for real:** a cloud AI (that needs someone's API key; tests use a stand-in), the Mac and Linux apps by hand, and the release step that makes the Mac installer smaller, which first runs with the next release. It worked in a trial on GitHub.
+- **Found at the end, and fixed:** the installers' own CLI was built before Grace's pages, so `grace serve` from an installed Grace, 0.3.0 included, only says that they aren't built yet. The window was never affected. The pages are built first now, and `scripts/prepare-sidecar.mjs` stops a release without them. Each installer grows by up to 0.8 MB, and the Mac's, which holds two CLIs, by up to 1.6 MB: about 19 MB by my estimate, still within 20.
 - **The model catalog ages:** its facts are from 2027-01-01, and Suggest an AI says so when one is older than 60 days. Read them again before a release.
 
 ## Queue
@@ -493,7 +494,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M2 Why it broke: built (`v0.2.0`, `docs/plans/m2.md`), public as an early preview since 2026-12-17; closes with Queue item 1. Then the first five-person user test (Queue item 8).
 - M3 Where you left off: built (`docs/plans/m3.md`).
 - M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
-- M5 Ask Grace and Suggest an AI: built (`docs/plans/m5.md`); closes with the maintainer's OK to merge.
+- M5 Ask Grace and Suggest an AI: built (`docs/plans/m5.md`), on `main` since 2027-01-01.
 - M6–M9 as in the spec. Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
