@@ -3,13 +3,13 @@
 #![cfg(feature = "server")]
 
 use common::Fixture;
-use grace_core::api::{self, ApiOptions};
+use grace_core::api::{self, ApiOptions, Beside};
 use grace_core::keys::{InMemory, Keys};
 use problem::{KEY, Setup, setup, swayed};
 use serde_json::{Value, json};
 use served::{Server, options, serve, soon};
 use standin::{Asked, Reply};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Mutex};
 
 mod bisect_chats;
 mod common;
@@ -18,6 +18,13 @@ mod served;
 mod standin;
 
 fn start(answer: impl Fn(&Asked) -> Reply + Send + 'static) -> (Setup, Server) {
+    start_beside(answer, |_| {})
+}
+
+fn start_beside(
+    answer: impl Fn(&Asked) -> Reply + Send + 'static,
+    change: impl Fn(&mut Beside),
+) -> (Setup, Server) {
     let s = setup(answer);
     let home = s.dir.path().to_path_buf();
     s.config.save(&home).unwrap();
@@ -31,7 +38,13 @@ fn start(answer: impl Fn(&Asked) -> Reply + Send + 'static) -> (Setup, Server) {
         keys: Box::leak(Box::new(keys)),
         ..made
     };
-    let port = serve(move || api::router(made));
+    let mut beside = Beside {
+        proxy: served::free(),
+        extension: served::free(),
+        ..Beside::default()
+    };
+    change(&mut beside);
+    let port = serve(move || api::router_with(made, beside));
     let server = Server {
         fixture,
         home,
@@ -119,6 +132,51 @@ fn a_search_shows_how_far_it_is_and_stops() {
     let result = &done(&s, &server)["last"]["result"];
     assert_eq!(result["outcome"]["why"]["type"], "stopped_by_you");
     assert_eq!(result["runs"], 2);
+}
+
+#[test]
+fn the_tray_follows_a_search_and_a_notice_ends_it() {
+    let (lines, notices) = (
+        Arc::<Mutex<Vec<_>>>::default(),
+        Arc::<Mutex<Vec<_>>>::default(),
+    );
+    let (said, told) = (lines.clone(), notices.clone());
+    let (asked, go_on) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+    let (ours, theirs) = (asked.clone(), go_on.clone());
+    let count = std::sync::atomic::AtomicU32::new(0);
+    let answer = move |request: &Asked| {
+        if count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 2 {
+            ours.wait();
+            theirs.wait();
+        }
+        swayed(request)
+    };
+    let (s, server) = start_beside(answer, |beside| {
+        let (said, told) = (said.clone(), told.clone());
+        beside.looking = Arc::new(move |line| said.lock().unwrap().push(line));
+        beside.ended = Arc::new(move |notice| told.lock().unwrap().push(notice));
+    });
+    assert_eq!(server.ok("GET", "/api/moments/running", None), json!([]));
+    let plan = server.ok("POST", &at(&s, "/plan"), Some(json!({})));
+    server.ok("POST", &at(&s, ""), Some(json!({ "token": plan["token"] })));
+    asked.wait();
+    let running = server.ok("GET", "/api/moments/running", None);
+    assert_eq!(running[0]["incident_id"], s.incident);
+    assert_eq!(
+        (&running[0]["rule_id"], &running[0]["answers"]),
+        (&json!("R1"), &json!(2))
+    );
+    let line = "Looking for the moment: 2 of at most 18".to_string();
+    assert_eq!(lines.lock().unwrap().last(), Some(&Some(line)));
+    go_on.wait();
+    let notice = soon(|| notices.lock().unwrap().first().cloned());
+    assert_eq!(notice.title, "I found the moment for R1");
+    assert!(
+        notice.body.starts_with("Turn 5: from here"),
+        "{}",
+        notice.body
+    );
+    assert_eq!(lines.lock().unwrap().last(), Some(&None));
 }
 
 #[test]

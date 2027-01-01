@@ -197,6 +197,26 @@ impl Points {
         fingerprint::sha256(requests.join("\n").as_bytes())
     }
 
+    /// Everything that replaying any of the points can send, line by line of
+    /// the chat: each system prompt with its tools, and each message, once.
+    pub(crate) fn each_part(&self, mut each: impl FnMut(Value)) -> Result<()> {
+        let mut wanted = BTreeSet::new();
+        for source in &self.sources {
+            wanted.insert(source.shape);
+            for number in &source.messages {
+                wanted.extend(self.places[*number].lines());
+            }
+        }
+        // One at a time, so a long chat isn't all in memory.
+        evidence::each_line(&self.file, &wanted, |_, text| {
+            let mut line: Value = serde_json::from_str(text).unwrap_or_default();
+            each(match line["shape"].is_object() {
+                true => line["shape"].take(),
+                false => line["message"]["content"].take(),
+            });
+        })
+    }
+
     /// The request at one of the [`Points::ready`] points, read back from the
     /// transcript. It fails if that isn't what it was any more.
     pub fn request(&self, index: usize) -> Result<Request> {

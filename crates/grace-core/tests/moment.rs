@@ -129,6 +129,9 @@ fn a_secret_is_hidden_in_the_preview_and_counted() {
         }
     });
     let ready = s.ready();
+    // Once, though every request has it.
+    assert_eq!(ready.secrets, 1);
+    assert_eq!(setup(swayed).ready().secrets, 0);
     let shown = ready.shown(ready.first.number).unwrap();
     assert!(!shown.body.contains(secret) && shown.body.contains("[redacted:"));
     assert_eq!(shown.hidden, 1);

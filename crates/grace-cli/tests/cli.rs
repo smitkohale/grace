@@ -2249,6 +2249,10 @@ fn moment_shows_what_it_would_send_and_needs_a_person() {
     assert!(said.contains("Going to 127.0.0.1 (cloud)"), "{said}");
     assert!(said.contains("First: turn 5") && said.contains("Longest: turn 8"));
     assert!(said.contains("Cost: about $"), "{said}");
+    assert!(
+        said.contains("The chat goes as it was. I found nothing"),
+        "{said}"
+    );
     assert!(said.contains("Only a person can say yes"), "{said}");
 
     let shown = moment(&["--show"]);

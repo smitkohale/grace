@@ -88,7 +88,10 @@ pub struct Ready {
     pub to: Option<To>,
     pub estimate: Estimate,
     pub cap: u64,
-    /// What to know before saying yes.
+    /// How many parts of all it can send look like a secret, each counted
+    /// once. They're sent as they are: the newest models refuse an edited chat.
+    pub secrets: usize,
+    /// What else to know before saying yes.
     pub notes: Vec<String>,
     /// What's missing before it can start, and how to get it.
     pub needs: Option<String>,
@@ -174,7 +177,6 @@ pub fn prepare(store: &Store, config: &Config, incident: i64, wanted: Wanted) ->
         None => usual_cap(&estimate),
     };
     let mut notes = vec![
-        "Each request holds the chat up to that point as it was, with any password or key that's in it. Claude Code sent the same then.".to_string(),
         "If your key is from another account than the one you had the chat with, some models answer without their earlier thinking. They can then act a little differently.".to_string(),
     ];
     if settings.cap < estimate.one_answer {
@@ -184,6 +186,9 @@ pub fn prepare(store: &Store, config: &Config, incident: i64, wanted: Wanted) ->
             dollars(settings.cap)
         ));
     }
+    let redactor = Redactor::default();
+    let mut secrets = 0;
+    points.each_part(|mut part| secrets += hide(&mut part, &redactor))?;
     let provider = provider(config).cloned();
     let needs = provider.is_none().then(|| {
         "Grace asks the same model again, so she needs an API key from Anthropic. A Claude plan isn't one. Add it on Connections.".to_string()
@@ -217,6 +222,7 @@ pub fn prepare(store: &Store, config: &Config, incident: i64, wanted: Wanted) ->
         to,
         estimate,
         cap: settings.cap,
+        secrets,
         notes,
         needs,
         token,
@@ -309,11 +315,13 @@ fn hide(value: &mut Value, redactor: &Redactor) -> usize {
 // Asking.
 
 /// How far a search is, and the way to stop it.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Watch {
     stop: AtomicBool,
     answers: AtomicU32,
     spent: AtomicU64,
+    /// Called after every answer.
+    tell: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -325,6 +333,22 @@ pub struct Progress {
 }
 
 impl Watch {
+    /// One that calls `tell` after every answer.
+    pub fn telling(tell: impl Fn() + Send + Sync + 'static) -> Watch {
+        Watch {
+            tell: Some(Box::new(tell)),
+            ..Watch::default()
+        }
+    }
+
+    fn count(&self, cost: u64) {
+        self.answers.fetch_add(1, Ordering::Relaxed);
+        self.spent.fetch_add(cost, Ordering::Relaxed);
+        if let Some(tell) = &self.tell {
+            tell();
+        }
+    }
+
     /// Ends the search at the next piece of an answer. Everything paid for is
     /// kept.
     pub fn stop(&self) {
@@ -367,8 +391,7 @@ impl Replayer for Again<'_> {
             })),
         })?;
         let cost = self.settings.cost(request, reply.usage);
-        self.watch.answers.fetch_add(1, Ordering::Relaxed);
-        self.watch.spent.fetch_add(cost, Ordering::Relaxed);
+        self.watch.count(cost);
         Ok(reply)
     }
 }
