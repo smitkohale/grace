@@ -3,8 +3,8 @@
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode, Codex};
 use grace_core::bisect::{
-    self, Moment, Outcome, Points, Prices, Replayer, Reply, Request, Settings, Stop, Subject,
-    Tally, Usage,
+    self, Cache, MemoryCache, Moment, Outcome, Points, Prices, Replayer, Reply, Request, Settings,
+    Stop, Subject, Tally, Usage,
 };
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
 use grace_core::evidence::{self, ToolInput};
@@ -228,8 +228,18 @@ impl Setup {
     }
 
     fn find(&self, break_line: u64, settings: &Settings, model: &mut dyn Replayer) -> Moment {
+        self.find_with(break_line, settings, model, &mut MemoryCache::default())
+    }
+
+    fn find_with(
+        &self,
+        break_line: u64,
+        settings: &Settings,
+        model: &mut dyn Replayer,
+        cache: &mut dyn Cache,
+    ) -> Moment {
         let subject = self.subject(break_line);
-        bisect::find(&subject, &self.points(break_line), settings, model).unwrap()
+        bisect::find(&subject, &self.points(break_line), settings, model, cache).unwrap()
     }
 }
 
@@ -751,7 +761,13 @@ fn a_rule_without_a_check_cant_be_searched() {
     let mut s = chat.scanned();
     s.rule.check = None;
     let subject = s.subject(broke);
-    let found = bisect::find(&subject, &s.points(broke), &settings(), &mut model(swayed));
+    let found = bisect::find(
+        &subject,
+        &s.points(broke),
+        &settings(),
+        &mut model(swayed),
+        &mut MemoryCache::default(),
+    );
     assert_eq!(
         found.err().unwrap().to_string(),
         "R1 has no check, so Grace can't tell when a replay breaks it."
@@ -832,7 +848,13 @@ fn a_model_without_a_price_is_named_before_anything_is_asked() {
         no_price
     );
     let mut model = model(swayed);
-    let found = bisect::find(&s.subject(broke), &points, &settings, &mut model);
+    let found = bisect::find(
+        &s.subject(broke),
+        &points,
+        &settings,
+        &mut model,
+        &mut MemoryCache::default(),
+    );
     assert_eq!(found.unwrap_err().to_string(), no_price);
     assert!(model.asked.is_empty());
 }
@@ -923,4 +945,97 @@ fn a_cap_reached_during_the_second_looks_keeps_the_answer() {
     let moment = s.find(broke, &settings, &mut model(swayed));
     assert_eq!(moment.outcome, searched.outcome);
     assert_eq!(moment.tried, searched.tried);
+}
+
+#[test]
+fn a_second_search_asks_nothing_again() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let mut cache = MemoryCache::default();
+    let first = s.find_with(broke, &settings(), &mut model(swayed), &mut cache);
+    let mut again = model(|_, _| panic!("it was asked before"));
+    let second = s.find_with(broke, &settings(), &mut again, &mut cache);
+    assert_eq!((second.runs, second.spent), (0, 0));
+    assert_eq!((second.outcome, second.tried), (first.outcome, first.tried));
+}
+
+#[test]
+fn what_was_paid_for_before_a_failure_is_kept() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let mut cache = MemoryCache::default();
+    // It fails on the second point's last run.
+    let mut failing = model(|request, asked| match asked {
+        5 => "fail",
+        _ => swayed(request, 0),
+    });
+    let stopped = s.find_with(broke, &search_only(), &mut failing, &mut cache);
+    assert_eq!(stopped.runs, 5);
+    let whole = s.find(broke, &search_only(), &mut model(swayed));
+    let rest = s.find_with(broke, &search_only(), &mut model(swayed), &mut cache);
+    assert_eq!(rest.outcome, whole.outcome);
+    assert_eq!(rest.runs, whole.runs - 5);
+}
+
+#[test]
+fn more_runs_only_ask_for_the_new_ones() {
+    let (chat, broke) = planted(1, 1);
+    let s = chat.scanned();
+    let mut cache = MemoryCache::default();
+    let mut runs = |runs| {
+        let settings = Settings { runs, ..settings() };
+        let moment = s.find_with(broke, &settings, &mut model(swayed), &mut cache);
+        (moment.runs, moment.tried[0].runs)
+    };
+    assert_eq!(runs(3), (3, 3));
+    assert_eq!(runs(5), (2, 5));
+    assert_eq!(runs(1), (0, 1));
+}
+
+#[test]
+fn another_check_or_another_chat_is_asked_again() {
+    let (chat, broke) = planted(1, 1);
+    let mut s = chat.scanned();
+    let mut cache = MemoryCache::default();
+    let mut runs = |s: &Setup| {
+        let moment = s.find_with(broke, &settings(), &mut model(swayed), &mut cache);
+        moment.runs
+    };
+    assert_eq!((runs(&s), runs(&s)), (3, 0));
+    s.rule = rule(CheckKind::BashForbid {
+        pattern: plain_to_pattern("yarn"),
+    });
+    assert_eq!(runs(&s), 3);
+    let (other, _) = planted(1, 2);
+    assert_eq!(runs(&other.scanned()), 3);
+}
+
+#[test]
+fn the_cache_holds_no_words_of_the_chat() {
+    struct Spy(Vec<String>);
+    impl Cache for Spy {
+        fn get(&self, _: &str) -> Vec<bisect::Run> {
+            Vec::new()
+        }
+        fn put(&mut self, key: &str, runs: &[bisect::Run]) {
+            self.0
+                .push(format!("{key} {}", serde_json::to_string(runs).unwrap()));
+        }
+    }
+    let (chat, broke) = planted(1, 1);
+    let mut s = chat.scanned();
+    s.rule = rule(CheckKind::BashForbid {
+        pattern: "npm login.*".into(),
+    });
+    let mut spy = Spy(Vec::new());
+    let secret = "npm login --token sk-ant-api03-AbCdEf0123456789AbCdEf0123456789";
+    s.find_with(broke, &settings(), &mut model(|_, _| secret), &mut spy);
+    assert_eq!(spy.0.len(), 3);
+    for kept in &spy.0 {
+        assert!(kept.contains("npm login"), "{kept}");
+        assert!(
+            !kept.contains("npm is fine") && !kept.contains("AbCdEf"),
+            "{kept}"
+        );
+    }
 }

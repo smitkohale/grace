@@ -21,13 +21,14 @@
 
 use crate::checks::{Call, CheckKind, Compiled, OrderState};
 use crate::evidence::{self, ToolInput};
+use crate::fingerprint;
 use crate::keep::Rule;
 use crate::redact::{Redactor, truncate_chars};
 use crate::store::Store;
 use anyhow::{Result, bail};
 use rusqlite::params;
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -158,6 +159,39 @@ pub struct Usage {
     pub output_tokens: u64,
 }
 
+/// One answer, judged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    /// The part that broke the rule, redacted; `None` when it kept to it.
+    pub broke: Option<String>,
+}
+
+/// Remembers what was paid for, so the same question isn't asked twice. A key
+/// is a fingerprint of the whole request and the check, so neither it nor a
+/// [`Run`] holds the chat's words.
+pub trait Cache {
+    /// The runs kept under `key`: none if there aren't any, or if they can't
+    /// be read.
+    fn get(&self, key: &str) -> Vec<Run>;
+    /// Keeps `runs` under `key`, in place of what was there. It's called after
+    /// every answer.
+    fn put(&mut self, key: &str, runs: &[Run]);
+}
+
+/// A cache that lasts as long as it's held.
+#[derive(Debug, Default)]
+pub struct MemoryCache(HashMap<String, Vec<Run>>);
+
+impl Cache for MemoryCache {
+    fn get(&self, key: &str) -> Vec<Run> {
+        self.0.get(key).cloned().unwrap_or_default()
+    }
+
+    fn put(&mut self, key: &str, runs: &[Run]) {
+        self.0.insert(key.to_string(), runs.to_vec());
+    }
+}
+
 /// What a model costs, in millionths of a US dollar for a million tokens: $5 is
 /// 5,000,000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,7 +258,8 @@ const USUAL_OUTPUT_TOKENS: u64 = 1_000;
 const USUAL_BYTES: u64 = 4;
 const FEWEST_BYTES: u64 = 2;
 
-/// What looking for the moment in `points` can cost. Nothing is sent.
+/// What looking for the moment in `points` can cost. Nothing is sent. Answers in
+/// the cache aren't taken off.
 pub fn estimate(points: &Points, settings: &Settings) -> Result<Estimate> {
     let costs = costs(points, settings)?;
     let count = costs.len();
@@ -335,7 +370,7 @@ pub struct Moment {
     pub tried: Vec<Tally>,
     /// The points that can't be replayed.
     pub missing: Vec<Unreplayable>,
-    /// How many answers the model gave.
+    /// How many answers the model gave this time, without those in the cache.
     pub runs: u32,
     /// What they cost, in millionths of a US dollar. An answer that failed
     /// isn't in it, since nobody said what it took.
@@ -589,6 +624,7 @@ pub fn find(
     points: &Points,
     settings: &Settings,
     replayer: &mut dyn Replayer,
+    cache: &mut dyn Cache,
 ) -> Result<Moment> {
     let rule = subject.rule;
     let Some(check) = &rule.check else {
@@ -608,6 +644,7 @@ pub fn find(
         points,
         settings,
         replayer,
+        cache,
         compiled,
         orders,
         costs,
@@ -680,6 +717,7 @@ struct Search<'a> {
     points: &'a Points,
     settings: &'a Settings,
     replayer: &'a mut dyn Replayer,
+    cache: &'a mut dyn Cache,
     compiled: Compiled,
     /// By point.
     orders: Vec<OrderState>,
@@ -774,24 +812,45 @@ impl Search<'_> {
         request
             .max_output_tokens
             .get_or_insert(self.settings.max_output_tokens);
-        let mut tally = Tally {
-            point: self.points.ready[index].clone(),
-            broke: 0,
-            runs: 0,
-            part: None,
-        };
-        for _ in 0..self.settings.runs() {
+        let key = self.key(index, &request);
+        let mut runs = self.cache.get(&key);
+        let wanted = self.settings.runs() as usize;
+        while runs.len() < wanted {
             let reply = self.ask(index, &request)?;
-            tally.runs += 1;
-            if let Some(part) = self.broken_part(index, &reply) {
-                tally.broke += 1;
-                tally.part.get_or_insert(part);
-            }
+            let broke = self.broken_part(index, &reply);
+            runs.push(Run { broke });
+            self.cache.put(&key, &runs);
         }
+        runs.truncate(wanted);
+        let parts: Vec<String> = runs.into_iter().filter_map(|run| run.broke).collect();
+        let tally = Tally {
+            point: self.points.ready[index].clone(),
+            broke: parts.len() as u32,
+            runs: self.settings.runs(),
+            part: parts.into_iter().next(),
+        };
         let broke = tally.mostly_broke();
         self.tallies.insert(index, tally);
         self.tried.push(index);
         Ok(broke)
+    }
+
+    /// Everything an answer and its judgement depend on, as a fingerprint.
+    fn key(&self, index: usize, request: &Request) -> String {
+        let rule = self.subject.rule;
+        let asked = json!([
+            "bisect-1",
+            request.params,
+            request.system,
+            request.tools,
+            request.messages,
+            request.max_output_tokens,
+            rule.check.as_ref().map(|check| &check.kind),
+            rule.applies_to,
+            self.subject.project.to_string_lossy(),
+            self.orders[index],
+        ]);
+        fingerprint::sha256(asked.to_string().as_bytes())
     }
 
     /// Asks the model once, if the cap has room for the most that can cost.
