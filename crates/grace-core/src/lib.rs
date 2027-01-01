@@ -43,6 +43,7 @@ pub mod regression;
 pub mod report;
 pub mod resume;
 pub mod scan;
+pub mod scoreboard;
 pub mod search;
 pub mod sidecar;
 pub mod store;

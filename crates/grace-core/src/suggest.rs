@@ -6,19 +6,14 @@
 use crate::ToolId;
 use crate::catalog::{self, Entry, GoodAt};
 use crate::computer::Computer;
+pub use crate::scoreboard::{DAYS, Of, Record, record};
 use crate::store::Store;
-use crate::timefmt::format_rfc3339_ms;
 use anyhow::Result;
-use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashSet;
 
 /// How many suggestions there are at most. More would be a list to study.
 const MOST: usize = 5;
-/// How far back "From your projects" looks.
-pub const DAYS: i64 = 90;
-/// Under this many sessions, there's not enough to say.
-pub const ENOUGH: u64 = 5;
 /// What counts as long, in tokens: more than most AIs can read at once.
 const LONG: u64 = 400_000;
 
@@ -206,63 +201,6 @@ impl Job {
             private: has(PRIVATE),
         }
     }
-}
-
-/// So many out of a total.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-pub struct Of {
-    pub count: u64,
-    pub total: u64,
-}
-
-/// How a tool did for this person in the last 90 days. M9's Scoreboard
-/// replaces this.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Record {
-    pub tool: ToolId,
-    pub name: &'static str,
-    pub sessions: u64,
-    /// Whether there are enough sessions to say anything.
-    pub enough: bool,
-    /// Rules that arrived, out of those checked.
-    pub arrived: Of,
-    /// Sessions with a broken rule, out of all sessions.
-    pub broke: Of,
-    /// Hand-offs that lost a rule, out of those that were looked at.
-    pub lost: Of,
-}
-
-pub fn record(store: &Store, tool: ToolId, now_ms: i64) -> Result<Record> {
-    let since = format_rfc3339_ms(now_ms - DAYS * 86_400_000);
-    let of = |sql: &str| -> Result<Of> {
-        Ok(store
-            .conn()
-            .query_row(sql, params![tool.as_str(), since], |row| {
-                Ok(Of {
-                    count: row.get::<_, i64>(0)? as u64,
-                    total: row.get::<_, i64>(1)? as u64,
-                })
-            })?)
-    };
-    // A rule with no record of whether it arrived says nothing either way.
-    let arrived = of("SELECT COALESCE(SUM(d.status = 'reached'), 0), COUNT(*)
-         FROM rule_deliveries d JOIN latest_sessions s ON s.id = d.session_ref
-         WHERE s.tool = ?1 AND s.last_active_at >= ?2 AND d.status != 'not_on_record'")?;
-    let broke = of("SELECT COALESCE(SUM(EXISTS (
-             SELECT 1 FROM incidents i WHERE i.session_id = s.session_id AND i.tool = s.tool)), 0),
-           COUNT(*)
-         FROM latest_sessions s WHERE s.tool = ?1 AND s.last_active_at >= ?2 AND s.turns > 0")?;
-    let lost = of("SELECT COALESCE(SUM(lost != '[]'), 0), COUNT(*)
-         FROM handoffs WHERE to_tool = ?1 AND created_at >= ?2 AND checked_size IS NOT NULL")?;
-    Ok(Record {
-        tool,
-        name: tool.display_name(),
-        sessions: broke.total,
-        enough: broke.total >= ENOUGH,
-        arrived,
-        broke,
-        lost,
-    })
 }
 
 #[derive(Debug, Clone, Serialize)]
