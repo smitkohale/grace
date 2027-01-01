@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Made up: only the parts the adapter looks for, with made-up words. -->
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Spring menu</title></head>
+  <body>
+    <nav><a href="/c/other">Another chat</a></nav>
+    <main>
+      <article>
+        <h5 class="sr-only">You said:</h5>
+        <div data-message-author-role="user" data-message-id="m1">
+          <div class="whitespace-pre-wrap" style="white-space: pre-wrap">Write a menu.
+Keep it short.</div>
+        </div>
+      </article>
+      <article>
+        <h6 class="sr-only">ChatGPT said:</h6>
+        <div data-message-author-role="assistant" data-message-id="m2">
+          <div class="markdown">
+            <h2>Menu</h2>
+            <p>Two <strong>dishes</strong> &amp; a drink:</p>
+            <ul><li>Soup</li><li>Bread</li></ul>
+            <pre><div><span>html</span><button>Copy code</button></div><code>&lt;ul&gt;
+  &lt;li&gt;Soup&lt;/li&gt;
+&lt;/ul&gt;</code></pre>
+          </div>
+        </div>
+        <button>Good response</button>
+      </article>
+      <article>
+        <div data-message-author-role="user" data-message-id="m3">
+          <button><img alt="Uploaded image" /></button>
+        </div>
+      </article>
+      <article>
+        <div data-message-author-role="assistant" data-message-id="m4">
+          <div class="markdown"><p>A nice photo of soup.</p></div>
+        </div>
+      </article>
+    </main>
+    <form onsubmit="window.sent.push('form'); return false">
+      <div id="prompt-textarea" class="ProseMirror" contenteditable="true" data-box><p><br /></p></div>
+      <button type="button" data-send aria-label="Send prompt">Send</button>
+    </form>
+    <script src="/editor.js"></script>
+  </body>
+</html>
