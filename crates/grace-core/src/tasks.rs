@@ -103,6 +103,23 @@ pub fn set_done(store: &Store, id: i64, done: bool) -> Result<Option<UserTask>> 
     }
 }
 
+/// Gives a task new words, on one line and redacted. `None` when there's no
+/// such task.
+pub fn edit(store: &Store, id: i64, text: &str) -> Result<Option<UserTask>> {
+    let text = Redactor::default().summary(text.trim(), TASK_CHARS);
+    if text.trim().is_empty() {
+        bail!("Write the task first.");
+    }
+    let changed = store.conn().execute(
+        "UPDATE user_tasks SET text = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+        params![id, text],
+    )?;
+    match changed {
+        0 => Ok(None),
+        _ => get(store, id),
+    }
+}
+
 /// Deletes a task, keeping it so Undo can bring it back. Returns it.
 pub fn delete(store: &Store, id: i64) -> Result<Option<UserTask>> {
     let task = get(store, id)?;

@@ -19,7 +19,9 @@ Commands run from the repo's folder in Git Bash (it comes with Git for Windows).
   ```
   git grep -n -E "auth\.json|\.credentials\.json|oauth_creds|google_accounts|keychain" -- crates app/src-tauri/src ui/src
   ```
+  `keychain` is also in the code and tests around `keys.rs` (`providers/`, `api/providers.rs`, `config.rs`), which keeps the API keys people give Grace herself. It only ever opens Grace's own entries.
 - [ ] `cargo test -p grace-core --test claude_code never_reads_credential_files` passes.
+- [ ] **API keys are in the keychain only** (M5). `cargo test -p grace-core --all-features --test api key` passes: it plants a key, uses it, and looks for it in every file Grace wrote and everything her API said.
 
 ## 3. Secrets are redacted (spec §12)
 
@@ -27,11 +29,12 @@ Commands run from the repo's folder in Git Bash (it comes with Git for Windows).
 
 ## 4. Nothing leaves the computer (R7)
 
-Calls to an AI provider the person configured are allowed (R7), after a preview (spec §12). There are none yet.
+Calls to an AI provider the person configured are allowed (R7). One elsewhere gets a question only after a preview (spec §12), and setting it up asks it for its list of models. All of them are in `crates/grace-core/src/providers/`.
 
 - [ ] **No telemetry.** `git grep -n -i -E "sentry|posthog|segment|mixpanel|amplitude|analytics|telemetry" -- "*.toml" "*package.json"` prints nothing.
-- [ ] **No HTTP client in the apps.** `cargo tree -i reqwest -e normal` finds nothing that uses it: it says there's nothing to print, or that `reqwest` didn't match any packages. Tauri needs `reqwest` only for Android and iOS. If another HTTP client appears in `Cargo.lock`, find out why before releasing.
-- [ ] **Every outgoing connection is local.** `git grep -n -E "TcpStream::connect|UdpSocket" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src` finds only the Ollama check in `discover.rs`, which refuses any address but this computer's. `git grep -n -E "fetch\(|WebSocket|XMLHttpRequest|EventSource|sendBeacon" -- ui/src` finds only Grace's API client in `ui/src/lib/api.ts`.
+- [ ] **No HTTP client in the apps.** `cargo tree -i reqwest -e normal` finds nothing that uses it: it says there's nothing to print, or that `reqwest` didn't match any packages. Tauri needs `reqwest` only for Android and iOS. Grace's own is `ureq`, since M5, and `git grep -l "ureq::" -- "*.rs"` finds it only in `providers/http.rs`. If another one appears in `Cargo.lock`, find out why before releasing.
+- [ ] **An AI elsewhere gets only what was shown.** `cargo test -p grace-core --all-features --test ask_grace --test providers` passes, and the end-to-end test "a cloud gets exactly what was shown, and only after a yes".
+- [ ] **Every outgoing connection is local.** `git grep -n -E "TcpStream::connect|UdpSocket" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src` finds only the checks whether Ollama is running, in `discover.rs` and `providers/ollama.rs`. They refuse any address but this computer's. `git grep -n -E "fetch\(|WebSocket|XMLHttpRequest|EventSource|sendBeacon" -- ui/src` finds only Grace's API client in `ui/src/lib/api.ts`.
 - [ ] **The window can only reach Grace.** In `app/src-tauri/tauri.conf.json`, `security.csp` still limits `connect-src` to `'self'`, Tauri's IPC and `http://127.0.0.1:*`.
 
 ## 5. The local API answers only Grace (spec §12)

@@ -14,7 +14,7 @@ export function ConnectStep({ projectId }: { projectId: number }) {
   const finish = async () => {
     await api.saveConfig({ onboarding_done: true });
     await queryClient.invalidateQueries({ queryKey: ["config"] });
-    navigate("/home");
+    navigate("/welcome/brain");
   };
   return (
     <OnboardingLayout step={4} total={t.onboarding.steps}>

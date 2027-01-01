@@ -1,0 +1,239 @@
+# The AIs that "Suggest an AI" picks from (docs/GRACE_SPEC.md §8.6).
+#
+# Data, not code. Every fact is read from the page in `source` (the price from
+# `price_source` when it's on another page) on the day in `last_verified`.
+# A test fails when an entry has no source or date. Grace marks entries that
+# are more than 60 days old.
+#
+#   good_at      from: coding, hard_problems, long_jobs, everyday, quick_jobs,
+#                writing, images. Only what the maker says of it.
+#   input/output US dollars for a million tokens, outside peak hours and for
+#                the shortest prompts. Left out for one that you run yourself.
+#   free         how it can be used for free, in plain words.
+#   tool         the coding tool that runs it, so Grace can say how that tool
+#                did in the person's own projects.
+#   ollama       its name in Ollama, for one that runs on your own computer.
+#   download_gb  how big it is there, at its smallest.
+#   memory_gb    the memory it needs, only when its maker says so.
+
+[[model]]
+id = "claude-fable-5-2"
+name = "Claude Fable 5.2"
+provider = "Anthropic"
+tool = "claude_code"
+good_at = ["hard_problems", "long_jobs"]
+why = "Anthropic's pick for demanding reasoning and very long jobs."
+input = 8.0
+output = 40.0
+context = 1_000_000
+source = "https://platform.claude.com/docs/en/models/overview"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "claude-opus-5-6"
+name = "Claude Opus 5.6"
+provider = "Anthropic"
+tool = "claude_code"
+good_at = ["coding", "long_jobs", "writing"]
+why = "Made for long coding jobs and knowledge work. Anthropic says to start with it for most work."
+input = 4.0
+output = 20.0
+context = 1_000_000
+source = "https://platform.claude.com/docs/en/models/overview"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "claude-sonnet-5-6"
+name = "Claude Sonnet 5.6"
+provider = "Anthropic"
+tool = "claude_code"
+good_at = ["everyday"]
+why = "Anthropic's best mix of speed and intelligence."
+input = 2.0
+output = 10.0
+context = 1_000_000
+source = "https://platform.claude.com/docs/en/models/overview"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "claude-haiku-5-5"
+name = "Claude Haiku 5.5"
+provider = "Anthropic"
+tool = "claude_code"
+good_at = ["quick_jobs"]
+why = "Anthropic's fastest, for many small jobs such as sorting and pulling out facts."
+input = 0.10
+output = 0.50
+context = 1_000_000
+source = "https://platform.claude.com/docs/en/models/overview"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gpt-6.3-astra"
+name = "GPT-6.3 Astra"
+provider = "OpenAI"
+tool = "codex"
+good_at = ["hard_problems", "long_jobs"]
+why = "OpenAI's flagship, for the hardest projects."
+input = 8.0
+output = 40.0
+context = 1_050_000
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gpt-6.2-sol"
+name = "GPT-6.2 Sol"
+provider = "OpenAI"
+tool = "codex"
+good_at = ["everyday", "coding"]
+why = "OpenAI's pick for everyday work, from coding to running agents."
+input = 2.0
+output = 10.0
+context = 1_050_000
+source = "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gpt-6.1-terra"
+name = "GPT-6.1 Terra"
+provider = "OpenAI"
+tool = "codex"
+good_at = ["writing", "images"]
+why = "Fast, and made for clear, natural writing and for working with pictures and screens."
+input = 1.0
+output = 5.0
+context = 1_050_000
+source = "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gemini-4-carbon"
+name = "Gemini Carbon"
+provider = "Google"
+good_at = ["coding", "hard_problems", "long_jobs"]
+why = "Google's most capable, for complex software, maths and science."
+input = 4.0
+output = 20.0
+context = 1_000_000
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gemini-helium"
+name = "Gemini Helium"
+provider = "Google"
+good_at = ["everyday", "quick_jobs", "images"]
+why = "Fast, for many jobs at once and for everyday work. It reads video too."
+free = "Free tier with limits. Google uses what you send there to improve its products."
+input = 1.5
+output = 7.5
+context = 1_000_000
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gemini-4-hydrogen"
+name = "Gemini Hydrogen"
+provider = "Google"
+good_at = ["coding", "everyday"]
+why = "Fast and efficient, for everyday coding."
+free = "Free tier with limits. Google uses what you send there to improve its products."
+input = 1.5
+output = 7.5
+context = 1_000_000
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "mistral-5-flash"
+name = "Mistral 5 Flash"
+provider = "Mistral"
+good_at = ["coding", "long_jobs"]
+why = "Balances intelligence, speed and cost for coding and jobs with many steps."
+input = 0.21
+output = 0.60
+context = 1_000_000
+source = "https://docs.mistral.ai/models/mistral-5-flash"
+price_source = "https://docs.mistral.ai/inference/pricing"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "openai/gpt-oss-120b"
+name = "gpt-oss 120B on Groq"
+provider = "Groq"
+good_at = ["hard_problems", "quick_jobs"]
+why = "OpenAI's largest open model, on Groq's very fast computers. It can reason and run code."
+free = "Free plan with limits: 8,000 tokens a minute and 200,000 a day."
+input = 0.33
+output = 0.71
+context = 131_072
+source = "https://console.groq.com/docs/models"
+free_source = "https://console.groq.com/docs/rate-limits"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "qwen3.5:2b"
+name = "Qwen 3.5 2B"
+provider = "Alibaba"
+good_at = ["everyday", "images"]
+why = "Small enough for most laptops. It reads pictures too."
+free = "Free: it runs on your computer (Apache-2.0)."
+ollama = "qwen3.5:2b"
+download_gb = 2.7
+context = 256_000
+source = "https://ollama.com/library/qwen3.5"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "granite4.2:3b"
+name = "Granite 4.2 3B"
+provider = "IBM"
+good_at = ["coding", "quick_jobs"]
+why = "Small, and made for coding and for finding answers in text you give it."
+free = "Free: it runs on your computer (Apache-2.0)."
+ollama = "granite4.2:3b"
+download_gb = 2.2
+context = 128_000
+source = "https://ollama.com/library/granite4.2"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gemma4:12b"
+name = "Gemma 4 12B"
+provider = "Google"
+good_at = ["coding", "hard_problems", "images"]
+why = "Google's open model for reasoning, coding and pictures."
+free = "Free: it runs on your computer."
+ollama = "gemma4:12b"
+download_gb = 7.7
+context = 256_000
+source = "https://ollama.com/library/gemma4"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "gpt-oss:20b"
+name = "gpt-oss 20B"
+provider = "OpenAI"
+good_at = ["hard_problems", "long_jobs"]
+why = "OpenAI's smaller open model, for reasoning and jobs with many steps."
+free = "Free: it runs on your computer (Apache-2.0)."
+ollama = "gpt-oss:20b"
+download_gb = 14.0
+memory_gb = 16.0
+context = 128_000
+source = "https://ollama.com/library/gpt-oss"
+last_verified = "2027-01-01"
+
+[[model]]
+id = "qwen4:35b-a3b"
+name = "Qwen 4 35B"
+provider = "Alibaba"
+good_at = ["coding", "long_jobs", "everyday"]
+why = "Alibaba's newest open model, for coding and everyday work with many steps."
+free = "Free: it runs on your computer (Apache-2.0)."
+ollama = "qwen4:35b-a3b"
+download_gb = 37.0
+context = 1_000_000
+source = "https://ollama.com/library/qwen4"
+last_verified = "2027-01-01"

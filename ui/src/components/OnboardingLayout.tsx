@@ -11,7 +11,8 @@ export function OnboardingLayout({
   total,
   children,
 }: {
-  step: number;
+  /** `null` once the steps are done. */
+  step: number | null;
   total: number;
   children: ReactNode;
 }) {
@@ -28,7 +29,7 @@ export function OnboardingLayout({
   return (
     <div className="min-h-screen bg-paper">
       <header className="mx-auto flex max-w-5xl items-center justify-between px-8 pt-6 text-muted">
-        <p>{t.onboarding.step(step, total)}</p>
+        <p>{step === null ? t.onboarding.optional : t.onboarding.step(step, total)}</p>
         <Button variant="link" onClick={() => skip.mutate()} disabled={skip.isPending}>
           {t.onboarding.skip}
         </Button>

@@ -141,7 +141,7 @@ Integration policy: interoperate through files, CLIs, plugins and MCP, with no h
 | Rules file | **TOML** via `toml_edit` | Easy to read and edit. Comments and formatting survive Grace's edits. |
 | MCP | Grace's own small server (`mcp.rs`), no SDK | The same `grace` binary serves MCP over stdio. It needs five methods and one line of JSON each way, so the official SDK (rmcp) would only add size. |
 | Local API and proxy | **axum + tokio** | Serves the UI, the browser extension and the Ollama proxy. |
-| Secrets | **keyring** crate | OS keychain on Windows, macOS and Linux. |
+| Secrets | **keyring-core** and one store per system | OS keychain on Windows, macOS and Linux. |
 | Browser extension | **WXT + TypeScript** (Manifest V3) | One codebase for Chromium browsers; Firefox later. |
 | Website | **Astro**, static | Free hosting on GitHub Pages or Cloudflare Pages. |
 
@@ -353,7 +353,7 @@ For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Co
 **Finding violations**
 1. Deterministic checks on tool calls. Start with four types: `bash_forbid` (Bash and PowerShell commands), `path_forbid`, `text_forbid` (in edits) and `require_before` (e.g. tests before commit). A check is watched, so scans find its breaks, or blocking, so Grace's own hook refuses the call (below). Grace suggests a check from the rule's words. Plain words in a command check match only where a command starts: at the start of a line, after `&&`, `;`, `|` or a bracket, or after `sudo`, `env` and the like. So a commit message, a search or a package name that mentions them isn't a break. A written pattern matches anywhere. Each scan judges a tool call once, against the checks that were on when it ran.
 2. The user flags it: a "This broke a rule" button on any session turn, or `grace flag R1 --last --turn 41 "it ran npm install"`.
-3. An optional model judge for rules without checks (labelled as opinion). Not in M2: it comes with AI providers (M5).
+3. An optional model judge for rules without checks (labelled as opinion). Not in M2 or M5: it would send whole sessions to a model, so it needs a design of its own (Queue).
 
 **Decision procedure (no model needed)**
 1. The rule is absent from the request at the violation turn:
@@ -400,7 +400,7 @@ Each verdict carries a confidence level with reasons, evidence links (file, line
 - **User sees:** the "Why it broke" screen: one sentence, the moment on a timeline, a "Fix it" button with undo, and "Show evidence" for the transcript lines.
 - CLI: `grace why R1 [--last|--session ID] [--json]`, `grace flag`, `grace incidents [--project]`, `grace test [--project]`, `grace hook …`.
 - **Acceptance:** one fixture per verdict, all classified correctly; every report cites line numbers.
-- **Not in M2:** the model judge (M5), the hand-off fix (M4), Cut short by Ollama's window (M6), the Quick check (M7), Codex and other tools (M4 and later), Grace's Claude Code plugin and MCP server (M4), and deleting a rule or turning notifications off (Queue).
+- **Not in M2:** the model judge (Queue), the hand-off fix (M4), Cut short by Ollama's window (M6), the Quick check (M7), Codex and other tools (M4 and later), Grace's Claude Code plugin and MCP server (M4), and deleting a rule or turning notifications off (Queue).
 
 ### 8.4 Where you left off: Home, tasks, brief on start (M3)
 
@@ -450,19 +450,21 @@ Shows what you worked on and where you left off, across tools.
 - No AI (default): everything core still works.
 - Ollama (local, free).
 - Any OpenAI-compatible endpoint via base URL + key. This covers many free and paid services.
-- Optional native Anthropic and Gemini adapters.
+- A native Anthropic adapter. Gemini works through its OpenAI-compatible address, as a ready-made choice next to Groq and OpenRouter.
+- Ollama can also pass a question on to its own servers. Those models count as cloud.
 - Keys live in the OS keychain, never in plain config files. Use the user's own API keys only; never reuse an agent's login tokens.
 
 **Chat** (a drawer available on every screen; `grace chat` in the CLI)
 - Answers from Grace's own data (full-text search over sessions, tasks, decisions and problems), with links to sources.
-- Creates and updates tasks and suggests next steps.
+- Grace searches first and numbers what she finds; the model only writes. Without a model, what she found is the answer.
+- Creates and updates tasks and suggests next steps. A model only proposes a change; the person makes it, with Undo.
 - Before anything goes to a cloud model, shows exactly what will be sent and redacts secrets.
 
 **Suggest an AI** (a screen; `grace suggest "task" [--free] [--local]` in the CLI)
 
 Ranked options in two clearly separated parts:
 1. *Catalog facts* from `catalog/models.toml`: provider, free/paid, price, context window, good-at tags, RAM needed to run locally, `last_verified` and a source URL. This is data, never hardcoded. Flag entries more than 60 days old.
-2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), from the Scoreboard data.
+2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), over 90 days, with totals. The Scoreboard (M9) takes this over.
 
 Grace detects the user's RAM and GPU and suggests only local models that fit.
 
@@ -595,7 +597,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 **Code**
 - Rust stable (Cargo workspace) and TypeScript in strict mode. pnpm for JS packages.
 - Rust dependencies to start: clap, serde, serde_json, rusqlite (bundled), toml_edit, regex, globset, tracing, anyhow, thiserror, dirs.
-- Added per milestone: notify, axum, tokio, rust-embed, strsim (M1–M3); none in M4; reqwest, keyring (M5).
+- Added per milestone: notify, axum, tokio, rust-embed, strsim (M1–M3); none in M4; ureq, and keyring-core with one store per system (M5). Building Grace needs Rust 1.88 or later since M5.
 - UI dependencies: react, vite, tailwindcss, shadcn/ui (Radix), @xyflow/react, @tanstack/react-query, lucide-react.
 - Ask before adding anything else and note its size impact.
 - Cross-platform: Windows, macOS and Linux. CRLF-safe. Windows paths and home folders tested.

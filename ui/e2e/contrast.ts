@@ -6,6 +6,11 @@
 // (`opacity`) are taken into account. Text on images or gradients is skipped.
 export function contrastProblems(): string[] {
   type Rgba = { r: number; g: number; b: number; a: number };
+  // Buttons fade to their new colour when light turns dark. What counts is the
+  // colour they end with, not one in the middle of the fade.
+  for (const fade of document.getAnimations()) {
+    if (fade instanceof CSSTransition) fade.finish();
+  }
   const canvas = document.createElement("canvas");
   canvas.width = 1;
   canvas.height = 1;

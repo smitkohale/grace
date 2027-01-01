@@ -49,7 +49,7 @@ pub fn read(adapter: &dyn Adapter, path: &Path, state: Option<ParseState>) -> Ru
         match item {
             Parsed::Event(event) => events.push(event),
             Parsed::Boundary(boundary) => boundaries.push(boundary),
-            Parsed::Blob(_) => {}
+            Parsed::Blob(_) | Parsed::Words { .. } => {}
             Parsed::Tasks(list) => tasks.push(list),
             Parsed::Edit(edit) => edits.push(edit),
         }

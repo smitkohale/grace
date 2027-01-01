@@ -199,6 +199,12 @@ pub enum Parsed {
     Tasks(Vec<TaskItem>),
     /// A file that one of the AI's edits changed.
     Edit(EditRef),
+    /// More of what a message says than its event keeps, redacted, so search
+    /// can find it. The words are looked up, not stored as text.
+    Words {
+        seq: u64,
+        text: String,
+    },
 }
 
 /// One task in a session's task list, as the agent last left it. Its words
