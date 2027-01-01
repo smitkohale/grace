@@ -322,6 +322,30 @@ fn a_cap_too_small_for_one_answer_sends_nothing_and_says_so() {
     );
 }
 
+/// The cheapest first try with a real provider, in `docs/plans/m8-core.md`.
+#[test]
+fn a_cap_of_one_answer_sends_one_request() {
+    let s = setup_with(2, swayed, |_| {});
+    let cap = Some(s.ready().estimate.one_answer);
+    let ready = s
+        .wanted(Wanted {
+            cap,
+            ..Wanted::default()
+        })
+        .unwrap();
+    // The last of two, so the AI's answer to the first is in it.
+    assert_eq!((ready.points, ready.first.number), (2, 2));
+    let stopped = s.search(&ready).unwrap();
+    assert!(matches!(
+        stopped.outcome,
+        Outcome::Stopped {
+            why: Stop::CapReached,
+            ..
+        }
+    ));
+    assert_eq!((stopped.runs, s.server.asked().len()), (1, 1));
+}
+
 #[test]
 fn uses_the_check_that_found_the_break_even_if_it_changed_since() {
     let s = setup(swayed);
