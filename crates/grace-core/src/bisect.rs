@@ -468,7 +468,6 @@ pub struct Moment {
 /// A request in the store, before its text is read.
 struct Asked {
     point: Point,
-    id: String,
     shape: Option<u64>,
 }
 
@@ -495,10 +494,12 @@ pub fn points(subject: &Subject) -> Result<Points> {
     }
 
     let Lists { lists, messages } = message_lists(store, session_ref)?;
-    let lists = asked.iter().map(|asked| match lists.get(&asked.id) {
-        Some(list) => list.clone(),
-        None => Err("Its list of messages has gaps.".to_string()),
-    });
+    let lists = asked
+        .iter()
+        .map(|asked| match lists.get(&asked.point.line_no) {
+            Some(list) => list.clone(),
+            None => Err("Its list of messages has gaps.".to_string()),
+        });
     let mut reading = Reading::new(&asked, lists.collect(), messages);
     reading.read(&points.file)?;
     for (asked, found) in asked.into_iter().zip(reading.found) {
@@ -529,7 +530,7 @@ fn asked(subject: &Subject) -> Result<Vec<Asked>> {
     let conn = subject.store.conn();
     let mut statement = conn.prepare(
         "SELECT line_no, detail FROM events
-         WHERE session_ref = ?1 AND label = 'api-request-shape'",
+         WHERE session_ref = ?1 AND label = 'api-request-shape' ORDER BY seq",
     )?;
     let shapes = statement.query_map([subject.session_ref], |row| {
         Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
@@ -539,7 +540,8 @@ fn asked(subject: &Subject) -> Result<Vec<Asked>> {
         let (line_no, detail) = shape?;
         let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
         if let Some(hash) = detail["shape_hash"].as_str() {
-            shape_lines.insert(hash.to_string(), line_no);
+            // It can be written again later, after the requests that had it.
+            shape_lines.entry(hash.to_string()).or_insert(line_no);
         }
     }
 
@@ -575,7 +577,6 @@ fn asked(subject: &Subject) -> Result<Vec<Asked>> {
                 step,
                 line_no: request.line_no,
             },
-            id: request.id,
             shape: shape.and_then(|hash| shape_lines.get(hash).copied()),
         });
     }
@@ -584,8 +585,9 @@ fn asked(subject: &Subject) -> Result<Vec<Asked>> {
 
 /// Every request's messages.
 struct Lists {
-    /// By request: its messages, by number, or why they can't be worked out.
-    lists: HashMap<String, Result<Vec<usize>, String>>,
+    /// By the request's line, since an id can come back: its messages, by
+    /// number, or why they can't be worked out.
+    lists: HashMap<u64, Result<Vec<usize>, String>>,
     /// By number.
     messages: Vec<Named>,
 }
@@ -611,18 +613,25 @@ fn message_lists(store: &Store, session_ref: i64) -> Result<Lists> {
         .collect::<rusqlite::Result<HashMap<_, _>>>()?;
 
     let mut statement = store.conn().prepare(
-        "SELECT detail FROM events WHERE session_ref = ?1 AND label = 'api-request' ORDER BY seq",
+        "SELECT line_no, detail FROM events
+         WHERE session_ref = ?1 AND label = 'api-request' ORDER BY seq",
     )?;
-    let details = statement.query_map([session_ref], |row| row.get::<_, String>(0))?;
+    let details = statement.query_map([session_ref], |row| {
+        Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
+    })?;
     let mut lists = HashMap::new();
+    let mut by_id = HashMap::new();
     let mut messages: Vec<Named> = Vec::new();
     let mut numbers = HashMap::new();
     for detail in details {
-        let detail: Value = serde_json::from_str(&detail?).unwrap_or(Value::Null);
+        let (line_no, detail) = detail?;
+        let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
         let Some(id) = detail["request_id"].as_str() else {
             continue;
         };
-        let list = message_list(&detail, &lists, |hash| {
+        let base = detail["base"].as_str();
+        let base = base.map(|id| lists.get(by_id.get(id)?));
+        let list = message_list(&detail, base, |hash| {
             *numbers.entry(hash.to_string()).or_insert_with(|| {
                 messages.push(Named {
                     hash: hash.to_string(),
@@ -631,24 +640,24 @@ fn message_lists(store: &Store, session_ref: i64) -> Result<Lists> {
                 messages.len() - 1
             })
         });
-        lists.insert(id.to_string(), list);
+        by_id.insert(id.to_string(), line_no);
+        lists.insert(line_no, list);
     }
     Ok(Lists { lists, messages })
 }
 
 /// A request's messages: the first `keep` of the request it builds on, then
-/// its own.
+/// its own. `base` is that request's list, if it's on record.
 fn message_list(
     detail: &Value,
-    lists: &HashMap<String, Result<Vec<usize>, String>>,
+    base: Option<Option<&Result<Vec<usize>, String>>>,
     mut number: impl FnMut(&str) -> usize,
 ) -> Result<Vec<usize>, String> {
     let gaps = || "Its list of messages has gaps.".to_string();
-    let mut list = match detail["base"].as_str() {
+    let mut list = match base {
         None => Vec::new(),
         Some(base) => {
-            let before = lists
-                .get(base)
+            let before = base
                 .ok_or("It builds on a request that isn't on record.")?
                 .as_ref()
                 .map_err(Clone::clone)?;
@@ -695,7 +704,7 @@ struct Kind<'a> {
 /// Chat lines that may have been sent as one message.
 #[derive(Default)]
 struct Joined {
-    /// An answer's `message.id`. Empty for tools' results.
+    /// An answer's `message.id`. Empty for `user` lines.
     answer: String,
     lines: Vec<u64>,
     /// Their blocks, as [`sorted`] writes them, with commas between.
@@ -731,14 +740,15 @@ struct Reading {
     shape_lines: Vec<Option<u64>>,
     /// The last request with each system prompt, by line.
     shape_until: HashMap<u64, usize>,
-    /// The messages with a copy, by its line.
-    copies: HashMap<u64, usize>,
-    /// The messages without one that aren't found yet, by hash.
+    /// The hashes of the messages with a copy, by its line.
+    copies: HashMap<u64, String>,
+    /// The messages that aren't found yet, by hash. One can be in a copy and
+    /// in the chat, in either order, and whichever comes first is used.
     wanted: HashMap<String, usize>,
-    /// Answers that were read, the newest last, and the results since the
-    /// last one.
+    /// Answers that were read, the newest last, and every `user` line since
+    /// the last one: results, and words that came with them.
     answers: VecDeque<Joined>,
-    results: Joined,
+    between: Joined,
     /// The last request with each message, by number.
     until: Vec<usize>,
     /// By number, for messages that were read.
@@ -774,14 +784,9 @@ impl Reading {
         for (number, message) in messages.into_iter().enumerate() {
             // Until it's found.
             places.push(Place::Lines(Vec::new()));
-            match message.copy {
-                _ if !sent[number] => {}
-                Some(line) => {
-                    copies.insert(line, number);
-                }
-                None => {
-                    wanted.insert(message.hash, number);
-                }
+            if sent[number] {
+                copies.extend(message.copy.map(|line| (line, message.hash.clone())));
+                wanted.insert(message.hash, number);
             }
         }
         Reading {
@@ -795,7 +800,7 @@ impl Reading {
             copies,
             wanted,
             answers: VecDeque::new(),
-            results: Joined::default(),
+            between: Joined::default(),
             until,
             said: HashMap::new(),
             shapes: HashMap::new(),
@@ -823,12 +828,15 @@ impl Reading {
                 let record = serde_json::from_slice(&line).unwrap_or_default();
                 self.found[request] = Some(self.check(request, line_no, &record));
                 self.let_go(request);
-            } else if let Some(&number) = self.copies.get(&line_no) {
-                let mut entry: Value = serde_json::from_slice(&line).unwrap_or_default();
-                let message = entry["message"].take();
-                if message.is_object() {
-                    let bytes = message.to_string().len();
-                    self.keep(number, Place::Copy(line_no), plain(message), bytes);
+            } else if let Some(hash) = self.copies.get(&line_no) {
+                if let Some(&number) = self.wanted.get(hash) {
+                    let mut entry: Value = serde_json::from_slice(&line).unwrap_or_default();
+                    let message = entry["message"].take();
+                    if message.is_object() {
+                        self.wanted.remove(hash);
+                        let bytes = message.to_string().len();
+                        self.keep(number, Place::Copy(line_no), plain(message), bytes);
+                    }
                 }
             } else if self.shape_until.contains_key(&line_no) {
                 let entry: Value = serde_json::from_slice(&line).unwrap_or_default();
@@ -863,8 +871,8 @@ impl Reading {
     /// it may have been sent with.
     fn chat_line(&mut self, line_no: u64, kind: &str, line: &[u8]) {
         if kind == "assistant" {
-            let results = std::mem::take(&mut self.results);
-            self.look_up(results);
+            let between = std::mem::take(&mut self.between);
+            self.look_up(between);
         }
         let Ok(ChatLine { mut message }) = serde_json::from_slice(line) else {
             return;
@@ -873,14 +881,12 @@ impl Reading {
             return;
         }
         let sent = json!({ "role": kind, "content": message["content"].take() });
-        let blocks = sent["content"].as_array();
-        let is_result = blocks.is_some_and(|all| all.iter().any(|b| b["type"] == "tool_result"));
         let bytes = sent.to_string().len();
         let text = plain(sent);
         let run = match message["id"].as_str() {
-            Some(id) if kind == "assistant" => Some(self.answer(id)),
-            _ if is_result => Some(&mut self.results),
-            _ => None,
+            _ if kind == "user" => Some(&mut self.between),
+            Some(id) => Some(self.answer(id)),
+            None => None,
         };
         if let Some(run) = run {
             let (before, after) = around(kind);
@@ -913,8 +919,8 @@ impl Reading {
     fn look_up_runs(&mut self) {
         let answers = std::mem::take(&mut self.answers);
         self.answers = answers.into_iter().map(|run| self.look_up(run)).collect();
-        let results = std::mem::take(&mut self.results);
-        self.results = self.look_up(results);
+        let between = std::mem::take(&mut self.between);
+        self.between = self.look_up(between);
     }
 
     /// Looks a run up as one message. One line was looked up on its own.
@@ -1866,7 +1872,7 @@ impl Teller<'_> {
                 changed.push(self.cite(ADDED, line_no, self.turn_at(line_no)?));
             }
         }
-        // Results can be sent again with more of them.
+        // A message can be sent again with more lines in it.
         let lines = |number: &usize| self.points.places[*number].lines();
         let kept: HashSet<&u64> = to.messages.iter().flat_map(lines).collect();
         let left_out = from.messages.iter();

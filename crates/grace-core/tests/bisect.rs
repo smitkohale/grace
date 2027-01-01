@@ -723,6 +723,19 @@ impl Chat {
     }
 }
 
+/// A chat whose first answer makes the calls that results come back for.
+fn calls_made() -> Chat {
+    let mut chat = Chat::without_copies();
+    chat.you("Add tea");
+    chat.asks();
+    let calls = ["a", "b", "c"].map(|id| bash(id, "pnpm test"));
+    for call in &calls {
+        chat.part("msg-0", call);
+    }
+    chat.sends("assistant", json!(calls));
+    chat
+}
+
 fn nothing_missing(points: &Points) {
     assert!(points.missing().is_empty(), "{:?}", points.missing());
 }
@@ -780,9 +793,7 @@ fn an_answer_on_several_lines_is_joined() {
 
 #[test]
 fn results_on_several_lines_are_joined_up_to_the_next_answer() {
-    let mut chat = Chat::without_copies();
-    chat.you("Add tea");
-    chat.asks();
+    let mut chat = calls_made();
     let (a, b, c) = (result("a", "1"), result("b", "2"), result("c", "3"));
     chat.line("user", user(json!([a])));
     chat.line("user", user(json!([b])));
@@ -799,8 +810,8 @@ fn results_on_several_lines_are_joined_up_to_the_next_answer() {
     let s = chat.scanned();
     let points = s.points(broke);
     let request = points.request(1).unwrap();
-    assert_eq!(request.messages[2]["content"], json!([a, b]));
-    assert_eq!(request.messages[4]["content"], json!([c]));
+    assert_eq!(request.messages[3]["content"], json!([a, b]));
+    assert_eq!(request.messages[5]["content"], json!([c]));
     let missing = points.missing();
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].point.line_no, never);
@@ -810,16 +821,14 @@ fn results_on_several_lines_are_joined_up_to_the_next_answer() {
 /// Three results, with a request after the second: it had the first two, and
 /// the next request has all three.
 fn cut_by_a_request() -> (Chat, u64, [Value; 3]) {
-    let mut chat = Chat::without_copies();
-    chat.you("Add tea");
-    chat.asks();
+    let mut chat = calls_made();
     let results = [result("a", "1"), result("b", "2"), result("c", "3")];
     chat.line("user", user(json!([results[0]])));
     chat.line("user", user(json!([results[1]])));
     chat.sends("user", json!(results[..2]));
     chat.asks();
     chat.line("user", user(json!([results[2]])));
-    chat.sent = 2;
+    chat.sent = 3;
     chat.sends("user", json!(results));
     chat.asks();
     let broke = chat.runs("npm install");
@@ -832,7 +841,7 @@ fn a_request_inside_a_run_of_results_has_those_before_it() {
     let s = chat.scanned();
     let points = s.points(broke);
     nothing_missing(&points);
-    let sent = |index| points.request(index).unwrap().messages[2]["content"].clone();
+    let sent = |index| points.request(index).unwrap().messages[3]["content"].clone();
     assert_eq!(sent(1), json!(results[..2]));
     assert_eq!(sent(2), json!(results));
 }
@@ -856,23 +865,76 @@ fn results_sent_again_with_more_arent_left_out() {
 }
 
 #[test]
-fn words_between_results_arent_part_of_them() {
-    let mut chat = Chat::without_copies();
-    chat.you("Add tea");
-    chat.asks();
+fn everything_said_between_two_answers_is_one_message() {
+    let mut chat = calls_made();
     let (a, b) = (result("a", "1"), result("b", "2"));
     chat.line("user", user(json!([a])));
     chat.line("user", user(json!("And cake")));
     chat.line("user", user(json!([b])));
-    chat.sends("user", json!([a, b]));
-    chat.sends("user", json!("And cake"));
+    let sent = json!([a, { "type": "text", "text": "And cake" }, b]);
+    chat.sends("user", sent.clone());
     chat.asks();
     let broke = chat.runs("npm install");
     let s = chat.scanned();
     let points = s.points(broke);
     nothing_missing(&points);
-    let messages = points.request(1).unwrap().messages;
-    assert_eq!(messages[2]["content"], json!([a, b]));
+    assert_eq!(points.request(1).unwrap().messages[3]["content"], sent);
+}
+
+#[test]
+fn a_system_prompt_written_again_later_still_counts_for_earlier_requests() {
+    let mut chat = Chat::without_copies();
+    chat.you("Add tea");
+    chat.asks();
+    chat.says("Added.");
+    chat.shape("shape-1");
+    chat.you("Add cake");
+    chat.asks();
+    chat.shape("shape-1");
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let points = s.points(broke);
+    nothing_missing(&points);
+    assert_eq!(points.ready().len(), 2);
+}
+
+#[test]
+fn a_copy_written_after_the_request_doesnt_hide_the_chat_line() {
+    let mut chat = Chat::without_copies();
+    let line = chat.you("Add tea");
+    chat.asks();
+    let entry: Value = serde_json::from_str(&chat.lines[line as usize - 1]).unwrap();
+    let message = &entry["message"];
+    chat.line(
+        "api-request-blob",
+        json!({ "hash": digest_of(&in_blocks(message)), "message": message }),
+    );
+    chat.says("Added.");
+    chat.you("Add cake");
+    chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let points = s.points(broke);
+    nothing_missing(&points);
+    assert_eq!(points.ready().len(), 2);
+}
+
+#[test]
+fn a_request_keeps_its_own_messages_when_a_later_one_has_its_id() {
+    let mut chat = Chat::without_copies();
+    chat.you("Add tea");
+    chat.asks();
+    chat.says("Added.");
+    chat.compacts();
+    chat.you("Add cake");
+    chat.asks();
+    in_last_request(&mut chat, |request| request["id"] = "request-0".into());
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let points = s.points(broke);
+    nothing_missing(&points);
+    let sent = |index: usize| points.request(index).unwrap().messages[1]["content"].clone();
+    assert_eq!((sent(0), sent(1)), (json!("Add tea"), json!("Add cake")));
 }
 
 #[test]
@@ -897,21 +959,27 @@ fn the_same_words_twice_are_found_both_times() {
 }
 
 #[test]
-fn a_copy_comes_before_the_same_words_in_the_chat() {
-    let mut chat = Chat::without_copies();
+fn of_a_copy_and_the_same_words_in_the_chat_the_first_is_used() {
     // The same message, so the same hash, written in two ways.
     let copy = json!({ "role": "user", "content": [{ "type": "text", "text": "Add tea" }] });
-    chat.you("Add tea");
-    chat.line(
-        "api-request-blob",
-        json!({ "hash": digest_of(&copy), "message": copy }),
-    );
-    chat.asks();
-    let broke = chat.runs("npm install");
-    let s = chat.scanned();
-    let points = s.points(broke);
-    nothing_missing(&points);
-    assert_eq!(points.request(0).unwrap().messages[1], copy);
+    for copy_first in [true, false] {
+        let mut chat = Chat::without_copies();
+        let blob = json!({ "hash": digest_of(&copy), "message": copy });
+        if copy_first {
+            chat.line("api-request-blob", blob.clone());
+        }
+        chat.you("Add tea");
+        if !copy_first {
+            chat.line("api-request-blob", blob);
+        }
+        chat.asks();
+        let broke = chat.runs("npm install");
+        let s = chat.scanned();
+        let points = s.points(broke);
+        nothing_missing(&points);
+        let sent = &points.request(0).unwrap().messages[1];
+        assert_eq!(*sent == copy, copy_first, "{sent}");
+    }
 }
 
 #[test]

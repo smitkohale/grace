@@ -11,7 +11,7 @@
 ## How it works
 
 1. **Points.** Every request on record before the break is a point: a place where the AI decided what to do next. A turn can hold many (one per tool call), so a point has a turn and a step.
-2. **Rebuild.** A point's request is put together from the transcript: its settings, the system prompt and tools, and its messages, each exactly as recorded. A message without a copy is found in the chat by its fingerprint. The whole is then checked against the request's own `requestDigest`. If any of it isn't on record, or the check fails, the point can't be replayed, and the result says why.
+2. **Rebuild.** A point's request is put together from the transcript: its settings, the system prompt and tools, and its messages, each exactly as recorded. Each message is found by its fingerprint, in a copy or in the chat itself. The whole is then checked against the request's own `requestDigest`. If any of it isn't on record, or the check fails, the point can't be replayed, and the result says why.
 3. **Replay.** The model is asked N times (3 by default) for its next action, and the rule's own check judges it. Nothing it asks for is ever run.
 4. **Search.** A binary search over the points that can be replayed: at most log2(n) + 1 of them are tried. It always ends with both sides tried: the point where it breaks, and the one before, where it doesn't.
 5. **Second looks.** A binary search can't notice results that go back and forth, so up to 2 more points are tried afterwards, and what they show goes into the confidence.
@@ -25,9 +25,10 @@
 - [x] What changed, the evidence, and how sure it is
 - [x] Checks, and this plan brought up to date
 - [x] Check every rebuilt request against its `requestDigest`
-- [x] Find messages without a copy in the chat: one line, an answer's lines, or the results of several lines
+- [x] Find messages in the chat itself: one line, an answer's lines, or the `user` lines between two answers
 - [x] One pass over the file, without holding the chat in memory, and timed
-- [ ] The check on the maintainer's computer (below)
+- [x] A first check on the maintainer's computer, and the three mistakes it found
+- [ ] The same check again with the fixes (below)
 
 ## Found while building
 
@@ -39,22 +40,31 @@
 
 **Fingerprints** are SHA-256 of compact JSON with sorted keys, as JavaScript writes it. String content counts as one text block, and cache marks are left out.
 
-**A message** is looked for in this order:
+**A message** can be in any of these, and the first one in the file is used:
 
-1. its copy (`api-request-blob`);
-2. one `user` or `assistant` line;
-3. the lines of one answer, joined by `message.id`;
-4. tool results on several `user` lines, joined up to the next `assistant` line. A request inside such a run has the part before it, and a later one can have the whole run.
+- its copy (`api-request-blob`);
+- one `user` or `assistant` line;
+- the lines of one answer, joined by `message.id`;
+- every `user` line between two `assistant` lines, joined in order: tool results, and words that came with them. A request inside such a run has the part before it, and a later one can have the whole run.
 
 **Every request** is put together and compared with its `requestDigest`. Without a digest, or with another one, it can't be replayed. It's checked again when it's read back to be sent. If the chat's file changed in between, the search stops and says so (`Stop::ChatChanged`).
+
+**First run on real chats** (the maintainer's laptop, reported by another session): 2,309 of 6,544 requests were rebuilt, and none of those had a wrong digest. `cacheControl[].path` was read correctly. The rest failed for three reasons, now fixed:
+
+- 2,105: the system prompt and tools are written again later under the same hash, and Grace kept the last line instead of the first.
+- 2,130, for two reasons together: a copy can be written after the request that needs it, and it hid the chat line before it; and words between tool results were left out of the message.
+
+A Node copy of the logic rebuilt every request with these changes. **The Rust version still has to be run on the real chats again.**
+
+Looking for the same kind of mistake found one more, not seen in real chats: when a later request had the same id, the earlier one got its messages. Lists are now kept by the request's line.
 
 **Time** (release build, Linux, 4 cores, a made-up chat with no copies but the rules):
 
 | Chat | Requests | Largest request | Time to check all | Time to read one back |
 |---|---|---|---|---|
-| 20 MB | 1,198 | 0.8 MB | 1.5 s | 5 ms |
-| 20 MB | 1,198 | 4 MB | 1.5 s | 34 ms |
-| 100 MB | 5,861 | 0.8 MB | 7.0 s | 21 ms |
+| 20 MB | 1,198 | 0.8 MB | 1.6 s | 7 ms |
+| 20 MB | 1,198 | 4 MB | 1.4 s | 33 ms |
+| 100 MB | 5,861 | 0.8 MB | 7.0 s | 20 ms |
 
 - Memory peaked within 1 MB of what the test already held (153 MB) on the 100 MB chat.
 - Hashing each request from its start took 4.9 s and 19.0 s for the 20 MB chats. That's why `fingerprint.rs` changed: a request goes on from the last message it shares with the one before.
@@ -69,17 +79,18 @@
 
 **Not known yet:**
 
-- **How a `cacheControl[].path` is written.** Nothing here shows a real one. Grace reads a list (`["messages", 3, "content", 0]`) and text (`messages.3.content.0`, `messages[3].content[0]`, `/messages/3/content/0`), with or without `cache_control` at the end. Another form would show in the check above as requests that don't match their fingerprint. Only `steps` in `bisect.rs` would change.
+- **Parts that come only after the request.** When nothing before a request holds a message or its system prompt, the request counts as not on record, even if a copy comes later. The Node copy found no such request.
+- **A request that builds on a later one** counts as building on one that isn't on record. Not seen either.
 - **Keys that are whole numbers** (`{"10": …, "9": …}`) are sorted as text. JavaScript can order them by number, so a message with such keys may not be found.
 - **Half a letter.** Output cut in the middle of an emoji can't be read by `serde_json`, so a message with it counts as not on record.
 
-**Tests:** no existing test relied on a copy being the only source, and none of their checks changed. Their made-up chats had no `requestDigest`, so the helper that writes them now adds one. `bisect_chats/by_node.jsonl` takes its fingerprints from JavaScript instead of Rust. 599,923 random numbers were also written the same as in JavaScript, in a run that isn't kept.
+**Tests:** when this was first built, no existing test relied on a copy being the only source, and none of their checks changed. Their made-up chats had no `requestDigest`, so the helper that writes them now adds one. `bisect_chats/by_node.jsonl` takes its fingerprints from JavaScript instead of Rust. After the first real run, two tests that held the wrong rules were replaced: a copy always comes first, and words between results are left out. The made-up chats with results also got the answer that asked for them, as real ones have. 599,923 random numbers were also written the same as in JavaScript, in a run that isn't kept.
 
 ## Choices made
 
-- **One message, one place.** When several lines match a fingerprint, the first one found is used: the content is the same.
-- **Everything a request needs must come before it in the file,** copies and the system prompt included. That's what lets one pass do, and lets each part go after the last request that has it.
-- **Only lines with a tool result are joined in a run.** Words between them are left out of it and don't end it.
+- **One message, one place.** When several lines or a copy match a fingerprint, the first one in the file is used: the content is the same. The same goes for a system prompt that's written more than once.
+- **Everything a request needs must be in the file before it at least once.** What's written again later doesn't matter. That's what lets one pass do, and lets each part go after the last request that has it.
+- **Only an `assistant` line ends a run of `user` lines.** Every `user` line counts, whatever is in it.
 - **16 answers can have lines still to come.** A 17th closes the oldest, which bounds memory. At worst a message isn't found; it can't be wrong.
 - **Cache marks are checked but not put back in the `Request`.** They only change what a replay costs, and M5's provider can set its own.
 - **Results sent again with more of them** don't count as "left out" in what changed.
@@ -111,7 +122,7 @@
 ## For the other documents, when this is merged
 
 - **STATUS:** M8's core is built and tested with a stand-in model. It rebuilds whole requests from Claude Code chats, each checked against its own fingerprint. Nothing uses it yet. Next: the counts-only check on a real computer above, then the list above.
-- **Spec §7.6:** replace "the rest are read from the chat entries or counted as unavailable" with how a message without a copy is matched, and add how `hash`, `shapeHash` and `requestDigest` are made ("Rebuilding real requests" above).
+- **Spec §7.6:** replace "the rest are read from the chat entries or counted as unavailable" with how a message is matched (a copy can also come after the request that needs it, and a shape can be written again), and add how `hash`, `shapeHash` and `requestDigest` are made ("Rebuilding real requests" above).
 - **Spec §8.9:** points are requests, named by turn and step. Up to 2 second looks come after the search. Only chats whose requests are whole on record can be replayed, and Codex's can't. The result comes with how sure it is, and why.
 - **ARCHITECTURE:** `bisect.rs`: finds the point from which the AI was going to break a rule. It rebuilds earlier requests from the transcript in one pass, checks each against its `requestDigest`, asks a model through the `Replayer` trait, judges the answers with the rule's check, and keeps them through the `Cache` trait. It never sends anything itself.
 - **Changelog:** nothing until people can use it.
@@ -119,6 +130,6 @@
 ## Checks (2027-01-01, Linux)
 
 - `cargo fmt --all --check` and `cargo clippy -p grace-core -p grace-cli --all-targets -- -D warnings`: clean.
-- `cargo test -p grace-core -p grace-cli`: 687 passed, 1 failed, 8 ignored.
+- `cargo test -p grace-core -p grace-cli`: 690 passed, 1 failed, 8 ignored.
 - The failure is `a_project_folder_that_cannot_be_listed_keeps_its_sessions` in `tests/scan.rs`. It fails on `main` too in this cloud container, which runs as root, and root can open a locked folder. Run as an ordinary user here, it passes.
 - Not run: Windows, macOS, the UI and the desktop app. No pull request was opened, so CI hasn't run.
