@@ -151,7 +151,7 @@ test("does nothing on other sites", async ({ context, grace, popupFor }) => {
   await other.goto("https://example.com/");
   const popup = await popupFor(other);
   await popup.getByLabel("Code from Grace").fill(grace.showCode());
-  await popup.getByRole("button", { name: "Pair", exact: true }).press("Enter");
+  await popup.getByRole("button", { name: "Agree and pair" }).press("Enter");
   await expect(popup.getByText("Open a chat on ChatGPT, Claude or Gemini")).toBeVisible();
   await expect(popup.getByRole("button", { name: "Save this chat" })).toHaveCount(0);
 });
@@ -205,6 +205,8 @@ test("fits a narrow popup and is easy to read, in light and dark", async ({
     popup.evaluate(
       () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
     );
+  // Chrome's popups are at most 600 pixels high, and the yes has to be in sight.
+  expect(await popup.evaluate(() => document.documentElement.offsetHeight)).toBeLessThan(600);
   for (const colorScheme of ["light", "dark"] as const) {
     await popup.emulateMedia({ colorScheme });
     expect(await fits()).toBe(true);

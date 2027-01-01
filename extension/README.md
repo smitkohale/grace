@@ -17,7 +17,7 @@ The first two steps need a terminal, until the Grace app has that screen.
 3. In the browser, open `chrome://extensions` (in Edge, `edge://extensions`) and turn on **Developer mode**.
 4. Choose **Load unpacked** and pick the folder `extension/.output/chrome-mv3`. On a Mac, press Cmd+Shift+. in the file window to see `.output`.
 5. Click the puzzle piece beside the address bar, and pin **Grace**.
-6. Open chatgpt.com, click Grace, type the code and press **Pair**. Once is enough for all three sites, but stopping the stand-in ends the pairing.
+6. Open chatgpt.com, click Grace, read what she says, type the code and press **Agree and pair**. Once is enough for all three sites, but stopping the stand-in ends the pairing.
 
 ### On each site: chatgpt.com, claude.ai and gemini.google.com
 

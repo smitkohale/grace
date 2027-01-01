@@ -6,8 +6,11 @@ import { GRACE } from "./lib/contract.ts";
 export default defineConfig({
   imports: false,
   manifest: ({ mode }) => ({
-    name: "Grace",
-    description: "Put your project's context into ChatGPT, Claude and Gemini, and save a chat.",
+    // The store shows these two as they are. test/store.test.ts has its limits.
+    name: "Grace: context for your AI chats",
+    short_name: "Grace",
+    description:
+      "Puts your project's context in an AI's chat box, and saves a chat to the Grace app on your computer when you ask.",
     minimum_chrome_version: "120",
     permissions: ["scripting", "storage"],
     host_permissions: [

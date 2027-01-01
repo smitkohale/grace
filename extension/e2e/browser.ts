@@ -77,7 +77,7 @@ export const test = base.extend<{
 // background to be drawn, which takes a second, and this shows the keys work.
 export async function pair(popup: Page, grace: StandIn) {
   await popup.getByLabel("Code from Grace").fill(grace.showCode());
-  await popup.getByRole("button", { name: "Pair", exact: true }).press("Enter");
+  await popup.getByRole("button", { name: "Agree and pair" }).press("Enter");
   await expect(popup.getByRole("button", { name: "Unpair this browser" })).toBeVisible();
 }
 
