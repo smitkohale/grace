@@ -30,6 +30,7 @@ mod incidents;
 mod left_off;
 mod providers;
 mod rules;
+mod safe_stop;
 mod suggest;
 
 /// One file of the web UI, for `grace serve`.
@@ -216,6 +217,7 @@ pub fn router(opts: ApiOptions) -> Router {
             get(incidents::fix_preview).post(incidents::fix_apply),
         )
         .route("/api/incidents/{id}/report", post(incidents::save_report))
+        .merge(safe_stop::routes())
         .fallback(ui_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

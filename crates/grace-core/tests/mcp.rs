@@ -170,10 +170,10 @@ fn speaks_the_protocol() {
             .flat_map(|tool| tool["name"].as_str())
             .collect()
     };
-    assert_eq!(named(true), ["get_context", "list_rules", "safe_stop"]);
+    assert_eq!(named(true), ["get_context", "list_rules"]);
     assert_eq!(
         named(false),
-        ["add_decision", "add_task", "report_violation"]
+        ["add_decision", "add_task", "report_violation", "safe_stop"]
     );
     assert!(
         tools
@@ -200,11 +200,34 @@ fn tells_where_the_person_left_off_before_this_chat() {
     let rules = "The person's rules for this project:\n- [R1] Use pnpm, never npm.\n- [R2] Prices are in rupees.";
     assert!(told.ends_with(rules), "{told}");
     assert_eq!(s.call("list_rules", json!({})).unwrap(), rules);
-    assert!(
-        s.call("safe_stop", json!({}))
-            .unwrap()
-            .contains("isn't in this version")
-    );
+}
+
+/// Going back is the person's: the AI can only ask for it.
+#[test]
+fn safe_stop_keeps_the_files_and_takes_nothing_back() {
+    let s = setup();
+    let why = json!({ "what_happened": "The tests fail since my change." });
+    let told = s.call("safe_stop", why.clone()).unwrap();
+    assert!(told.contains("isn't on in this project"), "{told}");
+
+    let git = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&s.project)
+        .args(["init", "-q"])
+        .output();
+    assert!(git.unwrap().status.success());
+    let folder = s.project.to_string_lossy();
+    fs::create_dir_all(&s.server.env.grace_home).unwrap();
+    let list = s.server.env.grace_home.join("safe-stop-projects.txt");
+    fs::write(list, format!("{folder}\n")).unwrap();
+    fs::write(s.project.join("menu.txt"), "half done\n").unwrap();
+    let told = s.call("safe_stop", why).unwrap();
+    assert!(told.contains("only the person can go back"), "{told}");
+    let made = grace_core::checkpoints::list(&s.project).unwrap();
+    assert_eq!(made.len(), 1);
+    let menu = fs::read_to_string(s.project.join("menu.txt")).unwrap();
+    assert_eq!(menu, "half done\n");
+    assert!(s.call("safe_stop", json!({})).is_err(), "it says why");
 }
 
 #[test]

@@ -47,7 +47,8 @@ const LINK: &str = "120000";
 const REPOSITORY: &str = "160000";
 
 /// Why Grace stopped, when it's something the person can do something about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "about", rename_all = "snake_case")]
 pub enum Stop {
     NoGit,
     NotARepository,
@@ -264,6 +265,7 @@ pub fn prune(folder: &Path, now_ms: i64) -> Result<usize> {
     if removed > 0 {
         place.git(&["update-ref", "--stdin", "-z"], &commands)?;
     }
+    TempIndex::clean_up(&place.git_dir);
     Ok(removed)
 }
 
@@ -1881,6 +1883,18 @@ impl TempIndex {
         // Left by a Grace that was cut off and had the same number.
         let _ = fs::remove_file(&index.0);
         Ok(index)
+    }
+
+    /// Removes those of a Grace that was cut off, such as by a command that
+    /// didn't wait for her.
+    fn clean_up(git_dir: &Path) {
+        let found = fs::read_dir(git_dir.join("grace"));
+        for entry in found.into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("index-") && is_stale(&entry.path()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 }
 

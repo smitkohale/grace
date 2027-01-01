@@ -666,7 +666,12 @@ fn old_checkpoints_go_and_everything_else_stays() {
     // A busy AI makes that many in an hour, so they stay for a week at least.
     assert_eq!(checkpoints::prune(&repo.dir, NOW + 6 * DAY).unwrap(), 0);
     let later = NOW + (checkpoints::KEEP_DAYS + 1) * DAY;
+    // Left by one that was cut off, and one that's at work.
+    repo.write(".git/grace/index-1-0", "");
+    make_old(&repo.path(".git/grace/index-1-0"));
+    repo.write(".git/grace/index-2-0", "");
     assert_eq!(checkpoints::prune(&repo.dir, later).unwrap(), 2);
+    assert!(!repo.has(".git/grace/index-1-0") && repo.has(".git/grace/index-2-0"));
 
     let left = checkpoints::list(&repo.dir).unwrap();
     assert_eq!(left.len(), checkpoints::KEEP);
@@ -1346,7 +1351,11 @@ fn going_back(repo: &Repo) -> fs::File {
 fn make_old(path: &Path) {
     let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     // Windows opens no folder this way.
-    let _ = fs::File::open(path).and_then(|it| it.set_modified(long_ago));
+    let file = match path.is_dir() {
+        true => fs::File::open(path),
+        false => fs::File::options().write(true).open(path),
+    };
+    let _ = file.and_then(|it| it.set_modified(long_ago));
 }
 
 #[test]
