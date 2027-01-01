@@ -9,7 +9,7 @@ Started 2027-01-01. The maintainer asked for all sessions to be put to work, whi
 - [x] 3. Browser extension: pair and unpair (Connections)
 - [x] 4. A chat with Ollama: what its requests lost, and Delete
 - [x] 5. Notifications open the right page
-- [ ] 6. End to end, contrast, 320 px, screenshots, a review of the whole
+- [x] 6. End to end, contrast, 320 px, screenshots, a review of the whole
 
 ## Where things are
 
@@ -28,6 +28,10 @@ Started 2027-01-01. The maintainer asked for all sessions to be put to work, whi
 7. **Notifications, without a new crate.** Tauri's plugin doesn't say when a notification is clicked. On Windows Grace shows them through the `windows` crate she already has (three more of its features, which Tauri's plugin already uses), and a click opens the page. If that fails, the plugin shows it as before. On every system, opening Grace within five minutes of a notification goes to its page, once.
    - For a click on Linux and macOS, name `notify-rust` in `app/src-tauri/Cargo.toml`. It already comes with Tauri's plugin, so nothing more is downloaded, but it's a new line there and needs a yes.
 8. **Where each leads**: a lost rule to its project, a hand-off to its report, one broken rule to its problem (several to Problems), a cut rule to the chat, a cloud model to its question on Connections.
+
+## Tried by hand
+
+The desktop app on Linux, with made-up sessions: after a notification about a lost rule, opening Grace went to that project, with the window open and with it closed.
 
 ## Not tried
 
