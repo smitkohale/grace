@@ -38,6 +38,8 @@ impl Repo {
             .arg("-C")
             .arg(&self.dir)
             .args(["-c", "user.name=Sam", "-c", "user.email=sam@example.com"])
+            // Git trusts no network share until the person says so.
+            .args(["-c", "safe.directory=*"])
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.dir.join("no-such-settings"))
@@ -204,8 +206,9 @@ fn both_line_endings_come_back_byte_for_byte() {
     repo.there_and_back(&made.id, &then);
 }
 
-/// Renamed by hand, so that git, which doesn't count capitals here, never
-/// heard of it.
+/// Renamed by hand, so that git, which doesn't count capitals on Windows and
+/// most Macs, never heard of it. The text is safe. The name can get back the
+/// capitals that git knows, also after the undo.
 #[test]
 fn a_renamed_readme_keeps_its_text() {
     let repo = Repo::new();
@@ -218,7 +221,20 @@ fn a_renamed_readme_keeps_its_text() {
     fs::rename(repo.path("readme.md"), repo.path("README.md")).unwrap();
     repo.write("README.md", "broken\n");
     repo.write("menu.txt", "broken\n");
-    repo.there_and_back(&made.id, &then);
+    let small = |files: Files| -> Files {
+        let count = files.len();
+        let files = files
+            .into_iter()
+            .map(|(name, text)| (name.to_lowercase(), text));
+        let files: Files = files.collect();
+        assert_eq!(files.len(), count, "one file under two names");
+        files
+    };
+    let now = small(repo.files());
+    let restored = repo.try_back(&made.id).unwrap();
+    same(&small(repo.files()), &then);
+    repo.try_back(&restored.undo.unwrap().id).unwrap();
+    same(&small(repo.files()), &now);
 }
 
 #[cfg(windows)]
@@ -346,7 +362,8 @@ mod windows {
     }
 
     /// This computer's own C: as a network share, which its administrators
-    /// have.
+    /// have. GitHub's git trusts every folder. Elsewhere Grace passes on that
+    /// git doesn't, and changes nothing.
     #[test]
     fn a_project_on_a_network_share_goes_back() {
         let local = Repo::new();

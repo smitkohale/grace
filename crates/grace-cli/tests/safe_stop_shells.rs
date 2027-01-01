@@ -25,7 +25,8 @@ fn git(folder: &Path, args: &[&str]) {
 impl Home {
     fn new() -> Home {
         let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().join("Zoë Test User/Projects/Maple & Moss");
+        let project = dir.path().join("Zoë Test User").join("Projects");
+        let project = project.join("Maple & Moss");
         let home = Home { dir, project };
         home.add(&home.project);
         fs::create_dir_all(home.user().join(".codex/sessions")).unwrap();
@@ -308,6 +309,21 @@ fn a_project_too_big_for_the_time_lets_the_command_go_and_stops_git() {
     assert_eq!(missed["tool_use_id"], "t1");
 }
 
+/// A chat can name the project's folder otherwise than the system does:
+/// through a link, or on Windows with short names such as `RUNNER~1`, as
+/// GitHub's temporary folder has.
+#[cfg(unix)]
+#[test]
+fn a_project_is_found_by_every_name_of_its_folder() {
+    let home = Home::new();
+    let link = home.user().join("shortcut");
+    std::os::unix::fs::symlink(home.user().join("Projects"), &link).unwrap();
+    home.add(&link.join("Tea Shop"));
+    let here = home.user().join("Projects").join("Tea Shop");
+    let out = home.ok_in(&here, &["safe-stop", "on", "--yes"]);
+    assert!(out.contains("Safe stop is on in Tea Shop."), "{out}");
+}
+
 /// Undo of one leaves the other's alone, and the uninstaller takes out all.
 #[test]
 fn two_projects_are_turned_off_apart_and_uninstalled_together() {
@@ -528,7 +544,8 @@ param($Mintty, $Line, $Log, $Shown)
 Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr letter, IntPtr more);'
 $text = ''
 try {
-    $window = Start-Process -FilePath $Mintty -ArgumentList $Line -PassThru
+    $window = Start-Process -FilePath $Mintty -ArgumentList $Line -PassThru -RedirectStandardError "$Shown.err"
+    $null = $window.Handle
     $asked = $false
     for ($n = 0; $n -lt 300 -and -not $window.HasExited; $n++) {
         $window.Refresh()
@@ -543,7 +560,7 @@ try {
     }
     if (-not $window.HasExited) { $window.Kill(); $text += "(still running)`n" }
     $text += [IO.File]::ReadAllText($Log)
-} catch { $text += "$_" }
+} catch { $text += "$_`nexit $($window.ExitCode) after ${n}: $([IO.File]::ReadAllText("$Shown.err"))" }
 [IO.File]::WriteAllText($Shown, $text)
 "#;
 
@@ -556,10 +573,12 @@ try {
         fs::write(&script, format!("\u{feff}{IN_MINTTY}")).unwrap();
         let log = home.dir.path().join("log.txt");
         let shown = home.dir.path().join("shown.txt");
-        let line = format!(
-            "-l \"{}\" -e /usr/bin/bash -c \"grace safe-stop back {id}\"",
-            log.display()
-        );
+        // As Git Bash writes it: /c/Users/...
+        let named = log
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replacen(':', "", 1);
+        let line = format!("-l \"/{named}\" -e /usr/bin/bash -c \"grace safe-stop back {id}\"");
         let mintty = git_for_windows(r"usr\bin\mintty.exe");
         let start = calling(
             &home,
