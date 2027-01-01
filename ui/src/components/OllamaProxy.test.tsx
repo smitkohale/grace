@@ -22,6 +22,9 @@ const off: OllamaNow = {
   waiting: [],
 };
 let now = off;
+const scroll = vi.fn();
+// jsdom has none.
+Element.prototype.scrollIntoView = scroll;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -90,6 +93,21 @@ it("asks about a cloud model, and can ask again", async () => {
   fireEvent.click(answers.getByRole("button", { name: "Ask me again about big:cloud" }));
   await waitFor(() => expect(screen.queryByText("You said yes")).not.toBeInTheDocument());
   expect(outside.answerCloud).toHaveBeenLastCalledWith("big:cloud", null);
+});
+
+it("comes into view when the page opens with a question, and not later", async () => {
+  now = { ...off, on: true, running: true, waiting: ["big:cloud"] };
+  const { unmount } = renderWithQuery(<OllamaProxy />);
+  await screen.findByRole("group", { name: /^An app/ });
+  await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+  unmount();
+  // The person is busy on the page already: it doesn't move under them.
+  now = { ...now, waiting: [] };
+  renderWithQuery(<OllamaProxy />);
+  await toggle();
+  now = { ...now, waiting: ["big:cloud"] };
+  await screen.findByRole("group", { name: /^An app/ });
+  expect(scroll).toHaveBeenCalledTimes(1);
 });
 
 it("keeps it on this computer when the person says so", async () => {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload } from "lucide-react";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "../lib/api";
 import { copyText } from "../lib/copy";
 import { type OllamaNow, outside } from "../lib/outside";
@@ -46,6 +46,15 @@ export function OllamaProxy() {
   /** For when the button that was pressed is gone: the keyboard goes on from here. */
   const heading = useRef<HTMLHeadingElement>(null);
   const backToHeading = () => heading.current?.focus();
+  // A notification about a question opens this page, and the question is far
+  // down. One that comes later doesn't move the page under the person.
+  const questions = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!now || opened.current) return;
+    opened.current = true;
+    if (now.waiting.length > 0) questions.current?.scrollIntoView({ block: "center" });
+  }, [now]);
   return (
     <section className="mt-8" aria-labelledby={headingId}>
       <h2 ref={heading} tabIndex={-1} id={headingId} className="font-display text-lg font-semibold">
@@ -58,7 +67,7 @@ export function OllamaProxy() {
           {words.loadError}
         </p>
       )}
-      <div aria-live="polite">
+      <div ref={questions} aria-live="polite">
         {now?.waiting.map((model) => (
           <CloudQuestion key={model} model={model} done={backToHeading} />
         ))}
