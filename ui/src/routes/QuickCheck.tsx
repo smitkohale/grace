@@ -308,6 +308,10 @@ function Asking({
   );
 }
 
+/** "R2" before "R10": the pinned rules are asked about first. */
+const inOrder = (ids: string[]) =>
+  [...ids].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+
 const MARKS: Record<QuickMark, { icon: LucideIcon; colour: string }> = {
   right: { icon: Check, colour: "text-teal-strong" },
   wrong: { icon: X, colour: "text-coral" },
@@ -348,7 +352,8 @@ function After({
     );
   }
 
-  const { ai, answers, right, missed, counts, tokens } = now.result;
+  const { ai, answers, right, counts, tokens } = now.result;
+  const missed = inOrder(now.result.missed);
   const tool = t.toolNames[ai];
   const when = relativeTime(now.ended_at);
   const rules = missed.length > 0 && counts;
@@ -394,7 +399,7 @@ function After({
                   <div className="min-w-0 flex-1 basis-56">
                     <p className="break-words">
                       <span className="mr-2 font-mono text-xs text-muted">{question.rule_id}</span>
-                      {question.text}
+                      {question.text.replaceAll("`", "")}
                     </p>
                     {said && (
                       <p className="mt-1 break-words text-muted">
@@ -466,7 +471,7 @@ function Earlier({ id, ended }: { id: number; ended: string | null }) {
           <li key={one.id} className="break-words">
             <span className="mr-2 text-muted">{relativeTime(one.asked_at)}</span>
             {one.counts
-              ? t.quick.earlierKnew(t.toolNames[one.ai], one.knew, one.asked, one.missed)
+              ? t.quick.earlierKnew(t.toolNames[one.ai], one.knew, one.asked, inOrder(one.missed))
               : t.quick.earlierDoesntCount(t.toolNames[one.ai])}
           </li>
         ))}

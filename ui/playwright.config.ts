@@ -28,6 +28,7 @@ export default defineConfig({
         /why\.spec\.ts/,
         /handoff\.spec\.ts/,
         /ask\.spec\.ts/,
+        /memory-quick\.spec\.ts/,
       ],
       dependencies: ["rules flow"],
     },
@@ -35,6 +36,12 @@ export default defineConfig({
     { name: "why it broke", testMatch: /why\.spec\.ts/, dependencies: ["where you left off"] },
     { name: "hand-off", testMatch: /handoff\.spec\.ts/, dependencies: ["why it broke"] },
     { name: "ask grace", testMatch: /ask\.spec\.ts/, dependencies: ["hand-off"] },
+    // Puts a stand-in `claude` on the PATH, so it comes after the others.
+    {
+      name: "memory and quick check",
+      testMatch: /memory-quick\.spec\.ts/,
+      dependencies: ["ask grace"],
+    },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

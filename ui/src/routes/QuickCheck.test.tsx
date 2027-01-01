@@ -46,7 +46,7 @@ const asking: QuickNow = { ...base, ended_at: null, state: "asking", stopping: f
 const result: QuickResult = {
   ai: "claude_code",
   answers: [
-    { question: { rule_id: "R1", text: "Which rule covers npm?" }, mark: "right", said: "R1" },
+    { question: { rule_id: "R1", text: "Which rule covers `npm`?" }, mark: "right", said: "R1" },
     {
       question: { rule_id: "R2", text: "Which rule covers migrations/?" },
       mark: "didnt_know",
@@ -187,6 +187,7 @@ describe("QuickCheck", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/It took 20,912 tokens\./)).toBeInTheDocument();
     const answers = within(screen.getByRole("region", { name: "Rule by rule" }));
+    expect(answers.getByText("Which rule covers npm?")).toBeInTheDocument();
     expect(answers.getByText("Right")).toBeInTheDocument();
     expect(answers.getByText("Didn't know")).toBeInTheDocument();
     expect(answers.getAllByText("Model opinion")).toHaveLength(2);
@@ -256,7 +257,7 @@ describe("QuickCheck", () => {
         asked_at: ago(180),
         asked: 2,
         knew: 0,
-        missed: ["R1", "R2"],
+        missed: ["R2", "R1"],
         counts: true,
       },
     ]);

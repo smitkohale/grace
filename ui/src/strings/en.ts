@@ -786,7 +786,7 @@ export const en = {
     /** What the person pastes into their chat. */
     reminder: (rules: { id: string; text: string }[]) =>
       `Please keep to these project rules from now on:\n${rules.map((rule) => `- [${rule.id}] ${rule.text}`).join("\n")}`,
-    pasteHelp: "Paste it into your chat, and the AI has it again. It changes no files.",
+    pasteHelp: "Paste what I copy into your chat, so the AI has it again. This changes no files.",
     copied: (keys: string) => `Copied. Paste it into your chat with ${keys}.`,
     copyFailed: "I couldn't copy it. Select the text below and copy it yourself.",
     arrived: "See whether they arrived",
