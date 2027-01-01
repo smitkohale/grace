@@ -1,6 +1,8 @@
 // Client for Grace's local API. In the desktop app the address and token come
 // from the app itself; under `grace serve` the token arrives in the URL fragment.
 
+import type { ScoreboardData } from "./scoreboard";
+
 export type ToolId = "claude_code" | "codex" | "antigravity" | "ollama" | "cursor";
 
 export interface ToolStatus {
@@ -353,6 +355,10 @@ export const api = {
   clearChat: () => request<{ messages: ChatMessage[] }>("/api/chat", { method: "DELETE" }),
   suggest: (wanted: { job: string; free: boolean; local: boolean }) =>
     request<Suggestions>("/api/suggest", { method: "POST", body: JSON.stringify(wanted) }),
+  scoreboard: (days: number, project: number | null) =>
+    request<ScoreboardData>(
+      `/api/scoreboard?days=${days}${project === null ? "" : `&project=${project}`}`,
+    ),
   ais: () => request<Ais>("/api/ai"),
   pickAi: (id: string | null) =>
     request<Ais>("/api/ai/use", { method: "PUT", body: JSON.stringify({ id }) }),

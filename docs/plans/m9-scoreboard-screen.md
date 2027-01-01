@@ -27,8 +27,23 @@ New: `ui/src/routes/Scoreboard.tsx` and its test, `ui/src/lib/scoreboard.ts` (ty
 
 ## Tasks
 
-- [ ] The plan
-- [ ] The screen with its tests
-- [ ] The links from Suggest an AI
-- [ ] End to end, with contrast, 480 and 320 px, keyboard and screen reader names, light and dark
-- [ ] Screenshots looked at, and all checks run
+- [x] The plan
+- [x] The screen with its tests
+- [x] The links from Suggest an AI
+- [x] End to end, with contrast, 480 and 320 px, keyboard and screen reader names, light and dark
+- [x] Screenshots looked at, and all checks run
+
+## What was checked
+
+- **Unit:** every state above, the counts, folds, links and their targets, long lists, the address, and that a difference is named only when the engine names one.
+- **End to end:** five real sessions that broke R1, from Suggest an AI to the line in the session and back, by keyboard. Then the whole screen with two AIs from a made-up answer: contrast in light and dark, 480 and 320 px, a name of its own for each fold, and no percent sign anywhere. The full run of every spec passes in Chromium.
+- **Looked at:** light, dark, 320 px, empty, and Suggest an AI.
+- **Not checked:** the desktop window itself (no WebKitGTK on the build machine; nothing in `app/` changed), Edge, a real screen reader, and two real AIs side by side with enough sessions: that part is from the made-up answer.
+- **When joining:** the sidebar's `also` takes one address. If another screen wants to sit under Suggest an AI too, it needs a list.
+
+## For the shared documents
+
+- **STATUS:** M9's Scoreboard has its screen on `claude/m9-scoreboard` (this plan). Next: joining it with M6 to M8, with the maintainer's yes. Open choices: a place of its own in the sidebar; whether "Side by side" should name a difference at all.
+- **DESIGN §3, after Suggest an AI:** "**Scoreboard.** A page of Suggest an AI, reached from there. A period and a project to choose, both kept in the address. A card for each AI, the one used most first, and a line that says this isn't a ranking. Three counts with their totals, each with the count that AIs are compared by, or "Not enough yet" and what it takes. Each opens its sessions, what went wrong first, and each of those opens the session at its line. Models and versions are folded under their AI. Side by side names a difference only when luck is an unlikely reason; otherwise "No clear difference. It could be chance." No percentages, and no colour for who did well. How this is counted is at the end."
+- **ARCHITECTURE:** nothing beyond the engine's text in `m9-scoreboard.md`.
+- **CHANGELOG, Added:** the Scoreboard, under Suggest an AI: how well each AI kept your rules, with the sessions behind every number.

@@ -15,6 +15,7 @@ import { PickBrain } from "./routes/PickBrain";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
+import { Scoreboard } from "./routes/Scoreboard";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
 import { Suggest } from "./routes/Suggest";
@@ -153,6 +154,13 @@ export function App() {
             <AppShell>
               <Suggest />
             </AppShell>
+          </Route>
+          <Route path="/scoreboard/:days?/:project?">
+            {(params) => (
+              <AppShell>
+                <Scoreboard days={params.days} project={params.project} />
+              </AppShell>
+            )}
           </Route>
           <Route path="/connections">
             <AppShell>
