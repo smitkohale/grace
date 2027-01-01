@@ -29,6 +29,34 @@ export interface Profile {
 
 export const PROFILE_MOST = 2000;
 
+export interface OllamaNow {
+  on: boolean;
+  /** Web pages that may use Ollama through Grace. */
+  pages: string[];
+  /** What the person said about each cloud model. */
+  cloud: Record<string, boolean>;
+  running: boolean;
+  /** Why it doesn't run though it's on. */
+  trouble: string | null;
+  address: string;
+  /** Cloud models that an app's request is held for right now. */
+  waiting: string[];
+}
+
+export interface PairedBrowser {
+  id: number;
+  name: string;
+  paired_at: string;
+}
+
+export interface ExtensionNow {
+  address: string;
+  listening: boolean;
+  trouble: string | null;
+  code: { digits: string; expires_at: string } | null;
+  browsers: PairedBrowser[];
+}
+
 const body = (value: unknown) => JSON.stringify(value);
 
 export const outside = {
@@ -42,4 +70,15 @@ export const outside = {
       method: "PUT",
       body: body({ text }),
     }),
+  ollama: () => request<OllamaNow>("/api/ollama"),
+  setOllama: (change: { on?: boolean; pages?: string[] }) =>
+    request<OllamaNow>("/api/ollama", { method: "PUT", body: body(change) }),
+  /** `null` takes an answer back. */
+  answerCloud: (model: string, allow: boolean | null) =>
+    request<OllamaNow>("/api/ollama/cloud", { method: "PUT", body: body({ model, allow }) }),
+  extension: () => request<ExtensionNow>("/api/extension"),
+  showCode: () => request<ExtensionNow>("/api/extension/code", { method: "POST" }),
+  hideCode: () => request<ExtensionNow>("/api/extension/code", { method: "DELETE" }),
+  unpair: (id: number) =>
+    request<ExtensionNow>(`/api/extension/browsers/${id}`, { method: "DELETE" }),
 };

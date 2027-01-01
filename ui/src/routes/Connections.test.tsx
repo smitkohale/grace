@@ -28,7 +28,11 @@ vi.mock("../lib/api", async (importOriginal) => {
 // Each has tests of its own.
 vi.mock("../lib/outside", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/outside")>()),
-  outside: { profile: vi.fn(async () => null) },
+  outside: {
+    profile: vi.fn(async () => null),
+    ollama: vi.fn(async () => ({ pages: [], cloud: {}, waiting: [] })),
+    extension: vi.fn(async () => ({ code: null, browsers: [] })),
+  },
 }));
 
 const claude: Reader = {
