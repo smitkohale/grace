@@ -130,10 +130,11 @@ pub fn points(subject: &Subject) -> Result<Points> {
         return Ok(points);
     }
 
+    let lists = message_lists(store, session_ref)?;
     let mut found = Vec::new();
     let mut wanted = BTreeSet::new();
     for asked in asked {
-        let source = source(subject, &asked);
+        let source = source(&asked, &lists);
         if let Ok(source) = &source {
             wanted.extend([source.request, source.shape]);
             wanted.extend(&source.messages);
@@ -225,11 +226,75 @@ fn asked(subject: &Subject) -> Result<Vec<Asked>> {
     Ok(asked)
 }
 
+/// Which lines hold each request's messages, `None` for one that isn't on
+/// record, or why a request's list can't be worked out.
+type Lists = HashMap<String, Result<Vec<Option<u64>>, String>>;
+
+/// Works out every request's list of messages in one go. It gives the same as
+/// [`evidence::request_messages`], which starts from the first request and
+/// reads every message again each time: too slow for a whole chat.
+fn message_lists(store: &Store, session_ref: i64) -> Result<Lists> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT hash, line_no FROM blobs WHERE session_ref = ?1")?;
+    let blobs = statement
+        .query_map([session_ref], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+        })?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+
+    let mut statement = store.conn().prepare(
+        "SELECT detail FROM events WHERE session_ref = ?1 AND label = 'api-request' ORDER BY seq",
+    )?;
+    let details = statement.query_map([session_ref], |row| row.get::<_, String>(0))?;
+    let mut lists = Lists::new();
+    for detail in details {
+        let detail: Value = serde_json::from_str(&detail?).unwrap_or(Value::Null);
+        let Some(id) = detail["request_id"].as_str() else {
+            continue;
+        };
+        let list = message_list(&detail, &lists, &blobs);
+        lists.insert(id.to_string(), list);
+    }
+    Ok(lists)
+}
+
+/// A request's messages: the first `keep` of the request it builds on, then
+/// its own.
+fn message_list(
+    detail: &Value,
+    lists: &Lists,
+    blobs: &HashMap<String, u64>,
+) -> Result<Vec<Option<u64>>, String> {
+    let gaps = || "Its list of messages has gaps.".to_string();
+    let mut list = match detail["base"].as_str() {
+        None => Vec::new(),
+        Some(base) => {
+            let before = lists
+                .get(base)
+                .ok_or("It builds on a request that isn't on record.")?
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let keep = detail["keep"].as_u64().unwrap_or(0) as usize;
+            before.get(..keep).ok_or_else(gaps)?.to_vec()
+        }
+    };
+    let tail = detail["tail_hashes"].as_array().ok_or_else(gaps)?;
+    if detail["tail"].as_u64() != Some(tail.len() as u64) {
+        return Err(gaps());
+    }
+    let line = |hash: &Value| hash.as_str().and_then(|hash| blobs.get(hash).copied());
+    list.extend(tail.iter().map(line));
+    Ok(list)
+}
+
 /// Where the parts of a request are, or why some of them aren't there.
-fn source(subject: &Subject, asked: &Asked) -> Result<Source, String> {
-    let found = evidence::request_messages(subject.store, subject.session_ref, &asked.id)
-        .map_err(|_| "Part of it couldn't be read back.".to_string())?;
-    match found.unavailable {
+fn source(asked: &Asked, lists: &Lists) -> Result<Source, String> {
+    let list = match lists.get(&asked.id) {
+        Some(list) => list.as_ref().map_err(Clone::clone)?,
+        None => return Err("Its list of messages has gaps.".to_string()),
+    };
+    match list.iter().filter(|line| line.is_none()).count() {
         0 => {}
         1 => return Err("1 of its messages isn't on record.".to_string()),
         many => return Err(format!("{many} of its messages aren't on record.")),
@@ -240,7 +305,7 @@ fn source(subject: &Subject, asked: &Asked) -> Result<Source, String> {
     Ok(Source {
         request: asked.point.line_no,
         shape,
-        messages: found.messages.iter().map(|m| m.line_no).collect(),
+        messages: list.iter().flatten().copied().collect(),
     })
 }
 
@@ -255,17 +320,9 @@ fn whole(source: Source, lines: &HashMap<u64, Value>) -> Result<Source, String> 
     if !request["params"]["model"].is_string() {
         return Err("Its model isn't on record.".to_string());
     }
-    let based = request["base"]
-        .as_str()
-        .is_some_and(|base| !base.is_empty());
-    let kept = match based {
-        true => request["keep"].as_u64().unwrap_or(0) as usize,
-        false => 0,
-    };
-    let added = request["tail"].as_array().map_or(0, Vec::len);
     let there = |message: &u64| line(message)["message"].is_object();
-    if kept + added != source.messages.len() || !source.messages.iter().all(there) {
-        return Err("Its list of messages has gaps.".to_string());
+    if !source.messages.iter().all(there) {
+        return Err("Part of it couldn't be read back.".to_string());
     }
     Ok(source)
 }

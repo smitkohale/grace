@@ -4,6 +4,7 @@ use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode, Codex};
 use grace_core::bisect::{self, Points, Subject};
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
+use grace_core::evidence;
 use grace_core::keep::Rule;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
@@ -356,7 +357,36 @@ fn a_request_that_builds_on_a_missing_one_cant_be_replayed() {
     let s = chat.scanned();
     let points = s.points(broke);
     assert_eq!(places(&points), [(Some(1), 1)]);
-    assert_eq!(points.missing()[0].why, "Part of it couldn't be read back.");
+    assert_eq!(
+        points.missing()[0].why,
+        "It builds on a request that isn't on record."
+    );
+}
+
+// Two ways to read a request back must never disagree.
+#[test]
+fn a_rebuilt_request_has_the_messages_the_evidence_shows() {
+    let mut chat = planted(4, 2).0;
+    chat.compacts();
+    chat.you("Add jam");
+    chat.asks();
+    chat.runs("pnpm add jam");
+    chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let points = s.points(broke);
+    let requests = evidence::requests(&s.store, s.session).unwrap();
+    assert_eq!(points.ready().len(), requests.len());
+    for (index, asked) in requests.iter().enumerate() {
+        let shown = evidence::request_messages(&s.store, s.session, &asked.id).unwrap();
+        let rebuilt = points.request(index).unwrap().messages;
+        assert_eq!(shown.messages.len(), rebuilt.len());
+        for (shown, rebuilt) in shown.messages.iter().zip(&rebuilt) {
+            let line: Value =
+                serde_json::from_str(&chat.lines[shown.line_no as usize - 1]).unwrap();
+            assert_eq!(*rebuilt, line["message"]);
+        }
+    }
 }
 
 #[test]
