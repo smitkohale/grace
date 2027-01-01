@@ -16,6 +16,11 @@ use std::time::{Duration, Instant};
 mod programs;
 
 const TOKEN: &str = "test-token";
+const SLOW: &str = if cfg!(windows) {
+    "claude.cmd.slow"
+} else {
+    "claude.slow"
+};
 
 struct Server {
     _dir: tempfile::TempDir,
@@ -130,6 +135,26 @@ impl Server {
         value
     }
 
+    /// Starts a check after a yes to what it shows.
+    fn ask(&self) -> Value {
+        let plan = self.ok("POST", "/quick-check/plan", Some(json!({})));
+        let agreed = json!({ "token": plan["token"] });
+        self.ok("POST", "/quick-check", Some(agreed))
+    }
+
+    /// How the check went, once it's over.
+    fn ended(&self) -> Value {
+        let started = Instant::now();
+        loop {
+            let now = self.ok("GET", "/quick-check/now", None)["now"].clone();
+            if now["state"] != "asking" {
+                return now;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "{now}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn scan(&self) {
         self.all("POST", "/api/scan", None);
         let started = Instant::now();
@@ -229,7 +254,11 @@ fn shows_the_cost_then_asks() {
     assert_eq!(server.ok("GET", "/quick-check", None), json!([]));
 
     let agreed = json!({ "ai": "claude_code", "token": plan["token"] });
-    let done = server.ok("POST", "/quick-check", Some(agreed));
+    let now = server.ok("POST", "/quick-check", Some(agreed));
+    assert_eq!(now["ai"], "claude_code", "{now}");
+    let now = server.ended();
+    assert_eq!(now["state"], "done", "{now}");
+    let done = &now["result"];
     assert_eq!(done["right"], 1, "{done}");
     assert_eq!(done["answers"][0]["mark"], "right");
     assert!(done["summary"].as_str().unwrap().contains("Claude Code"));
@@ -238,9 +267,40 @@ fn shows_the_cost_then_asks() {
     assert_eq!(earlier[0]["session_id"], "s1");
 
     server.programs.set("claude", "answer", "");
-    let plan = server.ok("POST", "/quick-check/plan", Some(json!({})));
-    let agreed = json!({ "token": plan["token"] });
-    let (status, why) = server.call("POST", "/quick-check", Some(agreed));
-    assert_eq!(status, 500);
-    assert!(why["error"].as_str().unwrap().contains("didn't answer"));
+    server.ask();
+    let now = server.ended();
+    assert_eq!(now["state"], "failed", "{now}");
+    assert!(now["why"].as_str().unwrap().contains("didn't answer"));
+}
+
+#[test]
+fn a_running_check_is_asked_once_and_can_be_stopped() {
+    let server = start();
+    assert_eq!(
+        server.ok("GET", "/quick-check/now", None)["now"],
+        Value::Null
+    );
+    assert_eq!(server.ok("POST", "/quick-check/stop", None), Value::Null);
+    server.programs.answers("claude", &claude_says("1. R1"));
+    server.programs.set("claude", "slow", "");
+    let first = server.ask();
+    assert_eq!(first["state"], "asking");
+    assert_eq!(server.ask()["started_at"], first["started_at"]);
+    let started = Instant::now();
+    while server.programs.saw("claude", "asked").is_none() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let now = server.ok("POST", "/quick-check/stop", None);
+    assert_eq!(now["stopping"], true, "{now}");
+    let now = server.ended();
+    assert_eq!(now["state"], "stopped", "{now}");
+    assert_eq!(server.ok("GET", "/quick-check", None), json!([]));
+    std::thread::sleep(Duration::from_millis(4500).saturating_sub(started.elapsed()));
+    assert!(server.programs.saw("claude", "finished").is_none());
+
+    // And again afterwards.
+    fs::remove_file(server.programs.0.join(SLOW)).unwrap();
+    server.ask();
+    assert_eq!(server.ended()["state"], "done");
 }
