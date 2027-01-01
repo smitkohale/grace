@@ -13,7 +13,7 @@ This is about the browser extension "Grace: context for your AI chats". It works
 
 ## What it handles, and when
 
-**When you open it.** It checks whether the open tab is one of the three chat sites it works on. Your browser tells it the address only for the sites it has access to. Once it's paired, it also gets the names of your projects from the Grace app.
+**When you open it.** Your browser lets it see the open tab, and no other. It looks at that tab's address to check whether it's one of the three chat sites it works on. It doesn't keep the address or pass it on. Once it's paired, it also gets the names of your projects from the Grace app.
 
 **When you pair it.** It sends the six-digit code you type to the Grace app and gets a key back. As with any request, your browser also says which browser it is and which extension is asking. Grace keeps the browser's name, the extension's ID, the time, and a fingerprint of the key that can't be turned back into it.
 

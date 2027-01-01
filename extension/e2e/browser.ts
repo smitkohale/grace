@@ -38,6 +38,8 @@ export const test = base.extend<{
       args: [
         `--disable-extensions-except=${BUILT}`,
         `--load-extension=${BUILT}`,
+        // Lets a test press the extension's button: see popupFor.
+        "--enable-unsafe-extension-debugging",
         // Nothing here may reach a real site.
         "--no-proxy-server",
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -63,8 +65,12 @@ export const test = base.extend<{
     });
     await list.close();
     await use(async (page) => {
-      // The popup opens in a tab of its own here. It loads behind the chat's
-      // tab, so the chat is the open tab, as it is for the real popup.
+      // A press on the extension's button gives it this one tab (activeTab).
+      await page.bringToFront();
+      await press(context, id, page.url());
+      // The popup that opened is out of Playwright's reach, so the tests use one
+      // in a tab of its own. It loads behind the chat's tab, so the chat is the
+      // open tab, as it is for the real popup.
       const popup = await context.newPage();
       await page.bringToFront();
       await popup.goto(`chrome-extension://${id}/popup.html`);
@@ -72,6 +78,27 @@ export const test = base.extend<{
     });
   },
 });
+
+/** Presses the extension's button on a tab, and closes the popup that opens. */
+async function press(context: BrowserContext, id: string, url: string) {
+  const browser = await context.browser()?.newBrowserCDPSession();
+  if (!browser) throw new Error("This Chromium can't press the button.");
+  const { targetInfos } = await browser.send("Target.getTargets", { filter: [{ type: "tab" }] });
+  const tab = targetInfos.find((target) => target.url === url);
+  if (!tab) throw new Error(`No tab shows ${url}.`);
+  // Playwright's types don't have this command yet.
+  const send = browser.send as unknown as (command: string, about: object) => Promise<unknown>;
+  await send.call(browser, "Extensions.triggerAction", { id, targetId: tab.targetId });
+  const opened = async () => {
+    const all = (await browser.send("Target.getTargets")).targetInfos;
+    return all.find((target) => target.url === `chrome-extension://${id}/popup.html`);
+  };
+  await expect.poll(opened).toBeTruthy();
+  const popup = await opened();
+  if (popup) await browser.send("Target.closeTarget", { targetId: popup.targetId });
+  await expect.poll(opened).toBeFalsy();
+  await browser.detach();
+}
 
 // The buttons are pressed by keyboard: a click waits for a tab in the
 // background to be drawn, which takes a second, and this shows the keys work.

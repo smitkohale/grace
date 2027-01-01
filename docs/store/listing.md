@@ -23,7 +23,7 @@ These two come from the extension itself, and the form doesn't let you edit them
 > Press the button to save the open conversation to the Grace app, under the project you picked. It saves the messages the page has loaded. Changed your mind? Undo is right there.
 >
 > YOUR PRIVACY
-> • It reads a conversation only when you press Save this chat.
+> • It can reach a page only after you click its icon there, and reads a conversation only when you press Save this chat.
 > • What it reads goes to the Grace app on your computer, and nowhere else.
 > • There's no account, no ads and no tracking.
 > • Before you pair it, it tells you what it reads and asks you to agree.
@@ -52,7 +52,9 @@ These two come from the extension itself, and the form doesn't let you edit them
 
 ## Why each permission is needed
 
-The form may show the four sites as one field. Then paste their reasons together.
+### `activeTab`
+
+> Lets the extension work in the open tab, only after the user clicks the extension's icon there. It uses this to put the project's context in the page's chat box, and to read the open chat when the user presses Save this chat. It works on three chat sites. On any other site it does nothing to the page.
 
 ### `scripting`
 
@@ -61,18 +63,6 @@ The form may show the four sites as one field. Then paste their reasons together
 ### `storage`
 
 > Keeps two things in the browser: the key that pairs the extension with the Grace app, and the last project the user picked. Unpairing removes both.
-
-### `https://chatgpt.com/*`
-
-> One of the three chat sites the extension works on. It needs access to put the project's context in this site's chat box, and to read the open chat when the user presses Save this chat.
-
-### `https://claude.ai/*`
-
-> One of the three chat sites the extension works on. It needs access to put the project's context in this site's chat box, and to read the open chat when the user presses Save this chat.
-
-### `https://gemini.google.com/*`
-
-> One of the three chat sites the extension works on. It needs access to put the project's context in this site's chat box, and to read the open chat when the user presses Save this chat.
 
 ### `http://127.0.0.1:24723/*`
 

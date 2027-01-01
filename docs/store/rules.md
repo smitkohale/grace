@@ -9,8 +9,8 @@ Read on **2027-01-01** on Google's own pages. "Page date" is the "Last updated" 
 | Rule | Page (page date) | The extension |
 | --- | --- | --- |
 | One narrow purpose that's easy to understand | `webstore/program-policies/quality-guidelines` (2024-07-10) | **Fits, by our wording.** Insert and Save are both "carry context between a web chat and Grace". A reviewer could see two purposes. |
-| Ask for the narrowest permissions, and nothing for later | `webstore/program-policies/permissions` (2022-11-01) | **Fits as built, with a question.** Every permission is used, and a test fails if one is added. Chrome's `activeTab` permission might do the work of the three site permissions and reach less. See the README. |
-| If two permissions would do, take the one that reaches the least data | `webstore/program-policies/user-data-faq` (2016-04-23) | The same question. |
+| Ask for the narrowest permissions, and nothing for later | `webstore/program-policies/permissions` (2022-11-01) | **Fixed.** It used to ask for three whole sites. Now it gets only the open tab, after a click on its icon (`activeTab`), and Grace's address on this computer. Tests check both. |
+| If two permissions would do, take the one that reaches the least data | `webstore/program-policies/user-data-faq` (2016-04-23) | **Fixed**, the same way. |
 | No code from outside the package; what it does must be clear from the code | `webstore/program-policies/mv3-requirements` (2024-04-03) | **Fits.** The store script looks for outside code in the zip, and the extension's own policy blocks it. |
 | Code may be minified, but not obfuscated | `webstore/review-process` (2021-12-10) | **Fits.** It's only minified. The readable code is public. |
 | Nothing broken, and no features that don't work | `webstore/program-policies/minimum-functionality` (2022-11-01) | **Open.** It needs a Grace that can pair, and no public one can. |

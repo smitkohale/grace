@@ -161,13 +161,8 @@ test("asks for these permissions and no more, and talks only to Grace", async ({
   popupFor,
 }) => {
   const manifest = JSON.parse(readFileSync(join(BUILT, "manifest.json"), "utf8"));
-  expect(manifest.permissions).toEqual(["scripting", "storage"]);
-  expect(manifest.host_permissions).toEqual([
-    "https://chatgpt.com/*",
-    "https://claude.ai/*",
-    "https://gemini.google.com/*",
-    "http://127.0.0.1:24723/*",
-  ]);
+  expect(manifest.permissions).toEqual(["activeTab", "scripting", "storage"]);
+  expect(manifest.host_permissions).toEqual(["http://127.0.0.1:24723/*"]);
   for (const part of [
     "background",
     "content_scripts",
@@ -190,6 +185,41 @@ test("asks for these permissions and no more, and talks only to Grace", async ({
     );
     expect(reached, address).toBe(false);
   }
+});
+
+test("reaches the tab where its button was pressed, and no other", async ({
+  context,
+  grace,
+  popupFor,
+}) => {
+  const other = await context.newPage();
+  await other.goto(CHATS.gemini);
+  const chat = await context.newPage();
+  await chat.goto(CHATS.claude);
+  const popup = await popupFor(chat);
+  await pair(popup, grace);
+  const reached = await popup.evaluate(async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: the extension's own API
+    const { chrome } = globalThis as any;
+    const tabs: { id: number; active: boolean; url?: string }[] = await chrome.tabs.query({});
+    const pages = tabs.filter((tab) => !tab.url?.startsWith("chrome-extension:"));
+    return Promise.all(
+      pages.map(async (tab) => {
+        const ran = chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => 1 });
+        return [
+          tab.active,
+          tab.url ?? null,
+          await ran.then(
+            () => true,
+            () => false,
+          ),
+        ];
+      }),
+    );
+  });
+  expect(reached).toContainEqual([true, CHATS.claude, true]);
+  expect(reached.filter(([, , ran]) => ran)).toHaveLength(1);
+  expect(reached.filter(([, url]) => url)).toHaveLength(1);
 });
 
 test("fits a narrow popup and is easy to read, in light and dark", async ({
