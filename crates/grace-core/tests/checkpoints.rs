@@ -1,6 +1,6 @@
 //! Safe stop's checkpoints (spec §8.8), on throwaway repositories only.
 
-use grace_core::checkpoints::{self, Reason, Stop, Why};
+use grace_core::checkpoints::{self, Reason, Stop, What, Why};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -644,4 +644,685 @@ fn old_checkpoints_go_and_everything_else_stays() {
     repo.git(&["rev-parse", "--verify", "refs/grace/other"]);
     repo.git(&["rev-parse", "--verify", "refs/grace/checkpoints/not-hers"]);
     assert_eq!(checkpoints::prune(&repo.dir, NOW + DAY).unwrap(), 0);
+}
+
+// ---- What going back would change ----
+
+/// The files a preview shows, as "changes menu.txt".
+fn shown(preview: &checkpoints::Preview) -> Vec<String> {
+    let word = |what| match what {
+        What::Changes => "changes",
+        What::Appears => "appears",
+        What::Goes => "goes",
+    };
+    let files = preview.files.iter();
+    files
+        .map(|file| format!("{} {}", word(file.what), file.path))
+        .collect()
+}
+
+#[test]
+fn a_preview_names_each_file_that_would_change_appear_or_go() {
+    let repo = Repo::new();
+    repo.write("old name.txt", "same\n");
+    repo.commit("More");
+    let made = repo.make();
+
+    repo.write("menu.txt", "coffee\n");
+    repo.remove("src/app.js");
+    repo.write("new ü.txt", "new\n");
+    repo.git(&["mv", "old name.txt", "new name.txt"]);
+    let before = repo.everything();
+
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert_eq!(
+        shown(&preview),
+        [
+            "changes menu.txt",
+            "goes new name.txt",
+            "goes new ü.txt",
+            "appears old name.txt",
+            "appears src/app.js",
+        ]
+    );
+    assert_eq!(preview.staged, ["new name.txt", "old name.txt"]);
+    assert_eq!(repo.everything(), before);
+}
+
+#[test]
+fn a_preview_of_nothing_is_empty() {
+    let repo = Repo::new();
+    let made = repo.make();
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert!(preview.files.is_empty() && preview.staged.is_empty());
+}
+
+#[test]
+fn a_preview_says_which_commits_stay() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "two\n");
+    repo.commit("Two");
+    repo.write("menu.txt", "three\n");
+    repo.commit("Three");
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert!(preview.head_moved);
+    assert_eq!(preview.commits_since, 2);
+}
+
+#[test]
+fn a_checkpoint_that_is_gone_is_said_plainly() {
+    let repo = Repo::new();
+    repo.make();
+    let none = checkpoints::preview(&repo.dir, "1-00000000");
+    assert_eq!(stop(none), Stop::Gone);
+}
+
+// ---- Going back ----
+
+/// What the person does: looks, says yes, and goes back.
+fn go_back(repo: &Repo, id: &str) -> checkpoints::Restored {
+    try_back(repo, id).unwrap()
+}
+
+fn try_back(repo: &Repo, id: &str) -> anyhow::Result<checkpoints::Restored> {
+    let preview = checkpoints::preview(&repo.dir, id)?;
+    checkpoints::restore(&repo.dir, id, &preview.seen, true, NOW + MINUTE)
+}
+
+/// Goes back to `id` and then undoes it, which has to bring back everything.
+fn there_and_back(repo: &Repo, id: &str) {
+    let before = (repo.files(), repo.status(), repo.git(&["ls-files", "-s"]));
+    let restored = go_back(repo, id);
+    go_back(repo, &restored.undo.unwrap().id);
+    let after = (repo.files(), repo.status(), repo.git(&["ls-files", "-s"]));
+    assert_eq!(after, before);
+    nothing_left_behind(repo);
+}
+
+/// Grace's work folder and temporary index are gone.
+fn nothing_left_behind(repo: &Repo) {
+    let left = fs::read_dir(repo.dir.join(".git/grace")).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn safe_stop_keeps_uncommitted_work_safe() {
+    let repo = Repo::new();
+    repo.write("menu.txt", "tea\nmine\n");
+    repo.write("notes.txt", "my notes\n");
+    let made = repo.make();
+
+    // The AI makes a mess, and the person adds something meanwhile.
+    repo.write("menu.txt", "broken\n");
+    repo.remove("notes.txt");
+    repo.write("src/app.js", "broken too\n");
+    repo.write("person.txt", "only copy\n");
+
+    let restored = go_back(&repo, &made.id);
+    assert_eq!(repo.read("menu.txt"), "tea\nmine\n");
+    assert_eq!(repo.read("notes.txt"), "my notes\n");
+    assert_eq!(repo.read("src/app.js"), "one\n");
+    assert!(!repo.has("person.txt"));
+
+    // None of it is lost.
+    let undo = restored.undo.unwrap();
+    assert_eq!(undo.reason, Reason::BeforeRestore);
+    go_back(&repo, &undo.id);
+    assert_eq!(repo.read("person.txt"), "only copy\n");
+    assert_eq!(repo.read("menu.txt"), "broken\n");
+    assert!(!repo.has("notes.txt"));
+    nothing_left_behind(&repo);
+}
+
+#[test]
+fn staged_and_unstaged_edits_to_one_file_come_back_apart() {
+    let repo = Repo::new();
+    repo.write("menu.txt", "tea\nstaged\n");
+    repo.git(&["add", "menu.txt"]);
+    repo.write("menu.txt", "tea\nstaged\nloose\n");
+    let made = repo.make();
+    repo.git(&["reset", "-q", "--hard"]);
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("menu.txt"), "tea\nstaged\nloose\n");
+    assert_eq!(repo.git(&["show", ":menu.txt"]), "tea\nstaged\n");
+    assert_eq!(repo.status(), ["MM menu.txt"]);
+}
+
+#[test]
+fn every_kind_of_change_can_be_undone() {
+    let repo = Repo::new();
+    repo.write("to delete.txt", "x\n");
+    repo.write("to rename.txt", "a longer text to rename\n");
+    repo.write("becomes a folder", "file\n");
+    repo.write("becomes a file/inside.txt", "inside\n");
+    repo.commit("More");
+    repo.write("öffnen.txt", "untracked\n");
+    let made = repo.make();
+
+    repo.write("menu.txt", "staged\n");
+    repo.git(&["add", "menu.txt"]);
+    repo.write("menu.txt", "staged and more\n");
+    repo.git(&["rm", "-q", "to delete.txt"]);
+    repo.git(&["mv", "to rename.txt", "renamed.txt"]);
+    repo.remove("öffnen.txt");
+    repo.remove("becomes a folder");
+    repo.write("becomes a folder/now.txt", "now\n");
+    fs::remove_dir_all(repo.path("becomes a file")).unwrap();
+    repo.write("becomes a file", "now a file\n");
+    repo.write("deep/er/new.txt", "new\n");
+
+    there_and_back(&repo, &made.id);
+
+    go_back(&repo, &made.id);
+    assert_eq!(repo.status(), ["?? öffnen.txt"]);
+    assert_eq!(repo.read("becomes a file/inside.txt"), "inside\n");
+    // A folder that only held what went is gone too.
+    assert!(!repo.has("deep"));
+}
+
+#[test]
+fn nothing_changes_without_a_yes() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine\n");
+    let before = repo.everything();
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    let no = checkpoints::restore(&repo.dir, &made.id, &preview.seen, false, NOW);
+    assert_eq!(stop(no), Stop::NeedsYes);
+    assert_eq!(repo.everything(), before);
+}
+
+#[test]
+fn nothing_to_change_needs_no_yes_and_makes_no_checkpoint() {
+    let repo = Repo::new();
+    let made = repo.make();
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    let restored = checkpoints::restore(&repo.dir, &made.id, &preview.seen, false, NOW).unwrap();
+    assert!(restored.undo.is_none());
+    assert_eq!(checkpoints::list(&repo.dir).unwrap().len(), 1);
+}
+
+#[test]
+fn a_folder_that_changed_since_the_preview_stops_it() {
+    let edit = |repo: &Repo| repo.write("menu.txt", "edited since\n");
+    let add = |repo: &Repo| repo.write("another.txt", "new since\n");
+    let stage = |repo: &Repo| drop(repo.git(&["add", "menu.txt"]));
+    let commit = |repo: &Repo| repo.commit("Since");
+    let changes: [&dyn Fn(&Repo); 4] = [&edit, &add, &stage, &commit];
+    for change in changes {
+        let repo = Repo::new();
+        let made = repo.make();
+        repo.write("menu.txt", "mine\n");
+        let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+        change(&repo);
+        let before = repo.everything();
+        let back = checkpoints::restore(&repo.dir, &made.id, &preview.seen, true, NOW);
+        assert_eq!(stop(back), Stop::Changed);
+        assert_eq!(repo.everything(), before);
+    }
+}
+
+#[test]
+fn a_preview_of_one_checkpoint_is_no_yes_to_another() {
+    let repo = Repo::new();
+    let first = repo.make();
+    repo.write("menu.txt", "two\n");
+    let second = repo.make();
+    repo.write("menu.txt", "three\n");
+    let preview = checkpoints::preview(&repo.dir, &first.id).unwrap();
+    let back = checkpoints::restore(&repo.dir, &second.id, &preview.seen, true, NOW);
+    assert_eq!(stop(back), Stop::Changed);
+}
+
+#[test]
+fn credential_files_are_never_changed_by_going_back() {
+    let repo = Repo::new();
+    repo.write(".env", "OLD=1\n");
+    repo.git(&["add", "-f", ".env"]);
+    repo.git(&["commit", "-q", "-m", "A secret, by mistake"]);
+    let made = repo.make();
+    repo.write(".env", "NEW=2\n");
+    repo.write("id_rsa", "new key\n");
+    repo.write("menu.txt", "broken\n");
+
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read(".env"), "NEW=2\n");
+    assert_eq!(repo.read("id_rsa"), "new key\n");
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+    assert_eq!(repo.status(), [" M .env", "?? id_rsa"]);
+}
+
+#[test]
+fn ignored_files_stay_even_when_the_ai_changed_what_is_ignored() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "data/\nlocal.txt\n");
+    repo.commit("Ignore");
+    repo.write("data/big.bin", "only copy\n");
+    repo.write("local.txt", "only copy\n");
+    let made = repo.make();
+
+    repo.write(".gitignore", "");
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert_eq!(shown(&preview), ["changes .gitignore"]);
+    let why: Vec<_> = preview
+        .left_alone
+        .iter()
+        .map(|one| (one.path.as_str(), one.why))
+        .collect();
+    assert_eq!(
+        why,
+        [("data/big.bin", Why::Ignored), ("local.txt", Why::Ignored)]
+    );
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("data/big.bin"), "only copy\n");
+    assert_eq!(repo.read("local.txt"), "only copy\n");
+}
+
+#[test]
+fn a_file_that_is_ignored_by_now_is_kept_before_it_is_overwritten() {
+    let repo = Repo::new();
+    repo.write("draft.txt", "first\n");
+    let made = repo.make();
+    repo.write("draft.txt", "second, the only copy\n");
+    repo.write(".gitignore", "draft.txt\n");
+
+    let restored = go_back(&repo, &made.id);
+    assert_eq!(repo.read("draft.txt"), "first\n");
+    go_back(&repo, &restored.undo.unwrap().id);
+    assert_eq!(repo.read("draft.txt"), "second, the only copy\n");
+}
+
+#[test]
+fn something_grace_does_not_keep_is_never_cleared_out_of_the_way() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "*.log\n");
+    repo.write("report", "a file\n");
+    let made = repo.make();
+    repo.remove("report");
+    repo.write("report/today.log", "ignored, only copy\n");
+    let before = repo.everything();
+    let back = checkpoints::preview(&repo.dir, &made.id);
+    assert_eq!(stop(back), Stop::InTheWay("report".into()));
+    assert_eq!(repo.everything(), before);
+}
+
+#[test]
+fn the_rules_in_grace_stay_as_the_person_has_them() {
+    let repo = Repo::new();
+    repo.write(".grace/keep.toml", "version = 1\n");
+    repo.commit("Rules");
+    let made = repo.make();
+    repo.write(".grace/keep.toml", "version = 1 # and a new rule\n");
+    repo.write("menu.txt", "broken\n");
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert_eq!(shown(&preview), ["changes menu.txt"]);
+    assert_eq!(preview.left_alone[0].why, Why::Graces);
+    go_back(&repo, &made.id);
+    assert!(repo.read(".grace/keep.toml").contains("new rule"));
+}
+
+#[test]
+fn commits_and_the_branch_stay_where_they_are() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "committed since\n");
+    repo.commit("Since");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    go_back(&repo, &made.id);
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        repo.git(&["symbolic-ref", "HEAD"]).trim(),
+        "refs/heads/main"
+    );
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+}
+
+#[test]
+fn another_branch_stops_it() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.git(&["checkout", "-q", "-b", "other"]);
+    let back = checkpoints::preview(&repo.dir, &made.id);
+    let expected = Stop::OtherBranch {
+        then: Some("main".into()),
+        now: Some("other".into()),
+    };
+    assert_eq!(stop(back), expected);
+}
+
+#[test]
+fn a_merge_under_way_stops_it() {
+    let repo = conflicted();
+    let made = repo.make();
+    repo.write("menu.txt", "solved\n");
+    let before = repo.everything();
+    let back = checkpoints::preview(&repo.dir, &made.id);
+    assert_eq!(stop(back), Stop::UnderWay("merge".into()));
+    assert_eq!(repo.everything(), before);
+}
+
+#[test]
+fn half_solved_conflicts_come_back_after_the_merge_was_cancelled() {
+    let repo = conflicted();
+    repo.write("menu.txt", "juice and coffee\n");
+    repo.write("note.txt", "mine\n");
+    let made = repo.make();
+    repo.git(&["merge", "--abort"]);
+    assert_eq!(repo.read("menu.txt"), "juice\n");
+
+    let restored = go_back(&repo, &made.id);
+    assert_eq!(repo.read("menu.txt"), "juice and coffee\n");
+    assert_eq!(repo.status(), [" M menu.txt", "?? note.txt"]);
+    assert!(restored.undo.is_some());
+}
+
+#[test]
+fn conflicts_from_a_stash_stop_it() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "stashed\n");
+    repo.git(&["stash"]);
+    repo.write("menu.txt", "other\n");
+    repo.commit("Other");
+    assert!(!try_git(&repo.dir, &["stash", "pop"]).0);
+    assert_eq!(
+        stop(checkpoints::preview(&repo.dir, &made.id)),
+        Stop::Conflicts
+    );
+}
+
+#[test]
+fn a_detached_head_goes_back_too() {
+    let repo = Repo::new();
+    repo.git(&["checkout", "-q", "--detach"]);
+    let made = repo.make();
+    repo.write("menu.txt", "broken\n");
+    there_and_back(&repo, &made.id);
+}
+
+#[test]
+fn a_repository_without_a_commit_goes_back_too() {
+    let repo = Repo::empty();
+    repo.write("staged.txt", "a\n");
+    repo.git(&["add", "staged.txt"]);
+    repo.write("loose.txt", "b\n");
+    let made = repo.make();
+    repo.git(&["rm", "-q", "--cached", "staged.txt"]);
+    repo.write("staged.txt", "broken\n");
+    repo.remove("loose.txt");
+    there_and_back(&repo, &made.id);
+    go_back(&repo, &made.id);
+    assert_eq!(repo.status(), ["A  staged.txt", "?? loose.txt"]);
+}
+
+#[test]
+fn line_endings_come_back_as_they_were() {
+    let repo = Repo::empty();
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write(".gitattributes", "*.txt text\n");
+    repo.write("windows.txt", "one\r\ntwo\r\n");
+    repo.write("mixed.txt", "one\r\ntwo\n");
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "Start"]);
+    let made = repo.make();
+    repo.write("windows.txt", "one\ntwo\n");
+    repo.write("mixed.txt", "x");
+    there_and_back(&repo, &made.id);
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("windows.txt"), "one\r\ntwo\r\n");
+    assert_eq!(repo.read("mixed.txt"), "one\r\ntwo\n");
+}
+
+#[test]
+fn a_worktree_goes_back_on_its_own() {
+    let repo = Repo::new();
+    let dir = repo.dir.parent().unwrap().join("side");
+    repo.git(&["worktree", "add", "-q", dir.to_str().unwrap(), "-b", "side"]);
+    let side = Repo {
+        _temp: tempfile::tempdir().unwrap(),
+        dir,
+    };
+    let made = side.make();
+    side.write("menu.txt", "broken\n");
+    side.write("new.txt", "new\n");
+    repo.write("menu.txt", "the main one's\n");
+
+    let restored = go_back(&side, &made.id);
+    assert_eq!(side.read("menu.txt"), "tea\n");
+    assert!(side.status().is_empty(), "{:?}", side.status());
+    assert_eq!(repo.read("menu.txt"), "the main one's\n");
+    go_back(&side, &restored.undo.unwrap().id);
+    assert_eq!(side.read("new.txt"), "new\n");
+}
+
+#[test]
+fn a_submodule_is_left_alone() {
+    let (repo, theirs) = (Repo::new(), Repo::new());
+    repo.git(&[
+        "submodule",
+        "add",
+        "-q",
+        theirs.dir.to_str().unwrap(),
+        "lib",
+    ]);
+    repo.commit("Add lib");
+    let made = repo.make();
+    assert_eq!(made.skipped[0].path, "lib");
+    assert_eq!(made.skipped[0].why, Why::OtherRepository);
+    repo.write("lib/menu.txt", "changed in the submodule\n");
+    repo.write("menu.txt", "broken\n");
+    there_and_back(&repo, &made.id);
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("lib/menu.txt"), "changed in the submodule\n");
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+}
+
+#[test]
+fn a_folder_of_a_bigger_repository_goes_back_alone() {
+    let repo = Repo::new();
+    let src = repo.path("src");
+    let made = checkpoints::make(&src, Reason::Asked, NOW).unwrap();
+    repo.write("menu.txt", "someone else's\n");
+    repo.write("src/app.js", "broken\n");
+    repo.git(&["add", "-A"]);
+    let preview = checkpoints::preview(&src, &made.id).unwrap();
+    assert_eq!(preview.staged, ["app.js"]);
+    checkpoints::restore(&src, &made.id, &preview.seen, true, NOW).unwrap();
+    assert_eq!(repo.read("src/app.js"), "one\n");
+    assert_eq!(repo.status(), ["M  menu.txt"]);
+}
+
+#[test]
+fn files_kept_out_of_a_sparse_checkout_stop_it() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.git(&["sparse-checkout", "set", "--no-cone", "/menu.txt"]);
+    assert!(!repo.has("src/app.js"));
+    assert_eq!(
+        stop(checkpoints::preview(&repo.dir, &made.id)),
+        Stop::Sparse
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn links_and_programs_come_back_as_they_were() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let repo = Repo::new();
+    let mode = |name: &str| fs::metadata(repo.path(name)).unwrap().permissions().mode() & 0o777;
+    let set = |name: &str, mode| {
+        fs::set_permissions(repo.path(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    symlink("menu.txt", repo.path("link")).unwrap();
+    repo.write("run.sh", "echo hi\n");
+    set("run.sh", 0o755);
+    repo.write("private.txt", "first\n");
+    set("private.txt", 0o600);
+    let made = repo.make();
+
+    fs::remove_file(repo.path("link")).unwrap();
+    symlink("src", repo.path("link")).unwrap();
+    set("run.sh", 0o644);
+    repo.write("private.txt", "second\n");
+    there_and_back(&repo, &made.id);
+    go_back(&repo, &made.id);
+    assert_eq!(
+        fs::read_link(repo.path("link")).unwrap(),
+        Path::new("menu.txt")
+    );
+    assert_eq!(mode("run.sh"), 0o755);
+    assert_eq!(
+        (repo.read("private.txt"), mode("private.txt")),
+        ("first\n".into(), 0o600)
+    );
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_never_written_through() {
+    let repo = Repo::new();
+    let made = repo.make();
+    let outside = repo.dir.parent().unwrap().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("app.js"), "not the project's\n").unwrap();
+    fs::remove_dir_all(repo.path("src")).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.path("src")).unwrap();
+
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("src/app.js"), "one\n");
+    assert_eq!(
+        fs::read_to_string(outside.join("app.js")).unwrap(),
+        "not the project's\n"
+    );
+}
+
+/// Checkpoints must not get in the way of git's own cleaning up, and must
+/// outlive it.
+#[test]
+fn git_stays_healthy_and_keeps_checkpoints_when_it_cleans_up() {
+    let repo = Repo::new();
+    repo.write("staged once.txt", "only in the index\n");
+    repo.git(&["add", "staged once.txt"]);
+    repo.write("planned.txt", "x\n");
+    repo.git(&["add", "-N", "planned.txt"]);
+    let made = repo.make();
+    repo.git(&["reset", "-q", "--hard"]);
+    repo.write("menu.txt", "broken\n");
+    repo.git(&["reflog", "expire", "--expire=now", "--all"]);
+    repo.git(&["gc", "-q", "--prune=now"]);
+    repo.git(&["fsck", "--full", "--strict"]);
+
+    go_back(&repo, &made.id);
+    assert_eq!(
+        repo.git(&["show", ":staged once.txt"]),
+        "only in the index\n"
+    );
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_is_named_and_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("locked.txt", "theirs\n");
+    let locked = repo.path("locked.txt");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&locked).is_ok() {
+        return; // Root may read anything.
+    }
+    repo.write("menu.txt", "broken\n");
+    assert_eq!(repo.make().skipped[0].why, Why::Unreadable);
+    go_back(&repo, &made.id);
+    assert!(repo.has("locked.txt"));
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+}
+
+// ---- When something goes wrong halfway ----
+
+#[test]
+fn git_being_busy_changes_nothing() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine\n");
+    repo.write("new.txt", "mine too\n");
+    repo.git(&["add", "new.txt"]);
+    // Another git command holds the index, so the last step fails.
+    repo.write(".git/index.lock", "");
+    let before = repo.everything();
+
+    let stopped = stop(try_back(&repo, &made.id));
+    assert_eq!(repo.everything(), before);
+    let Stop::PutBack { undo, why } = stopped else {
+        panic!("{stopped:?}");
+    };
+    assert!(why.contains("index.lock"), "{why}");
+    // The checkpoint from just before is there all the same.
+    assert_eq!(repo.held(&undo, "files/menu.txt"), "mine\n");
+    nothing_left_behind(&repo);
+}
+
+#[test]
+fn a_restore_under_way_keeps_a_second_one_out() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine\n");
+    repo.write(".git/grace/going-back/before/0", "held by the first\n");
+    let before = repo.everything();
+    assert_eq!(stop(try_back(&repo, &made.id)), Stop::Busy);
+    assert_eq!(repo.everything(), before);
+    assert_eq!(
+        repo.read(".git/grace/going-back/before/0"),
+        "held by the first\n"
+    );
+}
+
+#[test]
+fn what_a_cut_off_restore_held_is_kept_and_found() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine\n");
+    assert!(checkpoints::cut_off(&repo.dir).unwrap().is_empty());
+    // As Grace leaves it when the computer stops in the middle.
+    repo.write(".git/grace/going-back/before/0", "held\n");
+    let folder = fs::File::open(repo.path(".git/grace/going-back")).unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    if folder.set_modified(long_ago).is_err() {
+        return; // Windows opens no folder this way.
+    }
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+    let left = checkpoints::cut_off(&repo.dir).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        fs::read_to_string(left[0].join("before").join("0")).unwrap(),
+        "held\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_changed_puts_everything_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine\n");
+    repo.write("src/app.js", "mine\n");
+    let src = repo.path("src");
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root may change it anyway.
+    let may = fs::write(src.join("try"), "").is_ok();
+    let before = repo.everything();
+    let back = try_back(&repo, &made.id);
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).unwrap();
+    if !may {
+        assert!(matches!(stop(back), Stop::PutBack { .. }));
+        assert_eq!(repo.everything(), before);
+    }
 }

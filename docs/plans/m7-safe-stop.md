@@ -9,8 +9,8 @@
 Everything is in `crates/grace-core/src/checkpoints.rs`, with its tests in `crates/grace-core/tests/checkpoints.rs`.
 
 - [x] `make`, `list`, `prune`: make a checkpoint, list them, remove old ones
-- [ ] `preview`: what going back would change
-- [ ] `restore`: go back to what the preview showed
+- [x] `preview`: what going back would change
+- [x] `restore`: go back to what the preview showed
 - [ ] `due`: whether now is the time for a checkpoint
 - [ ] `brief`: what the AI reads after going back
 

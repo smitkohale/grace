@@ -7,17 +7,18 @@
 //! staged, their stash or their files. Git's filters stay off, so every byte
 //! comes back as it was and no program named in a repository's settings runs.
 
-use crate::fingerprint::fnv1a64;
+use crate::fingerprint::{fnv1a64, sha256};
 use crate::{paths, process};
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write as _};
+use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// Where Grace's refs are. She never touches any other.
 const REFS: &str = "refs/grace/checkpoints/";
@@ -40,6 +41,37 @@ const REPOSITORY: &str = "160000";
 pub enum Stop {
     NoGit,
     NotARepository,
+    /// There's no such checkpoint of this folder any more.
+    Gone,
+    /// The checkpoint is of another branch; `None` is for no branch.
+    OtherBranch {
+        then: Option<String>,
+        now: Option<String>,
+    },
+    /// "merge", "rebase", "cherry-pick" or "revert".
+    UnderWay(String),
+    Conflicts,
+    Sparse,
+    /// Something Grace doesn't keep is where this file goes.
+    InTheWay(String),
+    /// The folder isn't what the preview showed any more.
+    Changed,
+    NeedsYes,
+    /// Grace is going back in this folder already.
+    Busy,
+    /// A step failed, and everything is as it was. `undo` is the commit of
+    /// the checkpoint from just before.
+    PutBack {
+        undo: String,
+        why: String,
+    },
+    /// A step failed, and so did putting everything back. What Grace moved
+    /// is in the folder `kept`, and all of it in the checkpoint `undo`.
+    Halfway {
+        undo: String,
+        kept: PathBuf,
+        why: String,
+    },
 }
 
 impl fmt::Display for Stop {
@@ -52,6 +84,57 @@ impl fmt::Display for Stop {
             Stop::NotARepository => write!(
                 f,
                 "This folder isn't in a git repository, so Grace can't make checkpoints of it."
+            ),
+            Stop::Gone => write!(f, "This checkpoint isn't there any more."),
+            Stop::OtherBranch { then, now } => {
+                let name = |branch: &Option<String>| match branch {
+                    Some(branch) => format!("on the branch {branch}"),
+                    None => "on no branch".into(),
+                };
+                write!(
+                    f,
+                    "The checkpoint was made {}, and you're {} now. Switch back first, so that the two don't get mixed up.",
+                    name(then),
+                    name(now)
+                )
+            }
+            Stop::UnderWay(what) => write!(
+                f,
+                "A {what} isn't finished in this folder. Finish or cancel it first, then go back."
+            ),
+            Stop::Conflicts => write!(
+                f,
+                "Some files have conflicts that aren't solved. Solve them first, then go back."
+            ),
+            Stop::Sparse => write!(
+                f,
+                "Git keeps some of this project's files out of the folder (a sparse checkout), and Grace can't go back in one yet."
+            ),
+            Stop::InTheWay(path) => write!(
+                f,
+                "Something that isn't in Grace's checkpoints is where {path} has to go. Move it away first. Nothing was changed."
+            ),
+            Stop::Changed => write!(
+                f,
+                "The folder changed since you looked, so Grace changed nothing. Look again at what would change."
+            ),
+            Stop::NeedsYes => write!(
+                f,
+                "Going back changes your files, so Grace needs your yes first. Nothing was changed."
+            ),
+            Stop::Busy => write!(
+                f,
+                "Grace is going back in this folder already, or was cut off while she did. Try again in {} minutes. Nothing was changed.",
+                STALE.as_secs() / 60
+            ),
+            Stop::PutBack { why, .. } => write!(
+                f,
+                "Grace couldn't go back, so she put everything back as it was. {why}"
+            ),
+            Stop::Halfway { undo, kept, why } => write!(
+                f,
+                "Grace couldn't go back, and some files are still missing or changed. Nothing is lost: everything from before is in the checkpoint {undo}, and the files she moved are in {}. {why}",
+                kept.display()
             ),
         }
     }
@@ -87,6 +170,10 @@ pub enum Why {
     Name,
     /// A link, on Windows, where making one again takes special rights.
     Link,
+    /// Git ignored it when the checkpoint was made, so it isn't in there.
+    Ignored,
+    /// Grace's own folder, with the person's rules.
+    Graces,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -165,6 +252,144 @@ pub fn prune(folder: &Path, now_ms: i64) -> Result<usize> {
     Ok(removed)
 }
 
+/// What going back to a checkpoint does to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+    Changes,
+    Appears,
+    Goes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileChange {
+    /// From the project's folder, with `/` between folders.
+    pub path: String,
+    pub what: What,
+}
+
+/// What going back to a checkpoint would do. Nothing else changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Preview {
+    pub checkpoint: Checkpoint,
+    pub files: Vec<FileChange>,
+    /// The files where what's staged would change.
+    pub staged: Vec<String>,
+    /// What's staged stays as it is, since the checkpoint was made during a
+    /// merge or a rebase.
+    pub files_only: bool,
+    /// What Grace doesn't touch, and why.
+    pub left_alone: Vec<Skipped>,
+    /// The person isn't on the commit from then any more. Going back leaves
+    /// them on the one they're on.
+    pub head_moved: bool,
+    /// The commits made since. They stay.
+    pub commits_since: u64,
+    /// Stands for the folder as it was for this preview. [`restore`] wants
+    /// it back.
+    pub seen: String,
+}
+
+impl Preview {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.staged.is_empty()
+    }
+}
+
+/// What going back did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restored {
+    /// Going back to this one undoes it. `None` when nothing had to change.
+    pub undo: Option<Checkpoint>,
+    /// What changed: exactly what the preview showed.
+    pub did: Preview,
+}
+
+/// What going back to the checkpoint `id` would change. Changes nothing.
+pub fn preview(folder: &Path, id: &str) -> Result<Preview> {
+    let place = Place::open(folder)?;
+    let target = place.target(id)?;
+    let now = place.look(false, &target.paths())?;
+    place.compare(&target, &now)
+}
+
+/// Goes back to the checkpoint `id`, when the folder still is what the
+/// preview with this `seen` showed and the person said `yes` to it. First
+/// makes a checkpoint to undo it with.
+pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> Result<Restored> {
+    let place = Place::open(folder)?;
+    let target = place.target(id)?;
+    let now = place.look(true, &target.paths())?;
+    let did = place.compare(&target, &now)?;
+    if did.seen != seen {
+        bail!(Stop::Changed);
+    }
+    if did.is_empty() {
+        return Ok(Restored { undo: None, did });
+    }
+    if !yes {
+        bail!(Stop::NeedsYes);
+    }
+    let work = Work::start(&place, now_ms)?;
+    let undo = match place.save(&now, Reason::BeforeRestore, now_ms) {
+        Ok(undo) => undo,
+        Err(err) => {
+            work.finish(now_ms);
+            return Err(err);
+        }
+    };
+    let mut moves = Moves::default();
+    let went = place.go(&target, &now, &did, &work, &mut moves);
+    let Err(err) = went else {
+        work.finish(now_ms);
+        let undo = Some(undo);
+        return Ok(Restored { undo, did });
+    };
+    let why = format!("{err:#}");
+    let undo = undo.commit;
+    match place.put_back(&target, &work, &moves) {
+        Ok(()) => {
+            work.finish(now_ms);
+            match err.downcast::<Stop>() {
+                Ok(stop) => bail!(stop),
+                Err(_) => bail!(Stop::PutBack { undo, why }),
+            }
+        }
+        Err(also) => {
+            let why = format!("{why} {also:#}");
+            let kept = work.set_aside(now_ms);
+            bail!(Stop::Halfway { undo, kept, why })
+        }
+    }
+}
+
+/// The folders with files that Grace had moved away when she was cut off
+/// while going back, such as by a power cut. The same files are in the newest
+/// checkpoint from before going back, unless someone edited one at that very
+/// moment.
+pub fn cut_off(folder: &Path) -> Result<Vec<PathBuf>> {
+    let work = Work::path(&Place::open(folder)?);
+    let (Some(parent), Some(name)) = (work.parent(), work.file_name()) else {
+        return Ok(Vec::new());
+    };
+    let name = name.to_string_lossy();
+    let mut left = Vec::new();
+    let entries = match fs::read_dir(parent) {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(left),
+        entries => entries?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        let other = path.file_name().unwrap_or_default().to_string_lossy();
+        let aside = other.starts_with(&format!("{name}-"));
+        if aside || (other == name && is_stale(&path)) {
+            left.push(path);
+        }
+    }
+    left.sort();
+    Ok(left)
+}
+
 /// A file as git has it: its kind, and the hash of what's in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
@@ -188,6 +413,25 @@ struct Seen {
     skipped: BTreeSet<Skipped>,
     /// A whole folder ends with `/`.
     ignored: Vec<String>,
+}
+
+/// A checkpoint to go back to.
+struct Target {
+    checkpoint: Checkpoint,
+    files: Entries,
+    index: Entries,
+    ignored: Vec<String>,
+}
+
+impl Target {
+    fn paths(&self) -> BTreeSet<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    /// What was staged during a merge means nothing after it.
+    fn files_only(&self) -> bool {
+        self.checkpoint.under_way.is_some() || self.checkpoint.conflicts
+    }
 }
 
 /// A checkpoint in the repository.
@@ -323,40 +567,31 @@ impl Place {
             seen.skipped.insert(Skipped { path, why });
         };
 
-        // Each path, and whether its file is a program when Windows can't say.
         let mut paths: BTreeSet<String> = also.clone();
         let mut out_of_folder = BTreeSet::new();
         for line in split(&self.git(&["ls-files", "-t", "-s", "-z"], b"")?) {
-            // "H 100644 3b18e5… 0\tmenu.txt"
-            let tab = line.iter().position(|byte| *byte == b'\t');
-            let (about, path) = line.split_at(tab.context("git listed a file in a new way")?);
-            let Ok(path) = std::str::from_utf8(&path[1..]) else {
-                skip(&String::from_utf8_lossy(&path[1..]), Why::Name);
+            let Some(listed) = Listed::read(line)? else {
+                let path = line.splitn(2, |byte| *byte == b'\t').last();
+                skip(&String::from_utf8_lossy(path.unwrap_or(line)), Why::Name);
                 continue;
             };
-            let about = String::from_utf8_lossy(about);
-            let parts: Vec<&str> = about.split(' ').collect();
-            let [tag, mode, hash, stage] = parts[..] else {
-                bail!("git listed a file in a new way");
-            };
-            if is_credentials(path) {
-                skip(path, Why::Credentials);
+            if is_credentials(&listed.path) {
+                skip(&listed.path, Why::Credentials);
                 continue;
             }
-            if stage != "0" {
+            if listed.entry.mode == REPOSITORY {
+                skip(&listed.path, Why::OtherRepository);
+            } else {
+                paths.insert(listed.path.clone());
+            }
+            if listed.out_of_folder {
+                out_of_folder.insert(listed.path.clone());
+            }
+            if listed.conflict {
                 seen.conflicts = true;
             } else {
-                let (mode, hash) = (mode.to_string(), hash.to_string());
-                seen.index.insert(path.to_string(), Entry { mode, hash });
+                seen.index.insert(listed.path, listed.entry);
             }
-            if mode == REPOSITORY {
-                skip(path, Why::OtherRepository);
-                continue;
-            }
-            if tag.eq_ignore_ascii_case("s") {
-                out_of_folder.insert(path.to_string());
-            }
-            paths.insert(path.to_string());
         }
         for path in split(&self.git(&["ls-files", "-o", "--exclude-standard", "-z"], b"")?) {
             match std::str::from_utf8(path) {
@@ -554,6 +789,370 @@ impl Place {
         Ok(String::from_utf8(tree)?.trim().to_string())
     }
 
+    fn target(&self, id: &str) -> Result<Target> {
+        let mut kept = self.kept()?.into_iter().map(|one| one.checkpoint);
+        let checkpoint = kept.find(|one| one.id == id).ok_or(Stop::Gone)?;
+        let mut target = Target {
+            files: Entries::new(),
+            index: Entries::new(),
+            ignored: Vec::new(),
+            checkpoint,
+        };
+        let args = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            &target.checkpoint.commit,
+        ];
+        let listed = String::from_utf8(self.git(&args, b"")?)?;
+        for line in listed.split('\0').filter(|line| !line.is_empty()) {
+            // "100644 blob 3b18e5…\tfiles/menu.txt"
+            let (about, path) = line
+                .split_once('\t')
+                .context("git listed a file in a new way")?;
+            let (mode, hash) = match about.split(' ').collect::<Vec<_>>()[..] {
+                [mode, _, hash] => (mode.to_string(), hash.to_string()),
+                _ => bail!("git listed a file in a new way"),
+            };
+            let entry = Entry { mode, hash };
+            if let Some(path) = path.strip_prefix("files/") {
+                target.files.insert(path.into(), entry);
+            } else if let Some(path) = path.strip_prefix("index/") {
+                target.index.insert(path.into(), entry);
+            } else if path == "ignored" {
+                let text = self.git(&["cat-file", "blob", &entry.hash], b"")?;
+                let text = String::from_utf8_lossy(&text).into_owned();
+                target.ignored = text.split('\0').map(String::from).collect();
+            }
+        }
+        Ok(target)
+    }
+
+    /// What going back to `target` changes, if nothing stands against it.
+    fn compare(&self, target: &Target, now: &Seen) -> Result<Preview> {
+        let then = &target.checkpoint;
+        if let Some(what) = &now.under_way {
+            bail!(Stop::UnderWay(what.clone()));
+        }
+        if now.conflicts {
+            bail!(Stop::Conflicts);
+        }
+        if then.branch != now.branch {
+            bail!(Stop::OtherBranch {
+                then: then.branch.clone(),
+                now: now.branch.clone(),
+            });
+        }
+        if then.sparse || now.sparse {
+            bail!(Stop::Sparse);
+        }
+        let ignores_case = self.ask(&["config", "--bool", "core.ignorecase"])?;
+        let (files, left_alone) = differences(target, now, ignores_case.as_deref() == Some("true"));
+        if let Some(path) = self.in_the_way(&files, now)? {
+            bail!(Stop::InTheWay(path));
+        }
+        let mut staged = Vec::new();
+        if !target.files_only() {
+            let paths: BTreeSet<&String> = target.index.keys().chain(now.index.keys()).collect();
+            let mut paths: Vec<&String> = paths.into_iter().collect();
+            paths.retain(|path| target.index.get(*path) != now.index.get(*path));
+            staged.extend(paths.into_iter().filter(|path| !is_graces(path)).cloned());
+        }
+        let commits_since = match (&then.head, &now.head) {
+            (Some(then), Some(now)) if then != now => Some(format!("{then}..{now}")),
+            (None, Some(now)) => Some(now.clone()),
+            _ => None,
+        };
+        let commits_since = match commits_since {
+            Some(range) => self.git(&["rev-list", "--count", &range], b"")?,
+            None => b"0".to_vec(),
+        };
+        // The names of ignored files say nothing about the person's work.
+        let same = Seen {
+            ignored: Vec::new(),
+            ..now.clone()
+        };
+        let seen = format!(
+            "{} {same:?} {files:?} {staged:?} {left_alone:?}",
+            then.commit
+        );
+        Ok(Preview {
+            checkpoint: then.clone(),
+            files,
+            staged,
+            files_only: target.files_only(),
+            left_alone,
+            head_moved: then.head != now.head,
+            commits_since: String::from_utf8(commits_since)?.trim().parse()?,
+            seen: sha256(seen.as_bytes()),
+        })
+    }
+
+    /// The first file that can't go where it was, because something Grace
+    /// doesn't keep is there.
+    fn in_the_way(&self, files: &[FileChange], now: &Seen) -> Result<Option<String>> {
+        let goes = files.iter().filter(|file| file.what == What::Goes);
+        let goes: BTreeSet<&str> = goes.map(|file| file.path.as_str()).collect();
+        for file in files.iter().filter(|file| file.what != What::Goes) {
+            let mut free = true;
+            // A file where one of its folders was.
+            for (at, _) in file.path.match_indices('/') {
+                let above = &file.path[..at];
+                match fs::symlink_metadata(self.on_disk(above)) {
+                    Ok(found) if found.is_dir() => {}
+                    Ok(_) => {
+                        free = goes.contains(above);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+            // A folder where it was, or a file that isn't kept.
+            if free && Folders::new(&self.root).all_real(&file.path) {
+                free = match fs::symlink_metadata(self.on_disk(&file.path)) {
+                    Ok(found) if found.is_dir() => self.holds_only(&file.path, &goes)?,
+                    Ok(_) => now.files.contains_key(&file.path),
+                    Err(_) => true,
+                };
+            }
+            if !free {
+                return Ok(Some(file.path.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether everything in `folder` is in `goes`.
+    fn holds_only(&self, folder: &str, goes: &BTreeSet<&str>) -> Result<bool> {
+        for entry in fs::read_dir(self.on_disk(folder))? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else {
+                return Ok(false);
+            };
+            let path = format!("{folder}/{name}");
+            let fine = match entry.file_type()?.is_dir() {
+                true => self.holds_only(&path, goes)?,
+                false => goes.contains(path.as_str()),
+            };
+            if !fine {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The steps that change the project. `moves` says how far it came.
+    fn go(
+        &self,
+        target: &Target,
+        now: &Seen,
+        did: &Preview,
+        work: &Work,
+        moves: &mut Moves,
+    ) -> Result<()> {
+        // All that's needed is on disk and checked before the first change.
+        let new = did.files.iter().filter(|file| file.what != What::Goes);
+        let new: Vec<(&str, &Entry)> = new
+            .map(|file| (file.path.as_str(), &target.files[&file.path]))
+            .collect();
+        self.write_out(&new, work)?;
+
+        // A rename takes the file as it is at that moment, and keeps an edit
+        // made since Grace looked.
+        let mut folders = Folders::new(&self.root);
+        for file in did.files.iter().filter(|file| file.what != What::Appears) {
+            if !folders.all_real(&file.path) {
+                bail!(Stop::Changed);
+            }
+            let held = work.before(moves.held.len());
+            match fs::rename(self.on_disk(&file.path), held) {
+                Ok(()) => moves.held.push(file.path.clone()),
+                // One file under two names, where capitals don't count.
+                Err(err) if err.kind() == ErrorKind::NotFound && moves.has_alike(&file.path) => {}
+                Err(err) if err.kind() == ErrorKind::NotFound => bail!(Stop::Changed),
+                Err(err) => {
+                    return Err(err).with_context(|| format!("{} can't be moved", file.path));
+                }
+            }
+        }
+        let held: Vec<PathBuf> = (0..moves.held.len()).map(|n| work.before(n)).collect();
+        let hashes = self.hash_all(&held)?;
+        for (path, hash) in moves.held.iter().zip(hashes) {
+            if now.files[path].hash != hash {
+                bail!(Stop::Changed);
+            }
+        }
+
+        for path in &moves.held {
+            self.clear_empty_above(path);
+        }
+        let olds = moves.held.iter().cloned().enumerate();
+        let olds: BTreeMap<String, usize> = olds.map(|(n, path)| (path, n)).collect();
+        for (n, (path, entry)) in new.iter().enumerate() {
+            let old = olds.get(*path).map(|old| work.before(*old));
+            set_mode(&work.after(n), entry, old.as_deref())?;
+            let to = self.on_disk(path);
+            clear_empty(&to);
+            if let Some(folder) = to.parent() {
+                fs::create_dir_all(folder)
+                    .with_context(|| format!("the folder of {path} can't be made"))?;
+            }
+            if !Folders::new(&self.root).all_real(path) {
+                bail!(Stop::Changed);
+            }
+            put(&work.after(n), &to).with_context(|| format!("{path} can't be written"))?;
+            moves.placed.push((*path).to_string());
+        }
+        self.stage(target, now, did)
+    }
+
+    /// Writes files from git into the work folder, and checks them.
+    fn write_out(&self, files: &[(&str, &Entry)], work: &Work) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let mut git = self.command()?;
+        git.args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut running = git.spawn().context("couldn't start git")?;
+        let mut stdin = running.stdin.take().context("git takes no input")?;
+        let stdout = running.stdout.take().context("git gives no output")?;
+        let asked: String = files
+            .iter()
+            .map(|(_, entry)| entry.hash.clone() + "\n")
+            .collect();
+        let written = std::thread::scope(|scope| {
+            scope.spawn(move || stdin.write_all(asked.as_bytes()));
+            let mut output = BufReader::new(stdout);
+            for (n, (path, entry)) in files.iter().enumerate() {
+                // "3b18e5… blob 12", the bytes, and a line break.
+                let mut about = String::new();
+                output.read_line(&mut about)?;
+                let size = about.trim_end().rsplit_once(" blob ");
+                let size: u64 = match size.and_then(|(_, size)| size.parse().ok()) {
+                    Some(size) => size,
+                    None => bail!("{path} is missing from the checkpoint"),
+                };
+                let mut bytes = output.by_ref().take(size);
+                let to = work.after(n);
+                if entry.mode == LINK {
+                    let mut target = Vec::new();
+                    bytes.read_to_end(&mut target)?;
+                    make_link(target, &to)?;
+                } else {
+                    let mut file = File::create_new(&to)?;
+                    std::io::copy(&mut bytes, &mut file)
+                        .with_context(|| format!("{path} can't be written"))?;
+                }
+                output.read_exact(&mut [0])?;
+            }
+            Ok(())
+        });
+        // When Grace stopped reading, git is still trying to write.
+        if written.is_err() {
+            let _ = running.kill();
+        }
+        running.wait()?;
+        written?;
+        let on_disk: Vec<PathBuf> = (0..files.len()).map(|n| work.after(n)).collect();
+        for ((path, entry), hash) in files.iter().zip(self.hash_all(&on_disk)?) {
+            if entry.hash != hash {
+                bail!("{path} wasn't written as it was");
+            }
+        }
+        Ok(())
+    }
+
+    /// The hashes of files and links.
+    fn hash_all(&self, paths: &[PathBuf]) -> Result<Vec<String>> {
+        let links: Vec<bool> = paths.iter().map(|path| path.is_symlink()).collect();
+        let files = paths.iter().zip(&links).filter(|(_, link)| !**link);
+        let files: Vec<PathBuf> = files.map(|(path, _)| path.clone()).collect();
+        let mut files = self.hash(&files, false)?.into_iter();
+        let mut hashes = Vec::new();
+        for (path, link) in paths.iter().zip(links) {
+            hashes.push(match link {
+                true => self.hash_link(path, false)?,
+                false => files.next().context("git read too few files")?,
+            });
+        }
+        Ok(hashes)
+    }
+
+    /// Sets what's staged, in one step that happens or doesn't. Entries that
+    /// stay the same keep what git knows about them.
+    fn stage(&self, target: &Target, now: &Seen, did: &Preview) -> Result<()> {
+        if did.staged.is_empty() {
+            return Ok(());
+        }
+        let mut index = Entries::new();
+        for line in split(&self.git(&["ls-files", "-t", "-s", "-z"], b"")?) {
+            let listed = Listed::read(line)?.filter(|listed| !is_credentials(&listed.path));
+            if let Some(listed) = listed {
+                index.insert(listed.path, listed.entry);
+            }
+        }
+        if index != now.index {
+            bail!(Stop::Changed);
+        }
+        let none = "0".repeat(did.checkpoint.commit.len());
+        let (mut out, mut set) = (String::new(), String::new());
+        for path in &did.staged {
+            let full = format!("{}{path}", self.prefix);
+            match target.index.get(path) {
+                Some(entry) => set += &format!("{} {}\t{full}\0", entry.mode, entry.hash),
+                None => out += &format!("0 {none}\t{full}\0"),
+            }
+        }
+        let lines = out + &set;
+        self.git(&["update-index", "-z", "--index-info"], lines.as_bytes())?;
+        Ok(())
+    }
+
+    /// Undoes [`Place::go`], as far as it came. Goes on when one file fails.
+    fn put_back(&self, target: &Target, work: &Work, moves: &Moves) -> Result<()> {
+        let mut failed = Vec::new();
+        for (n, path) in moves.placed.iter().enumerate() {
+            match fs::rename(self.on_disk(path), work.after(n)) {
+                Ok(()) => self.clear_empty_above(path),
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => failed.push(format!("{path}: {err}.")),
+            }
+        }
+        for (n, path) in moves.held.iter().enumerate() {
+            let to = self.on_disk(path);
+            let folder = to.parent().unwrap_or(&self.root);
+            if let Err(err) = fs::create_dir_all(folder).and_then(|()| put(&work.before(n), &to)) {
+                failed.push(format!("{path}: {err}."));
+            }
+        }
+        // Someone may have edited one in the moment that it was there.
+        let placed = moves.placed.iter().enumerate();
+        for (n, path) in placed.filter(|(n, _)| work.after(*n).symlink_metadata().is_ok()) {
+            let same = self.hash_all(&[work.after(n)]);
+            if !same.is_ok_and(|hash| hash[0] == target.files[path].hash) {
+                failed.push(format!("{path} was edited meanwhile."));
+            }
+        }
+        match failed.is_empty() {
+            true => Ok(()),
+            false => bail!("{}", failed.join(" ")),
+        }
+    }
+
+    /// Takes away the folders above `path` that are empty now.
+    fn clear_empty_above(&self, path: &str) {
+        let mut path = path;
+        while let Some((folder, _)) = path.rsplit_once('/') {
+            if fs::remove_dir(self.on_disk(folder)).is_err() {
+                break;
+            }
+            path = folder;
+        }
+    }
+
     /// This folder's checkpoints, newest first.
     fn kept(&self) -> Result<Vec<Kept>> {
         let mut all = self.all()?;
@@ -592,6 +1191,255 @@ impl Place {
         all.sort_by_key(|one| std::cmp::Reverse(one.checkpoint.made_ms));
         Ok(all)
     }
+}
+
+/// A file as `git ls-files -t -s -z` lists it.
+struct Listed {
+    path: String,
+    entry: Entry,
+    conflict: bool,
+    /// It isn't meant to be in the folder (a sparse checkout).
+    out_of_folder: bool,
+}
+
+impl Listed {
+    /// "H 100644 3b18e5… 0\tmenu.txt"; `None` when the name isn't Unicode.
+    fn read(line: &[u8]) -> Result<Option<Listed>> {
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Ok(None);
+        };
+        let (about, path) = line.split_once('\t').unwrap_or_default();
+        let [tag, mode, hash, stage] = about.split(' ').collect::<Vec<_>>()[..] else {
+            bail!("git listed a file in a new way");
+        };
+        let (mode, hash) = (mode.to_string(), hash.to_string());
+        Ok(Some(Listed {
+            path: path.to_string(),
+            entry: Entry { mode, hash },
+            conflict: stage != "0",
+            out_of_folder: tag.eq_ignore_ascii_case("s"),
+        }))
+    }
+}
+
+/// How the files differ, and what's left alone.
+fn differences(target: &Target, now: &Seen, ignores_case: bool) -> (Vec<FileChange>, Vec<Skipped>) {
+    let skipped = target.checkpoint.skipped.iter().chain(&now.skipped);
+    let mut left_alone: BTreeSet<Skipped> = skipped.cloned().collect();
+    let skipped: BTreeSet<String> = left_alone.iter().map(|one| one.path.clone()).collect();
+    let ignored = target.ignored.iter();
+    let ignored: BTreeSet<&str> = ignored.map(|path| path.trim_end_matches('/')).collect();
+
+    let mut changes = BTreeMap::new();
+    let paths: BTreeSet<&String> = target.files.keys().chain(now.files.keys()).collect();
+    for path in paths {
+        let what = match (target.files.get(path), now.files.get(path)) {
+            (then, now) if then == now => continue,
+            (Some(_), Some(_)) => What::Changes,
+            (Some(_), None) => What::Appears,
+            (None, _) => What::Goes,
+        };
+        let mut leave = |why| {
+            let path = path.clone();
+            left_alone.insert(Skipped { path, why });
+        };
+        if is_graces(path) {
+            leave(Why::Graces);
+        } else if at_or_above(path).any(|path| skipped.contains(path)) {
+            // It's named already.
+        } else if what == What::Goes && at_or_above(path).any(|path| ignored.contains(path)) {
+            leave(Why::Ignored);
+        } else {
+            changes.insert(path.clone(), what);
+        }
+    }
+    if ignores_case {
+        // Where README.md and Readme.md are one file, taking away the one
+        // takes the other too, so that one is written again.
+        let goes = changes.iter().filter(|(_, what)| **what == What::Goes);
+        let goes: BTreeSet<String> = goes.map(|(path, _)| path.to_lowercase()).collect();
+        for path in target.files.keys() {
+            if goes.contains(&path.to_lowercase()) && now.files.contains_key(path) {
+                changes.insert(path.clone(), What::Changes);
+            }
+        }
+    }
+    let changes = changes.into_iter();
+    (
+        changes
+            .map(|(path, what)| FileChange { path, what })
+            .collect(),
+        left_alone.into_iter().collect(),
+    )
+}
+
+/// `path`, and each folder above it.
+fn at_or_above(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |path| Some(path.rsplit_once('/')?.0))
+}
+
+/// The person's rules are in Grace's folder. One they added because of what
+/// the AI did mustn't go when they go back.
+fn is_graces(path: &str) -> bool {
+    path.starts_with(".grace/")
+}
+
+/// The files that going back moved so far: the ones it took away, and the
+/// ones it put in place.
+#[derive(Default)]
+struct Moves {
+    held: Vec<String>,
+    placed: Vec<String>,
+}
+
+impl Moves {
+    fn has_alike(&self, path: &str) -> bool {
+        let path = path.to_lowercase();
+        self.held.iter().any(|held| held.to_lowercase() == path)
+    }
+}
+
+/// How old a work folder is when whoever made it must have been cut off.
+const STALE: Duration = Duration::from_secs(10 * 60);
+
+fn is_stale(folder: &Path) -> bool {
+    let made = fs::metadata(folder).and_then(|found| found.modified());
+    made.is_ok_and(|made| made.elapsed().is_ok_and(|age| age > STALE))
+}
+
+/// Where the files are that going back moves: those from before, and the new
+/// ones until their turn. It's there only meanwhile, and keeps a second
+/// Grace out.
+struct Work(PathBuf);
+
+impl Work {
+    /// On the project's own disk, since files can't be renamed to another.
+    fn path(place: &Place) -> PathBuf {
+        let above = place.prefix.matches('/').count();
+        let top = place.root.ancestors().nth(above).unwrap_or(&place.root);
+        let inside = fs::symlink_metadata(top.join(".git")).is_ok_and(|found| found.is_dir());
+        match inside {
+            true => top.join(".git").join("grace").join("going-back"),
+            // A worktree or a submodule, with the repository elsewhere.
+            false => place.root.join(WORK),
+        }
+    }
+
+    fn start(place: &Place, now_ms: i64) -> Result<Work> {
+        let path = Work::path(place);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if is_stale(&path) {
+            Work(path.clone()).set_aside(now_ms);
+        }
+        match fs::create_dir(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => bail!(Stop::Busy),
+            Err(err) => return Err(err).context("Grace couldn't make her work folder"),
+        }
+        let work = Work(path);
+        fs::create_dir(work.0.join("before"))?;
+        fs::create_dir(work.0.join("after"))?;
+        Ok(work)
+    }
+
+    fn before(&self, n: usize) -> PathBuf {
+        self.0.join("before").join(n.to_string())
+    }
+
+    fn after(&self, n: usize) -> PathBuf {
+        self.0.join("after").join(n.to_string())
+    }
+
+    /// Everything in it is in a checkpoint, checked by its hash.
+    fn finish(self, now_ms: i64) {
+        if fs::remove_dir_all(&self.0).is_err() {
+            self.set_aside(now_ms);
+        }
+    }
+
+    /// Makes way for the next time, and keeps what's in it.
+    fn set_aside(self, now_ms: i64) -> PathBuf {
+        let name = self.0.file_name().unwrap_or_default().to_string_lossy();
+        let aside = self.0.with_file_name(format!("{name}-{now_ms}"));
+        match fs::rename(&self.0, &aside) {
+            Ok(()) => aside,
+            Err(_) => self.0,
+        }
+    }
+}
+
+/// Moves a file to where there must be none.
+fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    // A rename would replace a file that someone just made there. A second
+    // name for the file can't.
+    if !from.is_symlink() {
+        match fs::hard_link(from, to) {
+            Ok(()) => {
+                let _ = fs::remove_file(from);
+                return Ok(());
+            }
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => return Err(err),
+            // Some disks, such as USB sticks, have no second names.
+            Err(_) => {}
+        }
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
+
+/// Takes away `folder` and the folders in it, when there's no file in any.
+fn clear_empty(folder: &Path) {
+    if !fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()) {
+        return;
+    }
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        clear_empty(&entry.path());
+    }
+    let _ = fs::remove_dir(folder);
+}
+
+/// Who may read and run a new file: as it was for the one it replaces, and a
+/// program if it was one then.
+#[cfg(unix)]
+fn set_mode(file: &Path, entry: &Entry, old: Option<&Path>) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if entry.mode == LINK {
+        return Ok(());
+    }
+    let old = old.and_then(|old| fs::symlink_metadata(old).ok());
+    let like = match old.filter(|old| old.is_file()) {
+        Some(old) => old.permissions(),
+        None => fs::metadata(file)?.permissions(),
+    };
+    let mode = like.mode() & 0o666;
+    let mode = match entry.mode == PROGRAM {
+        // Whoever may read it may run it.
+        true => mode | ((mode & 0o444) >> 2),
+        false => mode,
+    };
+    fs::set_permissions(file, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_mode(_file: &Path, _entry: &Entry, _old: Option<&Path>) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn make_link(target: Vec<u8>, link: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStringExt;
+    let target = std::ffi::OsString::from_vec(target);
+    Ok(std::os::unix::fs::symlink(target, link)?)
+}
+
+#[cfg(not(unix))]
+fn make_link(_target: Vec<u8>, _link: &Path) -> Result<()> {
+    bail!("the checkpoint holds a link, and Grace makes none on Windows")
 }
 
 /// What the folder that Grace works in while going back is called, in a
@@ -832,4 +1680,171 @@ fn is_credentials(path: &str) -> bool {
         || folders.split('/').any(|folder| {
             SECRET_FOLDERS.contains(&folder) || paths::is_credential_file(Path::new(folder))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A repository with two files that an AI changed since the checkpoint.
+    fn messy() -> (tempfile::TempDir, Place, String) {
+        let temp = tempfile::tempdir().unwrap();
+        let made = process::command("git")
+            .args(["init", "-q", "-b", "main"])
+            .arg(temp.path())
+            .status();
+        assert!(made.unwrap().success());
+        for name in ["a.txt", "b.txt"] {
+            fs::write(temp.path().join(name), "then\n").unwrap();
+        }
+        let id = make(temp.path(), Reason::Asked, 1).unwrap().id;
+        for name in ["a.txt", "b.txt"] {
+            fs::write(temp.path().join(name), "now\n").unwrap();
+        }
+        let place = Place::open(temp.path()).unwrap();
+        (temp, place, id)
+    }
+
+    fn read(place: &Place, name: &str) -> String {
+        fs::read_to_string(place.on_disk(name)).unwrap()
+    }
+
+    /// Goes back, with `meanwhile` between Grace's last look and her first
+    /// change.
+    fn interrupted(
+        place: &Place,
+        id: &str,
+        meanwhile: impl Fn(),
+    ) -> (Result<()>, Result<()>, Work) {
+        let target = place.target(id).unwrap();
+        let now = place.look(true, &target.paths()).unwrap();
+        let did = place.compare(&target, &now).unwrap();
+        meanwhile();
+        let work = Work::start(place, 2).unwrap();
+        let mut moves = Moves::default();
+        let went = place.go(&target, &now, &did, &work, &mut moves);
+        let back = place.put_back(&target, &work, &moves);
+        (went, back, work)
+    }
+
+    #[test]
+    fn an_edit_at_the_last_moment_is_kept() {
+        let (_temp, place, id) = messy();
+        let edit = || fs::write(place.on_disk("b.txt"), "saved just now\n").unwrap();
+        let (went, back, _work) = interrupted(&place, &id, edit);
+        let why = went.unwrap_err().downcast::<Stop>().unwrap();
+        assert_eq!(why, Stop::Changed);
+        back.unwrap();
+        assert_eq!(read(&place, "a.txt"), "now\n");
+        assert_eq!(read(&place, "b.txt"), "saved just now\n");
+    }
+
+    #[test]
+    fn a_file_deleted_at_the_last_moment_stops_it() {
+        let (_temp, place, id) = messy();
+        let delete = || fs::remove_file(place.on_disk("b.txt")).unwrap();
+        let (went, back, _work) = interrupted(&place, &id, delete);
+        assert!(went.unwrap_err().is::<Stop>());
+        back.unwrap();
+        assert_eq!(read(&place, "a.txt"), "now\n");
+        assert!(!place.on_disk("b.txt").exists());
+    }
+
+    #[test]
+    fn a_checkpoint_with_a_missing_file_changes_nothing() {
+        let (_temp, place, id) = messy();
+        let mut target = place.target(&id).unwrap();
+        let now = place.look(true, &target.paths()).unwrap();
+        let did = place.compare(&target, &now).unwrap();
+        target.files.get_mut("b.txt").unwrap().hash = "1".repeat(40);
+        let work = Work::start(&place, 2).unwrap();
+        let mut moves = Moves::default();
+        let went = place.go(&target, &now, &did, &work, &mut moves);
+        assert!(went.unwrap_err().to_string().contains("b.txt is missing"));
+        assert!(moves.held.is_empty() && moves.placed.is_empty());
+        assert_eq!(read(&place, "a.txt"), "now\n");
+    }
+
+    /// An edit to a file that was put in place, before it's taken back.
+    #[test]
+    fn putting_back_never_throws_away_an_edit() {
+        let (_temp, place, id) = messy();
+        let target = place.target(&id).unwrap();
+        let now = place.look(true, &target.paths()).unwrap();
+        let did = place.compare(&target, &now).unwrap();
+        let work = Work::start(&place, 2).unwrap();
+        let mut moves = Moves::default();
+        place.go(&target, &now, &did, &work, &mut moves).unwrap();
+        assert_eq!(read(&place, "a.txt"), "then\n");
+        fs::write(place.on_disk("a.txt"), "edited in between\n").unwrap();
+
+        let back = place.put_back(&target, &work, &moves);
+        assert!(back.unwrap_err().to_string().contains("a.txt was edited"));
+        assert_eq!(read(&place, "a.txt"), "now\n");
+        let kept = work.set_aside(3);
+        let edited = fs::read_to_string(kept.join("after").join("0")).unwrap();
+        assert_eq!(edited, "edited in between\n");
+    }
+
+    #[test]
+    fn a_file_is_never_put_over_another() {
+        let temp = tempfile::tempdir().unwrap();
+        let (from, to) = (temp.path().join("from"), temp.path().join("to"));
+        fs::write(&from, "new").unwrap();
+        fs::write(&to, "someone's").unwrap();
+        assert!(put(&from, &to).is_err());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "someone's");
+        assert!(from.exists());
+    }
+
+    /// On Windows and most Macs, `README.md` and `Readme.md` are one file.
+    #[test]
+    fn a_name_that_only_changed_its_capitals_is_written_again() {
+        let entry = || Entry {
+            mode: FILE.into(),
+            hash: "1".into(),
+        };
+        let (_temp, place, id) = messy();
+        let mut target = place.target(&id).unwrap();
+        target.files = Entries::from([("Readme.md".into(), entry())]);
+        let mut now = place.look(false, &BTreeSet::new()).unwrap();
+        let both = ["README.md", "Readme.md"];
+        now.files = both.map(|name| (name.to_string(), entry())).into();
+        let (changes, _) = differences(&target, &now, true);
+        let changes: Vec<_> = changes.iter().map(|one| (&*one.path, one.what)).collect();
+        assert_eq!(
+            changes,
+            [("README.md", What::Goes), ("Readme.md", What::Changes)]
+        );
+    }
+
+    #[test]
+    fn windows_paths_are_given_to_git_in_its_own_form() {
+        assert_eq!(plain(r"\\?\C:\Café\a.txt"), "C:/Café/a.txt");
+        assert_eq!(plain(r"\\?\UNC\nas\work\a.txt"), "//nas/work/a.txt");
+    }
+
+    #[test]
+    fn credentials_are_known_by_name_alone() {
+        for path in [
+            ".env",
+            "api/.ENV.production",
+            ".env/inside",
+            "deploy/server.KEY",
+            ".aws/config",
+            "home/.ssh/known_hosts",
+            "id_ed25519",
+        ] {
+            assert!(is_credentials(path), "{path}");
+        }
+        for path in [
+            "src/env.rs",
+            "keyboard.js",
+            "docs/keys.md",
+            "id_rsa.md",
+            "awsome/a",
+        ] {
+            assert!(!is_credentials(path), "{path}");
+        }
+    }
 }
