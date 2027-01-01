@@ -1698,3 +1698,142 @@ fn the_brief_names_no_files_as_changed() {
     let brief = checkpoints::brief(&folder, &preview, Some(&card), NOW).unwrap();
     assert!(!brief.contains("broken.js"), "{brief}");
 }
+
+// ---- From the review of the joined parts (2027-01-01) ----
+
+/// Git takes these for its own folder on some disks. It leaves them out of a
+/// tree with only a warning.
+#[test]
+fn a_file_that_git_refuses_to_keep_is_named_and_left_alone() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "changed\n");
+    let names: &[&str] = match cfg!(windows) {
+        true => &["git~1"],
+        false => &["git~1", ".git.", "vendor/.git /config"],
+    };
+    for name in names {
+        repo.write(name, "precious\n");
+    }
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    for name in names {
+        assert!(!preview.files.iter().any(|file| file.path == *name));
+        let left = preview.left_alone.iter().find(|one| one.path == *name);
+        assert_eq!(left.unwrap().why, Why::Name, "{name}");
+    }
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+    for name in names {
+        assert_eq!(repo.read(name), "precious\n");
+    }
+    let named = checkpoints::make(&repo.dir, Reason::Asked, NOW + 2 * MINUTE).unwrap();
+    assert_eq!(named.skipped.len(), names.len());
+}
+
+/// As a power cut can leave it: git syncs nothing by itself.
+#[test]
+fn one_damaged_checkpoint_does_not_hide_the_others() {
+    let repo = Repo::new();
+    let good = repo.make();
+    repo.write("menu.txt", "changed\n");
+    let bad = checkpoints::make(&repo.dir, Reason::Asked, NOW + MINUTE).unwrap();
+    let (folder, rest) = bad.commit.split_at(2);
+    let object = repo.path(&format!(".git/objects/{folder}/{rest}"));
+    fs::remove_file(&object).unwrap();
+    fs::write(&object, "").unwrap();
+
+    let ids = || -> Vec<String> {
+        let list = checkpoints::list(&repo.dir).unwrap();
+        list.into_iter().map(|one| one.id).collect()
+    };
+    assert_eq!(ids(), std::slice::from_ref(&good.id));
+    assert_eq!(checkpoints::prune(&repo.dir, NOW + DAY).unwrap(), 0);
+    assert!(repo.git(&["show-ref"]).contains(&bad.id), "kept for now");
+    go_back(&repo, &good.id);
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+
+    // Also when it's gone altogether, where the person's own `git gc` would
+    // fail for as long as something names it.
+    fs::remove_file(&object).unwrap();
+    assert_eq!(checkpoints::prune(&repo.dir, NOW + 8 * DAY).unwrap(), 1);
+    assert!(!repo.git(&["show-ref"]).contains(&bad.id));
+    repo.git(&["gc", "-q"]);
+    assert!(ids().contains(&good.id));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_whose_file_changes_stays_the_same_folder() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let repo = Repo::new();
+    repo.write("private/notes.txt", "then\n");
+    let folder = repo.path("private");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let made = repo.make();
+    repo.write("private/notes.txt", "now\n");
+    repo.write("new/only.txt", "new\n");
+    let about = || {
+        let found = fs::metadata(&folder).unwrap();
+        (found.ino(), found.mode() & 0o777)
+    };
+    let before = about();
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("private/notes.txt"), "then\n");
+    assert_eq!(about(), before);
+    assert!(!repo.has("new"), "an empty folder still goes");
+}
+
+/// Root can look into every folder, so this says nothing there.
+#[cfg(unix)]
+#[test]
+fn files_in_a_folder_that_lets_nobody_in_are_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    let folder = repo.path("src");
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o600);
+    let locked = fs::symlink_metadata(repo.path("src/app.js")).is_err();
+    let made = checkpoints::make(&repo.dir, Reason::Asked, NOW);
+    mode(0o755);
+    if locked {
+        let skipped = made.unwrap().skipped;
+        let found = skipped.iter().find(|one| one.path == "src/app.js");
+        assert_eq!(found.unwrap().why, Why::Unreadable);
+    }
+}
+
+/// A repository copied from Windows or a Mac says that capitals don't count.
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_differ_in_capitals_are_both_kept_where_they_are_two_files() {
+    let repo = Repo::new();
+    repo.git(&["config", "core.ignorecase", "true"]);
+    repo.write("MENU.txt", "another\n");
+    let made = repo.make();
+    assert_eq!(repo.held(&made.commit, "files/MENU.txt"), "another\n");
+    repo.remove("MENU.txt");
+    go_back(&repo, &made.id);
+    assert_eq!(repo.read("MENU.txt"), "another\n");
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+}
+
+#[test]
+fn what_git_was_told_to_take_no_notice_of_stays_so() {
+    let repo = Repo::new();
+    repo.write("other.txt", "one\n");
+    repo.commit("More");
+    for name in ["menu.txt", "other.txt"] {
+        repo.write(name, "staged\n");
+    }
+    repo.git(&["add", "-A"]);
+    let made = repo.make();
+    repo.git(&["reset", "-q"]);
+    repo.git(&["update-index", "--skip-worktree", "menu.txt"]);
+    repo.git(&["update-index", "--assume-unchanged", "other.txt"]);
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert_eq!(preview.staged, ["menu.txt", "other.txt"]);
+    go_back(&repo, &made.id);
+    let listed = repo.git(&["ls-files", "-v"]);
+    assert!(listed.contains("S menu.txt"), "{listed}");
+    assert!(listed.contains("h other.txt"), "{listed}");
+}

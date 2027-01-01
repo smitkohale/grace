@@ -708,3 +708,25 @@ fn no_database_is_needed() {
         "nothing until it's on"
     );
 }
+
+/// Its files are still missing after going back to something else.
+#[test]
+fn going_back_elsewhere_does_not_hide_a_restore_that_was_cut_off() {
+    let mut s = setup();
+    let first = s.switch(true).checkpoint.unwrap();
+    s.write("extra.txt", "mine\n");
+    let held = checkpoints::make(&s.folder, Reason::BeforeRestore, ms(NOW)).unwrap();
+    let work = s.folder.join(".git/grace/going-back");
+    fs::create_dir_all(work.join("before")).unwrap();
+    fs::write(work.join("undo"), &held.id).unwrap();
+    fs::rename(s.folder.join("extra.txt"), work.join("before/0")).unwrap();
+    s.write("menu.txt", "coffee\n");
+
+    s.back(&first.id);
+    assert_eq!(s.read("menu.txt"), "tea\n");
+    let left = s.state().cut_off.unwrap();
+    assert_eq!(left.bring_back.as_deref(), Some(&*held.id));
+    s.back(&held.id);
+    assert_eq!(s.read("extra.txt"), "mine\n");
+    assert_eq!(s.state().cut_off, None);
+}
