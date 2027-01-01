@@ -221,7 +221,7 @@ fn says_what_the_ai_still_knew() {
     let plan = plan(&rules());
     let mut ai = StandIn::new("1. R1\n2. R3\n3. don't know");
     let done = quick::run(&plan, &plan.cost, &mut ai).unwrap();
-    assert_eq!(ai.asked, [plan.prompt.clone()]);
+    assert_eq!(ai.asked, [plan.prompt.as_str()]);
     assert_eq!((done.right, done.answers.len()), (1, 3));
     assert_eq!(done.missed, ["R2", "R3"]);
     assert_eq!(done.tokens, Some(1234));
