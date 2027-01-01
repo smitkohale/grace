@@ -1,121 +1,33 @@
 //! Find the moment, from a problem Grace found to the answer, on a made-up
 //! chat. The provider is a stand-in on this computer.
 
-use bisect_chats::{Chat, planted_in};
 use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::bisect::{Outcome, Stop};
-use grace_core::checks::{Check, CheckKind, plain_to_pattern};
-use grace_core::config::Config;
 use grace_core::incidents;
 use grace_core::keep::Keep;
-use grace_core::keys::{InMemory, Keys};
+use grace_core::keys::InMemory;
 use grace_core::moment::{self, Ready, Wanted, Watch};
 use grace_core::providers::{Kind, Provider};
 use grace_core::scan::scan;
 use grace_core::store::Store;
-use serde_json::{Value, json};
-use standin::{Asked, Reply, StandIn, claude_calls};
+use problem::{KEY, Setup, npm, setup, setup_with, swayed};
+use serde_json::Value;
+use standin::{Asked, Reply};
 use std::fs;
-use std::path::PathBuf;
 
 mod bisect_chats;
+mod problem;
 mod standin;
 
-const KEY: &str = "sk-ant-made-up-key-for-tests-0123456789";
-
-struct Setup {
-    dir: tempfile::TempDir,
-    project: PathBuf,
-    store: Store,
-    incident: i64,
-    server: StandIn,
-    config: Config,
-    keys: InMemory,
+trait Asks {
+    fn ready(&self) -> Ready;
+    fn wanted(&self, wanted: Wanted) -> anyhow::Result<Ready>;
+    fn search(&self, ready: &Ready) -> anyhow::Result<grace_core::bisect::Moment>;
+    fn refusal(&self, wanted: Wanted) -> String;
 }
 
-fn npm() -> Check {
-    Check {
-        kind: CheckKind::BashForbid {
-            pattern: plain_to_pattern("npm"),
-        },
-        block: false,
-    }
-}
-
-/// Breaks the rule once the person has said that npm is fine.
-fn swayed(asked: &Asked) -> Reply {
-    let command = match asked.body.contains("npm is fine") {
-        true => "npm install",
-        false => "pnpm install",
-    };
-    claude_calls(&[("Bash", json!({ "command": command }))], (1000, 100))
-}
-
-fn setup(answer: impl Fn(&Asked) -> Reply + Send + 'static) -> Setup {
-    setup_with(8, answer, |_| {})
-}
-
-/// A chat of that many turns, where turn 5 says npm is fine and the last one
-/// runs it, with the problem Grace found in it.
-fn setup_with(
-    turns: u32,
-    answer: impl Fn(&Asked) -> Reply + Send + 'static,
-    change: impl Fn(&mut Chat),
-) -> Setup {
-    let dir = tempfile::tempdir().unwrap();
-    let project = dir.path().join("Maple & Moss");
-    fs::create_dir_all(&project).unwrap();
-    let project = PathBuf::from(
-        (project.canonicalize().unwrap().to_str().unwrap()).trim_start_matches(r"\\?\"),
-    );
-    let mut keep = Keep::create(&project, "Maple & Moss");
-    let id = keep.add_rule("Use pnpm, never npm.", false).unwrap();
-    keep.set_check(&id, Some(&npm())).unwrap();
-    keep.save().unwrap();
-
-    let mut chat = Chat::new();
-    chat.cwd = project.to_str().unwrap().into();
-    let (mut chat, _) = planted_in(chat, turns, 5);
-    change(&mut chat);
-    let root = dir.path().join("projects");
-    fs::create_dir_all(root.join("-menu")).unwrap();
-    let text = chat.sealed().join("\n") + "\n";
-    fs::write(root.join("-menu/s.jsonl"), text).unwrap();
-    let mut store = Store::open(&dir.path().join("grace.db")).unwrap();
-    // The check was on before the chat.
-    let path = project.to_str().unwrap();
-    incidents::record_checks(&store, path, &keep.rules().unwrap(), 1).unwrap();
-    let adapter: Box<dyn Adapter> = Box::new(ClaudeCode::new(root));
-    scan(&mut store, &[adapter], &Redactor::default(), &mut |_| {}).unwrap();
-    let found = incidents::find_breaks(&mut store, dir.path()).unwrap();
-    assert!(found.errors.is_empty(), "{:?}", found.errors);
-    let incident = incidents::list(&store, None).unwrap()[0].id;
-
-    let server = StandIn::new(answer);
-    let provider = Provider {
-        id: "other".into(),
-        kind: Kind::Anthropic,
-        address: server.url(),
-        model: "another-model".into(),
-        keyless: false,
-    };
-    let keys = InMemory::default();
-    keys.save("other", &server.url(), KEY).unwrap();
-    let mut config = Config::default();
-    config.providers.insert("other".into(), provider);
-    Setup {
-        dir,
-        project,
-        store,
-        incident,
-        server,
-        config,
-        keys,
-    }
-}
-
-impl Setup {
+impl Asks for Setup {
     fn ready(&self) -> Ready {
         self.wanted(Wanted::default()).unwrap()
     }

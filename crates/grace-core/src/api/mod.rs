@@ -31,6 +31,7 @@ mod handoffs;
 mod incidents;
 mod left_off;
 mod memory;
+mod moment;
 mod ollama;
 mod packs;
 mod providers;
@@ -95,6 +96,8 @@ struct AppState {
     scan: Mutex<ScanJob>,
     /// Ask Grace's answers that are on their way.
     answers: chat::Answers,
+    /// Searches for the moment an AI was going to break a rule.
+    searches: moment::Searches,
     /// The Ollama proxy, which runs beside the API when it's on.
     ollama: crate::ollama_switch::Switch,
     /// What the browser extension talks to, on an address of its own.
@@ -142,6 +145,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         opts,
         scan: Mutex::new(ScanJob::default()),
         answers: chat::Answers::default(),
+        searches: moment::Searches::default(),
     });
     beside::start(&state);
     Router::new()
@@ -272,6 +276,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         )
         .route("/api/incidents/{id}/report", post(incidents::save_report))
         .merge(safe_stop::routes())
+        .merge(moment::routes())
         .fallback(ui_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

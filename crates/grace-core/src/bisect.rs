@@ -178,7 +178,7 @@ impl Points {
 
     /// Where a search begins, when there's anything to replay.
     pub fn first(&self) -> Option<usize> {
-        (!self.ready.is_empty()).then(|| self.ready.len() / 2)
+        (!self.ready.is_empty()).then_some(self.ready.len() / 2)
     }
 
     /// How long a point's system prompt, tools and messages are together.
