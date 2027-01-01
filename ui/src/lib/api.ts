@@ -1,7 +1,15 @@
 // Client for Grace's local API. In the desktop app the address and token come
 // from the app itself; under `grace serve` the token arrives in the URL fragment.
 
-export type ToolId = "claude_code" | "codex" | "antigravity" | "ollama" | "cursor";
+export type ToolId =
+  | "claude_code"
+  | "codex"
+  | "antigravity"
+  | "ollama"
+  | "cursor"
+  | "chatgpt"
+  | "claude"
+  | "gemini";
 
 export interface ToolStatus {
   tool: ToolId;

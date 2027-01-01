@@ -187,7 +187,8 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
-fn yes(ask: &str) -> Result<bool> {
+/// Whether the person says yes. Nobody there to ask means no.
+pub(crate) fn yes(ask: &str) -> Result<bool> {
     let answer = line(ask)?.unwrap_or_default().to_lowercase();
     Ok(matches!(answer.as_str(), "y" | "yes"))
 }

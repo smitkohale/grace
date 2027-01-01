@@ -1,6 +1,6 @@
 //! Stable fingerprints for telling content versions apart: instruction text, the
-//! first bytes of a session file (FNV-1a, 64-bit), and a hook as Codex knows it
-//! (SHA-256). Grace keeps no secrets with them.
+//! first bytes of a session file (FNV-1a, 64-bit), a hook as Codex knows it, and
+//! messages and requests as Claude Code does (SHA-256). Grace keeps no secrets with them.
 
 pub fn fnv1a64(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -13,6 +13,73 @@ pub fn fnv1a64(bytes: &[u8]) -> String {
 
 /// SHA-256, as FIPS 180-4 describes it.
 pub fn sha256(bytes: &[u8]) -> String {
+    let mut hash = Sha256::default();
+    hash.update(bytes);
+    hash.finish()
+}
+
+/// SHA-256 of bytes that come in parts. A copy can go on from where it was, so
+/// what two texts begin with is only read once.
+#[derive(Clone)]
+pub(crate) struct Sha256 {
+    hash: [u32; 8],
+    /// What doesn't fill a block yet.
+    rest: [u8; 64],
+    length: u64,
+}
+
+impl Default for Sha256 {
+    fn default() -> Sha256 {
+        Sha256 {
+            // The square roots of the first 8 primes.
+            hash: [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ],
+            rest: [0; 64],
+            length: 0,
+        }
+    }
+}
+
+impl Sha256 {
+    pub(crate) fn update(&mut self, mut bytes: &[u8]) {
+        let held = (self.length % 64) as usize;
+        self.length += bytes.len() as u64;
+        if held > 0 {
+            let (fill, after) = bytes.split_at(bytes.len().min(64 - held));
+            self.rest[held..held + fill.len()].copy_from_slice(fill);
+            if held + fill.len() < 64 {
+                return;
+            }
+            let block = self.rest;
+            add_blocks(&mut self.hash, &block);
+            bytes = after;
+        }
+        let (blocks, rest) = bytes.split_at(bytes.len() / 64 * 64);
+        add_blocks(&mut self.hash, blocks);
+        self.rest[..rest.len()].copy_from_slice(rest);
+    }
+
+    pub(crate) fn finish(mut self) -> String {
+        let bits = self.length * 8;
+        self.update(&[0x80]);
+        while self.length % 64 != 56 {
+            self.update(&[0]);
+        }
+        self.update(&bits.to_be_bytes());
+        self.hash.iter().map(|word| format!("{word:08x}")).collect()
+    }
+}
+
+/// Takes whole blocks of 64 bytes into `hash`.
+fn add_blocks(hash: &mut [u32; 8], blocks: &[u8]) {
     /// The first 32 bits after the point of the cube roots of the first 64
     /// primes.
     const K: [u32; 64] = [
@@ -81,24 +148,7 @@ pub fn sha256(bytes: &[u8]) -> String {
         0xbef9_a3f7,
         0xc671_78f2,
     ];
-    // The square roots of the first 8.
-    let mut hash: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-    let mut padded = bytes.to_vec();
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend((bytes.len() as u64 * 8).to_be_bytes());
-    for block in padded.as_chunks::<64>().0 {
+    for block in blocks.as_chunks::<64>().0 {
         let mut w = [0_u32; 64];
         for (word, four) in w.iter_mut().zip(block.as_chunks::<4>().0) {
             *word = u32::from_be_bytes(*four);
@@ -112,7 +162,7 @@ pub fn sha256(bytes: &[u8]) -> String {
                 .wrapping_add(w[t - 7])
                 .wrapping_add(b);
         }
-        let mut v = hash;
+        let mut v = *hash;
         for t in 0..64 {
             let [a, b, c, _, e, f, g, h] = v;
             let mixed = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
@@ -129,7 +179,6 @@ pub fn sha256(bytes: &[u8]) -> String {
             *sum = sum.wrapping_add(last);
         }
     }
-    hash.iter().map(|word| format!("{word:08x}")).collect()
 }
 
 #[cfg(test)]
@@ -140,6 +189,21 @@ mod tests {
     fn known_values() {
         assert_eq!(fnv1a64(b""), "cbf29ce484222325");
         assert_eq!(fnv1a64(b"a"), "af63dc4c8601ec8c");
+    }
+
+    #[test]
+    fn a_hash_in_parts_is_the_same_as_in_one() {
+        let text: Vec<u8> = (0..=255).cycle().take(1000).collect();
+        for cuts in [[0, 0], [1, 64], [63, 65], [64, 128], [200, 999]] {
+            let mut parts = Sha256::default();
+            parts.update(&text[..cuts[0]]);
+            parts.update(&text[cuts[0]..cuts[1]]);
+            // Going on from a copy leaves the first as it was.
+            let mut other = parts.clone();
+            other.update(b"other");
+            parts.update(&text[cuts[1]..]);
+            assert_eq!(parts.finish(), sha256(&text), "{cuts:?}");
+        }
     }
 
     /// From NIST's examples, and at the lengths where the padding changes.

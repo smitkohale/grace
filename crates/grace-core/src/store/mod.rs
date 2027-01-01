@@ -481,6 +481,19 @@ impl Store {
             .optional()?)
     }
 
+    /// When an AI last worked in the project. A chat saved from a web page is no
+    /// work there: it has no tasks, and no rules reach it.
+    pub fn last_worked(&self, project_id: i64) -> Result<Option<String>> {
+        let web = ToolId::ALL.iter().filter(|tool| tool.is_web());
+        let web: Vec<String> = web.map(|tool| format!("'{}'", tool.as_str())).collect();
+        let sql = format!(
+            "SELECT MAX(last_active_at) FROM sessions WHERE project_id = ?1 AND tool NOT IN ({})",
+            web.join(", ")
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        Ok(statement.query_row([project_id], |row| row.get(0))?)
+    }
+
     /// A session with its context changes and up to `limit` events after `after_seq`.
     pub fn session_detail(
         &self,
@@ -920,5 +933,57 @@ mod tests {
         );
         assert_eq!(project_name("/home/test/api/"), "api");
         assert_eq!(like_pattern("50%_off"), r"%50\%\_off%");
+    }
+
+    /// Every table and index, as SQLite keeps them.
+    fn schema(conn: &Connection) -> Vec<(String, String)> {
+        let mut query = conn
+            .prepare("SELECT name, COALESCE(sql, '') FROM sqlite_schema ORDER BY name")
+            .unwrap();
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        rows.unwrap().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn a_database_from_m5_goes_up_to_the_newest_and_keeps_what_it_had() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grace.db");
+        let old = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..10] {
+            old.execute_batch(sql).unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO projects (id, path, name) VALUES (7, '/home/test/shop', 'shop');
+             INSERT INTO sessions (id, tool, session_id, source_file, project_id)
+                 VALUES (3, 'claude_code', 's1', '/home/test/s1.jsonl', 7);
+             PRAGMA user_version = 10;",
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        let kept: (String, String) = store
+            .conn
+            .query_row(
+                "SELECT s.session_id, p.name FROM sessions s JOIN projects p ON p.id = s.project_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("s1".to_string(), "shop".to_string()));
+
+        // What M6 and M7 each added is there, as in a new database.
+        let schema = schema(&store.conn);
+        for table in [
+            "profile",
+            "proxy_requests",
+            "browsers",
+            "memory_findings",
+            "quick_checks",
+        ] {
+            assert!(schema.iter().any(|(name, _)| name == table), "{table}");
+        }
+        assert_eq!(schema, self::schema(&Store::open_in_memory().unwrap().conn));
     }
 }

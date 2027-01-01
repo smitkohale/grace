@@ -391,20 +391,9 @@ pub fn states(codex_home: &Path, grace_home: &Path) -> HookStates {
     let written = fs::metadata(&file).and_then(|file| file.modified()).ok();
     let written = written.and_then(timefmt::system_time_ms);
     let state = |hook: Hook| {
-        let Some((place, trusted)) = find(&root, &hook) else {
-            return HookState::Off;
-        };
-        let known = known(&settings, &file, &place);
-        let says = |key: &str| known.and_then(|known| known.get(key));
-        if hooks_are_off(&settings) || says("enabled").and_then(Item::as_bool) == Some(false) {
-            HookState::SwitchedOff
-        } else if says("trusted_hash").and_then(Item::as_str) == Some(trusted.as_str())
-            || written.is_some_and(|written| has_run(&hook, grace_home, written))
-        {
-            HookState::On
-        } else {
-            HookState::Waiting
-        }
+        let names = (hook.event, hook.key);
+        let ran = || written.is_some_and(|written| has_run(&hook, grace_home, written));
+        state_in(&settings, &file, &root, names, &is_graces, &ran)
     };
     HookStates {
         pre_tool_use: state(PRE_TOOL_USE),
@@ -412,23 +401,69 @@ pub fn states(codex_home: &Path, grace_home: &Path) -> HookStates {
     }
 }
 
+/// The same for the hook with these names of its event that `own` picks, which
+/// touches the file `ran` each time it runs.
+pub(crate) fn state_of(
+    codex_home: &Path,
+    root: &Map<String, Value>,
+    names: (&str, &str),
+    own: &dyn Fn(&Value) -> bool,
+    ran: &Path,
+) -> HookState {
+    let file = hooks_path(codex_home);
+    let settings = fs::read_to_string(codex_home.join("config.toml")).ok();
+    let settings: DocumentMut = settings
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_default();
+    let changed = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
+    let has_run =
+        || matches!((changed(ran), changed(&file)), (Some(ran), Some(file)) if ran > file);
+    state_in(&settings, &file, root, names, own, &has_run)
+}
+
+fn state_in(
+    settings: &DocumentMut,
+    file: &Path,
+    root: &Map<String, Value>,
+    names: (&str, &str),
+    own: &dyn Fn(&Value) -> bool,
+    has_run: &dyn Fn() -> bool,
+) -> HookState {
+    let Some((place, trusted)) = find(root, names, own) else {
+        return HookState::Off;
+    };
+    let known = known(settings, file, &place);
+    let says = |key: &str| known.and_then(|known| known.get(key));
+    if hooks_are_off(settings) || says("enabled").and_then(Item::as_bool) == Some(false) {
+        HookState::SwitchedOff
+    } else if says("trusted_hash").and_then(Item::as_str) == Some(trusted.as_str()) || has_run() {
+        HookState::On
+    } else {
+        HookState::Waiting
+    }
+}
+
 /// Where Grace's hook is, as Codex names the place, and what Codex's settings
 /// say beside it once it's trusted.
-fn find(root: &Map<String, Value>, hook: &Hook) -> Option<(String, String)> {
-    let groups = groups(root, hook.event).iter().enumerate();
+fn find(
+    root: &Map<String, Value>,
+    (event, key): (&str, &str),
+    is_own: &dyn Fn(&Value) -> bool,
+) -> Option<(String, String)> {
+    let groups = groups(root, event).iter().enumerate();
     groups
         .flat_map(|(n, group)| group_hooks(group).enumerate().map(move |at| (n, group, at)))
-        .find(|(_, _, (_, own))| is_graces(own))
+        .find(|(_, _, (_, own))| is_own(own))
         .map(|(group_no, group, (hook_no, own))| {
-            let place = format!("{}:{group_no}:{hook_no}", hook.key);
-            (place, fingerprint(hook.key, &group["matcher"], own))
+            let place = format!("{key}:{group_no}:{hook_no}");
+            (place, fingerprint(key, &group["matcher"], own))
         })
 }
 
 /// Codex's fingerprint of a hook: of its JSON with every key in order.
 fn fingerprint(event: &str, matcher: &Value, hook: &Value) -> String {
     let mut own = Map::new();
-    own.insert("async".into(), json!(false));
+    own.insert("async".into(), json!(hook["async"] == true));
     for key in ["command", "statusMessage", "timeout"] {
         if let Some(value) = hook.get(key) {
             own.insert(key.into(), value.clone());

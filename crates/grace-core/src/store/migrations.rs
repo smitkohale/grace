@@ -322,4 +322,111 @@ pub const MIGRATIONS: &[&str] = &[
         changes TEXT NOT NULL DEFAULT '[]'
     );
     ",
+    // v11 (M6): what web chats and apps that use Ollama need. Their chats are
+    // sessions like any other, read from a transcript Grace writes herself.
+    r"
+    -- What the person lets Grace say about them in context packs.
+    CREATE TABLE profile (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        text TEXT NOT NULL,
+        approved_at TEXT NOT NULL
+    );
+
+    CREATE TABLE saved_chats (
+        session_ref INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        -- A web chat's page, without its query.
+        url TEXT,
+        -- A fingerprint of each message, to tell which chat a request to
+        -- Ollama goes on with: a JSON list.
+        messages TEXT NOT NULL DEFAULT '[]'
+    );
+
+    -- What each request to Ollama held, and how much of it the model got.
+    CREATE TABLE proxy_requests (
+        id INTEGER PRIMARY KEY,
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        path TEXT NOT NULL,
+        model TEXT NOT NULL,
+        size_low INTEGER NOT NULL,
+        size_high INTEGER NOT NULL,
+        window INTEGER,
+        window_source TEXT,
+        largest INTEGER,
+        fit TEXT NOT NULL,
+        refuses INTEGER NOT NULL,
+        -- A JSON list of {id, text, certain}.
+        rules_at_risk TEXT NOT NULL
+    );
+    CREATE INDEX proxy_requests_session ON proxy_requests(session_ref);
+
+    -- The cut rules the person was told about, so each chat tells them once.
+    CREATE TABLE proxy_told (
+        session_ref INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        rule_id TEXT NOT NULL,
+        told_at TEXT NOT NULL,
+        PRIMARY KEY (session_ref, rule_id)
+    ) WITHOUT ROWID;
+
+    -- The browsers whose extension may talk to Grace.
+    CREATE TABLE browsers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        -- SHA-256 of a random 256-bit token. Grace doesn't keep the token.
+        token_hash TEXT NOT NULL UNIQUE,
+        paired_at TEXT NOT NULL
+    );
+    ",
+    // v12 (M7): what the Memory check has seen and found, and how the Quick
+    // checks went. No words from a memory or an AI, only which ones. An entry
+    // can be in several projects: some memories are shared.
+    r"
+    CREATE TABLE memory_checks (
+        project_path TEXT PRIMARY KEY,
+        -- Stands for the rules it compared with. Others mean comparing all.
+        rules TEXT NOT NULL,
+        checked_at TEXT NOT NULL
+    );
+
+    CREATE TABLE memory_entries (
+        project_path TEXT NOT NULL,
+        key TEXT NOT NULL,
+        source TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        PRIMARY KEY (project_path, key)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE memory_findings (
+        project_path TEXT NOT NULL,
+        key TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        -- Stands for the rule's words at that time.
+        rule TEXT NOT NULL,
+        sureness TEXT NOT NULL,
+        found_at TEXT NOT NULL,
+        -- When the person said it's fine.
+        dismissed_at TEXT,
+        -- The changes that took it out.
+        group_id INTEGER REFERENCES change_groups(id),
+        PRIMARY KEY (project_path, key, rule_id)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE quick_checks (
+        id INTEGER PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        -- The chat whose copy was asked, or NULL for a new one.
+        session_id TEXT,
+        ai TEXT NOT NULL,
+        asked_at TEXT NOT NULL,
+        asked INTEGER NOT NULL,
+        knew INTEGER NOT NULL,
+        -- The IDs of the rules it missed: a JSON list.
+        missed TEXT NOT NULL,
+        -- 0 when the AI looked something up, which proves nothing.
+        counts INTEGER NOT NULL,
+        tokens INTEGER
+    );
+    CREATE INDEX quick_checks_project ON quick_checks(project_path, id);
+    ",
 ];

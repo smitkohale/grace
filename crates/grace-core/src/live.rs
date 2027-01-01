@@ -8,7 +8,7 @@ use crate::incidents::{self, NewIncident};
 use crate::keep::Rule;
 use crate::manifest::{self, Check, Status};
 use crate::store::{Store, project_name};
-use crate::{BoundaryKind, Redactor, ToolId, briefs, handoff, listed, scan, timefmt};
+use crate::{BoundaryKind, Redactor, ToolId, briefs, handoff, listed, memory_watch, scan, timefmt};
 use anyhow::{Context, Result, bail};
 use notify::{RecursiveMode, Watcher as _};
 use rusqlite::params;
@@ -64,6 +64,8 @@ pub struct Found {
     pub alerts: Vec<Alert>,
     /// Incidents opened for rules it found broken.
     pub incidents: Vec<NewIncident>,
+    /// Memories that go against a rule or a decision.
+    pub memories: Vec<memory_watch::NewFinding>,
 }
 
 /// Reads new session data, re-checks rules and looks for broken ones, adding
@@ -84,6 +86,7 @@ pub fn check(
     for err in &broken.errors {
         eprintln!("Grace couldn't look for broken rules in {err}");
     }
+    found.memories = memory_watch::check_or_log(store, config, env);
     briefs::refresh_or_log(store, &env.grace_home);
     if !report.unread.is_empty() {
         let unread: Vec<String> = report.unread.iter().map(ToString::to_string).collect();

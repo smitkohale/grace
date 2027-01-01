@@ -64,6 +64,23 @@ jobs:
       - run: pnpm -C ui test
       - run: pnpm -C ui build
 
+  extension:
+    name: Browser extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C extension lint
+      - run: pnpm -C extension test
+      - run: pnpm -C extension exec playwright install --with-deps chromium
+      - name: End to end, against a stand-in for Grace and made-up pages
+        run: pnpm -C extension e2e
+
   e2e:
     name: Onboarding end to end, CLI size
     runs-on: ubuntu-latest

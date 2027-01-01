@@ -11,7 +11,7 @@ use grace_core::hook::{self, HookInput, SelfTestResult, codex};
 use grace_core::hooks::Hooks;
 use grace_core::keep::Keep;
 use grace_core::store::Store;
-use grace_core::{ToolId, ask, briefs, changes, listed, paths};
+use grace_core::{ToolId, ask, briefs, changes, listed, paths, safe_stop};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -165,6 +165,7 @@ fn nearest_project(folder: &Path, grace_home: &Path) -> PathBuf {
                 || claude_settings::installed_in(dir)
                     .is_ok_and(|hooks| hooks != HookPlan::default())
                 || briefs::is_on(grace_home, dir)
+                || safe_stop::is_on(grace_home, dir)
         })
         .unwrap_or(folder)
         .to_path_buf()
@@ -241,11 +242,7 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
             }
         };
         let ai = its_ai(&path);
-        let without = match ai {
-            ToolId::Codex => codex_settings::without_grace_hooks(&current),
-            _ => claude_settings::without_grace_hooks(&current),
-        };
-        match without {
+        match safe_stop::settings::without_grace(ai, &current) {
             Ok(Some(after)) => planned.push((path, after, ai)),
             Ok(None) => {}
             Err(err) => {
@@ -335,7 +332,8 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
         }
     }
     let in_codex = codex_settings::installed_in(&env.codex_home).unwrap_or_default();
-    if !all && in_codex != CodexHooks::default() {
+    let for_safe_stop = !safe_stop::projects(&env.grace_home).is_empty();
+    if !all && (in_codex != CodexHooks::default() || for_safe_stop) {
         println!(
             "Codex has one entry for all your projects, so that one stays. To take it out too, use `grace hook remove --all`."
         );

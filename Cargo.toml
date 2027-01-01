@@ -10,7 +10,7 @@ version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/smitkohale/grace"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -23,6 +23,10 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
+# For size: the CLI has to stay under 15 MB. Reading sessions takes about an
+# eighth longer than at level 3. One level for all: mixing them by package made
+# the CLI larger.
+opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true

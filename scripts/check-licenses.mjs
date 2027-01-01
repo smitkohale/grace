@@ -1,5 +1,6 @@
 // R16: everything Grace ships must be free, under permissive open-source licenses.
-// Checks the UI's production dependencies (dev tools aren't shipped).
+// Checks the production dependencies of the UI and the browser extension (dev
+// tools aren't shipped).
 import { execSync } from "node:child_process";
 
 const ALLOWED = new Set([
@@ -26,16 +27,17 @@ function allowed(expression) {
   return ALLOWED.has(clean);
 }
 
-const output = execSync("pnpm -C ui licenses list --prod --json", { encoding: "utf8" });
-const byLicense = JSON.parse(output);
 let bad = 0;
-for (const [license, packages] of Object.entries(byLicense)) {
-  const names = packages.map((p) => `${p.name}@${p.versions?.join(",") ?? p.version ?? ""}`);
-  if (allowed(license)) {
-    console.log(`ok   ${license}: ${names.length} package(s)`);
-  } else {
-    bad += names.length;
-    console.log(`DENY ${license}: ${names.join(", ")}`);
+for (const part of ["ui", "extension"]) {
+  const output = execSync(`pnpm -C ${part} licenses list --prod --json`, { encoding: "utf8" });
+  for (const [license, packages] of Object.entries(JSON.parse(output))) {
+    const names = packages.map((p) => `${p.name}@${p.versions?.join(",") ?? p.version ?? ""}`);
+    if (allowed(license)) {
+      console.log(`ok   ${part}, ${license}: ${names.length} package(s)`);
+    } else {
+      bad += names.length;
+      console.log(`DENY ${part}, ${license}: ${names.join(", ")}`);
+    }
   }
 }
 process.exit(bad ? 1 : 0);

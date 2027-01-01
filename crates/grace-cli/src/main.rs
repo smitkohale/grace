@@ -7,9 +7,14 @@ mod handoff;
 mod hook;
 mod left_off;
 mod mcp;
+mod memory;
 mod output;
+mod pack;
 mod problems;
+mod proxy;
+mod quick_check;
 mod rules;
+mod safe_stop;
 mod suggest;
 
 use anyhow::{Context, Result};
@@ -195,6 +200,30 @@ enum Command {
     /// Enter. Exits with 1 when some rules wouldn't arrive and you haven't
     /// said what to do about them.
     Handoff(handoff::Options),
+    /// A brief about a project to paste into ChatGPT, Claude, Gemini or any
+    /// other chat: rules, decisions and where you left off.
+    Pack(pack::Options),
+    /// Use Ollama through Grace, so she can keep your chats and say when a
+    /// model doesn't get your rules.
+    Proxy {
+        #[command(subcommand)]
+        action: proxy::Action,
+    },
+    /// Whether Safe stop is on in a project, and going back to a checkpoint.
+    SafeStop(safe_stop::Options),
+    /// The checkpoints that Safe stop made of a project, newest first.
+    Checkpoints {
+        /// A project's name or folder (default: the project you're in, or
+        /// the one you worked on last).
+        #[arg(long)]
+        project: Option<String>,
+        /// Print JSON instead of a list.
+        #[arg(long)]
+        json: bool,
+        /// Don't read new session data first.
+        #[arg(long)]
+        no_scan: bool,
+    },
     /// Which AI suits a job, with the facts and how it did in your projects.
     Suggest {
         /// What you want to do, in your own words.
@@ -227,6 +256,13 @@ enum Command {
         #[arg(long, global = true)]
         no_scan: bool,
     },
+    /// What your AIs wrote down for themselves that goes against the project's
+    /// rules. Exits with 1 when there's something.
+    Memory(memory::Options),
+    /// Ask an AI a few short questions, to see whether it still knows the
+    /// rules. Shows what that costs first, and asks you. Exits with 1 when it
+    /// missed one.
+    QuickCheck(quick_check::Options),
     /// The rules your AIs broke, newest first.
     Incidents {
         /// Only this project folder's.
@@ -318,6 +354,7 @@ enum KeepAction {
 }
 
 fn main() -> ExitCode {
+    let started = std::time::Instant::now();
     // Claude Code and Codex run `grace hook AI EVENT` before tool calls. It
     // skips the argument parser, whose errors exit with 2: both take that as
     // a refusal, and a broken Grace must never stop someone's work.
@@ -328,6 +365,13 @@ fn main() -> ExitCode {
         && !event.to_string_lossy().starts_with('-')
     {
         hook::answer(ai, event);
+        return ExitCode::SUCCESS;
+    }
+    // The same for Safe stop's hooks.
+    if let [_, first, rest @ ..] = args.as_slice()
+        && first == "safe-stop-for"
+    {
+        safe_stop::answer(rest, started);
         return ExitCode::SUCCESS;
     }
     let cli = Cli::parse_from(args);
@@ -381,8 +425,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Memory(options) = cli.command {
+        return finished(memory::run(options));
+    }
+    if let Command::QuickCheck(options) = cli.command {
+        return finished(quick_check::run(options));
+    }
     let result = match cli.command {
-        Command::Manifest { .. } | Command::Test { .. } | Command::Handoff(_) => {
+        Command::Manifest { .. }
+        | Command::Test { .. }
+        | Command::Handoff(_)
+        | Command::Memory(_)
+        | Command::QuickCheck(_) => {
             unreachable!("handled above")
         }
         Command::Hook { action } => match action {
@@ -398,6 +452,12 @@ fn main() -> ExitCode {
             HookAction::Remove { all, project, yes } => hook::remove(all, project, yes),
         },
         Command::Mcp { ai } => mcp::serve(&ai),
+        Command::SafeStop(options) => safe_stop::run(options),
+        Command::Checkpoints {
+            project,
+            json,
+            no_scan,
+        } => safe_stop::checkpoints(project, json, no_scan),
         Command::Doctor { json } => doctor(json),
         Command::Sessions {
             project,
@@ -419,6 +479,8 @@ fn main() -> ExitCode {
             json,
             no_scan,
         } => suggest::run(&job, free, local, json, no_scan),
+        Command::Pack(options) => pack::run(options),
+        Command::Proxy { action } => proxy::run(action),
         Command::Serve {
             port,
             open,
@@ -485,6 +547,18 @@ fn main() -> ExitCode {
             eprintln!("Grace couldn't finish: {err:#}");
             eprintln!("Your data is safe. Try again, or run `grace doctor` to check your setup.");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// For commands that exit with 1 when something needs a look.
+fn finished(fine: Result<bool>) -> ExitCode {
+    match fine {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(err) => {
+            eprintln!("Grace couldn't finish: {err:#}");
+            ExitCode::from(2)
         }
     }
 }
