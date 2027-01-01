@@ -40,6 +40,7 @@ pub mod panics;
 pub mod paths;
 pub mod process;
 pub mod providers;
+pub mod quick_ask;
 pub mod quick_check;
 pub mod redact;
 pub mod regression;
