@@ -20,6 +20,8 @@ pub(super) const TITLE_CHARS: usize = 80;
 pub(super) const PROMPT_CHARS: usize = 200;
 /// How much text to look at before summarizing (secrets are redacted within it).
 pub(super) const TEXT_WINDOW: usize = SUMMARY_CHARS * 4 + 64;
+/// How much of a message search can find.
+pub(super) const SEARCH_CHARS: usize = 4000;
 pub(super) const REMEMBERED_TOOL_IDS: usize = 256;
 const LINE_CAPACITY: usize = 64 * 1024;
 const MAX_KEPT_LINE_CAPACITY: usize = 16 << 20;
@@ -251,6 +253,17 @@ impl<'r> Parser<'r> {
     pub fn push(&mut self, ev: Ev, e: &Value, sink: Sink) -> Result<()> {
         let event = self.event(ev, e);
         self.write(event, e, sink)
+    }
+
+    /// Lets search find what the event just written says beyond its summary.
+    pub fn searchable(&self, text: &str, sink: Sink) -> Result<()> {
+        if text.chars().nth(SUMMARY_CHARS).is_none() {
+            return Ok(());
+        }
+        sink(Parsed::Words {
+            seq: self.state.seq - 1,
+            text: self.clean(text, SEARCH_CHARS),
+        })
     }
 
     /// The person's message. Remembers what it asks for, for the session's

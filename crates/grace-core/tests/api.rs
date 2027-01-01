@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod chat;
+mod standin;
 
 const TOKEN: &str = "test-token";
 
@@ -33,6 +34,10 @@ fn from_yesterday(fixture: &str) -> String {
 
 /// A home folder with the delivery fixture, its `cwd` pointed at a temp project.
 fn start() -> Server {
+    start_with(SocketAddr::from(([127, 0, 0, 1], 9)))
+}
+
+fn start_with(ollama: SocketAddr) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let home = root.join("Test User");
@@ -61,11 +66,41 @@ fn start() -> Server {
     )
     .unwrap();
 
-    serve(dir, home, project)
+    serve_with(dir, home, project, ollama)
 }
 
 /// Serves Grace for `home`, whose projects folder is `project`'s parent.
 fn serve(dir: tempfile::TempDir, home: PathBuf, project: PathBuf) -> Server {
+    serve_with(dir, home, project, SocketAddr::from(([127, 0, 0, 1], 9)))
+}
+
+fn serve_with(
+    dir: tempfile::TempDir,
+    home: PathBuf,
+    project: PathBuf,
+    ollama_addr: SocketAddr,
+) -> Server {
+    let keys = Box::leak(Box::<grace_core::keys::InMemory>::default());
+    serve_keeping(dir, home, project, ollama_addr, keys)
+}
+
+/// An empty home, with its keys kept in `keys`.
+fn start_keeping(keys: &'static dyn grace_core::keys::Keys) -> Server {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let project = home.join("shop");
+    fs::create_dir_all(&project).unwrap();
+    let nobody = SocketAddr::from(([127, 0, 0, 1], 9));
+    serve_keeping(dir, home, project, nobody, keys)
+}
+
+fn serve_keeping(
+    dir: tempfile::TempDir,
+    home: PathBuf,
+    project: PathBuf,
+    ollama_addr: SocketAddr,
+    keys: &'static dyn grace_core::keys::Keys,
+) -> Server {
     let root = dir.path().to_path_buf();
     // A stand-in for the CLI the desktop app carries, for hook fixes to copy.
     let cli = root.join("grace-cli");
@@ -78,11 +113,12 @@ fn serve(dir: tempfile::TempDir, home: PathBuf, project: PathBuf) -> Server {
         claude_home: home.join(".claude"),
         codex_home: home.join(".codex"),
         gemini_home: home.join(".gemini"),
-        ollama_addr: SocketAddr::from(([127, 0, 0, 1], 9)),
+        ollama_addr,
         opens_links: |_| false,
         home,
     };
     let options = ApiOptions {
+        keys,
         grace_home: discovery.grace_home.clone(),
         token: TOKEN.into(),
         allowed_origins: vec![],
@@ -1364,4 +1400,203 @@ fn says_when_the_other_app_does_not_start() {
         body["error"],
         "Grace couldn't open VS Code. Open it yourself, then Codex's settings, and Hooks there."
     );
+}
+
+/// Asks how far an answer is until it's there.
+fn answered(server: &Server, id: &Value) -> Value {
+    let started = Instant::now();
+    loop {
+        let message = server.ok("GET", &format!("/api/chat/{id}"), None);
+        if message["state"] != "sent" {
+            return message;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{message}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn ask_grace_with_an_ai_on_this_computer() {
+    let ollama = standin::ollama(|_| standin::ollama_says(&["Use pnpm ", "[1]."]));
+    let server = start_with(ollama.addr);
+    server.scanned();
+    let project = server.ok("GET", "/api/projects", None)[0]["id"].clone();
+    server.ok(
+        "POST",
+        &format!("/api/projects/{project}/rules/setup"),
+        Some(json!({ "rules": [{ "text": "Use pnpm, never npm." }] })),
+    );
+    let ais = server.ok("GET", "/api/ai", None);
+    assert_eq!(ais["chosen"], Value::Null);
+    assert_eq!(ais["ollama"][0]["id"], "small:2b");
+
+    let ask = json!({ "question": "pnpm or npm?", "project_id": project });
+    let found = server.ok("POST", "/api/chat", Some(ask.clone()));
+    assert_eq!(found["state"], "found");
+    assert_eq!(found["notes"][0]["kind"], "rule", "{found}");
+
+    server.ok(
+        "PUT",
+        "/api/ai/ollama",
+        Some(json!({ "model": "small:2b" })),
+    );
+    let sent = server.ok("POST", "/api/chat", Some(ask));
+    assert_eq!(sent["state"], "sent", "no preview for this computer");
+    let message = answered(&server, &sent["id"]);
+    assert_eq!(message["answer"], "Use pnpm [1].");
+    assert_eq!(message["cited"], json!([1]));
+    let chat = server.ok("GET", "/api/chat", None);
+    assert_eq!(chat["messages"].as_array().unwrap().len(), 2);
+
+    let task = json!({ "question": "Add a task: order tiles", "project_id": project });
+    let added = server.ok("POST", "/api/chat", Some(task));
+    let change = format!("/api/chat/{}/changes/0", added["id"]);
+    let undone = server.ok("PUT", &change, Some(json!({ "done": false })));
+    assert_eq!(undone["changes"][0]["done"], false);
+
+    let ais = server.ok("PUT", "/api/ai/use", Some(json!({ "id": null })));
+    assert_eq!(
+        (&ais["chosen"], ais["set_up"].as_array().unwrap().len()),
+        (&Value::Null, 1)
+    );
+    assert_eq!(
+        server.ok("DELETE", "/api/chat", None)["messages"],
+        json!([])
+    );
+}
+
+/// Every file under a folder, as text.
+fn everything_in(folder: &Path) -> String {
+    let mut all = String::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        all.push_str(&match path.is_dir() {
+            true => everything_in(&path),
+            false => String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned(),
+        });
+    }
+    all
+}
+
+/// The key goes to the keychain and to the AI it's for, and nowhere else.
+#[test]
+fn a_key_is_never_in_a_file_a_log_or_an_answer() {
+    const KEY: &str = "planted-key-0123456789";
+    let ai = standin::StandIn::new(|asked| {
+        if !asked.headers.contains(KEY) {
+            return standin::Reply::error(401, "{}");
+        }
+        match asked.what.as_str() {
+            "GET /models" => standin::Reply::ok(r#"{"data":[{"id":"chatty"},{"id":"embed-1"}]}"#),
+            // One that says the key back.
+            _ => standin::Reply::error(500, &format!(r#"{{"error":{{"message":"bad {KEY}"}}}}"#)),
+        }
+    });
+    let server = start();
+    server.scanned();
+    let mut said = String::new();
+    let mut call = |method: &str, path: &str, body: Value| {
+        let (status, value) = server.call(method, path, Some(body));
+        said.push_str(&value.to_string());
+        (status, value)
+    };
+    let address = ai.url();
+    let wrong = json!({ "address": address, "key": "another-key" });
+    let (status, told) = call("POST", "/api/ai/other/models", wrong);
+    assert_eq!(status, 400);
+    assert!(
+        told["error"]
+            .as_str()
+            .unwrap()
+            .contains("didn't accept the key")
+    );
+    let filled = json!({ "address": address, "key": KEY, "model": "chatty" });
+    let (_, models) = call("POST", "/api/ai/other/models", filled.clone());
+    assert_eq!(models.as_array().unwrap().len(), 1, "{models}");
+    assert_eq!(call("PUT", "/api/ai/other", filled).0, 200);
+    // Later, the saved key counts, but only at its own address.
+    let saved = json!({ "address": address });
+    assert_eq!(call("POST", "/api/ai/other/models", saved).0, 200);
+    let elsewhere = standin::StandIn::new(|_| standin::Reply::ok(r#"{"data":[]}"#));
+    let moved = json!({ "address": elsewhere.url() });
+    call("POST", "/api/ai/other/models", moved);
+    assert!(!elsewhere.asked()[0].headers.contains(KEY));
+
+    let (_, ready) = call("POST", "/api/chat", json!({ "question": "pnpm?" }));
+    assert_eq!(ready["state"], "ready", "a preview first: {ready}");
+    let before = ai.asked().len();
+    call(
+        "POST",
+        &format!("/api/chat/{}/send", ready["id"]),
+        Value::Null,
+    );
+    let failed = answered(&server, &ready["id"]);
+    assert_eq!(failed["state"], "failed");
+    assert_eq!(ai.asked().len(), before + 1);
+    call("GET", "/api/ai", Value::Null);
+    call("GET", "/api/config", Value::Null);
+    said.push_str(&failed.to_string());
+    assert!(!said.contains(KEY), "{said}");
+    let files = everything_in(server._dir.path());
+    assert!(files.contains("chatty"), "the settings are there");
+    assert!(!files.contains(KEY));
+
+    let (_, ais) = server.call("DELETE", "/api/ai/other", None);
+    assert_eq!(ais["set_up"], json!([]));
+}
+
+/// Such as on a Linux without a keychain service.
+struct NoKeychain;
+
+impl grace_core::keys::Keys for NoKeychain {
+    fn get(&self, _: &str, _: &str) -> anyhow::Result<Option<grace_core::keys::Key>> {
+        anyhow::bail!("no keychain")
+    }
+    fn save(&self, _: &str, _: &str, _: &str) -> anyhow::Result<()> {
+        anyhow::bail!("no keychain")
+    }
+    fn remove(&self, _: &str) -> anyhow::Result<()> {
+        anyhow::bail!("no keychain")
+    }
+}
+
+#[test]
+fn an_ai_without_a_key_needs_no_keychain() {
+    let ai = standin::StandIn::new(|_| standin::Reply::ok(r#"{"data":[{"id":"chatty"}]}"#));
+    let server = start_keeping(&NoKeychain);
+    let filled = json!({ "address": ai.url(), "model": "chatty" });
+    server.ok("POST", "/api/ai/other/models", Some(filled.clone()));
+    server.ok("PUT", "/api/ai/other", Some(filled.clone()));
+    // Changing it later needs none either.
+    server.ok("PUT", "/api/ai/other", Some(filled));
+    let (status, ais) = server.call("DELETE", "/api/ai/other", None);
+    assert_eq!((status, &ais["set_up"]), (200, &json!([])));
+}
+
+#[test]
+fn suggests_an_ai_with_both_parts() {
+    let server = start();
+    server.scanned();
+    let asked = json!({ "job": "Fix a bug in my shop" });
+    let found = server.ok("POST", "/api/suggest", Some(asked));
+    assert_eq!(found["job"]["good_at"], json!(["coding"]));
+    let picks = found["picks"].as_array().unwrap();
+    assert!(!picks.is_empty());
+    for pick in picks {
+        assert!(
+            pick["facts"]["source"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://")
+        );
+        assert!(pick["facts"]["last_verified"].is_string());
+        assert!(pick.as_object().unwrap().contains_key("yours"));
+    }
+    // Claude Code has a session here, so what it runs comes first.
+    assert_eq!(picks[0]["yours"]["name"], "Claude Code");
+    assert_eq!(picks[0]["yours"]["enough"], false);
+    let free = json!({ "job": "Fix a bug in my shop", "free": true });
+    let free = server.ok("POST", "/api/suggest", Some(free));
+    let free = free["picks"].as_array().unwrap();
+    assert!(free.iter().all(|pick| pick["facts"]["free"].is_string()));
 }

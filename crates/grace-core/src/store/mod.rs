@@ -4,7 +4,7 @@
 mod migrations;
 
 use crate::adapters::{Discovered, ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
-use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, paths, timefmt};
+use crate::{BoundaryKind, EventKind, TaskStatus, ToolId, paths, search, timefmt};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
@@ -725,6 +725,9 @@ impl SessionWriter<'_> {
                         event.summary,
                         event.detail.to_string(),
                     ])?;
+                if search::findable(&event) {
+                    self.words(event.seq, &event.summary)?;
+                }
                 self.events_added += 1;
             }
             Parsed::Boundary(boundary) => {
@@ -794,7 +797,16 @@ impl SessionWriter<'_> {
                         edit.timestamp,
                     ])?;
             }
+            Parsed::Words { seq, text } => self.words(seq, &text)?,
         }
+        Ok(())
+    }
+
+    /// What search finds this event by, in place of what it had.
+    fn words(&self, seq: u64, words: &str) -> Result<()> {
+        self.conn
+            .prepare_cached("INSERT OR REPLACE INTO event_words (rowid, words) VALUES (?1, ?2)")?
+            .execute(params![search::row(self.session_ref, seq), words])?;
         Ok(())
     }
 }

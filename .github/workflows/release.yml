@@ -60,6 +60,15 @@ jobs:
           releaseDraft: true
           prerelease: true
           args: ${{ matrix.args }}
+      # Tauri's own .dmg is over the budget. This compression makes it about a
+      # quarter smaller, and every macOS since 10.15 opens it.
+      - name: A smaller Mac installer
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          dmg=$(ls target/universal-apple-darwin/release/bundle/dmg/Grace_*_universal.dmg)
+          hdiutil convert -quiet "$dmg" -format ULMO -o "$RUNNER_TEMP/smaller.dmg"
+          mv -f "$RUNNER_TEMP/smaller.dmg" "$dmg"
       - name: Installer size (20 MB budget)
         run: node scripts/check-sizes.mjs installers target
       # The app is signed "ad hoc", for free (signingIdentity in tauri.conf.json).
@@ -75,3 +84,9 @@ jobs:
           for arch in arm64 x86_64; do
             codesign --verify --deep --strict --architecture "$arch" "$RUNNER_TEMP/dmg/Grace.app"
           done
+      # In place of Tauri's own, in the draft release.
+      - name: Put the smaller Mac installer in the release
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" target/universal-apple-darwin/release/bundle/dmg/Grace_*_universal.dmg --clobber

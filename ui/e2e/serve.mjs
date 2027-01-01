@@ -62,7 +62,8 @@ const child = spawn(exe, ["serve", "--port", port, "--token", "e2e-token"], {
     CLAUDE_CONFIG_DIR: join(home, ".claude"),
     CODEX_HOME: join(home, ".codex"),
     LOCALAPPDATA: join(root, "local"),
-    GRACE_OLLAMA_ADDR: "127.0.0.1:9",
+    // Nothing listens here until ask.spec.ts starts its stand-in.
+    GRACE_OLLAMA_ADDR: "127.0.0.1:4330",
   },
 });
 
