@@ -17,7 +17,7 @@ pub(crate) mod rules;
 pub(crate) mod tools;
 
 use super::parser::{PATH_CHARS, Parser, SUMMARY_CHARS, Sink, ev};
-use super::{Adapter, Discovered, EditRef, ParseOutcome, ParseState, Parsed, SessionRef};
+use super::{Adapter, Discovered, EditRef, ParseOutcome, ParseState, Parsed, SessionRef, Unlisted};
 use crate::{BoundaryKind, EventKind, Redactor, ToolId, paths};
 use anyhow::Result;
 use chat::{Asked, Chat, Step};
@@ -74,7 +74,7 @@ impl Antigravity {
         let mut indexes = self.indexes.lock().unwrap_or_else(PoisonError::into_inner);
         let index = indexes
             .entry(product.to_path_buf())
-            .or_insert_with(|| index::read(product));
+            .or_insert_with(|| index::read(product).unwrap_or_default());
         index.get(id).cloned().unwrap_or_default()
     }
 }
@@ -103,7 +103,21 @@ impl Adapter for Antigravity {
         let mut found = Discovered::default();
         let mut indexes = HashMap::new();
         for product in PRODUCTS.iter().map(|name| self.home.join(name)) {
-            let index = index::read(&product);
+            let index = match index::read(&product) {
+                Ok(index) => index,
+                Err(err) => {
+                    let why = format!(
+                        "couldn't read {}: {err:#}",
+                        product.join(index::FILE).display()
+                    );
+                    found.unlisted.push(Unlisted {
+                        folder: product,
+                        why,
+                        missing: false,
+                    });
+                    continue;
+                }
+            };
             let is_helper = |id: &str| index.get(id).is_some_and(|about| about.is_helper);
             let chats = product.join("conversations");
             let mut readable = HashSet::new();
@@ -306,7 +320,11 @@ impl Reader<'_> {
     }
 
     fn answer(&mut self, step: &Step, label: &str, e: &Value, sink: Sink) -> Result<()> {
-        if let Some(model) = self.models.get(&step.step).cloned() {
+        if let Some(model) = self
+            .models
+            .get(&step.step)
+            .map(|model| self.p.clean(model, SUMMARY_CHARS))
+        {
             self.p.saw_model(&model);
             self.p
                 .answers(&model, &format!("{label}/model_switch"), e, sink)?;

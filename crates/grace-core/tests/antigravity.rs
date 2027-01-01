@@ -167,6 +167,24 @@ fn leaves_out_helper_chats() {
     }
 }
 
+/// Without it, a helper's words could pass for the person's.
+#[test]
+fn reads_no_new_chats_while_the_index_cant_be_read() {
+    let home = Home::new();
+    simple(1).write(&home.app());
+    let (mut store, rows) = home.scanned();
+    assert_eq!(rows.len(), 1);
+    simple(2).write(&home.app());
+    agy::write_index(&home.app(), 3, &[(&id(2), &id(1), "", "")]);
+    let index = home.app().join("conversation_summaries.db");
+    fs::write(&index, [&b"SQLite format 3\0"[..], &[9; 500]].concat()).unwrap();
+    let report = home.scan(&mut store);
+    assert_eq!(report.unread.len(), 1, "{report:?}");
+    let rows = store.list_sessions(&SessionQuery::default()).unwrap();
+    assert_eq!(rows.len(), 1, "what she read before stays");
+    assert_eq!(rows[0].session_id, id(1));
+}
+
 #[test]
 fn never_opens_anything_but_chats() {
     let home = Home::new();
@@ -486,6 +504,25 @@ fn a_fork_leaves_out_what_its_first_chat_has() {
             Some("Now a red one")
         );
     }
+}
+
+#[test]
+fn a_fork_with_nothing_new_says_nothing_yet() {
+    let home = Home::new();
+    let mut fork = simple(2);
+    fork.parent = Some(id(1));
+    fork.log_from = 5;
+    let path = fork.write_db(&home.app());
+    let run = home.read_back(&path);
+    assert!(run.events.is_empty(), "{:?}", run.events);
+    assert_eq!(run.outcome.state.info.last_prompt, None);
+}
+
+#[test]
+fn a_models_name_is_short_and_clean() {
+    let home = Home::new();
+    let chat = simple(1).gens(vec![earlier(&[2], &"x".repeat(5_000))]);
+    assert!(home.read(&chat).outcome.state.info.models.is_empty());
 }
 
 #[test]

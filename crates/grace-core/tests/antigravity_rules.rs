@@ -248,9 +248,10 @@ fn what_came_before_the_last_request_isnt_on_record() {
     assert_eq!(found.checks[1].missing, None);
 }
 
-/// The AI repeating a rule doesn't mean that it was given to it.
+/// The AI repeating a rule doesn't mean that it was given to it. Nor does a
+/// tool's result with it, such as Grace's own refusal: that came later.
 #[test]
-fn the_ais_own_words_dont_count() {
+fn neither_the_ais_words_nor_a_tools_count() {
     let mut s = Setup::new();
     let mut last = sent(&[1], &instructions(&[]), &["Hi"]);
     last.messages.push((2, R1.into(), String::new()));
@@ -258,7 +259,7 @@ fn the_ais_own_words_dont_count() {
     let chat = chat(1, vec![you("Hi"), said("Hello.", &[])]).gens(vec![last]);
     assert_eq!(
         s.check(chat),
-        ["session_start 0, request 1: R1 lost, R2 reached"]
+        ["session_start 0, request 1: R1 lost, R2 lost"]
     );
 }
 
@@ -507,6 +508,34 @@ fn an_ignored_rules_fix_adds_the_hook_and_says_its_untried() {
     let home = s.env().grace_home;
     changes::undo_group(&mut s.store, &home, made.group_id).unwrap();
     assert!(!antigravitys.exists());
+}
+
+/// Another rule still needs the hook that the first one's fix brought.
+#[test]
+fn undoing_a_fix_leaves_the_hook_that_another_block_needs() {
+    let mut s = Setup::new();
+    let found = s.judge(installs(1, &[R1]), npm(), false);
+    let hooks = Hooks::new(&s.env(), &Config::default(), Some(cli(&s)));
+    let choice = FixChoice::default();
+    let made = fixes::apply(&mut s.store, &hooks, found[0].row.id, &choice).unwrap();
+    let mut keep = Keep::load(&s.project()).unwrap().unwrap();
+    keep.add_rule_with_id("R2", R2, false).unwrap();
+    let kind = CheckKind::PathForbid {
+        glob: "migrations/**".into(),
+    };
+    keep.set_check("R2", Some(&RuleCheck { kind, block: true }))
+        .unwrap();
+    keep.save().unwrap();
+    let env = s.env();
+    changes::undo_group(&mut s.store, &env.grace_home, made.group_id).unwrap();
+    assert!(antigravity_settings::is_on(&env.gemini_home).unwrap());
+
+    // Undoing the switch itself always takes it out.
+    let off = antigravity_settings::apply(&mut s.store, &env, &hooks, false).unwrap();
+    assert_eq!(off.changes.len(), 1);
+    let on = antigravity_settings::apply(&mut s.store, &env, &hooks, true).unwrap();
+    changes::undo_group(&mut s.store, &env.grace_home, on.group_id.unwrap()).unwrap();
+    assert!(!antigravity_settings::is_on(&env.gemini_home).unwrap());
 }
 
 #[test]

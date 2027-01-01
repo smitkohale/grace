@@ -421,6 +421,7 @@ impl Undoing<'_> {
                     || before.pre_tool_use.is_none() && after.pre_tool_use.is_none()
                     || before.pre_tool_use == self.hook_needed(path)?
             }
+            Structural::AntigravityHooks { .. } => !self.keeps_antigravitys()?,
             Structural::RemoveCodexHooks { before, after } => {
                 !self.switches()
                     || *before == codex_settings::undone(*after, *before, *after, self.in_codex()?)
@@ -437,6 +438,13 @@ impl Undoing<'_> {
                 || path.ends_with(".grace/keep.toml")
                 || path.ends_with(".claude/settings.local.json")
         })
+    }
+
+    /// Whether Grace's hooks stay in Antigravity's settings: undoing a fix
+    /// leaves them while another block or note needs them. Undoing their own
+    /// switch takes them out.
+    fn keeps_antigravitys(&self) -> Result<bool> {
+        Ok(self.switches() && self.in_codex()? != CodexHooks::default())
     }
 
     /// The hooks that the projects need in Codex once the undo is done.
@@ -486,7 +494,7 @@ fn turn(change: &Stored) -> u8 {
         .as_deref()
         .and_then(|json| serde_json::from_str(json).ok());
     match structural {
-        Some(Structural::RemoveCodexHooks { .. }) => 2,
+        Some(Structural::RemoveCodexHooks { .. } | Structural::AntigravityHooks { .. }) => 2,
         Some(Structural::RemoveClaudeHooks { .. } | Structural::RenderBlock) => 1,
         _ => 0,
     }
@@ -618,6 +626,7 @@ fn without_graces_part(
             ask::in_antigravity(Some(text), before.as_ref(), *listed)
         }
         Structural::AntigravityHooks { before: true } => Ok(None),
+        Structural::AntigravityHooks { .. } if undoing.keeps_antigravitys()? => Ok(None),
         Structural::AntigravityHooks { before: false } => {
             let cli = sidecar::installed_cli(undoing.grace_home);
             antigravity_settings::with_hooks(Some(text), &cli, false)

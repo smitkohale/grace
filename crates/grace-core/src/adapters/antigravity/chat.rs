@@ -22,6 +22,8 @@ const VERSION: u32 = 1;
 const MAX_STEP: u64 = 4_000_000;
 /// How many of an answer's calls to read.
 const MAX_CALLS: usize = 400;
+/// How long a model's name can be.
+const MAX_NAME: usize = 200;
 /// Past this, a time isn't one.
 const LAST_SECOND: u64 = 253_402_300_799;
 
@@ -105,14 +107,28 @@ pub(crate) struct Request {
     /// The steps that came of it, an answer among them.
     pub steps: Vec<u64>,
     pub instructions: String,
-    /// The requests and results in it. The model's own words are left out: a
-    /// rule that it repeats hasn't arrived.
-    pub given: Vec<String>,
+    /// The requests in it. The model's own words are left out: a rule that it
+    /// repeats hasn't arrived.
+    pub asked: Vec<String>,
+    /// What tools answered.
+    pub results: Vec<String>,
 }
 
 impl Request {
+    /// What the model was sent to begin with: its instructions, and requests.
+    /// A rule in a tool's result, such as Grace's own refusal, came later.
+    pub fn told(&self) -> String {
+        let asked = self.asked.iter().map(String::as_str);
+        let all: Vec<&str> = [self.instructions.as_str()]
+            .into_iter()
+            .chain(asked)
+            .collect();
+        all.join("\n")
+    }
+
+    /// All that the model had.
     pub fn text(&self) -> String {
-        let given = self.given.iter().map(String::as_str);
+        let given = self.asked.iter().chain(&self.results).map(String::as_str);
         let all: Vec<&str> = [self.instructions.as_str()]
             .into_iter()
             .chain(given)
@@ -316,11 +332,18 @@ impl Chat {
         let Source::Database(db) = &self.source else {
             return models;
         };
+        let known: HashSet<u64> = self.outline.iter().map(|one| one.step).collect();
         let _ = each_call(db, "ORDER BY idx", &mut |row| {
             let request = row.get(1).unwrap_or_default();
-            let model = request.text(19).filter(|model| !model.trim().is_empty());
-            for step in row.numbers(2).into_iter().filter(|_| model.is_some()) {
-                models.insert(step, model.as_deref().unwrap_or_default().to_string());
+            let model = request.get(19).filter(|name| name.0.len() <= MAX_NAME);
+            let model = model.map(Message::as_text).unwrap_or_default();
+            if !model.trim().is_empty() {
+                let steps = row.numbers(2).into_iter();
+                models.extend(
+                    steps
+                        .filter(|step| known.contains(step))
+                        .map(|step| (step, model.to_string())),
+                );
             }
             true
         });
@@ -340,14 +363,17 @@ impl Chat {
                 return false;
             }
             // 1 is the person, or Antigravity in their name, and 4 a tool.
-            let given = sent
-                .all(2)
-                .filter(|message| matches!(message.number(2), Some(1 | 4)))
-                .map(|message| message.text(3).unwrap_or_default().into_owned());
+            let of = |role| {
+                let all = sent.all(2);
+                all.filter(move |message| message.number(2) == Some(role))
+                    .map(|message| message.text(3).unwrap_or_default().into_owned())
+                    .collect()
+            };
             found = Some(Request {
                 steps: row.numbers(2),
                 instructions: instructions.into_owned(),
-                given: given.collect(),
+                asked: of(1),
+                results: of(4),
             });
             false
         });
@@ -404,7 +430,12 @@ impl Chat {
             let mut steps = self.outline.iter();
             steps.find(|one| one.at_ms.is_some_and(|at| at >= made))
         });
-        own.map_or(0, |one| one.step)
+        match (own, self.outline.last()) {
+            (Some(own), _) => own.step,
+            // Made, and nothing said in it yet.
+            (None, Some(last)) if made.is_some() => last.step + 1,
+            _ => 0,
+        }
     }
 }
 
@@ -643,10 +674,8 @@ pub(crate) fn persons_words(text: &str) -> String {
 /// A chat that several questions share, so it's copied once.
 pub(crate) type Shared = Arc<Mutex<Chat>>;
 
-/// The chat someone holds open at the moment, and what its files were then.
-static OPEN: Mutex<Option<Open>> = Mutex::new(None);
-
-type Open = (PathBuf, Vec<Stamp>, Weak<Mutex<Chat>>);
+/// The chat someone holds open at the moment.
+static OPEN: Mutex<Option<(PathBuf, Weak<Mutex<Chat>>)>> = Mutex::new(None);
 
 type Stamp = (u64, Option<i64>);
 
@@ -667,19 +696,18 @@ pub(super) fn stamps(path: &Path) -> Vec<Stamp> {
 }
 
 /// A chat, to be read while the answer is held. Whoever asks for the same one
-/// meanwhile gets the same copy.
+/// meanwhile gets the same copy, also when Antigravity has written more: one
+/// look at a busy chat would copy it over and over otherwise.
 pub(crate) fn shared(path: &Path) -> Result<Shared> {
-    let now = stamps(path);
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((known, then, chat)) = &*open
+    if let Some((known, chat)) = &*open
         && known == path
-        && *then == now
         && let Some(chat) = chat.upgrade()
     {
         return Ok(chat);
     }
     let chat = Arc::new(Mutex::new(Chat::open(path)?));
-    *open = Some((path.to_path_buf(), now, Arc::downgrade(&chat)));
+    *open = Some((path.to_path_buf(), Arc::downgrade(&chat)));
     Ok(chat)
 }
 

@@ -22,12 +22,13 @@ pub(super) struct About {
     pub folder: Option<String>,
 }
 
-/// What the index says of each chat. Nothing when Grace can't read it.
-pub(super) fn read(product: &Path) -> HashMap<String, About> {
+/// What the index says of each chat: nothing when there's none. One that can't
+/// be read is an error, since then nobody knows which chats are helpers.
+pub(super) fn read(product: &Path) -> Result<HashMap<String, About>> {
     let path = product.join(FILE);
     match path.is_file() {
-        true => about(&path).unwrap_or_default(),
-        false => HashMap::new(),
+        true => about(&path),
+        false => Ok(HashMap::new()),
     }
 }
 

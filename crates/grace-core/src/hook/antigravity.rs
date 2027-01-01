@@ -14,8 +14,8 @@ use crate::adapters::antigravity::tools;
 use crate::{briefs, hooklog};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
-use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -87,7 +87,9 @@ pub fn pre_invocation(input: &Value, grace_home: &Path) -> Reply {
         return Reply::Allow;
     };
     let outcome = briefs::read(grace_home, folder).and_then(|brief| match brief {
-        Some(brief) if is_first(grace_home, &chat)? => Ok(Reply::Context(brief)),
+        Some(brief) if !is_under_way(input) && is_first(grace_home, &chat)? => {
+            Ok(Reply::Context(brief))
+        }
         _ => Ok(Reply::Allow),
     });
     if !matches!(outcome, Ok(Reply::Allow)) {
@@ -108,6 +110,20 @@ pub fn pre_invocation(input: &Value, grace_home: &Path) -> Reply {
         );
     }
     outcome.unwrap_or(Reply::Allow)
+}
+
+/// Whether the AI has answered in the chat already, by the start of its log.
+/// The note is for new ones.
+fn is_under_way(input: &Value) -> bool {
+    const ENOUGH: u64 = 1 << 20;
+    let path = Path::new(input["transcriptPath"].as_str().unwrap_or_default());
+    let name = path.file_name().and_then(|name| name.to_str());
+    if !name.is_some_and(|name| name.starts_with("transcript")) {
+        return false;
+    }
+    let mut start = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(ENOUGH).read_to_end(&mut start));
+    read.is_ok() && String::from_utf8_lossy(&start).contains("\"PLANNER_RESPONSE\"")
 }
 
 /// Whether the chat hasn't had its note yet. From now on it has.

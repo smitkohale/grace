@@ -54,7 +54,7 @@ pub(super) fn check_changes(
             Some((answer, _)) => Some(answer),
             None => answers.iter().find(after),
         };
-        let text = proof.map(|(_, request)| request.text());
+        let text = proof.map(|(_, request)| request.told());
         let received = text.as_deref().map(Cleaned::new);
         let delivery = |rule: &Rule, line_no| Delivery {
             rule_id: rule.id.clone(),

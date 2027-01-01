@@ -383,6 +383,15 @@ fn a_chat_gets_the_note_once() {
         serde_json::from_str::<Value>(&note).unwrap(),
         json!({ "injectSteps": [{ "systemMessage": "You were pricing teas." }] })
     );
+    // A chat that was under way when the note was turned on.
+    let log = s.f.dir.path().join("transcript.jsonl");
+    fs::write(&log, "{\"type\":\"PLANNER_RESPONSE\"}\n").unwrap();
+    let old = json!({
+        "conversationId": ID, "workspacePaths": [project], "invocationNum": 0,
+        "transcriptPath": log,
+    });
+    let reply = antigravity::pre_invocation(&old, home);
+    assert_eq!(antigravity::reply_json(&reply), "{}");
     assert_eq!(ask(other, 1), "{}");
     assert_eq!(ask(other, 0), "{}", "the next turn of the same chat");
 }
