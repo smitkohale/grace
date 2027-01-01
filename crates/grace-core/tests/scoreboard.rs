@@ -680,6 +680,35 @@ fn names_a_better_one_only_when_luck_cant_explain_it() {
     );
 }
 
+/// An update that made things worse shows, next to the version used most.
+#[test]
+fn compares_each_version_with_the_one_used_most() {
+    let s = Setup::new();
+    let mut id = 0;
+    for (version, sessions, status) in
+        [("2", 12, "reached"), ("1", 10, "reached"), ("3", 9, "lost")]
+    {
+        for _ in 0..sessions {
+            id += 1;
+            s.plain(id, "claude_code", OPUS, version);
+            s.checked(id, 0, 2, &[status]);
+        }
+    }
+    let board = s.board();
+    let made = board.comparisons.iter().map(|one| {
+        let version = |ai: &scoreboard::Ai| ai.version.clone().unwrap();
+        (version(&one.first), version(&one.second), one.better)
+    });
+    let first = Some(scoreboard::Which::First);
+    assert_eq!(
+        made.collect::<Vec<_>>(),
+        [
+            ("2".into(), "1".into(), None),
+            ("2".into(), "3".into(), first)
+        ]
+    );
+}
+
 #[test]
 fn unknown_is_never_compared() {
     let s = Setup::new();

@@ -41,7 +41,7 @@ pub fn method() -> Vec<String> {
         ),
         "Rules arrive or get lost together, so one session counts as one try, however many rules it has. A session counts for broken rules only if a check was watching, and then only what the check caught."
             .into(),
-        "When two AIs differ, Grace works out how often luck alone would give a difference that big if both were equally good. She calls one better only if that's under 5%, and the more pairs she compares, the stricter she gets."
+        "When two AIs differ, Grace works out how often luck alone would give a difference that big if both were equally good. She calls one better only if that's rare enough: the more pairs she compares, the stricter she gets, so that the risk of a single wrong one stays under 5%."
             .into(),
         "When the records don't say which model or version did something, it counts under “unknown”."
             .into(),
@@ -750,18 +750,30 @@ impl<'a> Tally<'a> {
     /// The context changes that a chat repeats from the one it goes on from,
     /// and that count there.
     fn repeated(&self, session: &Session) -> Result<BTreeSet<i64>> {
-        let mut statement = self.store.conn().prepare_cached(
-            "SELECT mine.idx FROM events e
-             JOIN sessions s ON s.session_id = json_extract(e.detail, '$.from_session')
-             JOIN boundaries first ON first.session_ref = s.id
-             JOIN boundaries mine ON mine.session_ref = e.session_ref
-                                 AND mine.kind = first.kind AND mine.ts = first.ts
-             WHERE e.session_ref = ?1 AND e.kind = 'resume' AND s.id != ?1
-               AND EXISTS (SELECT 1 FROM rule_deliveries d
-                           WHERE d.session_ref = first.session_ref AND d.boundary_idx = first.idx)",
+        let conn = self.store.conn();
+        // Left to itself, SQLite reads through the whole session.
+        let mut statement = conn.prepare_cached(
+            "SELECT json_extract(detail, '$.from_session') FROM events INDEXED BY events_kind
+             WHERE session_ref = ?1 AND kind = 'resume'",
         )?;
-        let rows = statement.query_map([session.id], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let from = statement.query_map([session.id], |row| row.get::<_, Option<String>>(0))?;
+        let from = from.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut repeated = BTreeSet::new();
+        for from in from.into_iter().flatten() {
+            let mut statement = conn.prepare_cached(
+                "SELECT mine.idx FROM sessions s
+                 JOIN boundaries first ON first.session_ref = s.id
+                 JOIN boundaries mine ON mine.session_ref = ?2
+                                     AND mine.kind = first.kind AND mine.ts = first.ts
+                 WHERE s.session_id = ?1 AND s.id != ?2
+                   AND EXISTS (SELECT 1 FROM rule_deliveries d
+                               WHERE d.session_ref = first.session_ref
+                                 AND d.boundary_idx = first.idx)",
+            )?;
+            let found = statement.query_map(params![from, session.id], |row| row.get(0))?;
+            repeated.extend(found.collect::<rusqlite::Result<Vec<i64>>>()?);
+        }
+        Ok(repeated)
     }
 
     /// Whether a check was on in the session's project while it went on, and
@@ -1198,32 +1210,48 @@ fn is_unknown(ai: &Ai) -> bool {
         .any(|part| part.as_deref() == Some(UNKNOWN))
 }
 
-/// Tools with tools, models with models, and the versions of one model with
-/// each other.
+/// Tools with tools, models with models, and each version of a model with the
+/// one of them that was used most: comparing all of those would take so many
+/// pairs that no difference could stand out.
 fn comparisons(tools: &[Row]) -> Vec<Comparison> {
-    let models: Vec<&Row> = tools.iter().flat_map(|tool| &tool.parts).collect();
-    let mut groups = vec![tools.iter().collect(), models.clone()];
-    groups.extend(models.iter().map(|model| model.parts.iter().collect()));
-    let mut made = Vec::new();
-    for group in groups {
-        let known: Vec<&Row> = group
-            .into_iter()
-            .filter(|row| !is_unknown(&row.ai))
-            .collect();
-        for (at, first) in known.iter().enumerate() {
-            for second in &known[at + 1..] {
+    let known = |rows: Vec<&'_ Row>| -> Vec<Row> {
+        let known = rows.into_iter().filter(|row| !is_unknown(&row.ai));
+        known.cloned().collect()
+    };
+    let pairs = |rows: &[Row]| {
+        let mut made = Vec::new();
+        for (at, first) in rows.iter().enumerate() {
+            for second in &rows[at + 1..] {
                 made.extend(compared(first, second));
             }
         }
-    }
-    // The more pairs, the likelier that luck alone makes one stand out.
-    let strict = LUCK / made.len().max(1) as f64;
-    for one in &mut made {
-        if one.luck >= strict {
-            one.better = None;
+        made
+    };
+    let models: Vec<&Row> = tools.iter().flat_map(|tool| &tool.parts).collect();
+    let mut by_version = Vec::new();
+    for model in &models {
+        if let [most, others @ ..] = known(model.parts.iter().collect()).as_slice() {
+            by_version.extend(others.iter().flat_map(|other| compared(most, other)));
         }
     }
-    made
+    let mut levels = [
+        pairs(&known(tools.iter().collect())),
+        pairs(&known(models)),
+        by_version,
+    ];
+    // The more pairs, the likelier that luck alone makes one stand out. Each
+    // level has an equal share, so many versions don't drown out the tools,
+    // and all of them together stay under LUCK.
+    let share = LUCK / levels.len() as f64;
+    for made in &mut levels {
+        let strict = share / made.len().max(1) as f64;
+        for one in made {
+            if one.luck >= strict {
+                one.better = None;
+            }
+        }
+    }
+    levels.into_iter().flatten().collect()
 }
 
 /// The measures that both have enough of. `better` is who's ahead, whether or

@@ -113,7 +113,7 @@ fn measures(board: &Scoreboard, row: &Row, indent: &str, places: bool) -> String
         let said = match measure.enough {
             true => known,
             false => format!(
-                "Not enough yet ({fair} of the {} {unit} it takes)",
+                "Not enough yet (it takes {} {unit}, and there's {fair})",
                 board.least
             ),
         };

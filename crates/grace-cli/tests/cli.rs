@@ -2199,7 +2199,7 @@ check = { type = "bash_forbid", pattern = '\bnpm install\b' }
     assert!(out.contains("Claude Code (1 session)"), "{out}");
     assert!(
         out.contains(
-            "Sessions with a broken rule: Not enough yet (1 of the 5 sessions with a check watching it takes)"
+            "Sessions with a broken rule: Not enough yet (it takes 5 sessions with a check watching, and there's 1)"
         ),
         "{out}"
     );
