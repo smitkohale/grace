@@ -11,7 +11,7 @@ use crate::memory_check::{
     self as memory, Entry, Finding, Places, Removed, Source, Sureness, Unread,
 };
 use crate::store::{Store, project_name};
-use crate::{ToolId, listed, panics, timefmt, verdict};
+use crate::{ToolId, listed, pages, panics, timefmt, verdict};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -52,6 +52,7 @@ pub struct Look {
 #[derive(Debug, Clone)]
 pub struct NewFinding {
     pub project: String,
+    pub project_id: i64,
     pub finding: Finding,
 }
 
@@ -105,6 +106,7 @@ pub fn check_all(store: &Store, config: &Config, env: &DiscoveryEnv) -> Checked 
                 let new = look.findings.into_iter().filter(|found| found.new);
                 checked.new.extend(new.map(|found| NewFinding {
                     project: project_name(&project.path),
+                    project_id: project.id,
                     finding: found.finding,
                 }));
             }
@@ -394,6 +396,19 @@ pub fn worth_a_look(store: &Store, project: &str) -> Result<Vec<(Source, Vec<Str
 fn name(one: &impl Serialize) -> String {
     let name = serde_json::to_value(one).unwrap_or_default();
     name.as_str().unwrap_or_default().to_string()
+}
+
+/// Where that notification leads: to the rules of the project, or to Home when
+/// it's about several.
+pub fn page(new: &[NewFinding]) -> String {
+    let worth = new
+        .iter()
+        .filter(|one| WORTH_A_LOOK.contains(&one.finding.sureness));
+    let projects: BTreeSet<i64> = worth.map(|one| one.project_id).collect();
+    match Vec::from_iter(projects)[..] {
+        [one] => pages::project(one),
+        _ => pages::HOME.into(),
+    }
 }
 
 /// One notification for what a check found: whose memory and which rule, or

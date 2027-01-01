@@ -18,7 +18,7 @@ use crate::hooks_file::read_text;
 use crate::ollama_chats::Notice;
 use crate::resume::Card;
 use crate::store::{ProjectRow, Store, project_name};
-use crate::{Redactor, ToolId, claude_settings, keep, one_line, paths, sidecar, timefmt};
+use crate::{Redactor, ToolId, claude_settings, keep, one_line, pages, paths, sidecar, timefmt};
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -641,8 +641,8 @@ fn open_request(notes: &[Note]) -> Option<&Note> {
 
 /// One notification for each project where an AI asked since the last time
 /// this was called. It remembers that before anything is shown, so a request
-/// never comes up twice.
-pub fn untold(grace_home: &Path) -> Result<Vec<Notice>> {
+/// never comes up twice. Each leads to its project in `projects`, or to Home.
+pub fn untold(grace_home: &Path, projects: &[ProjectRow]) -> Result<Vec<Notice>> {
     let waiting = waiting(grace_home)?;
     let path = dir(grace_home).join("told");
     let told = read_text(&path)?.unwrap_or_default();
@@ -652,11 +652,14 @@ pub fn untold(grace_home: &Path) -> Result<Vec<Notice>> {
         return Ok(Vec::new());
     };
     fs::write(&path, latest).with_context(|| format!("couldn't write {}", path.display()))?;
-    Ok(new.into_iter().map(Waiting::notice).collect())
+    Ok(new.into_iter().map(|one| one.notice(projects)).collect())
 }
 
 impl Waiting {
-    fn notice(&self) -> Notice {
+    fn notice(&self, projects: &[ProjectRow]) -> Notice {
+        let key = paths::folder_key(&self.project);
+        let mut projects = projects.iter();
+        let project = projects.find(|project| paths::folder_key(&project.path) == key);
         let who = self.asked.ai.map_or("An AI", |ai| ai.display_name());
         // The AI's own words, and nobody else's.
         let says = match &self.asked.text {
@@ -666,6 +669,7 @@ impl Waiting {
         Notice {
             title: format!("{who} asks you for Safe stop"),
             body: format!("{}:{says} Open Grace to look.", project_name(&self.project)),
+            page: project.map_or(pages::HOME.into(), |project| pages::safe_stop(project.id)),
             cloud_model: None,
         }
     }

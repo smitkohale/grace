@@ -457,7 +457,9 @@ fn notifies_once_and_only_when_sure() {
     let check = |s: &mut Setup| {
         let mut found = live::Found::default();
         live::check(&mut s.store, &s.config, &s.env, &mut found).unwrap();
-        watch::notification(&found.memories)
+        let (title, body) = watch::notification(&found.memories)?;
+        assert_eq!(watch::page(&found.memories), "/projects/1");
+        Some((title, body))
     };
     s.claude(NPM);
     assert_eq!(check(&mut s), None, "only likely");

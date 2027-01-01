@@ -20,6 +20,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { FlagTurn } from "../components/FlagTurn";
+import { KeptChat } from "../components/KeptChat";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -151,6 +152,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
               <p className="mt-1 font-mono text-xs break-all">{session.source_file}</p>
             </details>
           </header>
+          <KeptChat session={session} />
 
           <section className="mt-8" aria-labelledby="context-changes">
             <h2 id="context-changes" className="font-display text-lg font-semibold">

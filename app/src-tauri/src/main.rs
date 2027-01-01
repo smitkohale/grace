@@ -19,6 +19,7 @@
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notices;
 #[cfg(windows)]
 mod web_view;
 
@@ -27,19 +28,20 @@ use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
 use grace_core::{
-    incidents, live, memory_watch, panics, paths, resume, safe_stop, scan, sidecar, timefmt,
+    incidents, live, memory_watch, pages, panics, paths, resume, safe_stop, scan, sidecar, timefmt,
     window_theme,
 };
+use notices::notify;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::WebviewUrl;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, RunEvent, Theme, WebviewWindow, WebviewWindowBuilder, Wry};
-use tauri_plugin_notification::NotificationExt;
 
 #[derive(Clone, Serialize)]
 struct ApiInfo {
@@ -170,18 +172,26 @@ fn page_theme(window: WebviewWindow, dark: bool) {
 /// Shows the window, building it again if it was closed. It's painted in the
 /// theme it last had from its first frame. Nothing says which theme that is
 /// before the very first window, so that one stays hidden until it's built.
+/// Soon after a notification, it opens at the page that was about.
 fn open_window(app: &AppHandle) {
+    let page = app.state::<notices::Last>().take();
     if let Some(window) = app.get_webview_window("main") {
+        if let Some(page) = page {
+            let _ = window.eval(notices::script(&page));
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return;
     }
-    let Some(config) = app.config().app.windows.first() else {
+    let Some(mut config) = app.config().app.windows.first().cloned() else {
         return;
     };
+    if let Some(page) = page {
+        config.url = WebviewUrl::App(format!("index.html{}", notices::hash(&page)).into());
+    }
     let dark = window_theme::was_dark(&paths::grace_home());
-    let window = WebviewWindowBuilder::from_config(app, config).and_then(|builder| {
+    let window = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
         // If this fails there's no window, as when wry can't make its own:
         // Grace never opens one that could send crash reports.
         #[cfg(windows)]
@@ -209,11 +219,6 @@ fn open_window(app: &AppHandle) {
     }
 }
 
-fn notify(app: &AppHandle, title: String, body: String) {
-    eprintln!("Grace notified: {title}");
-    let _ = app.notification().builder().title(title).body(body).show();
-}
-
 /// Reads new session data, re-checks rules and looks for broken ones. Notifies
 /// once per lost pinned rule, once per hand-off that lost rules, and once for
 /// all the rules found broken, even when a later step fails. The tray says
@@ -228,18 +233,21 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
         Latest::read(&store)
     });
     for alert in &found.alerts {
-        notify(app, alert.title(), alert.body());
+        notify(app, alert.title(), alert.body(), alert.page.clone());
     }
     if let Some((title, body)) = incidents::notification(&found.incidents) {
-        notify(app, title, body);
+        notify(app, title, body, pages::problems(&found.incidents));
     }
     if let Some((title, body)) = memory_watch::notification(&found.memories) {
-        notify(app, title, body);
+        notify(app, title, body, memory_watch::page(&found.memories));
     }
-    match safe_stop::untold(&discovery.grace_home) {
+    let projects = Store::open(&discovery.grace_home.join("grace.db"))
+        .and_then(|store| store.list_projects())
+        .unwrap_or_default();
+    match safe_stop::untold(&discovery.grace_home, &projects) {
         Ok(asked) => asked
             .into_iter()
-            .for_each(|notice| notify(app, notice.title, notice.body)),
+            .for_each(|notice| notify(app, notice.title, notice.body, notice.page)),
         Err(err) => eprintln!("Grace couldn't look for an AI's request: {err:#}"),
     }
     if let Some(alert) = found.alerts.last()
@@ -268,6 +276,8 @@ fn main() {
             });
         }))
         .plugin(tauri_plugin_notification::init())
+        // Before anything can notify.
+        .manage(notices::Last::default())
         .setup(|app| {
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
             listener.set_nonblocking(true)?;
@@ -289,7 +299,9 @@ fn main() {
             // The Ollama proxy and the browser extension's own address.
             let teller = app.handle().clone();
             let beside = Beside {
-                tell: Arc::new(move |notice| notify(&teller, notice.title, notice.body)),
+                tell: Arc::new(move |notice| {
+                    notify(&teller, notice.title, notice.body, notice.page)
+                }),
                 ..Beside::default()
             };
             tauri::async_runtime::spawn(async move {

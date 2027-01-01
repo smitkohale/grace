@@ -43,6 +43,7 @@ pub mod ollama_switch;
 pub mod open_in;
 pub mod overview;
 pub mod pack;
+pub mod pages;
 pub mod panics;
 pub mod paths;
 pub mod process;

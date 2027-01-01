@@ -8,7 +8,9 @@ use crate::incidents::{self, NewIncident};
 use crate::keep::Rule;
 use crate::manifest::{self, Check, Status};
 use crate::store::{Store, project_name};
-use crate::{BoundaryKind, Redactor, ToolId, briefs, handoff, listed, memory_watch, scan, timefmt};
+use crate::{
+    BoundaryKind, Redactor, ToolId, briefs, handoff, listed, memory_watch, pages, scan, timefmt,
+};
 use anyhow::{Context, Result, bail};
 use notify::{RecursiveMode, Watcher as _};
 use rusqlite::params;
@@ -26,6 +28,8 @@ pub struct Alert {
     /// The change they were lost at: a `BoundaryKind`, such as `compaction`.
     pub kind: String,
     pub rules: Vec<Rule>,
+    /// Where Grace's window shows it.
+    pub page: String,
 }
 
 impl Alert {
@@ -141,6 +145,7 @@ pub fn new_alerts(store: &Store) -> Result<Vec<Alert>> {
                 tool: latest.tool,
                 kind: at.kind.clone(),
                 rules: Vec::from_iter(rules.find(|rule| rule.id == delivery.rule_id).cloned()),
+                page: pages::project(latest.project.id),
             });
         }
     }
@@ -166,6 +171,7 @@ fn lost_in_handoffs(store: &Store) -> Result<Vec<Alert>> {
                 tool: lost.tool,
                 kind: BoundaryKind::Handoff.to_string(),
                 rules,
+                page: pages::handoff(&lost.mark),
             });
         }
     }
