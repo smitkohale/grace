@@ -12,11 +12,11 @@
 
 **What I found** lists the places. **Open** takes you to each one.
 
-You can also write "Add a task: call the printer". Grace shows the change as a button, and nothing happens until you press it.
+You can also write "Add a task: call the printer". Grace adds it to your tasks at once, with **Undo** beside it.
 
 ## Let an AI put it into words
 
-Without an AI, you get what Grace finds. That's free, and nothing leaves your computer. With an AI, you also get an answer in words, marked **Model opinion**. It can be wrong, so check it against what she found.
+Without an AI, you get what Grace finds. That's free, and nothing leaves your computer. With an AI, you also get an answer in words, marked **Model opinion**. It can be wrong, so check it against what she found. An AI can also suggest a change to your tasks. That shows as a button, and nothing happens until you press it.
 
 Set one up under **Connections**, in **Who writes my answers**.
 

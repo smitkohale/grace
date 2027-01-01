@@ -34,7 +34,7 @@ Each rule has a small cube for each AI. It shows what happened in that AI's late
 
 ## Hear about it when a rule gets lost
 
-Turn on **Pin** beside a rule. Grace then sends one notification if that rule gets lost during a chat.
+Turn on **Pin** beside a rule. Grace then sends one notification if that rule gets lost in a chat.
 
 ## Let Grace notice when a rule is broken
 
@@ -57,7 +57,7 @@ Some rules can't be checked this way, such as "Write friendly error messages." Y
 Under **Advanced**, turn on **Block**. Grace shows what she'd change, and you press **Turn on**. When the AI is about to break the rule, Grace refuses that step and tells it the rule.
 
 - **Codex needs one more step.** A card says "Now press Trust in Codex". Press **Open Hooks in Codex** and follow the steps. Once is enough for all your projects.
-- If something goes wrong inside Grace, the AI's step goes ahead. She never holds up your work because of her own mistake.
+- If something goes wrong inside Grace, the AI's step goes ahead. A mistake of hers never stops your work.
 
 ## Good to know
 
