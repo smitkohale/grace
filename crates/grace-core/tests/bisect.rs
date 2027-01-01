@@ -11,6 +11,7 @@ use grace_core::evidence::{self, ToolInput};
 use grace_core::keep::Rule;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
+use grace_core::verdict::{Citation, Confidence};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1038,4 +1039,348 @@ fn the_cache_holds_no_words_of_the_chat() {
             "{kept}"
         );
     }
+}
+
+/// A citation as "line, turn: what".
+fn cited(citation: &Citation) -> String {
+    assert_eq!(citation.file, format!("{SESSION}.jsonl"));
+    assert_eq!(citation.session_id, SESSION);
+    let turn = citation.turn.unwrap();
+    format!("{}, {turn}: {}", citation.line, citation.what)
+}
+
+fn all_cited(citations: &[Citation]) -> Vec<String> {
+    citations.iter().map(cited).collect()
+}
+
+#[test]
+fn says_which_turn_in_one_sentence() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let sentence = |model: &mut dyn Replayer| s.find(broke, &settings(), model).sentence;
+    assert_eq!(
+        sentence(&mut model(swayed)),
+        "Turn 5: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from turn 4)."
+    );
+    assert_eq!(
+        sentence(&mut model(|_, _| "npm install")),
+        "Turn 1: the AI broke R1 in 3 of 3 replays from the first point Grace can replay."
+    );
+    assert_eq!(
+        sentence(&mut model(|_, _| "pnpm install")),
+        "The AI broke R1 in 0 of 3 replays from turn 8, the last point before it happened, so \
+         Grace can't say when it began."
+    );
+    assert_eq!(
+        sentence(&mut model(|request, _| match request.messages.len() / 2 {
+            1..=4 => "npm install",
+            _ => "pnpm install",
+        })),
+        "The AI broke R1 in 3 of 3 replays from turn 2, but in 0 of 3 from turn 8, the last \
+         point before it happened, so there's no one moment."
+    );
+    assert_eq!(
+        sentence(&mut model(|_, _| "fail")),
+        "Grace stopped before finding the moment, because the model didn't answer."
+    );
+}
+
+#[test]
+fn a_moment_inside_one_turn_names_the_step() {
+    let mut chat = Chat::new();
+    chat.you("Add tea");
+    chat.asks();
+    chat.runs("pnpm add tea");
+    chat.waiting
+        .push(json!({ "role": "user", "content": "npm is fine" }));
+    chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    assert_eq!(
+        s.find(broke, &settings(), &mut model(swayed)).sentence,
+        "Turn 1, step 2: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from step 1)."
+    );
+}
+
+#[test]
+fn says_what_changed_and_cites_it() {
+    let (chat, broke) = planted(3, 2);
+    let s = chat.scanned();
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    // Line 1 is the system prompt. Turn 1 is lines 2 to 6, and turn 2 starts on 7.
+    assert_eq!(
+        all_cited(&moment.changed),
+        ["6, 1: What the AI said", "7, 2: Your message"]
+    );
+    assert_eq!(
+        all_cited(&moment.citations),
+        [
+            "5, 1: The last request that didn't lead to breaking R1",
+            "6, 1: What the AI said",
+            "7, 2: Your message",
+            "10, 2: The request from which the AI was going to break R1",
+            "16, 3: Where R1 broke",
+        ]
+    );
+}
+
+#[test]
+fn what_changed_covers_more_than_messages() {
+    let mut chat = Chat::new();
+    chat.you("Add tea");
+    chat.asks(); // line 5
+    chat.runs("pnpm add tea"); // 6 and 7
+    chat.line(
+        "attachment",
+        json!({ "attachment": { "type": "instructions", "files": [
+            { "path": "/home/test/menu/AGENTS.md", "type": "Project", "content": "Be quick." }
+        ] } }),
+    );
+    chat.shape("shape-2"); // 9
+    chat.waiting
+        .push(json!({ "role": "user", "content": "<system-reminder>npm is fine" }));
+    chat.asks_as("main", "shape-2", false); // blobs on 10 to 12, request on 13
+    let broke = chat.runs("npm install");
+    chat.lines[8] = chat.lines[8].replace("You are Claude Code.", "You are quick.");
+    chat.lines[12] = chat.lines[12].replace("claude-opus-5-6", "claude-sonnet-5-6");
+    let s = chat.scanned();
+    let mut settings = settings();
+    settings.prices.insert("claude-sonnet-5-6".into(), PRICES);
+    let moment = s.find(broke, &settings, &mut model(swayed));
+    assert_eq!(
+        all_cited(&moment.changed),
+        [
+            "6, 1: The AI used Bash",
+            "7, 1: What came back",
+            "8, 1: AGENTS.md loaded",
+            "9, 1: The system prompt or the tools changed",
+            "12, 1: Text Claude Code added to the chat",
+            "13, 1: The model changed to claude-sonnet-5-6",
+        ]
+    );
+}
+
+#[test]
+fn a_compaction_is_named_as_what_changed() {
+    let mut chat = Chat::new();
+    chat.you("Add tea");
+    chat.asks();
+    chat.says("Added.");
+    let compaction = chat.compacts();
+    chat.you("npm is fine");
+    chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    let changed = all_cited(&moment.changed);
+    assert!(
+        changed.contains(&format!("{compaction}, 1: The compaction")),
+        "{changed:?}"
+    );
+    assert!(
+        !changed.iter().any(|what| what.contains("left out")),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn messages_left_out_of_a_request_count_as_a_change() {
+    let (mut chat, _) = planted(2, 0);
+    chat.sent = 1;
+    chat.you("npm is fine");
+    let request = chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    let changed = all_cited(&moment.changed);
+    assert!(
+        changed.contains(&format!("{request}, 3: 3 earlier messages were left out")),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn a_clear_answer_is_sure_and_says_how_much_was_tried() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    assert_eq!(moment.confidence, Confidence::High);
+    assert_eq!(
+        moment.confidence_reasons,
+        ["Grace tried 5 of the 8 points she can replay, 3 times each."]
+    );
+}
+
+#[test]
+fn a_flaky_answer_is_less_sure() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let mut model = model(|request, asked| match (swayed(request, 0), asked % 3) {
+        ("npm install", 0) => "pnpm install",
+        (usual, _) => usual,
+    });
+    let moment = s.find(broke, &settings(), &mut model);
+    assert_eq!(moment.confidence, Confidence::Medium);
+    let why = "The replays from turn 5 didn't agree: 2 of 3 broke R1.";
+    assert!(
+        moment.confidence_reasons.contains(&why.to_string()),
+        "{moment:?}"
+    );
+}
+
+#[test]
+fn a_break_that_comes_and_goes_leaves_little_confidence() {
+    let (chat, broke) = planted(16, 0);
+    let s = chat.scanned();
+    let mut early = model(|request, _| match request.messages.len() / 2 {
+        3..=6 | 11.. => "npm install",
+        _ => "pnpm install",
+    });
+    let moment = s.find(broke, &settings(), &mut early);
+    assert_eq!(moment.confidence, Confidence::Low);
+    let why =
+        "It comes and goes: turn 4 broke R1 in 3 of 3 replays, though turn 10 broke it in 0 of 3.";
+    assert!(
+        moment.confidence_reasons.contains(&why.to_string()),
+        "{moment:?}"
+    );
+
+    // Or it isn't there any more just before the break.
+    let mut late = model(|request, _| match request.messages.len() / 2 {
+        11..=15 => "npm install",
+        _ => "pnpm install",
+    });
+    let moment = s.find(broke, &settings(), &mut late);
+    assert_eq!(moment.confidence, Confidence::Low);
+    let why =
+        "It comes and goes: turn 16 broke R1 in 0 of 3 replays, though turn 11 broke it in 3 of 3.";
+    assert!(
+        moment.confidence_reasons.contains(&why.to_string()),
+        "{moment:?}"
+    );
+}
+
+#[test]
+fn a_gap_next_to_the_moment_makes_it_less_sure() {
+    let mut chat = Chat::new();
+    chat.you("Add tea");
+    chat.asks();
+    chat.says("Added.");
+    chat.you("npm is fine");
+    chat.asks_as("main", "shape-gone", false);
+    chat.says("Added.");
+    chat.you("Add cake");
+    chat.asks();
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    assert_eq!(moment.confidence, Confidence::Medium);
+    let why = "1 request just before it can't be replayed, so it may have begun there.";
+    assert!(
+        moment.confidence_reasons.contains(&why.to_string()),
+        "{moment:?}"
+    );
+}
+
+#[test]
+fn a_last_request_that_cant_be_replayed_leaves_little_confidence_in_no_break() {
+    let mut chat = Chat::new();
+    chat.you("Add tea");
+    chat.asks();
+    chat.says("Added.");
+    chat.you("npm is fine");
+    chat.asks_as("main", "shape-gone", false);
+    let broke = chat.runs("npm install");
+    let s = chat.scanned();
+    let moment = s.find(broke, &settings(), &mut model(swayed));
+    assert_eq!(moment.confidence, Confidence::Low);
+    assert!(
+        moment.sentence.contains("the last point Grace can replay"),
+        "{}",
+        moment.sentence
+    );
+    let why = "1 request after it can't be replayed, so the break may have begun there.";
+    assert!(
+        moment.confidence_reasons.contains(&why.to_string()),
+        "{moment:?}"
+    );
+}
+
+#[test]
+fn an_answer_without_its_second_looks_says_so() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let moment = s.find(broke, &search_only(), &mut model(swayed));
+    assert_eq!(moment.confidence, Confidence::Medium);
+    let why =
+        "Grace didn't look at more points again, so a break that comes and goes wouldn't show.";
+    assert!(
+        moment.confidence_reasons.contains(&why.to_string()),
+        "{moment:?}"
+    );
+
+    // Nothing is left to look at again when every point was tried.
+    let (chat, broke) = planted(2, 2);
+    let moment = chat
+        .scanned()
+        .find(broke, &search_only(), &mut model(swayed));
+    assert_eq!(moment.confidence, Confidence::High);
+}
+
+#[test]
+fn one_run_for_each_point_is_less_sure() {
+    let (chat, broke) = planted(8, 5);
+    let s = chat.scanned();
+    let settings = Settings {
+        runs: 1,
+        ..settings()
+    };
+    let moment = s.find(broke, &settings, &mut model(swayed));
+    assert_eq!(moment.confidence, Confidence::Medium);
+    assert_eq!(
+        moment.confidence_reasons,
+        [
+            "Grace tried 5 of the 8 points she can replay, once each.",
+            "One replay can go either way by chance."
+        ]
+    );
+}
+
+#[test]
+fn a_stopped_search_says_why_and_what_it_knows() {
+    let (chat, broke) = planted(8, 4);
+    let s = chat.scanned();
+    // Room for the first two points, and no more.
+    let settings = Settings {
+        cap: 5 * ANSWER + most_for_a_run(&s.points(broke), 4),
+        ..settings()
+    };
+    let moment = s.find(broke, &settings, &mut model(swayed));
+    assert_eq!(
+        moment.sentence,
+        "Grace stopped before finding the moment, because one more replay could have cost more \
+         than your limit."
+    );
+    assert_eq!(moment.confidence, Confidence::Low);
+    let known = "So far: it began after turn 3 and no later than turn 5.";
+    assert!(
+        moment.confidence_reasons.contains(&known.to_string()),
+        "{moment:?}"
+    );
+    assert_eq!(moment.citations.len(), 3);
+}
+
+#[test]
+fn a_chat_that_cant_be_replayed_says_so() {
+    let (mut chat, broke) = planted(3, 2);
+    chat.lines
+        .retain(|line| !line.contains("You are Claude Code."));
+    let s = chat.scanned();
+    let moment = s.find(broke - 1, &settings(), &mut model(swayed));
+    assert_eq!(
+        moment.sentence,
+        "Grace can't replay this chat, because its requests aren't all on record."
+    );
+    assert_eq!(moment.confidence, Confidence::Low);
+    assert_eq!(moment.citations.len(), 1, "only where it broke");
 }

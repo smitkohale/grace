@@ -23,14 +23,16 @@ use crate::checks::{Call, CheckKind, Compiled, OrderState};
 use crate::evidence::{self, ToolInput};
 use crate::fingerprint;
 use crate::keep::Rule;
+use crate::manifest;
 use crate::redact::{Redactor, truncate_chars};
 use crate::store::Store;
+use crate::verdict::{Citation, Confidence};
 use anyhow::{Result, bail};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The break to look into.
 #[derive(Clone, Copy)]
@@ -366,6 +368,15 @@ pub enum Stop {
 pub struct Moment {
     pub rule_id: String,
     pub outcome: Outcome,
+    /// What it found, in a sentence.
+    pub sentence: String,
+    /// When it's found: what came into the chat, or changed, between the point
+    /// before the moment and the moment, in transcript order.
+    pub changed: Vec<Citation>,
+    pub confidence: Confidence,
+    pub confidence_reasons: Vec<String>,
+    /// Every line it rests on, in transcript order.
+    pub citations: Vec<Citation>,
     /// Every point tried, in the order they were.
     pub tried: Vec<Tally>,
     /// The points that can't be replayed.
@@ -650,13 +661,36 @@ pub fn find(
         costs,
         tallies: BTreeMap::new(),
         tried: Vec::new(),
+        looked_again: false,
         runs: 0,
         spent: 0,
     };
     let outcome = search.outcome();
+    let teller = Teller {
+        subject,
+        points,
+        tallies: &search.tallies,
+        looked_again: search.looked_again,
+        file: evidence::source_file(subject.store, subject.session_ref)?,
+        session_id: subject.store.conn().query_row(
+            "SELECT session_id FROM sessions WHERE id = ?1",
+            [subject.session_ref],
+            |row| row.get(0),
+        )?,
+    };
+    let changed = match &outcome {
+        Outcome::Found { at, before } => teller.changed(&before.point, &at.point)?,
+        _ => Vec::new(),
+    };
+    let (confidence, confidence_reasons) = teller.confidence(&outcome, settings.runs());
     let tried = search.tried.iter();
     Ok(Moment {
         rule_id: rule.id.clone(),
+        sentence: teller.sentence(&outcome),
+        citations: teller.citations(&outcome, &changed)?,
+        changed,
+        confidence,
+        confidence_reasons,
         outcome,
         tried: tried.map(|index| search.tallies[index].clone()).collect(),
         missing: points.missing.clone(),
@@ -726,6 +760,8 @@ struct Search<'a> {
     /// By point, for those tried.
     tallies: BTreeMap<usize, Tally>,
     tried: Vec<usize>,
+    /// Whether it had every second look, or had none left to have.
+    looked_again: bool,
     runs: u32,
     spent: u64,
 }
@@ -754,14 +790,19 @@ impl Search<'_> {
             }
         }
         // These can only make the answer less sure, so it stands without them.
-        for _ in 0..self.settings.second_looks {
+        let mut looks = 0;
+        self.looked_again = loop {
             let Some(index) = self.worth_a_look() else {
-                break;
+                break true;
             };
-            if self.breaks(index).is_err() {
-                break;
+            if looks == self.settings.second_looks {
+                break looks > 0;
             }
-        }
+            if self.breaks(index).is_err() {
+                break false;
+            }
+            looks += 1;
+        };
         if low == count {
             let last = self.tally(count - 1);
             return match self.tallies.values().find(|tally| tally.mostly_broke()) {
@@ -882,6 +923,411 @@ impl Search<'_> {
             Some(shown(&broken.part))
         })
     }
+}
+
+/// Puts what a search found into words, with the lines that show it.
+struct Teller<'a> {
+    subject: &'a Subject<'a>,
+    points: &'a Points,
+    tallies: &'a BTreeMap<usize, Tally>,
+    /// Whether every second look was had, or none was left to have.
+    looked_again: bool,
+    file: PathBuf,
+    session_id: String,
+}
+
+impl Teller<'_> {
+    fn sentence(&self, outcome: &Outcome) -> String {
+        let id = &self.subject.rule.id;
+        match outcome {
+            Outcome::Found { at, before } => {
+                let from = match before.point.turn == at.point.turn {
+                    true => format!("step {}", before.point.step),
+                    false => self.place(&before.point),
+                };
+                format!(
+                    "{}: from here, the AI broke {id} in {} replays ({} from {from}).",
+                    capital(&self.place(&at.point)),
+                    of(at),
+                    of(before),
+                )
+            }
+            Outcome::FromTheStart { at } => format!(
+                "{}: the AI broke {id} in {} replays from the first point Grace can replay.",
+                capital(&self.place(&at.point)),
+                of(at),
+            ),
+            Outcome::NotReproduced { last } => format!(
+                "The AI broke {id} in {} replays from {}, so Grace can't say when it began.",
+                of(last),
+                self.last_place(&last.point),
+            ),
+            Outcome::ComesAndGoes { seen, last } => format!(
+                "The AI broke {id} in {} replays from {}, but in {} from {}, so there's no one moment.",
+                of(seen),
+                self.place(&seen.point),
+                of(last),
+                self.last_place(&last.point),
+            ),
+            Outcome::Stopped { why, .. } => format!(
+                "Grace stopped before finding the moment, because {}.",
+                match why {
+                    Stop::CapReached => "one more replay could have cost more than your limit",
+                    Stop::ModelFailed { .. } => "the model didn't answer",
+                }
+            ),
+            Outcome::NothingToReplay => {
+                "Grace can't replay this chat, because its requests aren't all on record."
+                    .to_string()
+            }
+        }
+    }
+
+    /// "turn 5", or "turn 5, step 2" when the AI was asked more than once in it.
+    fn place(&self, point: &Point) -> String {
+        let missing = self.points.missing.iter().map(|gone| &gone.point);
+        let all = self.points.ready.iter().chain(missing);
+        let steps = all.filter(|other| other.turn == point.turn).count();
+        let turn = match point.turn {
+            Some(turn) => format!("turn {turn}"),
+            None => "the start of the chat".to_string(),
+        };
+        match steps > 1 {
+            true => format!("{turn}, step {}", point.step),
+            false => turn,
+        }
+    }
+
+    fn last_place(&self, point: &Point) -> String {
+        let which = match self.missing_between(point.line_no, u64::MAX) {
+            0 => "before it happened",
+            _ => "Grace can replay",
+        };
+        format!("{}, the last point {which}", self.place(point))
+    }
+
+    /// How many points between two lines can't be replayed.
+    fn missing_between(&self, after: u64, before: u64) -> usize {
+        let missing = self.points.missing.iter().map(|gone| gone.point.line_no);
+        missing
+            .filter(|line| *line > after && *line < before)
+            .count()
+    }
+
+    /// How sure the answer is, and why.
+    fn confidence(&self, outcome: &Outcome, runs: u32) -> (Confidence, Vec<String>) {
+        let id = &self.subject.rule.id;
+        let count = self.points.ready.len();
+        let tried = self.tallies.len();
+        if tried == 0 {
+            return (Confidence::Low, Vec::new());
+        }
+        let mut reasons = vec![format!(
+            "Grace tried {tried} of the {count} points she can replay, {} each.",
+            match runs {
+                1 => "once".to_string(),
+                many => format!("{many} times"),
+            }
+        )];
+        let mut less_sure = Vec::new();
+        let mut unsure = Vec::new();
+        if runs == 1 {
+            less_sure.push("One replay can go either way by chance.".to_string());
+        }
+        let shown = match outcome {
+            Outcome::Found { at, before } => vec![before, at],
+            Outcome::FromTheStart { at } => vec![at],
+            Outcome::NotReproduced { last } => vec![last],
+            Outcome::ComesAndGoes { .. } | Outcome::Stopped { .. } | Outcome::NothingToReplay => {
+                Vec::new()
+            }
+        };
+        for tally in shown {
+            if tally.broke != 0 && tally.broke != tally.runs {
+                less_sure.push(format!(
+                    "The replays from {} didn't agree: {} broke {id}.",
+                    self.place(&tally.point),
+                    of(tally)
+                ));
+            }
+        }
+        match outcome {
+            Outcome::Found { at, before } => {
+                let gap = self.missing_between(before.point.line_no, at.point.line_no);
+                if gap > 0 {
+                    less_sure.push(format!(
+                        "{} just before it can't be replayed, so it may have begun there.",
+                        requests(gap)
+                    ));
+                }
+                unsure.extend(self.comes_and_goes(before, at));
+            }
+            Outcome::FromTheStart { at } => {
+                let gap = self.missing_between(0, at.point.line_no);
+                if gap > 0 {
+                    less_sure.push(format!(
+                        "{} before it can't be replayed, so it may have begun earlier.",
+                        requests(gap)
+                    ));
+                }
+                unsure.extend(self.comes_and_goes(at, at));
+            }
+            Outcome::NotReproduced { last } => {
+                let gap = self.missing_between(last.point.line_no, u64::MAX);
+                if gap > 0 {
+                    unsure.push(format!(
+                        "{} after it can't be replayed, so the break may have begun there.",
+                        requests(gap)
+                    ));
+                }
+            }
+            Outcome::ComesAndGoes { .. } => unsure.push("It comes and goes.".to_string()),
+            Outcome::Stopped { clean, broken, .. } => {
+                let after = clean
+                    .as_ref()
+                    .map(|t| format!("after {}", self.place(&t.point)));
+                let until = broken
+                    .as_ref()
+                    .map(|t| format!("no later than {}", self.place(&t.point)));
+                let known: Vec<String> = after.into_iter().chain(until).collect();
+                unsure.push(format!("So far: it began {}.", known.join(" and ")));
+            }
+            Outcome::NothingToReplay => {}
+        }
+        if !matches!(outcome, Outcome::Stopped { .. }) && !self.looked_again {
+            less_sure.push(
+                "Grace didn't look at more points again, so a break that comes and goes wouldn't show."
+                    .to_string(),
+            );
+        }
+        let confidence = match (unsure.is_empty(), less_sure.is_empty()) {
+            (false, _) => Confidence::Low,
+            (true, false) => Confidence::Medium,
+            (true, true) => Confidence::High,
+        };
+        reasons.extend(unsure);
+        reasons.extend(less_sure);
+        (confidence, reasons)
+    }
+
+    /// The points that don't fit one moment: broken before `clean`, or not
+    /// broken after `broken`.
+    fn comes_and_goes(&self, clean: &Tally, broken: &Tally) -> Vec<String> {
+        let id = &self.subject.rule.id;
+        let odd = |tally: &&Tally| match tally.mostly_broke() {
+            true => tally.point.line_no < clean.point.line_no,
+            false => tally.point.line_no > broken.point.line_no,
+        };
+        let say = |tally: &Tally| {
+            let against = match tally.mostly_broke() {
+                true => clean,
+                false => broken,
+            };
+            format!(
+                "It comes and goes: {} broke {id} in {} replays, though {} broke it in {}.",
+                self.place(&tally.point),
+                of(tally),
+                self.place(&against.point),
+                of(against)
+            )
+        };
+        self.tallies.values().filter(odd).map(say).collect()
+    }
+
+    /// What came into the chat between two points, or changed.
+    fn changed(&self, before: &Point, at: &Point) -> Result<Vec<Citation>> {
+        let (from, to) = (self.source(before), self.source(at));
+        let mut changed = Vec::new();
+        let mut restarted = false;
+        for change in manifest::context_changes(self.subject.store, self.subject.session_ref)? {
+            let what = match change.kind.as_str() {
+                "compaction" => "The compaction",
+                "resume" => "The resume",
+                "handoff" => "The hand-off",
+                // A model switch shows in the request itself.
+                _ => continue,
+            };
+            if change.line_no > before.line_no && change.line_no < at.line_no {
+                restarted |= change.starts_over();
+                changed.push(self.cite(what, change.line_no, self.turn_at(change.line_no)?));
+            }
+        }
+
+        let mut statement = self.subject.store.conn().prepare(
+            "SELECT line_no, turn, label, kind, detail FROM events
+             WHERE session_ref = ?1 AND line_no > ?2 AND line_no < ?3 ORDER BY seq",
+        )?;
+        let between = params![
+            self.subject.session_ref,
+            before.line_no as i64,
+            at.line_no as i64
+        ];
+        let events = statement.query_map(between, |row| {
+            Ok((
+                row.get::<_, i64>(0)? as u64,
+                row.get::<_, Option<u32>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        let mut said = BTreeSet::new();
+        for event in events {
+            let (line_no, turn, label, kind, detail) = event?;
+            let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+            let what = match (kind.as_str(), label.as_str()) {
+                ("user_message", "user/prompt") => "Your message".to_string(),
+                ("user_message", _) => ADDED.to_string(),
+                ("assistant_message", "assistant/text") => "What the AI said".to_string(),
+                ("tool_call", _) => {
+                    format!(
+                        "The AI used {}",
+                        detail["tool"].as_str().unwrap_or("a tool")
+                    )
+                }
+                ("tool_result", _) => "What came back".to_string(),
+                ("instruction_load", _) => {
+                    let path = detail["path"].as_str().unwrap_or("A file");
+                    format!("{} loaded", manifest::file_name(path))
+                }
+                _ => continue,
+            };
+            said.insert(line_no);
+            changed.push(self.cite(what, line_no, turn));
+        }
+
+        // What Claude Code added is only in the request. The chat's own
+        // messages can have a copy there too, which isn't news.
+        let chat: HashSet<String> = evidence::lines_at(&self.file, &said)?
+            .values()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .map(|entry| evidence::line_text(&entry))
+            .collect();
+        for &line_no in &to.messages {
+            let text = evidence::line_text(&self.points.lines[&line_no]);
+            if !from.messages.contains(&line_no) && !chat.contains(&text) {
+                changed.push(self.cite(ADDED, line_no, self.turn_at(line_no)?));
+            }
+        }
+        let left_out = from.messages.iter();
+        let left_out = left_out.filter(|line| !to.messages.contains(line)).count();
+        if left_out > 0 && !restarted {
+            let what = match left_out {
+                1 => "1 earlier message was left out".to_string(),
+                many => format!("{many} earlier messages were left out"),
+            };
+            changed.push(self.cite(what, at.line_no, at.turn));
+        }
+
+        let shape = |source: &Source| &self.points.lines[&source.shape]["shape"];
+        if shape(from) != shape(to) {
+            // An earlier one can come back.
+            let (line_no, turn) = match to.shape > before.line_no {
+                true => (to.shape, self.turn_at(to.shape)?),
+                false => (at.line_no, at.turn),
+            };
+            changed.push(self.cite("The system prompt or the tools changed", line_no, turn));
+        }
+        let params = |source: &Source| &self.points.lines[&source.request]["params"];
+        let (old, new) = (params(from), params(to));
+        if old["model"] != new["model"] {
+            let model = shown(new["model"].as_str().unwrap_or_default());
+            let what = format!("The model changed to {model}");
+            changed.push(self.cite(what, at.line_no, at.turn));
+        } else if old != new {
+            changed.push(self.cite("The model's settings changed", at.line_no, at.turn));
+        }
+        changed.sort_by_key(|citation| citation.line);
+        Ok(changed)
+    }
+
+    fn citations(&self, outcome: &Outcome, changed: &[Citation]) -> Result<Vec<Citation>> {
+        let id = &self.subject.rule.id;
+        let clean = format!("The last request that didn't lead to breaking {id}");
+        let broken = format!("The request from which the AI was going to break {id}");
+        let broke = self.subject.break_line;
+        let mut citations =
+            vec![self.cite(format!("Where {id} broke"), broke, self.turn_at(broke)?)];
+        let mut request = |what: &str, tally: &Tally| {
+            citations.push(self.cite(what, tally.point.line_no, tally.point.turn));
+        };
+        match outcome {
+            Outcome::Found { at, before } => {
+                request(&clean, before);
+                request(&broken, at);
+            }
+            Outcome::FromTheStart { at } => request(&broken, at),
+            Outcome::NotReproduced { last } => request(&clean, last),
+            Outcome::ComesAndGoes { seen, last } => {
+                request(&format!("A request that led to breaking {id}"), seen);
+                request(&clean, last);
+            }
+            Outcome::Stopped {
+                clean: last_clean,
+                broken: first_broken,
+                ..
+            } => {
+                if let Some(tally) = last_clean {
+                    request(&clean, tally);
+                }
+                if let Some(tally) = first_broken {
+                    request(&format!("A request that led to breaking {id}"), tally);
+                }
+            }
+            Outcome::NothingToReplay => {}
+        }
+        citations.extend(changed.iter().cloned());
+        citations.sort_by_key(|citation| citation.line);
+        Ok(citations)
+    }
+
+    fn source(&self, point: &Point) -> &Source {
+        let found = self.points.ready.iter().position(|other| other == point);
+        &self.points.sources[found.expect("a point that's ready")]
+    }
+
+    /// The turn a line is in: that of the last event up to it.
+    fn turn_at(&self, line_no: u64) -> Result<Option<u32>> {
+        let turn = self.subject.store.conn().query_row(
+            "SELECT MAX(turn) FROM events WHERE session_ref = ?1 AND line_no <= ?2",
+            params![
+                self.subject.session_ref,
+                i64::try_from(line_no).unwrap_or(i64::MAX)
+            ],
+            |row| row.get(0),
+        )?;
+        Ok(turn)
+    }
+
+    fn cite(&self, what: impl Into<String>, line: u64, turn: Option<u32>) -> Citation {
+        Citation {
+            what: what.into(),
+            file: manifest::file_name(&self.file.to_string_lossy()).to_string(),
+            session_id: self.session_id.clone(),
+            line,
+            turn,
+        }
+    }
+}
+
+const ADDED: &str = "Text Claude Code added to the chat";
+
+/// "2 of 3".
+fn of(tally: &Tally) -> String {
+    format!("{} of {}", tally.broke, tally.runs)
+}
+
+fn requests(count: usize) -> String {
+    match count {
+        1 => "1 request".to_string(),
+        many => format!("{many} requests"),
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
 }
 
 /// Text from outside, safe to keep and show.
