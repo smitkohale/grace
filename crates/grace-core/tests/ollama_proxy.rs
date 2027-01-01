@@ -3,14 +3,14 @@
 
 use grace_core::Redactor;
 use grace_core::ollama_proxy::{
-    self, Fit, Options, Proxy, Seen, Sink, Unchecked, Window, WindowSource,
+    self, Fit, Leave, Options, Proxy, Seen, Sink, Window, WindowSource,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PAGE: &str = "http://tauri.localhost";
 const WAIT: Duration = Duration::from_secs(20);
@@ -39,6 +39,20 @@ impl Ollama {
         ps: Value,
         answer: impl Fn(&Got, &mut TcpStream) + Send + Sync + 'static,
     ) -> Ollama {
+        let show = move |stream: &mut TcpStream| reply(stream, &show.to_string());
+        Ollama::with(Arc::new(show), ps, answer)
+    }
+
+    /// One that answers questions about a model as `show` does.
+    fn with_show(show: impl Fn(&mut TcpStream) + Send + Sync + 'static) -> Ollama {
+        Ollama::with(Arc::new(show), json!({}), |_, stream| reply(stream, "{}"))
+    }
+
+    fn with(
+        show: Arc<dyn Fn(&mut TcpStream) + Send + Sync>,
+        ps: Value,
+        answer: impl Fn(&Got, &mut TcpStream) + Send + Sync + 'static,
+    ) -> Ollama {
         let listener = TcpListener::bind(SocketAddr::from((LOCAL, 0))).unwrap();
         let addr = listener.local_addr().unwrap();
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -54,7 +68,7 @@ impl Ollama {
                     };
                     let asks = |path: &str| request.head.contains(&format!(" {path} HTTP/1."));
                     if asks("/api/show") {
-                        reply(&mut stream, &show.to_string());
+                        show(&mut stream);
                     } else if asks("/api/ps") {
                         reply(&mut stream, &ps.to_string());
                     } else {
@@ -110,21 +124,49 @@ fn read_request(stream: &TcpStream) -> Option<Got> {
     Some(Got { head, body })
 }
 
-struct Keeps(Mutex<Sender<Result<Seen, Unchecked>>>);
+struct Keeps {
+    seen: Mutex<Sender<Seen>>,
+    /// What the person says about cloud models.
+    leave: Mutex<Leave>,
+    /// The models she asked about.
+    asked: Mutex<Vec<String>>,
+}
+
+impl Keeps {
+    fn new() -> (Arc<Keeps>, Receiver<Seen>) {
+        let (sender, seen) = channel();
+        let keeps = Keeps {
+            seen: Mutex::new(sender),
+            leave: Mutex::new(Leave::Ask),
+            asked: Mutex::default(),
+        };
+        (Arc::new(keeps), seen)
+    }
+
+    fn wait_until_asked(&self) {
+        let started = Instant::now();
+        while self.asked.lock().unwrap().is_empty() {
+            assert!(started.elapsed() < WAIT, "nobody was asked");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
 
 impl Sink for Keeps {
     fn request(&self, seen: Seen) {
-        let _ = self.0.lock().unwrap().send(Ok(seen));
+        let _ = self.seen.lock().unwrap().send(seen);
     }
 
-    fn unchecked(&self, _path: &str, why: Unchecked) {
-        let _ = self.0.lock().unwrap().send(Err(why));
+    fn may_leave(&self, model: &str) -> Leave {
+        self.asked.lock().unwrap().push(model.into());
+        *self.leave.lock().unwrap()
     }
 }
 
 struct Running {
     proxy: Proxy,
-    seen: Receiver<Result<Seen, Unchecked>>,
+    seen: Receiver<Seen>,
+    sink: Arc<Keeps>,
 }
 
 fn options(ollama: SocketAddr) -> Options {
@@ -133,14 +175,18 @@ fn options(ollama: SocketAddr) -> Options {
         ollama,
         allowed_origins: vec![PAGE.into()],
         redactor: Redactor::default(),
+        patience: Duration::from_millis(600),
     }
 }
 
 fn run(ollama: &Ollama) -> Running {
-    let (sender, seen) = channel();
-    let sink = Arc::new(Keeps(Mutex::new(sender)));
-    let proxy = ollama_proxy::start(options(ollama.addr), sink).unwrap();
-    Running { proxy, seen }
+    run_at(ollama.addr)
+}
+
+fn run_at(ollama: SocketAddr) -> Running {
+    let (sink, seen) = Keeps::new();
+    let proxy = ollama_proxy::start(options(ollama), sink.clone()).unwrap();
+    Running { proxy, seen, sink }
 }
 
 impl Running {
@@ -176,7 +222,7 @@ impl Running {
     }
 
     fn seen(&self) -> Seen {
-        self.seen.recv_timeout(WAIT).unwrap().unwrap()
+        self.seen.recv_timeout(WAIT).unwrap()
     }
 }
 
@@ -261,7 +307,7 @@ fn an_app_that_asks_before_it_sends_is_told_to_go_on() {
     let addr = running.proxy.addr();
     let mut stream = running.connect();
     let head = format!(
-        "POST /api/show2 HTTP/1.1\r\nHost: {addr}\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n"
+        "POST /api/pull HTTP/1.1\r\nHost: {addr}\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n"
     );
     stream.write_all(head.as_bytes()).unwrap();
     let mut go_on = [0; 25];
@@ -303,16 +349,11 @@ fn when_the_app_hangs_up_ollama_is_told() {
 fn without_ollama_the_app_is_told_why() {
     // Nothing listens on this port.
     let nobody = SocketAddr::from((LOCAL, 9));
-    let (sender, _seen) = channel();
-    let sink = Arc::new(Keeps(Mutex::new(sender)));
-    let proxy = ollama_proxy::start(options(nobody), sink).unwrap();
-    let running = Running {
-        proxy,
-        seen: channel().1,
-    };
-    let answer = running.get("");
-    assert_eq!(status(&answer), "502");
-    assert!(answer.contains("Is Ollama running?"), "{answer}");
+    let running = run_at(nobody);
+    for answer in [running.get(""), running.post("/api/chat", &long_chat())] {
+        assert_eq!(status(&answer), "502");
+        assert!(answer.contains("Is Ollama running?"), "{answer}");
+    }
 }
 
 #[test]
@@ -329,7 +370,7 @@ fn it_stops_when_told() {
 
 #[test]
 fn it_never_leaves_this_computer() {
-    let sink = || Arc::new(Keeps(Mutex::new(channel().0)));
+    let sink = || Keeps::new().0;
     let refused = |options: Options| {
         let error = ollama_proxy::start(options, sink()).err().unwrap();
         assert!(error.to_string().contains("this computer"), "{error}");
@@ -496,29 +537,218 @@ fn without_a_set_window_it_is_what_the_loaded_model_got() {
 }
 
 #[test]
-fn a_request_it_cannot_read_still_goes_through() {
+fn something_else_than_a_question_tells_the_sink_nothing() {
     let ollama = Ollama::plain();
     let running = run(&ollama);
-    let answer = running.send(&running.posted("/api/chat", "not json"));
-    assert_eq!(status(&answer), "200");
-    let why = running.seen.recv_timeout(WAIT).unwrap();
-    assert_eq!(why, Err(Unchecked::NotUnderstood));
+    for path in ["/api/pull", "/api/embed"] {
+        let answer = running.post(path, &json!({ "model": "m", "input": "words" }));
+        assert_eq!(status(&answer), "200", "{path}");
+    }
+    assert!(
+        running
+            .seen
+            .recv_timeout(Duration::from_millis(300))
+            .is_err()
+    );
+}
 
-    // Passing on something else than a question tells the sink nothing.
-    running.post("/api/show2", &json!({ "model": "m" }));
-    assert!(running.seen.try_recv().is_err());
+// ----- what leaves this computer -----
+
+fn cloud() -> Ollama {
+    let show = json!({ "remote_host": "https://ollama.com:443", "remote_model": "big" });
+    Ollama::start(show, json!({}), |_, stream| reply(stream, "{}"))
+}
+
+/// Every address that gives a model something to read.
+const ASKS: [&str; 9] = [
+    "/api/chat",
+    "/api/generate",
+    "/api/embed",
+    "/api/embeddings",
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/responses",
+    "/v1/messages",
+    "/v1/embeddings",
+];
+
+#[test]
+fn a_request_to_a_cloud_model_waits_for_a_yes() {
+    let ollama = cloud();
+    let running = run(&ollama);
+    let addr = running.proxy.addr();
+    let sink = running.sink.clone();
+    let body = r#"{"model":"big","messages":[{"role":"user","content":"hello"}]}"#;
+    let request = running.posted("/api/chat", body);
+    let asker = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    });
+    sink.wait_until_asked();
+    assert!(
+        ollama.requests().is_empty(),
+        "nothing leaves before the yes"
+    );
+    *sink.leave.lock().unwrap() = Leave::Yes;
+    assert_eq!(status(&asker.join().unwrap()), "200");
+    assert_eq!(ollama.requests()[0].body, body.as_bytes());
+    assert_eq!(sink.asked.lock().unwrap()[0], "big");
+    assert_eq!(running.seen().messages[0].text, "hello");
 }
 
 #[test]
-fn a_request_too_large_to_read_still_goes_through_whole() {
+fn without_a_yes_nothing_leaves() {
+    let ollama = cloud();
+    let running = run(&ollama);
+    let body = json!({ "model": "big", "input": "secret plan" });
+    for leave in [Leave::No, Leave::Ask] {
+        *running.sink.leave.lock().unwrap() = leave;
+        let paths = match leave {
+            // Each of these waits for as long as Grace has patience.
+            Leave::Ask => &ASKS[..1],
+            _ => &ASKS[..],
+        };
+        for path in paths {
+            let answer = running.post(path, &body);
+            assert_eq!(status(&answer), "403", "{path}");
+            assert!(
+                answer.contains("big runs on Ollama's computers"),
+                "{answer}"
+            );
+        }
+    }
+    assert!(ollama.requests().is_empty());
+    assert!(running.seen.try_recv().is_err(), "it wasn't asked");
+}
+
+#[test]
+fn a_cloud_models_name_is_enough() {
+    // Ollama can run one that isn't on this computer's list.
+    let gone = Ollama::with_show(|stream| {
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}");
+    });
+    let running = run(&gone);
+    for model in ["big:cloud", "big:120b-cloud", "Big:CLOUD"] {
+        *running.sink.leave.lock().unwrap() = Leave::No;
+        let answer = running.post("/api/chat", &json!({ "model": model }));
+        assert_eq!(status(&answer), "403", "{model}");
+        *running.sink.leave.lock().unwrap() = Leave::Yes;
+        let answer = running.post("/api/chat", &json!({ "model": model }));
+        assert_eq!(status(&answer), "200", "{model}");
+    }
+    // One that's nowhere isn't sent either: it could be anywhere by then.
+    let before = gone.requests().len();
+    let answer = running.post("/api/chat", &json!({ "model": "small" }));
+    assert_eq!(status(&answer), "404");
+    assert!(
+        answer.contains("Ollama has no model called small"),
+        "{answer}"
+    );
+    assert_eq!(gone.requests().len(), before);
+}
+
+#[test]
+fn when_ollama_does_not_say_where_a_model_runs_nothing_is_sent() {
+    for show in [
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 2\r\n\r\n{}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nnope",
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]",
+        "",
+    ] {
+        let ollama = Ollama::with_show(move |stream| {
+            let _ = stream.write_all(show.as_bytes());
+        });
+        let running = run(&ollama);
+        *running.sink.leave.lock().unwrap() = Leave::Yes;
+        let answer = running.post("/api/chat", &long_chat());
+        assert_eq!(status(&answer), "502", "{show}");
+        assert!(ollama.requests().is_empty());
+    }
+}
+
+#[test]
+fn a_request_that_does_not_say_which_model_is_not_sent() {
     let ollama = Ollama::plain();
     let running = run(&ollama);
-    let body = "x".repeat(33 * 1024 * 1024);
+    for body in [
+        "not json",
+        "[]",
+        "{}",
+        r#"{"model":""}"#,
+        r#"{"model":7}"#,
+        // Ollama reads the last one, whatever its case.
+        r#"{"model":"small","model":"big:cloud"}"#,
+        r#"{"model":"small","Model":"big:cloud"}"#,
+        r#"{"model":"small"} {"model":"big:cloud"}"#,
+    ] {
+        for path in ["/api/chat", "/api/%63hat", "//api/chat", "/api/web_search"] {
+            let answer = running.send(&running.posted(path, body));
+            assert_eq!(status(&answer), "400", "{path} {body}");
+        }
+    }
+    assert!(ollama.requests().is_empty());
+    assert!(running.seen.try_recv().is_err());
+    // The same name twice says it clearly enough.
+    let twice = r#"{"model":"small","MODEL":"small"}"#;
+    let answer = running.send(&running.posted("/api/chat", twice));
+    assert_eq!(status(&answer), "200");
+}
+
+#[test]
+fn a_path_written_in_another_way_is_checked_too() {
+    let ollama = cloud();
+    let running = run(&ollama);
+    *running.sink.leave.lock().unwrap() = Leave::No;
+    for path in ["/api/%63hat", "//api/chat", "/api/pull/../chat", "/api/new"] {
+        let answer = running.post(path, &json!({ "model": "big" }));
+        assert_eq!(status(&answer), "403", "{path}");
+    }
+    let addr = running.proxy.addr();
+    let body = r#"{"model":"big"}"#;
+    let answer = running.send(&format!(
+        "GET /api/chat HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    ));
+    assert_eq!(status(&answer), "403", "whatever the method");
+    assert!(ollama.requests().is_empty());
+}
+
+#[test]
+fn a_request_too_large_to_check_is_not_sent() {
+    let ollama = Ollama::plain();
+    let running = run(&ollama);
+    let body = "x".repeat(65 * 1024 * 1024);
     let answer = running.send(&running.posted("/api/chat", &body));
+    assert_eq!(status(&answer), "413");
+    assert!(ollama.requests().is_empty());
+    // A model's own file is larger, and stays here.
+    let answer = running.send(&running.posted("/api/blobs/sha256:abc", &body));
     assert_eq!(status(&answer), "200");
     assert_eq!(ollama.requests()[0].body.len(), body.len());
-    let why = running.seen.recv_timeout(WAIT).unwrap();
-    assert_eq!(why, Err(Unchecked::TooLarge));
+}
+
+#[test]
+fn when_the_app_gives_up_waiting_nothing_is_sent() {
+    let ollama = cloud();
+    let (sink, seen) = Keeps::new();
+    let patient = Options {
+        patience: WAIT,
+        ..options(ollama.addr)
+    };
+    let proxy = ollama_proxy::start(patient, sink.clone()).unwrap();
+    let running = Running { proxy, seen, sink };
+    let mut stream = running.connect();
+    let request = running.posted("/api/chat", r#"{"model":"big"}"#);
+    stream.write_all(request.as_bytes()).unwrap();
+    running.sink.wait_until_asked();
+    drop(stream);
+    std::thread::sleep(Duration::from_millis(700));
+    *running.sink.leave.lock().unwrap() = Leave::Yes;
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(ollama.requests().is_empty());
 }
 
 #[test]
@@ -539,14 +769,23 @@ fn a_sink_that_crashes_does_not_touch_the_answer() {
         fn request(&self, _seen: Seen) {
             panic!("made up");
         }
+
+        fn may_leave(&self, _model: &str) -> Leave {
+            panic!("made up");
+        }
     }
-    let ollama = Ollama::plain();
-    let proxy = ollama_proxy::start(options(ollama.addr), Arc::new(Crashes)).unwrap();
-    let running = Running {
-        proxy,
-        seen: channel().1,
+    let sends = |ollama: &Ollama| {
+        let proxy = ollama_proxy::start(options(ollama.addr), Arc::new(Crashes)).unwrap();
+        let (sink, seen) = Keeps::new();
+        let running = Running { proxy, seen, sink };
+        running.post("/api/chat", &long_chat())
     };
+    let ollama = Ollama::plain();
     for _ in 0..2 {
-        assert_eq!(status(&running.post("/api/chat", &long_chat())), "200");
+        assert_eq!(status(&sends(&ollama)), "200");
     }
+    // But without an answer about a cloud model, nothing leaves.
+    let ollama = cloud();
+    assert_eq!(status(&sends(&ollama)), "403");
+    assert!(ollama.requests().is_empty());
 }

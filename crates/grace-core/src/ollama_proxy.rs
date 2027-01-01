@@ -4,17 +4,24 @@
 //! model's real context window, and says when Ollama will cut rules, which it
 //! does without telling anyone.
 //!
+//! Ollama's cloud models run on other computers. A request to one is held until
+//! the person has said yes, and one that could go anywhere isn't sent at all.
+//!
 //! What Ollama cuts: in a chat that's too long, whole messages go first, the
 //! oldest first, but never a system message or the last one. Only if those
 //! alone are too long does it cut the prompt itself, from the front.
 
+use crate::providers::ollama::is_cloud;
 use crate::resume::estimate_tokens;
 use crate::{Redactor, listed, panics, timefmt};
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::Serialize;
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::ops::Range;
@@ -22,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, LazyLock};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The most tokens a picture is thought to take. Ollama itself counts 768.
 const PICTURE_TOKENS: usize = 2_000;
@@ -534,8 +541,9 @@ pub const OLLAMA: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 
 
 /// The largest request and answer heads, as Go's own server has it for one.
 const HEAD_BYTES: u64 = 64 * 1024;
-/// The largest request Grace reads. Larger ones only go through.
-const READ_BYTES: usize = 32 * 1024 * 1024;
+/// The largest request to a model. Grace holds each one whole until she knows
+/// where it goes.
+const READ_BYTES: usize = 64 * 1024 * 1024;
 /// The most of an answer about a model that Grace reads.
 const SHOW_BYTES: u64 = 16 * 1024 * 1024;
 /// How many connections there can be at once.
@@ -543,9 +551,22 @@ const CONNECTIONS: usize = 64;
 /// How long an app may take to say something.
 const APP_PAUSE: Duration = Duration::from_secs(60);
 /// How long Ollama may take to say something about a model.
-const SHOW_PAUSE: Duration = Duration::from_secs(5);
+const SHOW_PAUSE: Duration = Duration::from_secs(15);
 /// How often Grace looks whether the app is still there.
 const LOOK_PAUSE: Duration = Duration::from_millis(250);
+
+/// Requests that hold nothing for a model to read, so Ollama keeps them here
+/// or only asks for a model by its name. `push` publishes a model, which is
+/// what someone who asks for it wants. Everything else is checked first, so an
+/// address that Grace doesn't know can't send a prompt elsewhere unseen.
+const NOT_FOR_A_MODEL: [&str; 6] = [
+    "/api/show",
+    "/api/pull",
+    "/api/push",
+    "/api/create",
+    "/api/copy",
+    "/api/delete",
+];
 
 /// Headers about one connection, not about the request. Grace's connections
 /// carry one request each.
@@ -565,6 +586,8 @@ pub struct Options {
     /// and scripts aren't pages and need no permission.
     pub allowed_origins: Vec<String>,
     pub redactor: Redactor,
+    /// How long a request to a cloud model waits for the person's answer.
+    pub patience: Duration,
 }
 
 impl Default for Options {
@@ -574,6 +597,7 @@ impl Default for Options {
             ollama: OLLAMA,
             allowed_origins: Vec::new(),
             redactor: Redactor::default(),
+            patience: Duration::from_secs(120),
         }
     }
 }
@@ -584,16 +608,20 @@ pub trait Sink: Send + Sync + 'static {
     /// An app asked a model something.
     fn request(&self, seen: Seen);
 
-    /// An app asked a model something that Grace couldn't read. It went
-    /// through all the same.
-    fn unchecked(&self, _path: &str, _why: Unchecked) {}
+    /// Whether requests to this model, which runs on other computers, may go
+    /// there. While the answer is [`Leave::Ask`], the request is held and this
+    /// is called again a few times a second.
+    fn may_leave(&self, model: &str) -> Leave;
 }
 
+/// What the person says about a model that runs on other computers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Unchecked {
-    TooLarge,
-    NotUnderstood,
+pub enum Leave {
+    Yes,
+    No,
+    /// They haven't said yet.
+    Ask,
 }
 
 struct Shared {
@@ -687,7 +715,7 @@ fn listen(listener: &TcpListener, shared: &Arc<Shared>) {
         };
         let place = Place::take(shared);
         if place.0.connections.load(Ordering::SeqCst) > CONNECTIONS {
-            let busy = Refusal(503, "Too many requests at once. Try again in a moment.");
+            let busy = refusal(503, "Too many requests at once. Try again in a moment.");
             let _ = busy.write(&mut app);
             continue;
         }
@@ -716,19 +744,37 @@ impl Drop for Place {
 }
 
 /// An answer of Grace's own: a status and why, in plain words.
-#[derive(Debug, Clone, Copy)]
-struct Refusal(u16, &'static str);
+#[derive(Debug, Clone)]
+struct Refusal(u16, Cow<'static, str>);
 
-const UNREADABLE: Refusal = Refusal(400, "Grace can't read this request.");
-const NO_OLLAMA: Refusal = Refusal(502, "Grace couldn't reach Ollama. Is Ollama running?");
-const NO_ANSWER: Refusal = Refusal(502, "Ollama stopped before it answered.");
+const fn refusal(status: u16, why: &'static str) -> Refusal {
+    Refusal(status, Cow::Borrowed(why))
+}
+
+const UNREADABLE: Refusal = refusal(400, "Grace can't read this request.");
+const TO_NO_MODEL: Refusal = refusal(
+    400,
+    "Grace can't tell which model this request is for, so she didn't send it.",
+);
+const TOO_LARGE: Refusal = refusal(
+    413,
+    "This request is too large for Grace to check, so she didn't send it.",
+);
+const NO_OLLAMA: Refusal = refusal(502, "Grace couldn't reach Ollama. Is Ollama running?");
+const NO_ANSWER: Refusal = refusal(502, "Ollama stopped before it answered.");
+const NOWHERE: Refusal = refusal(
+    502,
+    "Ollama didn't say where this model runs, so Grace didn't send the request.",
+);
 
 impl Refusal {
-    fn write(self, app: &mut TcpStream) -> io::Result<()> {
+    fn write(&self, app: &mut TcpStream) -> io::Result<()> {
         let Refusal(status, why) = self;
         let name = match status {
             400 => "Bad Request",
             403 => "Forbidden",
+            404 => "Not Found",
+            413 => "Content Too Large",
             503 => "Service Unavailable",
             _ => "Bad Gateway",
         };
@@ -767,35 +813,65 @@ fn serve(app: &TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
         Ok(allowed) => allowed,
         Err(refusal) => return refusal.send(app, &mut from_app),
     };
+    let empty = matches!(length, Length::Bytes(0));
+    let blob = path.starts_with("/api/blobs/") && !path.contains("..");
+    let asked = match empty || blob || NOT_FOR_A_MODEL.contains(&path) {
+        true => None,
+        false => {
+            go_on(&head, app)?;
+            let asked = match Asked::read(&mut from_app, length)? {
+                Ok(asked) => asked,
+                Err(refusal) => return refusal.send(app, &mut from_app),
+            };
+            let about = match About::of(&asked.model, shared.options.ollama) {
+                Ok(about) => about,
+                Err(refusal) => return refusal.send(app, &mut from_app),
+            };
+            if about.cloud && !hold(app, shared, &asked.model)? {
+                let why = format!(
+                    "{} runs on Ollama's computers, not on this one. Say yes to it in Grace, then try again.",
+                    asked.model
+                );
+                return Refusal(403, why.into()).send(app, &mut from_app);
+            }
+            Some((asked, about.info))
+        }
+    };
+
     let Ok(ollama) = TcpStream::connect(shared.options.ollama) else {
         return NO_OLLAMA.send(app, &mut from_app);
     };
     ollama.set_nodelay(true)?;
-    if head.values("expect").next().is_some() {
-        (&mut &*app).write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
-    }
-
-    let asks = head.first.starts_with("POST ") && Prompt::is_one(path);
-    let mut body = Body {
-        to: &ollama,
-        gone: (&mut &ollama).write_all(&head.passed_on()).is_err(),
-        copy: asks.then(Vec::new),
-    };
-    if !body.pass_on(&mut from_app, length)? {
-        return UNREADABLE.send(app, &mut from_app);
-    }
-
+    // Ollama can have answered before it has the whole request, so what it
+    // doesn't take any more is no reason to stop.
+    let gone = (&mut &ollama).write_all(&head.passed_on()).is_err();
     // The check runs beside the answer, and is told when there is one.
     let (answers, has_answer) = mpsc::channel();
-    if asks {
-        let (shared, path, copy) = (shared.clone(), path.to_string(), body.copy.take());
-        let checker = thread::Builder::new().name("ollama-check".into());
-        let _ = checker.spawn(move || {
-            let _ = panics::caught(|| {
-                check(&shared, &path, copy, &has_answer);
-                Ok(())
-            });
-        });
+    match asked {
+        Some((asked, info)) => {
+            let _ = (&mut &ollama).write_all(&asked.raw);
+            if let Some(prompt) = Prompt::read(path, &asked.body) {
+                let shared = shared.clone();
+                let checker = thread::Builder::new().name("ollama-check".into());
+                let _ = checker.spawn(move || {
+                    let _ = panics::caught(|| {
+                        check(&shared, prompt, &info, &has_answer);
+                        Ok(())
+                    });
+                });
+            }
+        }
+        None => {
+            go_on(&head, app)?;
+            let mut body = Body {
+                to: &ollama,
+                gone,
+                copy: None,
+            };
+            if !body.pass_on(&mut from_app, length)? {
+                return UNREADABLE.send(app, &mut from_app);
+            }
+        }
     }
 
     let done = Arc::new(AtomicBool::new(false));
@@ -806,6 +882,171 @@ fn serve(app: &TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
         true => app.shutdown(Shutdown::Write),
         false => NO_ANSWER.write(&mut app.try_clone()?),
     }
+}
+
+/// Tells an app that asks first to send the rest of its request.
+fn go_on(head: &Head, mut app: &TcpStream) -> io::Result<()> {
+    match head.values("expect").next() {
+        Some(_) => app.write_all(b"HTTP/1.1 100 Continue\r\n\r\n"),
+        None => Ok(()),
+    }
+}
+
+/// What an app asks a model, all of it, before any of it goes on.
+struct Asked {
+    /// As it came.
+    raw: Vec<u8>,
+    body: Value,
+    model: String,
+}
+
+impl Asked {
+    fn read(from: &mut impl BufRead, length: Length) -> io::Result<Result<Asked, Refusal>> {
+        let mut body = Body {
+            to: Held::default(),
+            gone: false,
+            copy: matches!(length, Length::Chunked).then(Vec::new),
+        };
+        if !body.pass_on(from, length)? {
+            return Ok(Err(UNREADABLE));
+        }
+        if body.gone {
+            return Ok(Err(TOO_LARGE));
+        }
+        let (raw, copy) = (body.to.0, body.copy);
+        let text = copy.as_ref().unwrap_or(&raw);
+        let Ok(models) = serde_json::from_slice::<Models>(text) else {
+            return Ok(Err(TO_NO_MODEL));
+        };
+        let (Some(model), Ok(body)) = (models.one(), serde_json::from_slice(text)) else {
+            return Ok(Err(TO_NO_MODEL));
+        };
+        Ok(Ok(Asked { raw, body, model }))
+    }
+}
+
+/// A request while Grace holds it. It takes no more than she reads.
+#[derive(Default)]
+struct Held(Vec<u8>);
+
+impl Write for Held {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.len() + bytes.len() > READ_BYTES {
+            self.0 = Vec::new();
+            return Err(ErrorKind::OutOfMemory.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Every model a request names. Ollama takes the last one and doesn't mind
+/// its case, so a request that names two is for neither.
+struct Models(Vec<Option<String>>);
+
+impl Models {
+    fn one(self) -> Option<String> {
+        let mut all = self.0.into_iter();
+        let first = all.next()??;
+        let same = all.all(|other| other.as_ref() == Some(&first));
+        (same && !first.trim().is_empty()).then_some(first)
+    }
+}
+
+impl<'de> Deserialize<'de> for Models {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Models, D::Error> {
+        struct Fields;
+        impl<'de> Visitor<'de> for Fields {
+            type Value = Models;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a request")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Models, A::Error> {
+                let mut models = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key.eq_ignore_ascii_case("model") {
+                        let value: Value = map.next_value()?;
+                        models.push(value.as_str().map(String::from));
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(Models(models))
+            }
+        }
+        from.deserialize_map(Fields)
+    }
+}
+
+/// What Grace has to know about a model before she sends it anything.
+struct About {
+    info: ModelInfo,
+    /// It runs on other computers.
+    cloud: bool,
+}
+
+impl About {
+    fn of(model: &str, ollama: SocketAddr) -> Result<About, Refusal> {
+        let asked = serde_json::json!({ "model": model }).to_string();
+        let show = tell(ollama, "POST", "/api/show", &asked);
+        let name = model.trim().to_lowercase();
+        // Its name says so, whether Ollama has it on its list or not.
+        if is_cloud(&name, &Value::Null) && !matches!(show, Err(Silence::NoOllama)) {
+            let info = show.map(|show| ModelInfo::read(&show)).unwrap_or_default();
+            return Ok(About { info, cloud: true });
+        }
+        match show {
+            Ok(show) if show.is_object() => Ok(About {
+                info: ModelInfo::read(&show),
+                cloud: is_cloud(&name, &show),
+            }),
+            Err(Silence::NoOllama) => Err(NO_OLLAMA),
+            Err(Silence::Status(404)) => {
+                let why = format!("Ollama has no model called {model}.");
+                Err(Refusal(404, why.into()))
+            }
+            _ => Err(NOWHERE),
+        }
+    }
+}
+
+/// Holds a request until the person says where it may go. False when it may
+/// not leave, or when nobody said in time. An error when the app has gone.
+fn hold(app: &TcpStream, shared: &Shared, model: &str) -> io::Result<bool> {
+    let until = Instant::now() + shared.options.patience;
+    app.set_read_timeout(Some(LOOK_PAUSE))?;
+    loop {
+        let leave = panics::caught(|| Ok(shared.sink.may_leave(model)));
+        match leave.unwrap_or(Leave::No) {
+            Leave::Yes => return Ok(true),
+            Leave::No => return Ok(false),
+            Leave::Ask => {}
+        }
+        if Instant::now() >= until || shared.stopping.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        // Waits a moment, and sees when the app hangs up.
+        match app.peek(&mut [0]) {
+            Ok(0) => return Err(ErrorKind::ConnectionAborted.into()),
+            Ok(_) => thread::sleep(LOOK_PAUSE),
+            Err(err) if only_waiting(&err) => {}
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Nothing came in the time there was. The connection is fine.
+fn only_waiting(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+    )
 }
 
 /// Passes Ollama's answer back as it comes. False when there wasn't one.
@@ -854,11 +1095,7 @@ fn hang_up_together(app: &TcpStream, ollama: &TcpStream, done: &Arc<AtomicBool>)
             match app.read(&mut ignored) {
                 Ok(0) => break,
                 Ok(_) => {}
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                    ) => {}
+                Err(err) if only_waiting(&err) => {}
                 Err(_) => break,
             }
         }
@@ -957,7 +1194,7 @@ fn allowed<'a>(head: &'a Head, origins: &[String]) -> Result<(&'a str, Length), 
     }
     let hosts: Vec<String> = head.values("host").collect();
     if !matches!(hosts.as_slice(), [host] if is_this_computer(host)) {
-        return Err(Refusal(
+        return Err(refusal(
             403,
             "Grace only answers requests sent to 127.0.0.1.",
         ));
@@ -968,7 +1205,7 @@ fn allowed<'a>(head: &'a Head, origins: &[String]) -> Result<(&'a str, Length), 
         .values("sec-fetch-site")
         .any(|site| !matches!(site.as_str(), "none" | "same-origin"));
     if pages.iter().any(|page| !origins.contains(page)) || (pages.is_empty() && from_a_page) {
-        return Err(Refusal(403, "This page isn't allowed to use Ollama."));
+        return Err(refusal(403, "This page isn't allowed to use Ollama."));
     }
     let lengths: Vec<String> = head.values("content-length").collect();
     let codings: Vec<String> = head.values("transfer-encoding").collect();
@@ -995,17 +1232,16 @@ fn is_this_computer(host: &str) -> bool {
         .any(|own| name.eq_ignore_ascii_case(own))
 }
 
-/// A request's body on its way to Ollama.
-struct Body<'a> {
-    to: &'a TcpStream,
-    /// Ollama doesn't take any more. It can have answered already.
+/// A request's body on its way to Ollama, or to where Grace holds it.
+struct Body<W> {
+    to: W,
+    /// It doesn't take any more.
     gone: bool,
-    /// What Grace reads, without the marks between chunks. `None` when she
-    /// doesn't, or when it got too large.
+    /// The same without the marks between chunks, when Grace wants that.
     copy: Option<Vec<u8>>,
 }
 
-impl Body<'_> {
+impl<W: Write> Body<W> {
     /// Passes the whole body on. False when it isn't made as it should be.
     fn pass_on(&mut self, from: &mut impl BufRead, length: Length) -> io::Result<bool> {
         if let Length::Bytes(length) = length {
@@ -1064,11 +1300,7 @@ impl Body<'_> {
             }
             let length = piece.len().min(usize::try_from(left).unwrap_or(usize::MAX));
             self.send(&piece[..length]);
-            self.copy = self
-                .copy
-                .take()
-                .filter(|copy| copy.len() + length <= READ_BYTES);
-            if let Some(copy) = &mut self.copy {
+            if let Some(copy) = self.copy.as_mut().filter(|_| !self.gone) {
                 copy.extend_from_slice(&piece[..length]);
             }
             from.consume(length);
@@ -1082,33 +1314,19 @@ impl Body<'_> {
     }
 }
 
-/// Reads what an app asked, and hands it over with what Ollama will cut.
-/// `has_answer` says when Ollama started to answer, and ends without that when
-/// it didn't.
-fn check(shared: &Shared, path: &str, copy: Option<Vec<u8>>, has_answer: &Receiver<()>) {
-    let Some(copy) = copy else {
-        return shared.sink.unchecked(path, Unchecked::TooLarge);
-    };
-    let body = serde_json::from_slice(&copy).ok();
-    drop(copy);
-    let prompt = body.and_then(|body| Prompt::read(path, &body));
-    let Some(prompt) = prompt else {
-        return shared.sink.unchecked(path, Unchecked::NotUnderstood);
-    };
+/// Hands over what an app asked, with what Ollama will cut. `has_answer` says
+/// when Ollama started to answer, and ends without that when it didn't.
+fn check(shared: &Shared, prompt: Prompt, model: &ModelInfo, has_answer: &Receiver<()>) {
     let ollama = shared.options.ollama;
-    let asked = serde_json::json!({ "model": prompt.model }).to_string();
-    let model = tell(ollama, "POST", "/api/show", &asked)
-        .map(|show| ModelInfo::read(&show))
-        .unwrap_or_default();
-    let window = prompt.window(&model).or_else(|| {
+    let window = prompt.window(model).or_else(|| {
         // The model is loaded once it answers. Before that, an older load
         // with another window can still be there.
         has_answer.recv().ok()?;
-        let loaded = tell(ollama, "GET", "/api/ps", "")?;
+        let loaded = tell(ollama, "GET", "/api/ps", "").ok()?;
         let tokens = loaded_window(&loaded, &prompt.model)?;
         Some(model.window(tokens, WindowSource::Loaded))
     });
-    let seen = prompt.seen(&model, window, &shared.options.redactor);
+    let seen = prompt.seen(model, window, &shared.options.redactor);
     shared.sink.request(seen);
 }
 
@@ -1129,24 +1347,39 @@ fn loaded_window(loaded: &Value, model: &str) -> Option<usize> {
     tokens(&one["context_length"])
 }
 
+/// Why Ollama said nothing about a model.
+enum Silence {
+    NoOllama,
+    Status(u16),
+    Unreadable,
+}
+
+impl From<io::Error> for Silence {
+    fn from(_: io::Error) -> Silence {
+        Silence::Unreadable
+    }
+}
+
 /// What Ollama says about its models.
-fn tell(ollama: SocketAddr, method: &str, path: &str, body: &str) -> Option<Value> {
-    let mut stream = TcpStream::connect_timeout(&ollama, SHOW_PAUSE).ok()?;
-    stream.set_read_timeout(Some(SHOW_PAUSE)).ok()?;
-    stream.set_write_timeout(Some(SHOW_PAUSE)).ok()?;
+fn tell(ollama: SocketAddr, method: &str, path: &str, body: &str) -> Result<Value, Silence> {
+    let stream = TcpStream::connect_timeout(&ollama, SHOW_PAUSE);
+    let mut stream = stream.map_err(|_| Silence::NoOllama)?;
+    stream.set_read_timeout(Some(SHOW_PAUSE))?;
+    stream.set_write_timeout(Some(SHOW_PAUSE))?;
     let length = body.len();
     // Version 1.0, so that the answer isn't in chunks.
     write!(
         stream,
         "{method} {path} HTTP/1.0\r\nHost: {ollama}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
-    )
-    .ok()?;
+    )?;
     let mut from = BufReader::new(stream);
-    let head = Head::read(&mut from).ok()??;
-    if head.first.split(' ').nth(1) != Some("200") {
-        return None;
+    let head = Head::read(&mut from)?.ok_or(Silence::Unreadable)?;
+    match head.first.split(' ').nth(1).map(str::parse) {
+        Some(Ok(200)) => {}
+        Some(Ok(status)) => return Err(Silence::Status(status)),
+        _ => return Err(Silence::Unreadable),
     }
-    serde_json::from_reader(from.take(SHOW_BYTES)).ok()
+    serde_json::from_reader(from.take(SHOW_BYTES)).map_err(|_| Silence::Unreadable)
 }
 
 #[cfg(test)]
