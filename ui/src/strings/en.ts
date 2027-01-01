@@ -9,8 +9,10 @@ import type {
   Got,
   HandoffApp,
   NoteArrived,
+  Of,
   ToolId,
 } from "../lib/api";
+import type { Spot } from "../lib/scoreboard";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const list = (words: string[], last: string) =>
@@ -628,6 +630,125 @@ export const en = {
       memory === null
         ? "I couldn't see how much memory this computer has, so I left out the AIs that run on it."
         : `${plural(n, "AI needs", "AIs need")} more memory than the ${Math.ceil(memory)} GB this computer has, so I left ${n === 1 ? "it" : "them"} out.`,
+  },
+  // How the AIs kept the rules (DESIGN §3, Scoreboard). Counts with their
+  // totals, never a bare percentage, and nobody is called the winner.
+  scoreboard: {
+    title: "Scoreboard",
+    subtitle:
+      "How your AIs kept your rules, counted from your own sessions. I don't ask an AI for this, and nothing leaves this computer.",
+    fromSuggest: "See how your AIs have kept your rules",
+    fromYours: "See the sessions behind this",
+    period: "Period",
+    lastDays: (days: number) => (days === 365 ? "The last year" : `The last ${days} days`),
+    project: "Project",
+    everyProject: "All projects",
+    thisOne: "This project",
+    order: (ais: number) =>
+      ais === 1
+        ? "One AI so far."
+        : `${ais} AIs, the one you used most first. This isn't a ranking.`,
+    empty: (days: number, inProject: boolean) =>
+      `No sessions ${inProject ? "in this project " : ""}in the last ${days === 365 ? "year" : `${days} days`}.${days === 365 ? " Once there are some, I'll count here." : " Pick a longer period to look further back."}`,
+    gone: "I couldn't find that project. Pick another one.",
+    loadError: "I couldn't count that. Your data is safe. Try again in a moment.",
+    noRules: {
+      text: "There are no rules here yet, so there's little to count. Once a project has some, I check that they reach your AIs.",
+    },
+    noChecks: {
+      text: "No check was watching these sessions, so I couldn't see a rule break by myself. You can give a rule a check on the Rules tab, under Advanced.",
+    },
+    pickProject: "Pick a project",
+    openRules: "Open its rules",
+    sessions: (n: number) => plural(n, "session", "sessions"),
+    model: (name: string) => (name === "unknown" ? "Unknown model" : name),
+    version: (name: string) => (name === "unknown" ? "Unknown version" : `Version ${name}`),
+    models: (n: number) => `By model and version (${plural(n, "model", "models")})`,
+    versions: (n: number) => `By version (${n})`,
+    of: ({ count, total }: Of) => `${count} of ${total}`,
+    notEnough: "Not enough yet",
+    see: (n: number) => `See the ${plural(n, "session", "sessions")}`,
+    seeHandoffs: (n: number) => `See the ${plural(n, "hand-off", "hand-offs")}`,
+    more: (next: number, left: number) =>
+      next === left ? `Show the last ${next}` : `Show ${next} more of ${left}`,
+    arrived: {
+      label: "Rules that arrived",
+      fair: ({ count, total }: Of) => `Every rule arrived in ${count} of ${total} sessions.`,
+      takes: (least: number, now: number) =>
+        `It takes ${least} sessions where I checked the rules. So far: ${now}.`,
+      compared: "Sessions where every rule arrived",
+      better: (ai: string) => `Every rule arrived more often with ${ai}.`,
+      spot: ({ rules, checked }: Spot) =>
+        rules.length > 0
+          ? `${and(rules)} didn't arrive as written`
+          : checked === 1
+            ? "The rule arrived"
+            : `All ${checked ?? 0} rules arrived`,
+    },
+    broke: {
+      label: "Sessions with a broken rule",
+      fair: ({ count, total }: Of) =>
+        `Where a check was watching, it caught one in ${count} of ${total}.`,
+      takes: (least: number, now: number) =>
+        `It takes ${least} sessions with a check watching. So far: ${now}.`,
+      compared: "Sessions where a check caught a broken rule",
+      better: (ai: string) => `Checks caught a broken rule less often with ${ai}.`,
+      spot: ({ rules, found_by, fair }: Spot) => {
+        if (rules.length === 0)
+          return fair ? "No broken rule" : "No broken rule found, but no check was watching";
+        const how = {
+          check: "a check caught it",
+          flag: "you flagged it",
+          report: "the AI said so",
+        };
+        return `${and(rules)} broke${found_by ? `: ${how[found_by]}` : ""}`;
+      },
+    },
+    lost: {
+      label: "Hand-offs that lost a rule",
+      fair: ({ count, total }: Of) =>
+        `Of those that had rules to bring, ${count} of ${total} lost one.`,
+      takes: (least: number, now: number) =>
+        `It takes ${least} hand-offs with rules to bring. So far: ${now}.`,
+      compared: "Hand-offs that lost a rule",
+      better: (ai: string) => `Hand-offs lost a rule less often with ${ai}.`,
+      spot: ({ rules, fair }: Spot) =>
+        rules.length > 0
+          ? `${and(rules)} got lost`
+          : fair
+            ? "Every rule came along"
+            : "There was no rule to bring",
+    },
+    where: (at: {
+      project: string | null;
+      file: string;
+      line: number | null;
+      turn: number | null;
+    }) =>
+      [at.project, at.file, at.line && `line ${at.line}`, at.turn && `turn ${at.turn}`]
+        .filter(Boolean)
+        .join(" · "),
+    sessionGone: "The session isn't on this computer any more.",
+    sideBySide: "Side by side",
+    nothingToCompare: (least: number) =>
+      `Not enough yet. It takes two AIs with at least ${least} sessions or hand-offs each that I can weigh.`,
+    comparedParts: (n: number) => `Models and versions (${n})`,
+    noDifference: "No clear difference.",
+    pair: (what: string, first: string, second: string) => `${what}: ${first}, ${second}.`,
+    chance: "It could be chance.",
+    luck: (luck: number) =>
+      `If both were equally good, luck alone would give a difference this big ${luck < 0.01 ? "less than once" : `about ${plural(Math.round(luck * 100), "time", "times")}`} in 100.`,
+    how: "How this is counted",
+    method: (least: number) => [
+      "I count from your own sessions. No AI takes part.",
+      `With fewer than ${least} sessions or hand-offs to weigh, I say “Not enough yet”.`,
+      "Rules arrive or get lost together, so when I compare AIs, a session counts as one try, however many rules it had.",
+      "An AI can't be caught breaking a rule where no check was watching. So only sessions with a check watching count there, and only what the check caught.",
+      "When two AIs differ, I work out how often luck alone would do that. I point to a difference only when luck is an unlikely reason. The more pairs I compare, the stricter I get, so the risk of even one wrong claim stays under 5 in 100.",
+      "When the records don't say which model or version did something, it's under “unknown”.",
+      "A session that two models worked in counts for both, so the parts can add up to more than the whole.",
+      "Your AIs may have had different work and different rules. This describes your sessions, not the AIs in general.",
+    ],
   },
   ais: {
     heading: "Who writes my answers",

@@ -18,7 +18,8 @@ export default defineConfig({
   // Why it broke comes after that, so Problems is still empty for the screens
   // before it, then the hand-off, because Codex is on this computer from then on, and
   // Ask Grace late, because it starts a stand-in Ollama, as do the web chats,
-  // Ollama and the browser extension after it.
+  // Ollama and the browser extension after it. The Scoreboard adds sessions of
+  // its own, so it comes last.
   projects: [
     { name: "rules flow", testMatch: /rules\.spec\.ts/ },
     {
@@ -32,6 +33,7 @@ export default defineConfig({
         /memory-quick\.spec\.ts/,
         /safe-stop\.spec\.ts/,
         /outside\.spec\.ts/,
+        /scoreboard\.spec\.ts/,
       ],
       dependencies: ["rules flow"],
     },
@@ -47,7 +49,16 @@ export default defineConfig({
     },
     // With a server of its own, since it needs git.
     { name: "safe stop", testMatch: /safe-stop\.spec\.ts/ },
-    { name: "outside", testMatch: /outside\.spec\.ts/, dependencies: ["ask grace"] },
+    {
+      name: "outside",
+      testMatch: /outside\.spec\.ts/,
+      dependencies: ["memory and quick check"],
+    },
+    {
+      name: "scoreboard",
+      testMatch: /scoreboard\.spec\.ts/,
+      dependencies: ["memory and quick check", "outside"],
+    },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

@@ -2309,3 +2309,69 @@ fn moment_sends_after_a_typed_yes() {
     );
     assert_eq!(ai.asked().len(), asked);
 }
+
+#[test]
+fn scoreboard_counts_with_totals_and_cites_the_lines() {
+    let home = fake_home();
+    let project = project_with_a_session(
+        &home,
+        r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+"#,
+    );
+    // The sessions are from 2026, and this test isn't.
+    let board = |more: &[&str]| {
+        let mut command = home.grace();
+        command.args(["scoreboard", "--days", "3650", "--project"]);
+        let (ok, out, err) = run(command.arg(&project).args(more));
+        assert!(ok, "{out}{err}");
+        out
+    };
+    let out = board(&[]);
+    assert!(
+        out.starts_with("How your AIs kept your rules in Maple & Moss, the last 3650 days\n"),
+        "{out}"
+    );
+    assert!(out.contains("Claude Code (1 session)"), "{out}");
+    assert!(
+        out.contains(
+            "Sessions with a broken rule: Not enough yet (it takes 5 sessions with a check watching, and there's 1)"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("Not enough yet to compare any two."), "{out}");
+
+    let folder = home.home.join(".claude/projects/maple");
+    let first = folder.join(format!("{IGNORED_SESSION}.jsonl"));
+    let text = fs::read_to_string(first).unwrap();
+    for n in 1..5 {
+        let id = format!("77777777-7777-4777-8777-77777777777{n}");
+        let copy = text.replace(IGNORED_SESSION, &id);
+        fs::write(folder.join(format!("{id}.jsonl")), copy).unwrap();
+    }
+    let out = board(&[]);
+    assert!(
+        out.contains(
+            "Sessions with a broken rule: 5 of 5; checks caught one in 5 of 5 they watched"
+        ),
+        "{out}"
+    );
+    assert!(out.contains(", line 6, turn 1\n"), "{out}");
+    assert!(out.contains("and 2 more"), "{out}");
+
+    let json: Value = serde_json::from_str(&board(&["--json"])).unwrap();
+    let claude = &json["tools"][0];
+    assert_eq!(claude["tool"], "claude_code");
+    assert_eq!(claude["broke"]["fair"], json!({ "count": 5, "total": 5 }));
+    assert_eq!(claude["broke"]["evidence"].as_array().unwrap().len(), 5);
+    assert_eq!(claude["parts"][0]["model"], "claude-opus-5-5");
+    assert_eq!(claude["parts"][0]["parts"][0]["version"], "2.1.330");
+    assert_eq!(json["sessions"].as_array().unwrap().len(), 5);
+
+    let (ok, out, err) = run(home.grace().args(["scoreboard", "--project", "Nowhere"]));
+    assert!(!ok, "{out}");
+    assert!(err.contains("Nowhere"), "{err}");
+}

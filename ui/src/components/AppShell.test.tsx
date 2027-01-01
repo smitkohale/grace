@@ -8,6 +8,7 @@ it.each([
   ["/projects/7/continue/codex", "Projects"],
   ["/handoffs/7K2F", "Projects"],
   ["/sessions/3/line/9", "Sessions"],
+  ["/scoreboard/30/all", "Suggest an AI"],
 ])("marks where you are in the menu at %s", (path, name) => {
   renderAt(path, <AppShell>…</AppShell>);
   const marked = screen.getAllByRole("link").filter((link) => link.hasAttribute("aria-current"));

@@ -69,6 +69,15 @@ impl ToolId {
         }
     }
 
+    /// Whether Grace can tell in its sessions which rules arrived and which
+    /// broke. In the others, no broken rule on record means nothing.
+    pub fn is_judged(self) -> bool {
+        matches!(
+            self,
+            ToolId::ClaudeCode | ToolId::Codex | ToolId::Antigravity
+        )
+    }
+
     /// Whether its sessions are chats the person saved from a web page. No
     /// rules are delivered to those, and their words are only ever quoted.
     pub fn is_web(self) -> bool {

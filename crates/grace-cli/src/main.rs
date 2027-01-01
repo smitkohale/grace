@@ -16,6 +16,7 @@ mod proxy;
 mod quick_check;
 mod rules;
 mod safe_stop;
+mod scoreboard;
 mod suggest;
 
 use anyhow::{Context, Result};
@@ -245,6 +246,8 @@ enum Command {
         #[arg(long)]
         no_scan: bool,
     },
+    /// How well each AI kept your rules, counted from your own sessions.
+    Scoreboard(scoreboard::Options),
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -485,6 +488,7 @@ fn main() -> ExitCode {
         } => suggest::run(&job, free, local, json, no_scan),
         Command::Pack(options) => pack::run(options),
         Command::Proxy { action } => proxy::run(action),
+        Command::Scoreboard(options) => scoreboard::run(options),
         Command::Serve {
             port,
             open,

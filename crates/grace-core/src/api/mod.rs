@@ -38,6 +38,7 @@ mod providers;
 mod quick_check;
 mod rules;
 mod safe_stop;
+mod scoreboard;
 mod suggest;
 
 pub use beside::Beside;
@@ -174,6 +175,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
             put(providers::save).delete(providers::remove),
         )
         .route("/api/suggest", post(suggest::suggest))
+        .route("/api/scoreboard", get(scoreboard::scoreboard))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))

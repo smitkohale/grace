@@ -163,7 +163,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </NavLink>
             </li>
             <li>
-              <NavLink href="/suggest" icon={Sparkles}>
+              <NavLink href="/suggest" also="/scoreboard" icon={Sparkles}>
                 {t.nav.suggest}
               </NavLink>
             </li>

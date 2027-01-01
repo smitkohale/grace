@@ -1600,3 +1600,37 @@ fn suggests_an_ai_with_both_parts() {
     let free = free["picks"].as_array().unwrap();
     assert!(free.iter().all(|pick| pick["facts"]["free"].is_string()));
 }
+
+#[test]
+fn the_scoreboard_answers_for_a_period_and_a_project() {
+    let server = start();
+    server.scanned();
+    let projects = server.ok("GET", "/api/projects", None);
+    let id = projects[0]["id"].as_i64().unwrap();
+    let all = server.ok("GET", "/api/scoreboard?days=3650", None);
+    let one = server.ok(
+        "GET",
+        &format!("/api/scoreboard?days=3650&project={id}"),
+        None,
+    );
+    for board in [&all, &one] {
+        let claude = &board["tools"][0];
+        assert_eq!(claude["name"], "Claude Code", "{board}");
+        assert_eq!(claude["sessions"], 1);
+        assert_eq!(claude["broke"]["enough"], false);
+        assert_eq!(claude["broke"]["all"], json!({ "count": 0, "total": 1 }));
+        assert_eq!(board["comparisons"], json!([]));
+        assert!(board["method"][0].is_string());
+        assert!(board["sessions"][0]["source_file"].is_string());
+    }
+    assert_eq!(one["project"], projects[0]["path"]);
+    assert_eq!(server.ok("GET", "/api/scoreboard", None)["days"], 90);
+
+    let (status, said) = server.call("GET", "/api/scoreboard?days=0", None);
+    assert_eq!((status, said["error"].is_string()), (400, true));
+    let (status, _) = server.call("GET", "/api/scoreboard?project=9999", None);
+    assert_eq!(status, 404);
+    // It only reads.
+    let (status, _) = server.call("POST", "/api/scoreboard", Some(json!({})));
+    assert_eq!(status, 405);
+}
