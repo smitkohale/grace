@@ -414,6 +414,7 @@ Built test-first on `m5-ask-grace`, a commit or more per task; `docs/plans/m5.md
 - **Not tried for real:** a cloud AI (that needs someone's API key; tests use a stand-in), the Mac and Linux apps by hand, and the release step that makes the Mac installer smaller, which first runs with the next release. It worked in a trial on GitHub.
 - **Found at the end, and fixed:** the installers' own CLI was built before Grace's pages, so `grace serve` from an installed Grace, 0.3.0 included, only says that they aren't built yet. The window was never affected. The pages are built first now, and `scripts/prepare-sidecar.mjs` stops a release without them. Each installer grows by up to 0.8 MB, and the Mac's, which holds two CLIs, by up to 1.6 MB: about 19 MB by my estimate, still within 20.
 - **The model catalog ages:** its facts are from 2027-01-01, and Suggest an AI says so when one is older than 60 days. Read them again before a release.
+- **Rules on narrow windows, fixed after M5:** a rule's text on the Rules tab shrank to a few letters a line at 320 px. It now wraps below the status cubes, and `ui/e2e/accessibility.spec.ts` checks its width with one AI and with several.
 
 ## Queue
 

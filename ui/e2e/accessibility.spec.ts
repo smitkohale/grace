@@ -250,6 +250,30 @@ for (const width of [480, 320]) {
   });
 }
 
+// Text squeezed to a few letters a line doesn't scroll sideways, so the test
+// above misses it.
+for (const ais of ["one AI", "several AIs"]) {
+  test(`a rule's text has room at 320 px with ${ais}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    if (ais === "several AIs") {
+      // The fixtures only have Claude Code, so the same check stands in for Codex.
+      await page.route("**/api/projects/*/manifest", async (route) => {
+        const response = await route.fetch();
+        const [one] = await response.json();
+        const codex = { ...one, session: { ...one.session, tool: "codex" } };
+        await route.fulfill({ response, json: [one, codex] });
+      });
+    }
+    await open(page, `#/projects/${project}`);
+    const rule = page.getByRole("listitem", { name: /^R1/ });
+    await expect(rule.locator("[data-status=reached]")).toHaveCount(ais === "one AI" ? 1 : 2, {
+      timeout: 20_000,
+    });
+    const box = await rule.getByText("Use pnpm, never npm.").boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(200);
+  });
+}
+
 test("Skip to content moves focus to the main content", async ({ page }) => {
   await open(page, "#/sessions");
   await expect(spriteSheet(page)).toBeVisible({ timeout: 20_000 });

@@ -313,7 +313,7 @@ function RuleRow({
               className="w-32 shrink-0"
             />
           )}
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-56">
             {editing ? (
               <form onSubmit={save} className="flex flex-wrap gap-2">
                 <label htmlFor={editId} className="sr-only">
