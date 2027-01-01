@@ -28,6 +28,7 @@ export default defineConfig({
         /why\.spec\.ts/,
         /handoff\.spec\.ts/,
         /ask\.spec\.ts/,
+        /moment\.spec\.ts/,
       ],
       dependencies: ["rules flow"],
     },
@@ -35,6 +36,7 @@ export default defineConfig({
     { name: "why it broke", testMatch: /why\.spec\.ts/, dependencies: ["where you left off"] },
     { name: "hand-off", testMatch: /handoff\.spec\.ts/, dependencies: ["why it broke"] },
     { name: "ask grace", testMatch: /ask\.spec\.ts/, dependencies: ["hand-off"] },
+    { name: "find the moment", testMatch: /moment\.spec\.ts/, dependencies: ["ask grace"] },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

@@ -42,10 +42,12 @@ export function MomentOffer({ incident }: { incident: Incident }) {
 export function MomentRow({ ruleId, at }: { ruleId: string; at: string }) {
   return (
     <li>
-      <Card className="flex flex-wrap items-center gap-x-3 gap-y-1 border-amber-strong px-4 py-3">
-        <Crosshair className="size-5 text-amber-strong" aria-hidden="true" />
-        <span className="font-medium">{t.moment.here(ruleId)}</span>
-        <span className="ml-auto font-mono text-xs text-muted">{at}</span>
+      <Card className="flex items-center gap-x-3 border-amber-strong px-4 py-3">
+        <Crosshair className="size-5 shrink-0 text-amber-strong" aria-hidden="true" />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-medium">{t.moment.here(ruleId)}</span>
+          <span className="ml-auto font-mono text-xs text-muted">{at}</span>
+        </span>
       </Card>
     </li>
   );

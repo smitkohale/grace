@@ -812,7 +812,7 @@ export const en = {
         ? "Nothing in this request looks like a secret."
         : `${plural(n, "part looks", "parts look")} like a secret. Hidden here, but sent.`,
     requestError: "I couldn't read that request. Nothing was sent.",
-    cost: (likely: string) => `About ${likely}, paid by your account there.`,
+    cost: (likely: string) => `About ${likely}, paid by your own API account.`,
     limit: "Stop before it can go over, in US dollars",
     badLimit: "Write an amount in dollars, such as 2.50.",
     workingOut: "Working out the new plan…",
@@ -828,7 +828,9 @@ export const en = {
     progressLabel: "Answers so far",
     leave: "You can leave this page. What's paid for is kept.",
     stop: "Stop",
-    stopping: "Stopping after this answer…",
+    stopping: "Stopping…",
+    stopCosts:
+      "If I was waiting for an answer when you stopped, it isn't counted here, and you may still pay for it.",
     stopError: "I couldn't stop it. Try again.",
     failed: (why: string) => `I couldn't finish looking. ${why}`,
     foundHeading: "What I found",

@@ -506,7 +506,7 @@ function Looking({
           aria-label={t.moment.progressLabel}
           value={running.answers}
           max={running.most_answers}
-          className="h-2 w-full max-w-md accent-teal-strong"
+          className="block h-2.5 w-full max-w-md appearance-none overflow-hidden rounded-full border border-muted bg-surface [&::-moz-progress-bar]:bg-teal-strong [&::-webkit-progress-bar]:bg-surface [&::-webkit-progress-value]:bg-teal-strong"
         />
         <p className="text-muted">{t.moment.leave}</p>
         <BusyButton
@@ -553,6 +553,7 @@ function Found({
 }) {
   const { outcome } = moment;
   const stopped = outcome.type === "stopped" ? outcome : null;
+  const tried = [...moment.tried].sort((a, b) => a.point.line_no - b.point.line_no);
   const back = (main: boolean) => (
     <Button asChild size="lg" variant={main ? "primary" : "ghost"}>
       <Link href={`/problems/${incident.row.id}`}>{t.moment.backToWhy}</Link>
@@ -568,7 +569,7 @@ function Found({
         )}
         {stopped ? (
           <p>
-            {knownSoFar(stopped)} {t.moment.keptNote}
+            {knownSoFar(stopped)} {moment.tried.length > 0 && t.moment.keptNote}
           </p>
         ) : (
           <p className="text-muted">{t.moment.opinion}</p>
@@ -617,7 +618,7 @@ function Found({
         <details>
           <summary className={FOLD}>{t.moment.tried}</summary>
           <ul className="mt-2 space-y-1">
-            {moment.tried.map((one) => (
+            {tried.map((one) => (
               <li key={one.point.line_no} className="flex flex-wrap gap-x-3">
                 <span className="font-mono text-xs leading-6 text-muted">
                   {t.moment.line(one.point.line_no, one.point.turn)}
@@ -628,7 +629,10 @@ function Found({
           </ul>
         </details>
       )}
-      <p className="text-sm text-muted">{t.moment.took(moment.runs, dollars(moment.spent))}</p>
+      <p className="text-sm text-muted">
+        {t.moment.took(moment.runs, dollars(moment.spent))}{" "}
+        {stopped?.why.type === "stopped_by_you" && t.moment.stopCosts}
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         {!stopped && back(true)}
         <Button size="lg" variant={stopped ? "primary" : "ghost"} onClick={onAgain}>
