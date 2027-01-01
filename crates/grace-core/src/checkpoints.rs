@@ -16,14 +16,15 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{BufRead as _, BufReader, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::LazyLock;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Where Grace's refs are. She never touches any other.
@@ -1855,12 +1856,77 @@ fn run(mut git: Command, args: &[&str], input: &[u8]) -> Result<Output> {
         started => started.context("couldn't start git")?,
     };
     let mut stdin = running.stdin.take().context("git takes no input")?;
+    let out = running.stdout.take().context("git says nothing")?;
+    let err = running.stderr.take().context("git says nothing")?;
+    let work = CUT_SHORT.with_borrow(Clone::clone);
+    work.at_work(running)?;
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        let mut text = Vec::new();
+        pipe.read_to_end(&mut text).map(|_| text)
+    };
     std::thread::scope(|scope| {
-        // From its own thread, or both would wait for each other. When git
-        // stops reading, what it says at the end tells why.
+        // From threads of their own, or both would wait for each other. When
+        // git stops reading, what it says at the end tells why.
         scope.spawn(move || stdin.write_all(input));
-        running.wait_with_output().context("git didn't finish")
+        let err = scope.spawn(move || read(Box::new(err)));
+        let stdout = read(Box::new(out));
+        let stderr = err.join().unwrap_or_else(|_| Ok(Vec::new()));
+        let status = work.finished()?;
+        Ok(Output {
+            status,
+            stdout: stdout.context("git didn't finish")?,
+            stderr: stderr.context("git didn't finish")?,
+        })
     })
+}
+
+thread_local! {
+    static CUT_SHORT: RefCell<CutShort> = RefCell::default();
+}
+
+/// Lets another thread stop the git that this one runs, and any after it. So
+/// a checkpoint that takes too long doesn't go on by itself.
+#[derive(Clone, Default)]
+pub(crate) struct CutShort(Arc<Mutex<(bool, Option<Child>)>>);
+
+impl CutShort {
+    /// For everything that this thread runs from now on.
+    pub(crate) fn applies_here(&self) {
+        CUT_SHORT.set(self.clone());
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (bool, Option<Child>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn stop(&self) {
+        let (stopped, git) = &mut *self.lock();
+        *stopped = true;
+        if let Some(git) = git {
+            let _ = git.kill();
+        }
+    }
+
+    fn at_work(&self, mut git: Child) -> Result<()> {
+        let (stopped, running) = &mut *self.lock();
+        if *stopped {
+            let _ = git.kill();
+            bail!("git was stopped");
+        }
+        *running = Some(git);
+        Ok(())
+    }
+
+    /// How git ended, once it has closed what it writes to.
+    fn finished(&self) -> Result<ExitStatus> {
+        let (stopped, running) = &mut *self.lock();
+        let mut git = running.take().context("git isn't running")?;
+        let status = git.wait().context("git didn't finish")?;
+        match stopped {
+            true => bail!("git was stopped"),
+            false => Ok(status),
+        }
+    }
 }
 
 fn failed(what: &str, output: &Output) -> anyhow::Error {

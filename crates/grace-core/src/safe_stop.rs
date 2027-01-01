@@ -63,6 +63,11 @@ fn listed(grace_home: &Path, read: Read) -> Vec<String> {
         .collect()
 }
 
+/// The folders of the projects where it's on.
+pub fn projects(grace_home: &Path) -> Vec<String> {
+    listed(grace_home, &read_text)
+}
+
 pub fn is_on(grace_home: &Path, project: &Path) -> bool {
     let key = paths::folder_key(&project.to_string_lossy());
     let on = listed(grace_home, &read_text);
@@ -283,16 +288,19 @@ fn before_command(ai: ToolId, input: &HookInput) -> Option<Reason> {
 }
 
 /// Makes a checkpoint, and stops waiting for it after `wait`. It may have
-/// seen the files after the command began by then, so it isn't finished: the
-/// hook's process ends, and with it the work.
+/// seen the files after the command began by then, so it isn't finished.
 fn make_within(folder: &Path, reason: Reason, wait: Duration) -> Result<(), String> {
     let (done, wait_for) = mpsc::channel();
     let folder = folder.to_path_buf();
+    let work = checkpoints::CutShort::default();
+    let same = work.clone();
     std::thread::spawn(move || {
+        same.applies_here();
         let made = checkpoints::make(&folder, reason, timefmt::now_ms());
         let _ = done.send(made.map(drop).map_err(|err| format!("{err:#}")));
     });
     wait_for.recv_timeout(wait).unwrap_or_else(|_| {
+        work.stop();
         Err(format!(
             "It took longer than {} seconds, so the command went ahead without one.",
             WAIT.as_secs()
