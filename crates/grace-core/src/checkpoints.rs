@@ -1801,7 +1801,17 @@ struct Work {
     /// The checkpoint from before, which the folder names once files move.
     undo: String,
     /// Keeps a second Grace out. The system opens it when she's cut off.
-    _lock: Option<File>,
+    _lock: Option<Lock>,
+}
+
+/// Let go of when it's dropped. Closing the file alone isn't enough: a program
+/// that another thread is starting right then has it open too for a moment.
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 impl Work {
@@ -1818,7 +1828,7 @@ impl Work {
     }
 
     /// `None` when the disk has no locks.
-    fn lock(place: &Place) -> Result<Option<File>> {
+    fn lock(place: &Place) -> Result<Option<Lock>> {
         let folder = place.git_dir.join("grace");
         fs::create_dir_all(&folder)?;
         // It stays there: taking it away could let two in.
@@ -1828,7 +1838,7 @@ impl Work {
             .truncate(false)
             .open(folder.join("going-back.lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(lock)),
+            Ok(()) => Ok(Some(Lock(lock))),
             Err(TryLockError::WouldBlock) => bail!(Stop::Busy),
             Err(TryLockError::Error(_)) => Ok(None),
         }
@@ -2476,6 +2486,27 @@ mod tests {
             changes,
             [("README.md", What::Goes), ("Readme.md", What::Changes)]
         );
+    }
+
+    /// A program that another thread starts has the lock's file open too, until
+    /// it runs. Grace lets go of the lock all the same.
+    #[test]
+    fn the_lock_is_free_as_soon_as_she_is_done() {
+        use std::sync::atomic::AtomicBool;
+        let (_temp, place, _) = messy();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        let _ = process::command("git").arg("--version").output();
+                    }
+                });
+            }
+            let busy = (0..5000).filter(|_| Work::lock(&place).is_err()).count();
+            done.store(true, Ordering::Relaxed);
+            assert_eq!(busy, 0);
+        });
     }
 
     /// The checkpoint to go back to has `menu.txt`, and it's `Menu.txt` now.
