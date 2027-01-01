@@ -10,6 +10,9 @@ const HOSTS: Record<string, SiteId> = {
   "gemini.google.com": "gemini",
 };
 
+/** Editors undo edits made within a second of each other as one. */
+const UNDO_GAP = 1100;
+
 const memory = browser.storage.local;
 
 /** Puts the site's adapter into the page, then asks it for something. */
@@ -47,7 +50,12 @@ export const outside: Outside = {
     return site ? { id: tab.id, site } : null;
   },
   // These two functions are sent into the page, so they can use nothing from here.
-  insert: (tab, text) => inPage(tab, (words: string) => globalThis.gracePage.insert(words), [text]),
+  async insert(tab, text) {
+    // What the person typed came before the popup opened. Waiting until that's
+    // a step of its own lets Ctrl+Z take out the context and leave their words.
+    await new Promise((resolve) => setTimeout(resolve, UNDO_GAP - performance.now()));
+    return inPage(tab, (words: string) => globalThis.gracePage.insert(words), [text]);
+  },
   read: (tab) => inPage(tab, () => globalThis.gracePage.read(new URL(location.href)), []),
   copy: (text) => navigator.clipboard.writeText(text),
 };

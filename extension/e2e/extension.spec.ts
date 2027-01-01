@@ -34,6 +34,7 @@ for (const site of Object.keys(CHATS) as SiteId[]) {
     await expect(box.locator("b")).toHaveCount(0);
     expect(await sent(chat)).toEqual([]);
 
+    // Only the context goes: what was typed just before it stays.
     await chat.keyboard.press("Control+z");
     expect((await box.innerText()).trim()).toBe("My question");
 
@@ -52,6 +53,18 @@ for (const site of Object.keys(CHATS) as SiteId[]) {
     expect(await sent(chat)).toEqual([]);
   });
 }
+
+test("a long pack goes in whole", async ({ context, grace, popupFor }) => {
+  const chat = await context.newPage();
+  await chat.goto(CHATS.claude);
+  const popup = await popupFor(chat);
+  await pair(popup, grace);
+  await popup.getByLabel("Project").selectOption("Harbour Notes");
+  await popup.getByRole("button", { name: "Insert context" }).press("Enter");
+  await expect(popup.getByRole("status")).toContainText("send it yourself");
+  await expect(chat.locator("[data-box]")).toContainText("This is the last line.");
+  expect(await sent(chat)).toEqual([]);
+});
 
 test("stays paired, and keeps its token from scripts in the page", async ({
   context,

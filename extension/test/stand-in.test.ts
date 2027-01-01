@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { API, type SaveRequest } from "../lib/contract.ts";
-import { startStandIn } from "../stand-in/server.ts";
+import { startStandIn, summary } from "../stand-in/server.ts";
 
 const ORIGIN = `chrome-extension://${"a".repeat(32)}`;
 const OTHER = `chrome-extension://${"b".repeat(32)}`;
@@ -93,4 +93,23 @@ test("unpairing ends the token", async () => {
   const auth = await pair();
   expect((await send("DELETE", "/pair", undefined, auth)).status).toBe(204);
   expect((await send("GET", "/projects", undefined, auth)).status).toBe(401);
+});
+
+test("the second project has a long pack, with an end to look for", async () => {
+  const auth = await pair();
+  const reply = await send("POST", "/packs", { project_id: 2, for: "claude" }, auth);
+  const { text } = (await reply.json()) as { text: string };
+  expect(text.length).toBeGreaterThan(5000);
+  expect(text).toMatch(/This is the last line\.$/);
+});
+
+test("says what was saved, in a few words per message", () => {
+  const long = { role: "assistant" as const, text: `Soup\n${"x".repeat(200)}` };
+  expect(summary({ ...chat, messages: [...chat.messages, long] })).toBe(
+    [
+      "Saved “Spring menu” from claude: 2 messages",
+      "  1. user, 2 characters: Hi",
+      `  2. assistant, 205 characters: Soup ${"x".repeat(55)}…`,
+    ].join("\n"),
+  );
 });

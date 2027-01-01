@@ -19,7 +19,7 @@ popup (the only part that runs)
 ```
 
 - **Nothing runs until you click.** There's no background part, and no script sits on the chat pages. The adapter goes in when a button is pressed.
-- **Inserting never sends.** The extension only inserts text. It presses no key and clicks nothing on the page. What you had typed stays, and the context goes after it. Ctrl+Z is how you take it out, and each site's editor decides how much one press undoes.
+- **Inserting never sends.** The extension only inserts text. It presses no key and clicks nothing on the page. What you had typed stays, and the context goes after it. Ctrl+Z takes it out again and leaves your draft. Editors undo edits made within a second of each other as one, so the context goes in at least 1.1 seconds after the popup opened. Most clicks come later than that anyway.
 - **Grace's answer is checked** before it's used, and is only ever treated as plain text.
 
 ## Contract with Grace's local API (version 1)
@@ -97,10 +97,10 @@ popup (the only part that runs)
 - [x] **6. End to end** in Chromium with the built extension, including contrast, narrow width, size (263 KB, limit 400 KB) and permissions.
 
 **Also tried by hand** (Chromium 159, 2027-01-01; not in the tests, because these editors aren't among the allowed packages):
-- The built extension inserted a pack after a draft in the real ProseMirror and Quill, and nothing was sent. Ctrl+Z worked in Quill, where it also took out the draft typed just before. The bare ProseMirror had no undo of its own, and there it did nothing.
+- The built extension inserted a pack after a draft in the real ProseMirror and Quill, and nothing was sent. One Ctrl+Z took out the pack and left the draft, in both (ProseMirror with its history plugin).
 - The browser's real popup opens and shows the right tab's choices. The tests open the popup in a tab.
 
-**Not tried:** the real sites. What the adapters look for comes from general knowledge of those pages and one public project that reads them (github.com/Mohith824/CHAT-CAPSULE), not from looking. Someone signed in has to try each site. Look at these first: whether each chat box and message is found, whether a long pack goes in whole, whether a list in it turns into something odd, and Ctrl+Z.
+**Not tried:** the real sites. What the adapters look for comes from general knowledge of those pages and one public project that reads them (github.com/Mohith824/CHAT-CAPSULE), not from looking. Someone signed in has to try each site: `extension/README.md` has the steps. Look at these first: whether each chat box and message is found, whether a long pack goes in whole, whether a list in it turns into something odd, and Ctrl+Z.
 
 ## For the shared documents, when this merges
 
@@ -110,5 +110,4 @@ popup (the only part that runs)
 - **ARCHITECTURE:** `extension/lib/sites/` has one file per site with only its selectors. `lib/page.ts` does the reading and inserting, and `lib/grace.ts` the requests.
 - **SECURITY_CHECKLIST:** the built manifest asks for the permissions above and no more (`extension/e2e` checks it). `public/licenses.txt` covers what's built in.
 - **CHANGELOG:** "A browser extension puts your context into ChatGPT, Claude and Gemini, and saves a chat when you ask."
-- **CI:** `pnpm -C extension lint`, `test` and `e2e` (it builds first and needs Playwright's Chromium).
-- **`scripts/check-licenses.mjs`** reads only `ui`'s packages. It should read `extension`'s too. Checked by hand: `react`, `react-dom` and `scheduler`, all MIT.
+- **CI and `scripts/check-licenses.mjs`** cover `extension/` since 2027-01-01, changed on this branch.

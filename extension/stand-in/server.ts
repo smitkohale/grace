@@ -1,6 +1,6 @@
 // A stand-in for Grace's local API, until the Rust side exists. It follows the
 // contract in docs/plans/m6-extension.md, holds made-up data, and keeps
-// everything in memory.
+// everything in memory. It shows what you save, and forgets it when it stops.
 //
 //   pnpm -C extension stand-in     listens where Grace would, and shows a code
 import { randomBytes, randomInt } from "node:crypto";
@@ -23,15 +23,35 @@ class Refusal extends Error {
 
 /** What a pack looks like, more or less. Grace writes the real one. */
 function packText(project: Project, site: string): string {
+  // The second project's is long, to try that on a real site.
+  const more = Array.from(
+    { length: 80 },
+    (_, i) =>
+      `- R${i + 3}: Made-up rule ${i + 3}, only here to make this context long enough to try.`,
+  );
   return [
     `Context for ${project.name}, from Grace (for ${site})`,
     "",
     "Rules:",
     "- R1: Use pnpm, never npm.",
     "- R2: Prices are in <b>euros</b> & include tax.",
+    ...(project.id === 2 ? more : []),
     "",
     "Where I left off: the spring menu page. Next: add a price to every item.",
+    ...(project.id === 2 ? ["", "This is the last line."] : []),
   ].join("\n");
+}
+
+/** What was saved, for the person trying the extension. */
+export function summary(chat: SaveRequest): string {
+  const messages = chat.messages.map(({ role, text }, index) => {
+    const start = text.replace(/\s+/g, " ");
+    const shown = start.length > 60 ? `${start.slice(0, 60)}…` : start;
+    return `  ${index + 1}. ${role}, ${text.length} characters: ${shown}`;
+  });
+  return [`Saved “${chat.title}” from ${chat.site}: ${messages.length} messages`, ...messages].join(
+    "\n",
+  );
 }
 
 function isText(value: unknown): value is string {
@@ -70,7 +90,7 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export async function startStandIn(port: number) {
+export async function startStandIn(port: number, onSave?: (chat: SaveRequest) => void) {
   const projects: Project[] = [
     { id: 1, name: "Maple & Moss" },
     { id: 2, name: "Harbour Notes" },
@@ -130,6 +150,7 @@ export async function startStandIn(port: number) {
       if (chat.project_id !== null && !known(chat.project_id)) throw new Refusal(404, "Not found.");
       const id = `save-${++saves}`;
       chats.set(id, chat);
+      onSave?.(chat);
       return [201, { id }];
     }
     const save = /^DELETE \/chats\/([\w-]+)$/.exec(route)?.[1];
@@ -168,7 +189,7 @@ export async function startStandIn(port: number) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const grace = await startStandIn(24723);
+  const grace = await startStandIn(24723, (chat) => console.log(summary(chat)));
   console.log(`A stand-in for Grace listens on ${grace.url}.`);
   const show = () => console.log(`Pairing code, good for five minutes: ${grace.showCode()}`);
   show();
