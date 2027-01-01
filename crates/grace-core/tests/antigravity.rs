@@ -658,3 +658,54 @@ fn hides_secrets() {
     let all = reading::render(&run) + &serde_json::to_string(&run.outcome.state).unwrap();
     assert!(!all.contains(secret), "{all}");
 }
+
+/// How long a first scan of many chats takes, and the next one with nothing
+/// new. `cargo test --release -p grace-core --test antigravity -- --ignored
+/// --nocapture`
+#[test]
+#[ignore = "speed check: run in release with --ignored"]
+fn scans_many_chats_within_budget() {
+    let home = Home::new();
+    let (mut bytes, words) = (0, "Sample words of an answer. ".repeat(40));
+    for n in 0..200 {
+        let mut steps = Vec::new();
+        for turn in 0..40 {
+            steps.push(you(&format!("Request {turn}: {words}")));
+            for _ in 0..4 {
+                let id = format!("call_{}", steps.len());
+                let test = run(&id, "npm test");
+                steps.push(used(said(&words, std::slice::from_ref(&test)), 900, 9_000));
+                steps.push(result(&test, &words.repeat(2)));
+            }
+        }
+        let last = steps.len() as u64 - 2;
+        let request = vec![sent(&[last], &words.repeat(100), &[&words.repeat(100)])];
+        let chat = chat(n, steps).gens(request);
+        let db = chat.write(&home.app());
+        for file in [db, chat.log(&home.app())] {
+            bytes += fs::metadata(file).unwrap().len();
+        }
+    }
+    let megabytes = bytes as f64 / 1e6;
+    let mut store = Store::open(&home.dir.path().join("grace.db")).unwrap();
+    let report = home.scan(&mut store);
+    assert_eq!((report.parsed, report.errors.len()), (200, 0));
+    println!("200 chats, {megabytes:.0} MB: {} ms", report.duration_ms);
+    let again = home.scan(&mut store);
+    assert_eq!(again.skipped, 200);
+    println!("nothing new: {} ms", again.duration_ms);
+    let limit = 10_000.0 * (megabytes / 100.0).max(1.0);
+    assert!((report.duration_ms as f64) < limit, "over {limit} ms");
+
+    let path = home
+        .app()
+        .join("conversations")
+        .join(format!("{}.db", id(7)));
+    Connection::open(path)
+        .unwrap()
+        .execute("UPDATE steps SET status = 7 WHERE idx = 2", [])
+        .unwrap();
+    let one = home.scan(&mut store);
+    assert_eq!(one.parsed, 1);
+    println!("one chat changed: {} ms", one.duration_ms);
+}
