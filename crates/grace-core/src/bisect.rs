@@ -3,8 +3,9 @@
 //!
 //! Every request on record before the break is a point, where the AI decided
 //! what to do next. Grace puts a point's request together again from the
-//! transcript, exactly as it was. What isn't on record is never filled in:
-//! that point can't be replayed, and the result says so.
+//! transcript, exactly as it was, and checks it against the fingerprint Claude
+//! Code took of it. What isn't on record is never filled in: that point can't
+//! be replayed, and the result says so.
 //!
 //! The model is then asked a few times what it would do next at a point, and
 //! the rule's own check judges its answer. Nothing it asks for is run. A binary
@@ -27,11 +28,14 @@ use crate::manifest;
 use crate::redact::{Redactor, truncate_chars};
 use crate::store::Store;
 use crate::verdict::{Citation, Confidence};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// The break to look into.
@@ -79,19 +83,49 @@ pub struct Request {
     pub max_output_tokens: Option<u64>,
 }
 
-/// The points before a break, in order.
+/// The points before a break, in order. It holds where their requests are in
+/// the transcript, not what they say.
 pub struct Points {
+    file: PathBuf,
     ready: Vec<Point>,
     sources: Vec<Source>,
     missing: Vec<Unreplayable>,
-    lines: HashMap<u64, Value>,
+    /// Every message the requests share, by number.
+    places: Vec<Place>,
 }
 
-/// Which lines a ready point's request is made of.
+/// Where a message is in the transcript.
+#[derive(Clone)]
+enum Place {
+    /// A copy that Claude Code kept for the request.
+    Copy(u64),
+}
+
+impl Place {
+    fn lines(&self) -> &[u64] {
+        match self {
+            Place::Copy(line) => std::slice::from_ref(line),
+        }
+    }
+
+    /// The message itself, from its lines.
+    fn message(&self, lines: &HashMap<u64, Value>) -> Option<Value> {
+        let message = |line| Some(&lines.get(line)?["message"]).filter(|said| said.is_object());
+        match self {
+            Place::Copy(line) => message(line).cloned(),
+        }
+    }
+}
+
+/// What a ready point's request is made of.
 struct Source {
     request: u64,
     shape: u64,
-    messages: Vec<u64>,
+    /// The fingerprint of its system prompt and tools.
+    shape_hash: String,
+    params: Value,
+    /// By number, as in [`Points::places`].
+    messages: Vec<usize>,
     /// How long the system prompt, tools and messages are together.
     bytes: u64,
 }
@@ -113,27 +147,45 @@ impl Points {
     }
 
     fn params(&self, index: usize) -> &Value {
-        &self.lines[&self.sources[index].request]["params"]
+        &self.sources[index].params
     }
 
     fn model(&self, index: usize) -> &str {
         self.params(index)["model"].as_str().unwrap_or_default()
     }
 
-    /// The request at one of the [`Points::ready`] points.
-    pub fn request(&self, index: usize) -> Option<Request> {
-        let source = self.sources.get(index)?;
-        let shape = &self.lines[&source.shape]["shape"];
-        let messages = source.messages.iter();
-        let params = self.params(index);
-        Some(Request {
-            params: params.clone(),
+    /// The request at one of the [`Points::ready`] points, read back from the
+    /// transcript. It fails if that isn't what it was any more.
+    pub fn request(&self, index: usize) -> Result<Request> {
+        let source = self.sources.get(index).context("there's no such point")?;
+        let places = source.messages.iter().map(|number| &self.places[*number]);
+        let mut wanted = BTreeSet::from([source.request, source.shape]);
+        wanted.extend(places.clone().flat_map(Place::lines));
+        let lines: HashMap<u64, Value> = evidence::lines_at(&self.file, &wanted)?
+            .into_iter()
+            .map(|(line_no, text)| (line_no, serde_json::from_str(&text).unwrap_or_default()))
+            .collect();
+        let changed = "the chat's file changed";
+        let record = lines.get(&source.request).context(changed)?;
+        let shape = &lines.get(&source.shape).context(changed)?["shape"];
+        let messages: Option<Vec<Value>> = places.map(|place| place.message(&lines)).collect();
+        let messages = messages.context(changed)?;
+        let said: Vec<Vec<u8>> = messages.iter().cloned().map(plain).collect();
+        let digest = digest(
+            record,
+            &sorted(&shape["system"]),
+            &sorted(&shape["tools"]),
+            &said.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        );
+        if digest.is_none() || digest.as_deref() != record["requestDigest"].as_str() {
+            bail!(changed);
+        }
+        Ok(Request {
+            params: record["params"].clone(),
             system: shape["system"].clone(),
             tools: shape["tools"].clone(),
-            messages: messages
-                .map(|line| self.lines[line]["message"].clone())
-                .collect(),
-            max_output_tokens: params["max_tokens"].as_u64(),
+            messages,
+            max_output_tokens: record["params"]["max_tokens"].as_u64(),
         })
     }
 }
@@ -361,6 +413,8 @@ pub enum Stop {
     CapReached,
     /// What the model's provider said, redacted.
     ModelFailed { error: String },
+    /// The chat's file isn't what it was when its points were found.
+    ChatChanged,
 }
 
 /// What a search found.
@@ -401,10 +455,11 @@ pub fn points(subject: &Subject) -> Result<Points> {
         store, session_ref, ..
     } = subject;
     let mut points = Points {
+        file: evidence::source_file(store, session_ref)?,
         ready: Vec::new(),
         sources: Vec::new(),
         missing: Vec::new(),
-        lines: HashMap::new(),
+        places: Vec::new(),
     };
     let asked = asked(subject)?;
     if evidence::is_codex(store, session_ref)? {
@@ -416,33 +471,24 @@ pub fn points(subject: &Subject) -> Result<Points> {
         return Ok(points);
     }
 
-    let lists = message_lists(store, session_ref)?;
-    let mut found = Vec::new();
-    let mut wanted = BTreeSet::new();
-    for asked in asked {
-        let source = source(&asked, &lists);
-        if let Ok(source) = &source {
-            wanted.extend([source.request, source.shape]);
-            wanted.extend(&source.messages);
-        }
-        found.push((asked.point, source));
-    }
-    let file = evidence::source_file(store, session_ref)?;
-    for (line_no, text) in evidence::lines_at(&file, &wanted)? {
-        points
-            .lines
-            .insert(line_no, serde_json::from_str(&text).unwrap_or(Value::Null));
-    }
-    let mut sizes = HashMap::new();
-    for (point, source) in found {
-        match source.and_then(|source| whole(source, &points.lines, &mut sizes)) {
+    let Lists { lists, messages } = message_lists(store, session_ref)?;
+    let lists = asked.iter().map(|asked| match lists.get(&asked.id) {
+        Some(list) => list.clone(),
+        None => Err("Its list of messages has gaps.".to_string()),
+    });
+    let mut reading = Reading::new(&asked, lists.collect(), messages);
+    reading.read(&points.file)?;
+    for (asked, found) in asked.into_iter().zip(reading.found) {
+        let gone = || Err("Part of it couldn't be read back.".to_string());
+        match found.unwrap_or_else(gone) {
             Ok(source) => {
-                points.ready.push(point);
+                points.ready.push(asked.point);
                 points.sources.push(source);
             }
-            Err(why) => points.missing.push(unreplayable(point, &why)),
+            Err(why) => points.missing.push(unreplayable(asked.point, &why)),
         }
     }
+    points.places = reading.places;
     Ok(points)
 }
 
@@ -513,9 +559,21 @@ fn asked(subject: &Subject) -> Result<Vec<Asked>> {
     Ok(asked)
 }
 
-/// Which lines hold each request's messages, `None` for one that isn't on
-/// record, or why a request's list can't be worked out.
-type Lists = HashMap<String, Result<Vec<Option<u64>>, String>>;
+/// Every request's messages.
+struct Lists {
+    /// By request: its messages, by number, or why they can't be worked out.
+    lists: HashMap<String, Result<Vec<usize>, String>>,
+    /// By number.
+    messages: Vec<Named>,
+}
+
+/// A message as a request names it.
+struct Named {
+    #[expect(dead_code, reason = "for the messages without a copy, next")]
+    hash: String,
+    /// The line of its copy, when Claude Code kept one.
+    copy: Option<u64>,
+}
 
 /// Works out every request's list of messages in one go. It gives the same as
 /// [`evidence::request_messages`], which starts from the first request and
@@ -524,7 +582,7 @@ fn message_lists(store: &Store, session_ref: i64) -> Result<Lists> {
     let mut statement = store
         .conn()
         .prepare("SELECT hash, line_no FROM blobs WHERE session_ref = ?1")?;
-    let blobs = statement
+    let copies = statement
         .query_map([session_ref], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
         })?
@@ -534,25 +592,35 @@ fn message_lists(store: &Store, session_ref: i64) -> Result<Lists> {
         "SELECT detail FROM events WHERE session_ref = ?1 AND label = 'api-request' ORDER BY seq",
     )?;
     let details = statement.query_map([session_ref], |row| row.get::<_, String>(0))?;
-    let mut lists = Lists::new();
+    let mut lists = HashMap::new();
+    let mut messages: Vec<Named> = Vec::new();
+    let mut numbers = HashMap::new();
     for detail in details {
         let detail: Value = serde_json::from_str(&detail?).unwrap_or(Value::Null);
         let Some(id) = detail["request_id"].as_str() else {
             continue;
         };
-        let list = message_list(&detail, &lists, &blobs);
+        let list = message_list(&detail, &lists, |hash| {
+            *numbers.entry(hash.to_string()).or_insert_with(|| {
+                messages.push(Named {
+                    hash: hash.to_string(),
+                    copy: copies.get(hash).copied(),
+                });
+                messages.len() - 1
+            })
+        });
         lists.insert(id.to_string(), list);
     }
-    Ok(lists)
+    Ok(Lists { lists, messages })
 }
 
 /// A request's messages: the first `keep` of the request it builds on, then
 /// its own.
 fn message_list(
     detail: &Value,
-    lists: &Lists,
-    blobs: &HashMap<String, u64>,
-) -> Result<Vec<Option<u64>>, String> {
+    lists: &HashMap<String, Result<Vec<usize>, String>>,
+    mut number: impl FnMut(&str) -> usize,
+) -> Result<Vec<usize>, String> {
     let gaps = || "Its list of messages has gaps.".to_string();
     let mut list = match detail["base"].as_str() {
         None => Vec::new(),
@@ -570,63 +638,344 @@ fn message_list(
     if detail["tail"].as_u64() != Some(tail.len() as u64) {
         return Err(gaps());
     }
-    let line = |hash: &Value| hash.as_str().and_then(|hash| blobs.get(hash).copied());
-    list.extend(tail.iter().map(line));
+    for hash in tail {
+        list.push(number(hash.as_str().ok_or_else(gaps)?));
+    }
     Ok(list)
 }
 
-/// Where the parts of a request are, or why some of them aren't there.
-fn source(asked: &Asked, lists: &Lists) -> Result<Source, String> {
-    let list = match lists.get(&asked.id) {
-        Some(list) => list.as_ref().map_err(Clone::clone)?,
-        None => return Err("Its list of messages has gaps.".to_string()),
-    };
-    match list.iter().filter(|line| line.is_none()).count() {
-        0 => {}
-        1 => return Err("1 of its messages isn't on record.".to_string()),
-        many => return Err(format!("{many} of its messages aren't on record.")),
-    }
-    let Some(shape) = asked.shape else {
-        return Err("Its system prompt and tools aren't on record.".to_string());
-    };
-    Ok(Source {
-        request: asked.point.line_no,
-        shape,
-        messages: list.iter().flatten().copied().collect(),
-        bytes: 0,
-    })
+/// A system prompt and tools, as [`sorted`] writes them.
+struct Shape {
+    system: Vec<u8>,
+    tools: Vec<u8>,
+    hash: String,
 }
 
-/// The same, once its lines are read: nothing may be missing from them.
-/// `sizes` remembers how long each line's part of a request is.
-fn whole(
-    mut source: Source,
-    lines: &HashMap<u64, Value>,
-    sizes: &mut HashMap<u64, u64>,
-) -> Result<Source, String> {
-    let line = |line_no: &u64| lines.get(line_no).unwrap_or(&Value::Null);
-    let request = line(&source.request);
-    let shape = &line(&source.shape)["shape"];
-    if !shape["system"].is_array() || !shape["tools"].is_array() {
-        return Err("Its system prompt and tools aren't on record.".to_string());
+/// A message as it counts in a digest, and how long it is as it was sent.
+struct Said {
+    text: Vec<u8>,
+    bytes: u64,
+}
+
+/// One pass over a transcript, which finds the parts of every request and
+/// checks each request as its line comes by. A part is on record before the
+/// first request that has it, and it's let go after the last, so no more is in
+/// memory than what the AI itself was working with.
+struct Reading {
+    /// The requests to check, by their line.
+    requests: HashMap<u64, usize>,
+    /// By request: its messages, by number, or why they can't be worked out.
+    lists: Vec<Result<Vec<usize>, String>>,
+    /// By request: the line of its system prompt and tools.
+    shape_lines: Vec<Option<u64>>,
+    /// The last request with each system prompt, by line.
+    shape_until: HashMap<u64, usize>,
+    /// The messages with a copy, by its line.
+    copies: HashMap<u64, usize>,
+    /// The last request with each message, by number.
+    until: Vec<usize>,
+    /// By number, for messages that were read.
+    said: HashMap<usize, Said>,
+    shapes: HashMap<u64, Shape>,
+    places: Vec<Place>,
+    /// By request, once its line came by.
+    found: Vec<Option<Result<Source, String>>>,
+}
+
+impl Reading {
+    fn new(
+        asked: &[Asked],
+        lists: Vec<Result<Vec<usize>, String>>,
+        messages: Vec<Named>,
+    ) -> Reading {
+        let mut until = vec![0; messages.len()];
+        let mut wanted = vec![false; messages.len()];
+        for (request, list) in lists.iter().enumerate() {
+            for &number in list.iter().flatten() {
+                until[number] = request;
+                wanted[number] = true;
+            }
+        }
+        let mut shape_until = HashMap::new();
+        for (request, asked) in asked.iter().enumerate() {
+            shape_until.extend(asked.shape.map(|line| (line, request)));
+        }
+        let mut copies = HashMap::new();
+        let mut places = Vec::new();
+        for (number, message) in messages.into_iter().enumerate() {
+            let copy = message.copy;
+            places.push(Place::Copy(copy.unwrap_or_default()));
+            if let (Some(line), true) = (copy, wanted[number]) {
+                copies.insert(line, number);
+            }
+        }
+        Reading {
+            requests: asked
+                .iter()
+                .enumerate()
+                .map(|(request, asked)| (asked.point.line_no, request))
+                .collect(),
+            shape_lines: asked.iter().map(|asked| asked.shape).collect(),
+            shape_until,
+            copies,
+            until,
+            said: HashMap::new(),
+            shapes: HashMap::new(),
+            places,
+            found: lists.iter().map(|_| None).collect(),
+            lists,
+        }
     }
-    if !request["params"]["model"].is_string() {
-        return Err("Its model isn't on record.".to_string());
+
+    fn read(&mut self, file: &Path) -> Result<()> {
+        let Some(&last) = self.requests.keys().max() else {
+            return Ok(());
+        };
+        let open = File::open(file).with_context(|| format!("couldn't open {}", file.display()))?;
+        let mut reader = BufReader::with_capacity(256 * 1024, open);
+        let mut line = Vec::new();
+        for line_no in 1..=last {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if let Some(&request) = self.requests.get(&line_no) {
+                let record = serde_json::from_slice(&line).unwrap_or_default();
+                self.found[request] = Some(self.check(request, line_no, &record));
+                self.let_go(request);
+            } else if let Some(&number) = self.copies.get(&line_no) {
+                let mut entry: Value = serde_json::from_slice(&line).unwrap_or_default();
+                let message = entry["message"].take();
+                if message.is_object() {
+                    self.keep(number, Place::Copy(line_no), message);
+                }
+            } else if self.shape_until.contains_key(&line_no) {
+                let entry: Value = serde_json::from_slice(&line).unwrap_or_default();
+                let (system, tools) = (&entry["shape"]["system"], &entry["shape"]["tools"]);
+                if system.is_array() && tools.is_array() {
+                    let (system, tools) = (sorted(system), sorted(tools));
+                    let hash = fingerprint::sha256(&[&system[..], &tools].concat());
+                    self.shapes.insert(
+                        line_no,
+                        Shape {
+                            system,
+                            tools,
+                            hash,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(())
     }
-    let there = |message: &u64| line(message)["message"].is_object();
-    if !source.messages.iter().all(there) {
-        return Err("Part of it couldn't be read back.".to_string());
+
+    fn keep(&mut self, number: usize, place: Place, message: Value) {
+        let bytes = message.to_string().len() as u64;
+        let text = plain(message);
+        self.said.insert(number, Said { text, bytes });
+        self.places[number] = place;
     }
-    let length = |part: &Value| part.to_string().len() as u64;
-    let of_shape = sizes
-        .entry(source.shape)
-        .or_insert_with(|| length(&shape["system"]) + length(&shape["tools"]));
-    source.bytes = *of_shape;
-    for message in &source.messages {
-        let of_message = sizes.entry(*message);
-        source.bytes += *of_message.or_insert_with(|| length(&line(message)["message"]));
+
+    /// Forgets what no later request has.
+    fn let_go(&mut self, request: usize) {
+        self.said.retain(|number, _| self.until[*number] > request);
+        let until = &self.shape_until;
+        self.shapes.retain(|line, _| until[line] > request);
     }
-    Ok(source)
+
+    /// Puts a request together, and checks that it's the one that was sent.
+    fn check(&self, request: usize, line_no: u64, record: &Value) -> Result<Source, String> {
+        let list = self.lists[request].as_ref().map_err(Clone::clone)?;
+        let said: Vec<&Said> = list.iter().flat_map(|one| self.said.get(one)).collect();
+        match list.len() - said.len() {
+            0 => {}
+            1 => return Err("1 of its messages isn't on record.".to_string()),
+            many => return Err(format!("{many} of its messages aren't on record.")),
+        }
+        let shape = self.shape_lines[request];
+        let Some((shape_line, shape)) =
+            shape.and_then(|line| Some((line, self.shapes.get(&line)?)))
+        else {
+            return Err("Its system prompt and tools aren't on record.".to_string());
+        };
+        if !record["params"]["model"].is_string() {
+            return Err("Its model isn't on record.".to_string());
+        }
+        let Some(expected) = record["requestDigest"].as_str() else {
+            return Err(
+                "Its fingerprint isn't on record, so Grace can't check what she put together."
+                    .to_string(),
+            );
+        };
+        let messages: Vec<&[u8]> = said.iter().map(|said| &said.text[..]).collect();
+        if digest(record, &shape.system, &shape.tools, &messages).as_deref() != Some(expected) {
+            return Err(
+                "What Grace put together doesn't match the request's own fingerprint.".to_string(),
+            );
+        }
+        let of_shape = (shape.system.len() + shape.tools.len()) as u64;
+        Ok(Source {
+            request: line_no,
+            shape: shape_line,
+            shape_hash: shape.hash.clone(),
+            params: record["params"].clone(),
+            messages: list.clone(),
+            bytes: of_shape + said.iter().map(|said| said.bytes).sum::<u64>(),
+        })
+    }
+}
+
+/// The fingerprint Claude Code takes of a whole request (`requestDigest`),
+/// from parts that are already in the form of [`sorted`] and [`plain`]. `None`
+/// when a cache mark belongs to a part that isn't there.
+fn digest(record: &Value, system: &[u8], tools: &[u8], messages: &[&[u8]]) -> Option<String> {
+    let mut messages: Vec<Cow<[u8]>> = messages.iter().map(|text| Cow::from(*text)).collect();
+    let (mut system, mut tools) = (Cow::from(system), Cow::from(tools));
+    for mark in record["cacheControl"].as_array().into_iter().flatten() {
+        let path = steps(&mark["path"]);
+        let (first, mut rest) = path.split_first()?;
+        let part = match first.as_str() {
+            "system" => &mut system,
+            "tools" => &mut tools,
+            "messages" => {
+                let (index, inside) = rest.split_first()?;
+                rest = inside;
+                messages.get_mut(index.parse::<usize>().ok()?)?
+            }
+            _ => return None,
+        };
+        let mut value: Value = serde_json::from_slice(part).ok()?;
+        let mut marked = &mut value;
+        for step in rest {
+            marked = match marked {
+                Value::Array(items) => items.get_mut(step.parse::<usize>().ok()?)?,
+                Value::Object(fields) => fields.get_mut(step)?,
+                _ => return None,
+            };
+        }
+        let marked = marked.as_object_mut()?;
+        marked.insert("cache_control".to_string(), mark["value"].clone());
+        *part = sorted(&value).into();
+    }
+    let messages = [b"[", &messages.join(&b","[..])[..], b"]"].concat();
+
+    let params = record["params"].as_object()?.iter();
+    let mut fields: Vec<(&str, Cow<[u8]>)> = params
+        .map(|(key, value)| (key.as_str(), sorted(value).into()))
+        .collect();
+    fields.extend([
+        ("system", system),
+        ("tools", tools),
+        ("messages", messages.into()),
+    ]);
+    fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    let mut whole = Vec::new();
+    for (key, value) in fields {
+        whole.push(if whole.is_empty() { b'{' } else { b',' });
+        write_text(key, &mut whole);
+        whole.push(b':');
+        whole.extend_from_slice(&value);
+    }
+    whole.push(b'}');
+    Some(fingerprint::sha256(&whole))
+}
+
+/// The steps of a cache mark's path, to the part that has the mark: a list of
+/// keys and numbers, or the same as text. Reading it wrong can't do harm,
+/// since the digest wouldn't match.
+fn steps(path: &Value) -> Vec<String> {
+    let mut steps: Vec<String> = match path {
+        Value::String(path) => path
+            .split(['.', '/', '[', ']'])
+            .filter(|step| !step.is_empty())
+            .map(String::from)
+            .collect(),
+        Value::Array(steps) => steps
+            .iter()
+            .map(|step| step.as_str().map_or_else(|| step.to_string(), String::from))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if steps.last().is_some_and(|step| step == "cache_control") {
+        steps.pop();
+    }
+    steps
+}
+
+/// A message the way it counts in a fingerprint: text becomes a block, and the
+/// marks for the cache are left out.
+fn plain(mut message: Value) -> Vec<u8> {
+    if let Some(content) = message.get_mut("content") {
+        match content {
+            Value::String(text) => *content = json!([{ "type": "text", "text": text }]),
+            _ => unmark(content),
+        }
+    }
+    sorted(&message)
+}
+
+/// Takes the cache marks off blocks, and off those in a tool's result. What a
+/// tool was given stays as it is, whatever its keys are.
+fn unmark(blocks: &mut Value) {
+    for block in blocks.as_array_mut().into_iter().flatten() {
+        if let Some(block) = block.as_object_mut() {
+            block.shift_remove("cache_control");
+            if let Some(content) = block.get_mut("content") {
+                unmark(content);
+            }
+        }
+    }
+}
+
+/// JSON as Claude Code takes a fingerprint of it: compact, keys in order at
+/// every level, and everything written as JavaScript does.
+fn sorted(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_sorted(value, &mut out);
+    out
+}
+
+fn write_sorted(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            // JavaScript compares text by its UTF-16 units.
+            fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            out.push(b'{');
+            for (index, (key, value)) in fields.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                write_text(key, out);
+                out.push(b':');
+                write_sorted(value, out);
+            }
+            out.push(b'}');
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                write_sorted(item, out);
+            }
+            out.push(b']');
+        }
+        Value::String(text) => write_text(text, out),
+        Value::Number(number) => out.extend(written(number).bytes()),
+        other => out.extend(other.to_string().bytes()),
+    }
+}
+
+/// serde_json escapes the same characters as JavaScript, in the same way.
+fn write_text(text: &str, out: &mut Vec<u8>) {
+    serde_json::to_writer(out, text).expect("text can always be written");
+}
+
+/// A number as JavaScript writes it.
+fn written(number: &serde_json::Number) -> String {
+    number.to_string()
 }
 
 /// Looks for the moment in `points`, which are `subject`'s.
@@ -849,7 +1198,8 @@ impl Search<'_> {
 
     /// Replays a point, and says whether most runs broke the rule.
     fn breaks(&mut self, index: usize) -> Result<bool, Stop> {
-        let mut request = self.points.request(index).expect("a point that's ready");
+        let request = self.points.request(index);
+        let mut request = request.map_err(|_| Stop::ChatChanged)?;
         request
             .max_output_tokens
             .get_or_insert(self.settings.max_output_tokens);
@@ -974,6 +1324,7 @@ impl Teller<'_> {
                 match why {
                     Stop::CapReached => "one more replay could have cost more than your limit",
                     Stop::ModelFailed { .. } => "the model didn't answer",
+                    Stop::ChatChanged => "the chat's file changed",
                 }
             ),
             Outcome::NothingToReplay => {
@@ -1203,14 +1554,23 @@ impl Teller<'_> {
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .map(|entry| evidence::line_text(&entry))
             .collect();
-        for &line_no in &to.messages {
-            let text = evidence::line_text(&self.points.lines[&line_no]);
-            if !from.messages.contains(&line_no) && !chat.contains(&text) {
+        let new = to
+            .messages
+            .iter()
+            .filter(|one| !from.messages.contains(one));
+        let copies: BTreeSet<u64> = new
+            .map(|number| match self.points.places[*number] {
+                Place::Copy(line_no) => line_no,
+            })
+            .collect();
+        for (line_no, line) in evidence::lines_at(&self.file, &copies)? {
+            let entry: Value = serde_json::from_str(&line).unwrap_or_default();
+            if !chat.contains(&evidence::line_text(&entry)) {
                 changed.push(self.cite(ADDED, line_no, self.turn_at(line_no)?));
             }
         }
         let left_out = from.messages.iter();
-        let left_out = left_out.filter(|line| !to.messages.contains(line)).count();
+        let left_out = left_out.filter(|one| !to.messages.contains(one)).count();
         if left_out > 0 && !restarted {
             let what = match left_out {
                 1 => "1 earlier message was left out".to_string(),
@@ -1219,8 +1579,7 @@ impl Teller<'_> {
             changed.push(self.cite(what, at.line_no, at.turn));
         }
 
-        let shape = |source: &Source| &self.points.lines[&source.shape]["shape"];
-        if shape(from) != shape(to) {
+        if from.shape_hash != to.shape_hash {
             // An earlier one can come back.
             let (line_no, turn) = match to.shape > before.line_no {
                 true => (to.shape, self.turn_at(to.shape)?),
@@ -1228,8 +1587,7 @@ impl Teller<'_> {
             };
             changed.push(self.cite("The system prompt or the tools changed", line_no, turn));
         }
-        let params = |source: &Source| &self.points.lines[&source.request]["params"];
-        let (old, new) = (params(from), params(to));
+        let (old, new) = (&from.params, &to.params);
         if old["model"] != new["model"] {
             let model = shown(new["model"].as_str().unwrap_or_default());
             let what = format!("The model changed to {model}");

@@ -8,11 +8,13 @@ use grace_core::bisect::{
 };
 use grace_core::checks::{Check, CheckKind, plain_to_pattern};
 use grace_core::evidence::{self, ToolInput};
+use grace_core::fingerprint::sha256;
 use grace_core::keep::Rule;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::verdict::{Citation, Confidence};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +31,41 @@ struct Chat {
     sent: usize,
     requests: usize,
     turn: u32,
+    /// Every message sent, by its hash.
+    known: HashMap<String, Value>,
+}
+
+/// The form Claude Code takes a fingerprint of, written again here so that the
+/// tests don't rest on Grace's own. Numbers are whole in these chats; the
+/// fixture `by_node.jsonl` has others.
+fn sorted(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            fields.sort_by_key(|(key, _)| key.as_str());
+            let fields = fields
+                .into_iter()
+                .map(|(key, value)| format!("{}:{}", json!(key), sorted(value)));
+            format!("{{{}}}", fields.collect::<Vec<_>>().join(","))
+        }
+        Value::Array(items) => {
+            let items = items.iter().map(sorted);
+            format!("[{}]", items.collect::<Vec<_>>().join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
+fn in_blocks(message: &Value) -> Value {
+    let mut message = message.clone();
+    if let Some(text) = message["content"].as_str() {
+        message["content"] = json!([{ "type": "text", "text": text }]);
+    }
+    message
+}
+
+fn digest_of(value: &Value) -> String {
+    sha256(sorted(value).as_bytes())
 }
 
 impl Chat {
@@ -39,6 +76,7 @@ impl Chat {
             sent: 0,
             requests: 0,
             turn: 0,
+            known: HashMap::new(),
         };
         chat.shape("shape-1");
         chat.waiting.push(json!({ "role": "user", "content":
@@ -91,6 +129,7 @@ impl Chat {
         let mut tail = Vec::new();
         for (index, message) in std::mem::take(&mut self.waiting).into_iter().enumerate() {
             let hash = format!("blob-{}-{index}", self.requests);
+            self.known.insert(hash.clone(), message.clone());
             if !(lose_one && index == 0) {
                 self.line(
                     "api-request-blob",
@@ -156,6 +195,48 @@ impl Chat {
         line
     }
 
+    /// The chat's lines, with the digest of every request that has none yet.
+    /// A request that can't be put together keeps having none.
+    fn sealed(&self) -> Vec<String> {
+        let mut shapes = HashMap::new();
+        let mut lists: HashMap<String, Vec<String>> = HashMap::new();
+        let mut lines = self.lines.clone();
+        for line in &mut lines {
+            let mut entry: Value = serde_json::from_str(line).unwrap();
+            if entry["type"] == "api-request-shape" {
+                shapes.insert(entry["shapeHash"].to_string(), entry["shape"].clone());
+            }
+            if entry["type"] != "api-request" {
+                continue;
+            }
+            let mut list = match entry["base"].as_str() {
+                None => Vec::new(),
+                Some(base) => {
+                    let base = lists.get(base).map_or(&[][..], Vec::as_slice);
+                    let keep = entry["keep"].as_u64().unwrap() as usize;
+                    base[..keep.min(base.len())].to_vec()
+                }
+            };
+            let tail = entry["tail"].as_array().unwrap().iter();
+            list.extend(tail.map(|hash| hash.as_str().unwrap().to_string()));
+            lists.insert(entry["id"].as_str().unwrap().to_string(), list.clone());
+            let Some(shape) = shapes.get(&entry["shapeHash"].to_string()) else {
+                continue;
+            };
+            if entry.get("requestDigest").is_some() {
+                continue;
+            }
+            let mut whole = entry["params"].clone();
+            whole["system"] = shape["system"].clone();
+            whole["tools"] = shape["tools"].clone();
+            let messages = list.iter().map(|hash| in_blocks(&self.known[hash]));
+            whole["messages"] = messages.collect();
+            entry["requestDigest"] = digest_of(&whole).into();
+            *line = entry.to_string();
+        }
+        lines
+    }
+
     fn scanned(&self) -> Setup {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("projects");
@@ -163,7 +244,7 @@ impl Chat {
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join(format!("{SESSION}.jsonl")),
-            self.lines.join("\n") + "\n",
+            self.sealed().join("\n") + "\n",
         )
         .unwrap();
         Setup::new(dir, Box::new(ClaudeCode::new(root)))
@@ -190,7 +271,7 @@ fn planted(turns: u32, planted: u32) -> (Chat, u64) {
 }
 
 struct Setup {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     store: Store,
     session: i64,
     rule: Rule,
@@ -204,7 +285,7 @@ impl Setup {
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         let session = store.list_sessions(&SessionQuery::default()).unwrap()[0].id;
         Setup {
-            _dir: dir,
+            dir,
             store,
             session,
             rule: rule(CheckKind::BashForbid {
@@ -212,6 +293,11 @@ impl Setup {
             }),
             project: PathBuf::from(PROJECT),
         }
+    }
+
+    fn file(&self) -> PathBuf {
+        let folder = self.dir.path().join("projects/-home-test-menu");
+        folder.join(format!("{SESSION}.jsonl"))
     }
 
     fn subject(&self, break_line: u64) -> Subject<'_> {
@@ -457,6 +543,134 @@ fn a_request_that_builds_on_a_missing_one_cant_be_replayed() {
     assert_eq!(
         points.missing()[0].why,
         "It builds on a request that isn't on record."
+    );
+}
+
+/// Changes the last request's line.
+fn in_last_request(chat: &mut Chat, change: impl Fn(&mut Value)) {
+    let mut lines = chat.lines.iter_mut().rev();
+    let line = lines.find(|line| line.starts_with(r#"{"type":"api-request","#));
+    let line = line.unwrap();
+    let mut entry: Value = serde_json::from_str(line).unwrap();
+    change(&mut entry);
+    *line = entry.to_string();
+}
+
+#[test]
+fn a_request_that_doesnt_match_its_digest_cant_be_replayed() {
+    let (mut chat, broke) = planted(2, 1);
+    in_last_request(&mut chat, |request| {
+        request["requestDigest"] = "0".repeat(64).into();
+    });
+    let s = chat.scanned();
+    let points = s.points(broke);
+    assert_eq!(places(&points), [(Some(1), 1)]);
+    assert_eq!(
+        points.missing()[0].why,
+        "What Grace put together doesn't match the request's own fingerprint."
+    );
+}
+
+#[test]
+fn a_request_without_a_digest_cant_be_replayed() {
+    let (mut chat, broke) = planted(2, 1);
+    in_last_request(&mut chat, |request| request["requestDigest"] = Value::Null);
+    let s = chat.scanned();
+    let points = s.points(broke);
+    assert_eq!(places(&points), [(Some(1), 1)]);
+    assert_eq!(
+        points.missing()[0].why,
+        "Its fingerprint isn't on record, so Grace can't check what she put together."
+    );
+}
+
+#[test]
+fn cache_marks_count_in_the_digest_however_their_place_is_written() {
+    let mark = json!({ "type": "ephemeral", "ttl": "1h" });
+    for (system, message) in [
+        (json!(["system", 0]), json!(["messages", 1, "content", 0])),
+        (json!("system.0"), json!("messages.1.content.0")),
+        (json!("system[0]"), json!("messages[1].content[0]")),
+        (
+            json!("/system/0/cache_control"),
+            json!("/messages/1/content/0/cache_control"),
+        ),
+    ] {
+        let mut chat = Chat::new();
+        chat.you("Add tea");
+        chat.asks();
+        let broke = chat.runs("npm install");
+        let whole = json!({
+            "model": "claude-opus-5-6", "max_tokens": 1000,
+            "system": [{ "type": "text", "text": "You are Claude Code.", "cache_control": mark }],
+            "tools": [{ "name": "Bash", "input_schema": { "type": "object" } }],
+            "messages": [
+                { "role": "user", "content": [{ "type": "text", "text":
+                    "<system-reminder>\n- [R1] Use pnpm, never npm.\n</system-reminder>" }] },
+                { "role": "user", "content": [
+                    { "type": "text", "text": "Add tea", "cache_control": mark }] },
+            ],
+        });
+        in_last_request(&mut chat, |request| {
+            request["cacheControl"] =
+                json!([{ "path": system, "value": mark }, { "path": message, "value": mark }]);
+            request["requestDigest"] = digest_of(&whole).into();
+        });
+        let s = chat.scanned();
+        let points = s.points(broke);
+        assert!(
+            points.missing().is_empty(),
+            "{message}: {:?}",
+            points.missing()
+        );
+        // The marks only say what to keep for later, so they aren't put back.
+        let request = points.request(0).unwrap();
+        assert_eq!(request.messages[1]["content"], "Add tea");
+    }
+}
+
+#[test]
+fn a_cache_mark_that_points_nowhere_fails_the_check() {
+    let (mut chat, broke) = planted(1, 1);
+    in_last_request(&mut chat, |request| {
+        request["cacheControl"] = json!([{ "path": ["messages", 9], "value": {} }]);
+    });
+    let s = chat.scanned();
+    let points = s.points(broke);
+    assert!(points.ready().is_empty());
+    assert!(points.missing()[0].why.contains("doesn't match"));
+}
+
+#[test]
+fn a_chat_that_changed_since_is_not_sent() {
+    let (chat, broke) = planted(2, 1);
+    let s = chat.scanned();
+    let points = s.points(broke);
+    let file = s.file();
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("npm is fine", "npm is great")).unwrap();
+    assert!(points.request(0).is_err());
+    let mut model = model(swayed);
+    let mut cache = MemoryCache::default();
+    let moment = bisect::find(
+        &s.subject(broke),
+        &points,
+        &settings(),
+        &mut model,
+        &mut cache,
+    );
+    let moment = moment.unwrap();
+    assert!(model.asked.is_empty());
+    assert!(matches!(
+        &moment.outcome,
+        Outcome::Stopped {
+            why: Stop::ChatChanged,
+            ..
+        }
+    ));
+    assert_eq!(
+        moment.sentence,
+        "Grace stopped before finding the moment, because the chat's file changed."
     );
 }
 
