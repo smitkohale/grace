@@ -39,7 +39,7 @@ jobs:
       - name: Lint
         run: cargo clippy -p grace-core -p grace-cli --all-targets -- -D warnings
       - name: Test
-        run: cargo test -p grace-core -p grace-cli
+        run: cargo test -p grace-core -p grace-cli --no-fail-fast
       - name: Parse speed (100 MB in under 10 s)
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --release -p grace-core --test claude_code -- --ignored

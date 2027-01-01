@@ -326,6 +326,12 @@ fn two_projects_are_turned_off_apart_and_uninstalled_together() {
             .unwrap_or_default()
             .contains("safe-stop-for")
     };
+    let shown = || {
+        let list = fs::read_to_string(home.grace_home().join("safe-stop-projects.txt"));
+        let codex = fs::read_to_string(&codex);
+        let changes = home.ok(&["changes"]);
+        format!("list: {list:?}\nCodex: {codex:?}\n{changes}")
+    };
     let turn_on = |project: &Path| {
         let out = home.ok_in(project, &["safe-stop", "on", "--yes"]);
         let undo = out.split("`grace undo ").skip(1);
@@ -333,8 +339,10 @@ fn two_projects_are_turned_off_apart_and_uninstalled_together() {
             .collect::<Vec<_>>()
     };
     turn_on(&both[0]);
+    assert_eq!((has(&both[0]), codex_has()), (true, true), "{}", shown());
     let second = turn_on(&both[1]);
-    assert!(has(&both[0]) && has(&both[1]) && codex_has());
+    let all = (has(&both[0]), has(&both[1]), codex_has());
+    assert_eq!(all, (true, true, true), "{}", shown());
 
     for change in second {
         home.ok(&["undo", &change]);
@@ -433,6 +441,17 @@ try {
         (home, id)
     }
 
+    /// A script that calls `script` with `args`, whatever is in them.
+    fn calling(home: &Home, script: &Path, args: &[&str]) -> PathBuf {
+        let all = std::iter::once(script.to_string_lossy().into_owned());
+        let all = all.chain(args.iter().map(|arg| arg.to_string()));
+        let all = all.map(|arg| format!("'{}'", arg.replace('\'', "''")));
+        let call = all.collect::<Vec<_>>().join(" ");
+        let start = home.dir.path().join("start.ps1");
+        fs::write(&start, format!("\u{feff}& {call}\r\n")).unwrap();
+        start
+    }
+
     /// Runs `program` with `line` in a window of its own, and gives what it
     /// showed.
     fn in_a_window(home: &Home, program: &Path, line: &str, answer: &str) -> String {
@@ -440,17 +459,16 @@ try {
         // With the mark that tells Windows PowerShell it's UTF-8.
         fs::write(&script, format!("\u{feff}{IN_A_WINDOW}")).unwrap();
         let shown = home.dir.path().join("shown.txt");
-        let quoted = |text: &str| format!("'{}'", text.replace('\'', "''"));
-        let call = format!(
-            "& {} {} {} {} {}",
-            quoted(&script.to_string_lossy()),
-            quoted(&program.to_string_lossy()),
-            quoted(line),
-            quoted(answer),
-            quoted(&shown.to_string_lossy()),
+        let start = calling(
+            home,
+            &script,
+            &[
+                &program.to_string_lossy(),
+                line,
+                answer,
+                &shown.to_string_lossy(),
+            ],
         );
-        let start = home.dir.path().join("start.ps1");
-        fs::write(&start, format!("\u{feff}{call}\r\n")).unwrap();
         // `start` opens a window whose input and output are really its own.
         let mut window = home.run("cmd.exe");
         window.env("PATH", with_grace()).raw_arg(format!(
@@ -542,15 +560,22 @@ try {
             "-l \"{}\" -e /usr/bin/bash -c \"grace safe-stop back {id}\"",
             log.display()
         );
+        let mintty = git_for_windows(r"usr\bin\mintty.exe");
+        let start = calling(
+            &home,
+            &script,
+            &[
+                &mintty.to_string_lossy(),
+                &line,
+                &log.to_string_lossy(),
+                &shown.to_string_lossy(),
+            ],
+        );
         let output = home
             .run("powershell.exe")
             .env("PATH", with_grace())
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&script)
-            .arg(git_for_windows(r"usr\bin\mintty.exe"))
-            .arg(line.replace('"', "\\\""))
-            .arg(&log)
-            .arg(&shown)
+            .arg(&start)
             .output()
             .unwrap();
         let shown = fs::read_to_string(&shown).unwrap_or_else(|_| said(&output));
