@@ -71,3 +71,21 @@ test("the store's icon is 96 pixels wide, with 16 clear pixels on each side", ()
     [16, 111],
   ]);
 });
+
+test("the store's texts match the manifest", () => {
+  const listing = readFileSync(
+    join(import.meta.dirname, "../../docs/store/listing.md"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const { name, description, permissions, host_permissions } = manifest as {
+    name: string;
+    description: string;
+    permissions: string[];
+    host_permissions: string[];
+  };
+  expect(listing).toContain(`\n> ${name}\n`);
+  expect(listing).toContain(`\n> ${description}\n`);
+  // Each permission has its reason, and no other permission is explained.
+  const explained = [...listing.matchAll(/^### `(.+)`$/gm)].map(([, permission]) => permission);
+  expect(explained).toEqual([...permissions, ...host_permissions]);
+});
