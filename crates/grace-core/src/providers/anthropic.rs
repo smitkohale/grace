@@ -1,8 +1,11 @@
 //! Anthropic's own API. Its OpenAI-compatible address is mainly meant for
 //! trying things out, so Grace doesn't use it.
 
-use super::{Answer, Model, Prepared, Provider, Question, Trouble, http, proposal};
+use super::{Answer, Model, Prepared, Provider, Question, Replay, Trouble, http, proposal};
+use crate::bisect::{Reply, Request, Usage};
+use crate::evidence::ToolInput;
 use crate::keys::Key;
+use anyhow::{Result as Checked, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -91,12 +94,7 @@ pub(super) fn send(
             };
             let place = event["index"].as_u64().unwrap_or_default();
             match event["type"].as_str().unwrap_or_default() {
-                "error" => {
-                    return Err(match event["error"]["type"].as_str() {
-                        Some("rate_limit_error" | "billing_error") => Trouble::Limit,
-                        _ => http::error_in(&event).unwrap_or(Trouble::Other(String::new())),
-                    });
-                }
+                "error" => return Err(said_no(&event)),
                 "content_block_start" if event["content_block"]["type"] == "tool_use" => {
                     let name = event["content_block"]["name"].as_str().unwrap_or_default();
                     calls.insert(place, (name.to_string(), String::new()));
@@ -136,6 +134,156 @@ pub(super) fn send(
             .collect();
     }
     Ok(answer)
+}
+
+/// What an error in the middle of an answer means.
+fn said_no(event: &Value) -> Trouble {
+    match event["error"]["type"].as_str() {
+        Some("rate_limit_error" | "billing_error") => Trouble::Limit,
+        _ => http::error_in(event).unwrap_or(Trouble::Other(String::new())),
+    }
+}
+
+/// Tools the person's own computer runs, or that only look through the other
+/// tools. Any other kind could run at Anthropic during a replay.
+const RUN_HERE: [&str; 5] = [
+    "bash_",
+    "text_editor_",
+    "memory_",
+    "computer_",
+    "tool_search_tool_",
+];
+/// Left out of a replay. The first names the person's account, and the second
+/// only makes an answer faster, for more money.
+const LEFT_OUT: [&str; 2] = ["metadata", "speed"];
+
+/// A request that Claude Code made, ready to be sent again.
+pub(super) fn replay(provider: &Provider, request: &Request) -> Checked<Replay> {
+    let Value::Object(mut body) = request.params.clone() else {
+        bail!("Its settings aren't on record.");
+    };
+    let tools = request.tools.as_array().into_iter().flatten();
+    let run_there = tools
+        .filter_map(|tool| tool["type"].as_str())
+        .any(|kind| kind != "custom" && !RUN_HERE.iter().any(|here| kind.starts_with(here)));
+    if run_there || body.contains_key("mcp_servers") || body.contains_key("container") {
+        bail!("It has tools that run at Anthropic, and Grace never runs a tool in a replay.");
+    }
+    // Claude Code's settings name them beside the rest. They go in a header.
+    let betas: Vec<String> = match body.remove("betas") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(betas) => serde_json::from_value(betas)?,
+    };
+    let named = |beta: &String| {
+        let fits = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        !beta.is_empty() && beta.chars().all(fits)
+    };
+    if !betas.iter().all(named) {
+        bail!("Its settings have a name that Grace can't send.");
+    }
+    for name in LEFT_OUT {
+        body.remove(name);
+    }
+    for (name, value) in [("system", &request.system), ("tools", &request.tools)] {
+        if !value.is_null() {
+            body.insert(name.into(), value.clone());
+        }
+    }
+    body.insert("messages".into(), json!(request.messages));
+    if let Some(longest) = request.max_output_tokens {
+        body.insert("max_tokens".into(), longest.into());
+    }
+    body.insert("stream".into(), true.into());
+    Ok(Replay {
+        to: format!("{}/v1/messages", provider.address),
+        betas: betas.join(","),
+        body: Value::Object(body).to_string(),
+    })
+}
+
+/// Sends it, and gives back what the AI would do next. Only a whole answer
+/// counts.
+pub(super) fn send_replay(
+    replay: &Replay,
+    key: Option<&Key>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Reply, Trouble> {
+    let mut headers = vec![VERSION];
+    headers.extend(key.map(|key| ("x-api-key", key.reveal())));
+    if !replay.betas.is_empty() {
+        headers.push(("anthropic-beta", &replay.betas));
+    }
+    let count = |usage: &Value, name: &str| usage[name].as_u64();
+    let mut usage = Usage::default();
+    let mut calls: BTreeMap<u64, (String, String)> = BTreeMap::new();
+    let mut whole = false;
+    let done = http::lines(
+        http::post(&replay.to, &headers, &replay.body)?,
+        &mut |line| {
+            if stopped() {
+                return Err(Trouble::Stopped);
+            }
+            let Some(event) = http::event_in(line) else {
+                return Ok(false);
+            };
+            let place = event["index"].as_u64().unwrap_or_default();
+            match event["type"].as_str().unwrap_or_default() {
+                "error" => return Err(said_no(&event)),
+                "message_start" => {
+                    let read = &event["message"]["usage"];
+                    usage.input_tokens = [
+                        "input_tokens",
+                        "cache_creation_input_tokens",
+                        "cache_read_input_tokens",
+                    ]
+                    .iter()
+                    .filter_map(|name| count(read, name))
+                    .sum();
+                }
+                "content_block_start" if event["content_block"]["type"] == "tool_use" => {
+                    let name = event["content_block"]["name"].as_str().unwrap_or_default();
+                    calls.insert(place, (name.to_string(), String::new()));
+                }
+                "content_block_delta" => {
+                    if let (Some((_, input)), Some(part)) = (
+                        calls.get_mut(&place),
+                        event["delta"]["partial_json"].as_str(),
+                    ) {
+                        input.push_str(part);
+                    }
+                }
+                "message_delta" => {
+                    if let Some(written) = count(&event["usage"], "output_tokens") {
+                        usage.output_tokens = written;
+                    }
+                    match event["delta"]["stop_reason"].as_str() {
+                        Some("refusal") => return Err(Trouble::Declined),
+                        Some("end_turn" | "tool_use" | "stop_sequence") => whole = true,
+                        _ => {}
+                    }
+                }
+                "message_stop" => return Ok(true),
+                _ => {}
+            }
+            Ok(false)
+        },
+    )?;
+    let cut = || Trouble::Other("The answer stopped before its end.".into());
+    if !done || !whole {
+        return Err(cut());
+    }
+    let calls = calls.into_values().map(|(name, input)| {
+        // A call without any input sends none.
+        let input = match input.is_empty() {
+            true => json!({}),
+            false => serde_json::from_str(&input).map_err(|_| cut())?,
+        };
+        Ok(ToolInput { name, input })
+    });
+    Ok(Reply {
+        calls: calls.collect::<Result<_, Trouble>>()?,
+        usage,
+    })
 }
 
 #[cfg(test)]

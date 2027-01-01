@@ -387,6 +387,42 @@ pub fn send(
     Ok(answer)
 }
 
+/// A request that Claude Code made, exactly as Grace will send it again (Find
+/// the moment). It holds the person's whole chat, unredacted, so it can't be
+/// printed or stored by accident. The key isn't in it.
+pub struct Replay {
+    /// The address it goes to.
+    pub to: String,
+    /// The features it turns on, for the `anthropic-beta` header.
+    pub betas: String,
+    pub body: String,
+}
+
+/// Puts a recorded request the way it was sent. Only Anthropic's own API takes
+/// Claude Code's requests. The model is the request's, not the provider's.
+pub fn replay(provider: &Provider, request: &crate::bisect::Request) -> Result<Replay> {
+    match provider.kind {
+        Kind::Anthropic => anthropic::replay(provider, request),
+        _ => bail!(
+            "Only Anthropic can be asked again, not {}.",
+            provider.name()
+        ),
+    }
+}
+
+/// Sends a recorded request again, unchanged. Nothing the model asks for is
+/// run. `stopped` is asked before it's sent and as the answer comes.
+pub fn send_replay(
+    replay: &Replay,
+    key: Option<&Key>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<crate::bisect::Reply, Trouble> {
+    if stopped() {
+        return Err(Trouble::Stopped);
+    }
+    anthropic::send_replay(replay, key, stopped).map_err(|trouble| without_key(trouble, key))
+}
+
 /// The three things a model can propose: name, what it's for, and its fields.
 fn tools() -> [(&'static str, &'static str, Value); 3] {
     let note =
