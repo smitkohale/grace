@@ -43,6 +43,7 @@ pub mod redact;
 pub mod regression;
 pub mod report;
 pub mod resume;
+pub mod safe_stop;
 pub mod scan;
 pub mod search;
 pub mod sidecar;

@@ -19,7 +19,7 @@ use crate::fingerprint::fnv1a64;
 use crate::hooks_file::read_text;
 use crate::keep::{self, Keep};
 use crate::store::Store;
-use crate::{ToolId, briefs, hooks, sidecar, timefmt};
+use crate::{ToolId, briefs, hooks, safe_stop, sidecar, timefmt};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,9 @@ pub enum Structural {
     /// Grace's entry among the servers an AI starts, as the change found it.
     /// Undo puts that back.
     AskEntry { ai: ToolId, before: Option<Entry> },
+    /// Safe stop's hook entries in an AI's settings, and whether any were
+    /// there before. Undo keeps Codex's while a project still needs them.
+    SafeStopHooks { ai: ToolId, before: bool },
 }
 
 /// One file for Grace to write.
@@ -292,7 +295,8 @@ pub fn undo_group(store: &mut Store, grace_home: &Path, group: i64) -> Result<Ve
         files.insert(path.clone(), step.result.clone().unwrap_or(current));
         steps.push((path, step));
     }
-    let idle = idle_hooks(store, grace_home, &files)?;
+    let mut idle = idle_hooks(store, grace_home, &files)?;
+    idle.extend(idle_safe_stop(store, grace_home, &files)?);
     let now = timefmt::now_rfc3339();
     let mut undone = Vec::new();
     for (change, (path, step)) in found.into_iter().zip(steps) {
@@ -369,6 +373,41 @@ fn idle_hooks(
     Ok(steps)
 }
 
+/// The same for Safe stop's hooks in Codex, when this undo turned it off in
+/// the last project.
+fn idle_safe_stop(
+    store: &Store,
+    grace_home: &Path,
+    after: &HashMap<PathBuf, Option<Vec<u8>>>,
+) -> Result<Option<(PathBuf, Step)>> {
+    let undoing = Undoing {
+        store,
+        grace_home,
+        after,
+    };
+    let (ai, before) = (ToolId::Codex, false);
+    if !after.contains_key(&safe_stop::list_path(grace_home)) || undoing.safe_stop(ai, before) {
+        return Ok(None);
+    }
+    let first = store.conn().query_row(
+        "SELECT path, backup IS NULL FROM changes
+         WHERE structural LIKE '{\"safe_stop_hooks\":{\"ai\":\"codex\"%' ORDER BY id LIMIT 1",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
+    );
+    let Some((path, created)) = first.optional()? else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(path);
+    let current = read_if_present(&path).ok().flatten();
+    let Some(current) = current.filter(|_| !after.contains_key(&path)) else {
+        return Ok(None);
+    };
+    let hooks = Structural::SafeStopHooks { ai, before };
+    let step = without_part(&hooks, &path, current, created, &undoing);
+    Ok(step.ok().flatten().map(|step| (path, step)))
+}
+
 /// Codex's list of hooks, if Grace ever changed it.
 fn codex_hooks_file(store: &Store) -> Result<Option<PathBuf>> {
     let path = store.conn().query_row(
@@ -414,8 +453,20 @@ impl Undoing<'_> {
                 !self.switches()
                     || *before == codex_settings::undone(*after, *before, *after, self.in_codex()?)
             }
+            Structural::SafeStopHooks { ai, before } => *before == self.safe_stop(*ai, *before),
             _ => true,
         })
+    }
+
+    /// Whether Safe stop's hooks are in the AI's settings after the undo.
+    fn safe_stop(&self, ai: ToolId, before: bool) -> bool {
+        let read = |path: &Path| match self.after.get(path) {
+            Some(bytes) => Ok(bytes
+                .as_deref()
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned())),
+            None => read_text(path),
+        };
+        before || (ai == ToolId::Codex && safe_stop::needed_in_codex(self.grace_home, &read))
     }
 
     /// Whether the undo turns a block or a project's note on or off.
@@ -475,7 +526,7 @@ fn turn(change: &Stored) -> u8 {
         .as_deref()
         .and_then(|json| serde_json::from_str(json).ok());
     match structural {
-        Some(Structural::RemoveCodexHooks { .. }) => 2,
+        Some(Structural::RemoveCodexHooks { .. } | Structural::SafeStopHooks { .. }) => 2,
         Some(Structural::RemoveClaudeHooks { .. } | Structural::RenderBlock) => 1,
         _ => 0,
     }
@@ -598,6 +649,12 @@ fn without_graces_part(
             *before,
             *after,
             undoing.in_codex()?,
+        ),
+        Structural::SafeStopHooks { ai, before } => safe_stop::settings::with(
+            *ai,
+            Some(text),
+            &sidecar::installed_cli(undoing.grace_home),
+            undoing.safe_stop(*ai, *before),
         ),
         Structural::RemoveNewFile => Ok(None),
         Structural::AskEntry { ai, before } => ask::with_entry(*ai, Some(text), before.as_ref()),

@@ -521,11 +521,15 @@ pub fn due(moment: &Moment) -> Option<Reason> {
 /// project's rules and decisions, and where the person left off, from `card`.
 pub fn brief(folder: &Path, did: &Preview, card: Option<&Card>, written_ms: i64) -> Result<String> {
     let made = timefmt::format_rfc3339_ms(did.checkpoint.made_ms);
-    let mut text = format!(
-        "The person used Grace's Safe stop: the last try was stopped, and this project's files are back at the checkpoint from {} {} UTC. Read a file again before you rely on what you remember of it. Don't repeat what went wrong. If you get stuck, or can only go on by breaking a rule, say so and stop.",
-        &made[..10],
-        &made[11..16],
-    );
+    let (day, time) = (&made[..10], &made[11..16]);
+    let mut text = match did.checkpoint.reason {
+        Reason::BeforeRestore => format!(
+            "The person took back going back with Grace's Safe stop: this project's files are as they were on {day} {time} UTC, just before it. Read a file again before you rely on what you remember of it."
+        ),
+        _ => format!(
+            "The person used Grace's Safe stop: the last try was stopped, and this project's files are back at the checkpoint from {day} {time} UTC. Read a file again before you rely on what you remember of it. Don't repeat what went wrong. If you get stuck, or can only go on by breaking a rule, say so and stop."
+        ),
+    };
     match did.commits_since {
         0 => {}
         1 => {
