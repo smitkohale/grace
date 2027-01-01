@@ -30,9 +30,11 @@ mod extension;
 mod handoffs;
 mod incidents;
 mod left_off;
+mod memory;
 mod ollama;
 mod packs;
 mod providers;
+mod quick_check;
 mod rules;
 mod suggest;
 
@@ -237,6 +239,23 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         .route(
             "/api/projects/{id}/connect",
             get(rules::connect_preview).post(rules::connect_apply),
+        )
+        .route("/api/projects/{id}/memory", get(memory::look))
+        .route(
+            "/api/projects/{id}/memory/{key}/removal",
+            get(memory::removal).post(memory::remove),
+        )
+        .route(
+            "/api/projects/{id}/memory/{key}/dismissed",
+            put(memory::dismiss),
+        )
+        .route(
+            "/api/projects/{id}/quick-check",
+            get(quick_check::recent).post(quick_check::ask),
+        )
+        .route(
+            "/api/projects/{id}/quick-check/plan",
+            post(quick_check::plan),
         )
         .route("/api/changes", get(rules::list_changes))
         .route("/api/changes/{id}/undo", post(rules::undo_change))
@@ -499,6 +518,7 @@ fn run_scan(state: &AppState) {
         let found = crate::panics::caught(|| {
             crate::incidents::find_breaks(&mut store, &state.opts.grace_home)
         });
+        crate::memory_watch::check_or_log(&store, &config, &state.opts.discovery);
         crate::briefs::refresh_or_log(&store, &state.opts.grace_home);
         Ok((report, found))
     });

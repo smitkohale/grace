@@ -378,4 +378,55 @@ pub const MIGRATIONS: &[&str] = &[
         paired_at TEXT NOT NULL
     );
     ",
+    // v12 (M7): what the Memory check has seen and found, and how the Quick
+    // checks went. No words from a memory or an AI, only which ones. An entry
+    // can be in several projects: some memories are shared.
+    r"
+    CREATE TABLE memory_checks (
+        project_path TEXT PRIMARY KEY,
+        -- Stands for the rules it compared with. Others mean comparing all.
+        rules TEXT NOT NULL,
+        checked_at TEXT NOT NULL
+    );
+
+    CREATE TABLE memory_entries (
+        project_path TEXT NOT NULL,
+        key TEXT NOT NULL,
+        source TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        PRIMARY KEY (project_path, key)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE memory_findings (
+        project_path TEXT NOT NULL,
+        key TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        -- Stands for the rule's words at that time.
+        rule TEXT NOT NULL,
+        sureness TEXT NOT NULL,
+        found_at TEXT NOT NULL,
+        -- When the person said it's fine.
+        dismissed_at TEXT,
+        -- The changes that took it out.
+        group_id INTEGER REFERENCES change_groups(id),
+        PRIMARY KEY (project_path, key, rule_id)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE quick_checks (
+        id INTEGER PRIMARY KEY,
+        project_path TEXT NOT NULL,
+        -- The chat whose copy was asked, or NULL for a new one.
+        session_id TEXT,
+        ai TEXT NOT NULL,
+        asked_at TEXT NOT NULL,
+        asked INTEGER NOT NULL,
+        knew INTEGER NOT NULL,
+        -- The IDs of the rules it missed: a JSON list.
+        missed TEXT NOT NULL,
+        -- 0 when the AI looked something up, which proves nothing.
+        counts INTEGER NOT NULL,
+        tokens INTEGER
+    );
+    CREATE INDEX quick_checks_project ON quick_checks(project_path, id);
+    ",
 ];

@@ -164,7 +164,8 @@ fn reads_and_watches_only_the_tools_switched_on() {
     let on = ToolConfig { enabled: true };
     config.tools.insert(ToolId::Codex.as_str().to_string(), on);
     assert_eq!(tools(&config), [ToolId::ClaudeCode, ToolId::Codex]);
-    let codex = ["sessions", "archived_sessions"].map(|name| env.codex_home.join(name));
+    let codex = ["sessions", "archived_sessions", "memories", "memories_v2"];
+    let codex = codex.map(|name| env.codex_home.join(name));
     let both = [vec![claude], codex.to_vec()].concat();
     assert_eq!(scan::folders_for(&config, &env), both);
 }

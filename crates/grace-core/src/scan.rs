@@ -71,12 +71,14 @@ pub fn adapters_for(config: &Config, env: &DiscoveryEnv) -> Vec<Box<dyn Adapter>
     adapters
 }
 
-/// The folders those adapters' sessions are in, to watch for changes.
+/// The folders those adapters' sessions and memories are in, to watch for
+/// changes.
 pub fn folders_for(config: &Config, env: &DiscoveryEnv) -> Vec<PathBuf> {
     let adapters = adapters_for(config, env);
     adapters
         .iter()
         .flat_map(|adapter| adapter.roots())
+        .chain(crate::memory_watch::folders(config, env))
         .collect()
 }
 
