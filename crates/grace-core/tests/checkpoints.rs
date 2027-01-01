@@ -570,6 +570,29 @@ fn a_huge_file_is_left_out_and_named() {
     assert_eq!(made.skipped[0].why, Why::TooBig);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    repo.write("private/notes.txt", "mine\n");
+    let folder = repo.path("private");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root may read it anyway.
+    let may = fs::read_dir(&folder).is_ok();
+    let made = repo.make();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    if !may {
+        assert_eq!(made.skipped.len(), 1);
+        assert_eq!(made.skipped[0].path, "private");
+        assert_eq!(made.skipped[0].why, Why::Unreadable);
+        // So going back doesn't take it for something new.
+        repo.write("menu.txt", "broken\n");
+        go_back(&repo, &made.id);
+        assert_eq!(repo.read("private/notes.txt"), "mine\n");
+    }
+}
+
 #[test]
 fn a_repository_with_long_hashes_works_the_same() {
     let repo = Repo::empty();
@@ -640,7 +663,10 @@ fn old_checkpoints_go_and_everything_else_stays() {
     repo.git(&["tag", "v1"]);
     let before = repo.everything();
 
-    assert_eq!(checkpoints::prune(&repo.dir, NOW + DAY).unwrap(), 2);
+    // A busy AI makes that many in an hour, so they stay for a week at least.
+    assert_eq!(checkpoints::prune(&repo.dir, NOW + 6 * DAY).unwrap(), 0);
+    let later = NOW + (checkpoints::KEEP_DAYS + 1) * DAY;
+    assert_eq!(checkpoints::prune(&repo.dir, later).unwrap(), 2);
 
     let left = checkpoints::list(&repo.dir).unwrap();
     assert_eq!(left.len(), checkpoints::KEEP);
@@ -648,7 +674,7 @@ fn old_checkpoints_go_and_everything_else_stays() {
     assert_eq!(repo.everything(), before);
     repo.git(&["rev-parse", "--verify", "refs/grace/other"]);
     repo.git(&["rev-parse", "--verify", "refs/grace/checkpoints/not-hers"]);
-    assert_eq!(checkpoints::prune(&repo.dir, NOW + DAY).unwrap(), 0);
+    assert_eq!(checkpoints::prune(&repo.dir, later).unwrap(), 0);
 }
 
 // ---- What going back would change ----
@@ -745,10 +771,11 @@ fn there_and_back(repo: &Repo, id: &str) {
     nothing_left_behind(repo);
 }
 
-/// Grace's work folder and temporary index are gone.
+/// Grace's work folder and temporary index are gone. Her lock stays.
 fn nothing_left_behind(repo: &Repo) {
     let left = fs::read_dir(repo.dir.join(".git/grace")).unwrap();
-    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    left.retain(|name| name != "going-back.lock");
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -968,6 +995,39 @@ fn the_rules_in_grace_stay_as_the_person_has_them() {
     assert_eq!(preview.left_alone[0].why, Why::Graces);
     go_back(&repo, &made.id);
     assert!(repo.read(".grace/keep.toml").contains("new rule"));
+}
+
+#[test]
+fn rules_and_ai_settings_stay_wherever_they_are() {
+    let repo = Repo::new();
+    repo.write("apps/shop/.grace/keep.toml", "version = 1\n");
+    repo.write(".claude/settings.local.json", "{}\n");
+    let made = repo.make();
+    repo.write("apps/shop/.grace/keep.toml", "version = 1\n# new rule\n");
+    repo.write("apps/shop/.claude/settings.local.json", "{\"new\": 1}\n");
+    repo.write(".claude/settings.local.json", "{\"hooks\": 1}\n");
+    repo.write("menu.txt", "broken\n");
+    let preview = checkpoints::preview(&repo.dir, &made.id).unwrap();
+    assert_eq!(shown(&preview), ["changes menu.txt"]);
+    assert!(preview.left_alone.iter().all(|one| one.why == Why::Graces));
+    assert_eq!(preview.left_alone.len(), 3);
+    go_back(&repo, &made.id);
+    assert!(repo.read("apps/shop/.grace/keep.toml").contains("new rule"));
+    assert!(repo.read(".claude/settings.local.json").contains("hooks"));
+}
+
+/// On Windows and most Macs, both names lead to the same file.
+#[test]
+fn a_name_that_only_changed_its_capitals_goes_back_too() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.git(&["mv", "menu.txt", "Menu.txt"]);
+    there_and_back(&repo, &made.id);
+    go_back(&repo, &made.id);
+    assert_eq!(
+        repo.files().keys().collect::<Vec<_>>(),
+        ["menu.txt", "src/app.js"]
+    );
 }
 
 #[test]
@@ -1273,12 +1333,29 @@ fn git_being_busy_changes_nothing() {
     nothing_left_behind(&repo);
 }
 
+/// As another Grace has it while she goes back in `repo`.
+fn going_back(repo: &Repo) -> fs::File {
+    repo.write(".git/grace/going-back/before/0", "held by the first\n");
+    repo.write(".git/grace/going-back/undo", "1-abc");
+    let lock = fs::File::create(repo.path(".git/grace/going-back.lock")).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+/// However long it takes: the computer may have been asleep meanwhile.
+fn make_old(path: &Path) {
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    // Windows opens no folder this way.
+    let _ = fs::File::open(path).and_then(|it| it.set_modified(long_ago));
+}
+
 #[test]
 fn a_restore_under_way_keeps_a_second_one_out() {
     let repo = Repo::new();
     let made = repo.make();
     repo.write("menu.txt", "mine\n");
-    repo.write(".git/grace/going-back/before/0", "held by the first\n");
+    let _first = going_back(&repo);
+    make_old(&repo.path(".git/grace/going-back"));
     let before = repo.everything();
     assert_eq!(stop(try_back(&repo, &made.id)), Stop::Busy);
     assert_eq!(repo.everything(), before);
@@ -1286,6 +1363,20 @@ fn a_restore_under_way_keeps_a_second_one_out() {
         repo.read(".git/grace/going-back/before/0"),
         "held by the first\n"
     );
+    assert!(checkpoints::cut_off(&repo.dir).unwrap().is_empty());
+}
+
+/// Half of the files are somewhere else then.
+#[test]
+fn no_checkpoint_is_made_while_grace_goes_back() {
+    let repo = Repo::new();
+    repo.make();
+    repo.write("menu.txt", "mine\n");
+    let first = going_back(&repo);
+    let made = checkpoints::make(&repo.dir, Reason::RiskyCommand, NOW);
+    assert_eq!(stop(made), Stop::Busy);
+    drop(first);
+    repo.make();
 }
 
 #[test]
@@ -1295,20 +1386,86 @@ fn what_a_cut_off_restore_held_is_kept_and_found() {
     repo.write("menu.txt", "mine\n");
     assert!(checkpoints::cut_off(&repo.dir).unwrap().is_empty());
     // As Grace leaves it when the computer stops in the middle.
-    repo.write(".git/grace/going-back/before/0", "held\n");
-    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    let folder = fs::File::open(repo.path(".git/grace/going-back"));
-    if folder.and_then(|it| it.set_modified(long_ago)).is_err() {
-        return; // Windows opens no folder this way.
-    }
+    drop(going_back(&repo));
+    let left = checkpoints::cut_off(&repo.dir).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].undo.as_deref(), Some("1-abc"));
+
     go_back(&repo, &made.id);
     assert_eq!(repo.read("menu.txt"), "tea\n");
     let left = checkpoints::cut_off(&repo.dir).unwrap();
     assert_eq!(left.len(), 1);
+    assert_eq!(left[0].undo.as_deref(), Some("1-abc"));
     assert_eq!(
-        fs::read_to_string(left[0].join("before").join("0")).unwrap(),
-        "held\n"
+        fs::read_to_string(left[0].kept.join("before").join("0")).unwrap(),
+        "held by the first\n"
     );
+}
+
+/// She was cut off before she moved anything.
+#[test]
+fn a_cut_off_restore_that_changed_nothing_is_not_mentioned() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine\n");
+    repo.write(".git/grace/going-back/after/0", "a copy\n");
+    assert!(checkpoints::cut_off(&repo.dir).unwrap().is_empty());
+    go_back(&repo, &made.id);
+    nothing_left_behind(&repo);
+}
+
+#[test]
+fn what_was_held_goes_only_when_a_checkpoint_has_it_too() {
+    let repo = Repo::new();
+    repo.write("menu.txt", "mine\n");
+    repo.make();
+    for (folder, text) in [("going-back-1", "mine\n"), ("going-back-2", "only copy\n")] {
+        repo.write(&format!(".git/grace/{folder}/undo"), "1-abc");
+        repo.write(&format!(".git/grace/{folder}/before/0"), text);
+    }
+    assert_eq!(checkpoints::cut_off(&repo.dir).unwrap().len(), 2);
+    let left = checkpoints::settle(&repo.dir).unwrap();
+    assert_eq!(left, checkpoints::cut_off(&repo.dir).unwrap());
+    assert_eq!(left.len(), 1);
+    assert!(left[0].kept.ends_with("going-back-2"));
+    assert_eq!(repo.read(".git/grace/going-back-2/before/0"), "only copy\n");
+}
+
+/// Makes git unable to give back a file with this `text`, as after a power
+/// cut. It still says that it has it.
+fn damage(repo: &Repo, text: &str) {
+    repo.write("../same", text);
+    let hash = repo.git(&["hash-object", "--no-filters", "../same"]);
+    let (folder, rest) = hash.trim().split_at(2);
+    repo.write(&format!(".git/objects/{folder}/{rest}"), "");
+}
+
+#[test]
+fn a_file_that_the_undo_cannot_give_back_is_not_thrown_away() {
+    let repo = Repo::new();
+    let made = repo.make();
+    repo.write("menu.txt", "mine, the only copy\n");
+    damage(&repo, "mine, the only copy\n");
+    let restored = go_back(&repo, &made.id);
+    assert_eq!(repo.read("menu.txt"), "tea\n");
+    let kept = restored.kept.unwrap();
+    let held = fs::read_to_string(kept.join("before").join("0")).unwrap();
+    assert_eq!(held, "mine, the only copy\n");
+    let left = checkpoints::cut_off(&repo.dir).unwrap();
+    assert_eq!(left[0].kept, kept);
+    assert_eq!(left[0].undo, Some(restored.undo.unwrap().id));
+}
+
+#[test]
+fn a_file_that_git_cannot_keep_is_named() {
+    let repo = Repo::new();
+    repo.write("menu.txt", "mine\n");
+    damage(&repo, "mine\n");
+    let made = repo.make();
+    assert_eq!(repo.names(&made.commit, "files"), ["src/app.js"]);
+    assert_eq!(made.skipped.len(), 1);
+    assert_eq!(made.skipped[0].path, "menu.txt");
+    assert_eq!(made.skipped[0].why, Why::Unreadable);
 }
 
 #[cfg(unix)]
@@ -1380,6 +1537,19 @@ fn commands_that_can_lose_work_are_due_a_checkpoint() {
         "rsync -a --delete a/ b/",
         "del /q menu.txt",
         "rmdir /s /q src",
+        "cp draft.txt menu.txt",
+        "copy /y a b",
+        "robocopy a b /MIR",
+        "ren a b",
+        "echo x | tee menu.txt",
+        "tar -xzf old.tgz",
+        "unzip -o old.zip",
+        "echo x > menu.txt",
+        "echo x>menu.txt",
+        "cat > menu.txt <<'EOF'\nx\nEOF",
+        "node make.js 2> errors.txt",
+        "ls &> \"my list.txt\"",
+        "ls >| menu.txt",
     ] {
         assert!(due_before("Bash", command), "{command}");
     }
@@ -1390,6 +1560,9 @@ fn commands_that_can_lose_work_are_due_a_checkpoint() {
         "Move-Item a b",
         "Set-Content menu.txt x",
         "Clear-Content menu.txt",
+        "Copy-Item a b",
+        "Rename-Item a b",
+        "'x' > menu.txt",
     ] {
         assert!(due_before("PowerShell", command), "{command}");
     }
@@ -1411,6 +1584,13 @@ fn harmless_commands_are_not() {
         "grep -rn alarm src",
         "find . -name '*.js'",
         "docker run --rm app",
+        "pnpm test 2>&1",
+        "pnpm test > /dev/null 2>&1",
+        "pnpm test 2>/dev/null",
+        "dir > NUL",
+        "ls > $null",
+        "echo x >> log.txt",
+        "node -e 'a.map(x => x)'",
     ] {
         assert!(!due_before("Bash", command), "{command}");
     }

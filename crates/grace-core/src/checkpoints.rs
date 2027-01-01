@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
+use std::fs::{self, File, TryLockError};
+use std::io::{BufRead as _, BufReader, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
@@ -28,8 +28,11 @@ use std::time::Duration;
 
 /// Where Grace's refs are. She never touches any other.
 const REFS: &str = "refs/grace/checkpoints/";
-/// How many checkpoints each folder keeps.
+/// How many checkpoints each folder keeps, whatever their age.
 pub const KEEP: usize = 50;
+/// How long the others stay at least. A busy AI makes [`KEEP`] in an hour,
+/// and the first of them may be the only one with the person's work.
+pub const KEEP_DAYS: i64 = 7;
 /// How long the ones from before going back stay. They aren't counted, since
 /// they can hold the only copy of someone's work.
 pub const KEEP_UNDO_DAYS: i64 = 30;
@@ -131,8 +134,7 @@ impl fmt::Display for Stop {
             ),
             Stop::Busy => write!(
                 f,
-                "Grace is going back in this folder already, or was cut off while she did. Try again in {} minutes. Nothing was changed.",
-                STALE.as_secs() / 60
+                "Grace is going back in this folder right now. Try again in a moment. Nothing was changed."
             ),
             Stop::PutBack { why, .. } => write!(
                 f,
@@ -179,7 +181,7 @@ pub enum Why {
     Link,
     /// Git ignored it when the checkpoint was made, so it isn't in there.
     Ignored,
-    /// Grace's own folder, with the person's rules.
+    /// The person's rules, in Grace's own folder, or the AI's local settings.
     Graces,
 }
 
@@ -218,10 +220,15 @@ pub struct Checkpoint {
 }
 
 /// Makes a checkpoint of `folder`. When nothing changed since the newest one,
-/// that one is returned.
+/// that one is returned. While Grace goes back, half of the files are
+/// somewhere else, so she makes none.
 pub fn make(folder: &Path, reason: Reason, now_ms: i64) -> Result<Checkpoint> {
     let place = Place::open(folder)?;
-    let seen = place.look(true, &BTreeSet::new())?;
+    let mut seen = place.look(true, &BTreeSet::new())?;
+    if Work::in_use(&place) {
+        bail!(Stop::Busy);
+    }
+    place.name_missing(&mut seen)?;
     place.save(&seen, reason, now_ms)
 }
 
@@ -231,21 +238,22 @@ pub fn list(folder: &Path) -> Result<Vec<Checkpoint>> {
     Ok(kept.into_iter().map(|one| one.checkpoint).collect())
 }
 
-/// Removes old checkpoints, of every folder in the repository: all but the
-/// newest [`KEEP`] of each, and those from before going back after
-/// [`KEEP_UNDO_DAYS`]. Returns how many.
+/// Removes old checkpoints, of every folder in the repository: after
+/// [`KEEP_DAYS`], all but the newest [`KEEP`] of each, and those from before
+/// going back after [`KEEP_UNDO_DAYS`]. Returns how many.
 pub fn prune(folder: &Path, now_ms: i64) -> Result<usize> {
     let place = Place::open(folder)?;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut commands = Vec::new();
     let mut removed = 0;
     for one in place.all()? {
+        let older_than = |days: i64| one.checkpoint.made_ms < now_ms - days * DAY_MS;
         let too_old = if one.checkpoint.reason == Reason::BeforeRestore {
-            one.checkpoint.made_ms < now_ms - KEEP_UNDO_DAYS * DAY_MS
+            older_than(KEEP_UNDO_DAYS)
         } else {
             let count = counts.entry(one.key.clone()).or_default();
             *count += 1;
-            *count > KEEP
+            *count > KEEP && older_than(KEEP_DAYS)
         };
         if too_old {
             let (key, id, commit) = (&one.key, &one.checkpoint.id, &one.checkpoint.commit);
@@ -310,6 +318,9 @@ pub struct Restored {
     pub undo: Option<Checkpoint>,
     /// What changed: exactly what the preview showed.
     pub did: Preview,
+    /// The folder with the files from before, when `undo` doesn't have all of
+    /// them just so. A program may have gone on writing to one.
+    pub kept: Option<PathBuf>,
 }
 
 /// What going back to the checkpoint `id` would change. Changes nothing.
@@ -332,12 +343,16 @@ pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> R
         bail!(Stop::Changed);
     }
     if did.is_empty() {
-        return Ok(Restored { undo: None, did });
+        return Ok(Restored {
+            undo: None,
+            did,
+            kept: None,
+        });
     }
     if !yes {
         bail!(Stop::NeedsYes);
     }
-    let work = Work::start(&place, now_ms)?;
+    let mut work = Work::start(&place, now_ms)?;
     let undo = match place.save(&now, Reason::BeforeRestore, now_ms) {
         Ok(undo) => undo,
         Err(err) => {
@@ -345,12 +360,19 @@ pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> R
             return Err(err);
         }
     };
+    work.undo.clone_from(&undo.id);
     let mut moves = Moves::default();
     let went = place.go(&target, &now, &did, &work, &mut moves);
     let Err(err) = went else {
-        work.finish(now_ms);
+        let kept = match place.undo_has(&now, &work, &moves) {
+            true => {
+                work.finish(now_ms);
+                None
+            }
+            false => Some(work.set_aside(now_ms)),
+        };
         let undo = Some(undo);
-        return Ok(Restored { undo, did });
+        return Ok(Restored { undo, did, kept });
     };
     let why = format!("{err:#}");
     let undo = undo.commit;
@@ -370,12 +392,20 @@ pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> R
     }
 }
 
-/// The folders with files that Grace had moved away when she was cut off
-/// while going back, such as by a power cut. The same files are in the newest
-/// checkpoint from before going back, unless someone edited one at that very
-/// moment.
-pub fn cut_off(folder: &Path) -> Result<Vec<PathBuf>> {
-    let work = Work::path(&Place::open(folder)?);
+/// Files that Grace moved away while going back, and that are still there:
+/// she was cut off, such as by a power cut, or couldn't finish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CutOff {
+    /// The folder that they're in.
+    pub kept: PathBuf,
+    /// Going back to this checkpoint brings them back.
+    pub undo: Option<String>,
+}
+
+/// What is left of going back in `folder`, oldest first.
+pub fn cut_off(folder: &Path) -> Result<Vec<CutOff>> {
+    let place = Place::open(folder)?;
+    let work = Work::path(&place);
     let (Some(parent), Some(name)) = (work.parent(), work.file_name()) else {
         return Ok(Vec::new());
     };
@@ -386,15 +416,48 @@ pub fn cut_off(folder: &Path) -> Result<Vec<PathBuf>> {
         entries => entries?,
     };
     for entry in entries {
-        let path = entry?.path();
-        let other = path.file_name().unwrap_or_default().to_string_lossy();
+        let kept = entry?.path();
+        let other = kept.file_name().unwrap_or_default().to_string_lossy();
         let aside = other.starts_with(&format!("{name}-"));
-        if aside || (other == name && is_stale(&path)) {
-            left.push(path);
+        let cut_off = aside || (other == name && !Work::in_use(&place));
+        if cut_off && Work::matters(&kept) {
+            let undo = fs::read_to_string(kept.join("undo")).ok();
+            left.push(CutOff { kept, undo });
         }
     }
-    left.sort();
+    left.sort_by(|a, b| a.kept.cmp(&b.kept));
     Ok(left)
+}
+
+/// Removes what is left of going back, when the person is done with it. What
+/// no checkpoint can give back stays, and is returned.
+pub fn settle(folder: &Path) -> Result<Vec<CutOff>> {
+    let left = cut_off(folder)?;
+    if left.is_empty() {
+        return Ok(left);
+    }
+    let place = Place::open(folder)?;
+    let mut known = BTreeSet::new();
+    for one in place.kept()? {
+        let files = place.target(&one.checkpoint.id)?.files;
+        known.extend(files.into_values().map(|entry| entry.hash));
+    }
+    let mut stay = Vec::new();
+    for one in left {
+        let mut files = Vec::new();
+        for part in ["before", "after"] {
+            for entry in fs::read_dir(one.kept.join(part)).into_iter().flatten() {
+                files.push(entry?.path());
+            }
+        }
+        let hashes = place.hash_all(&files)?;
+        let all_known = hashes.iter().all(|hash| known.contains(hash));
+        let pairs = files.into_iter().zip(hashes).collect();
+        if !all_known || !place.git_has(pairs) || fs::remove_dir_all(&one.kept).is_err() {
+            stay.push(one);
+        }
+    }
+    Ok(stay)
 }
 
 /// What an AI is about to do.
@@ -412,15 +475,32 @@ pub enum Moment<'a> {
 static RISKY: LazyLock<[Regex; 4]> = LazyLock::new(|| {
     [
         // The command itself, also by its path, in quotes or after a pipe.
-        r#"(?im)(?:^|[\s;&|(`'"{/\\])(?:rm|rmdir|unlink|shred|mv|truncate|dd|del|erase|rd|ri|mi|remove-item|move-item|clear-content|set-content|out-file)(?:\.exe)?(?:[\s;)'"]|$)"#,
+        r#"(?im)(?:^|[\s;&|(`'"{/\\])(?:rm|rmdir|unlink|shred|mv|truncate|dd|cp|ln|tee|tar|unzip|rsync|del|erase|rd|ri|mi|ren|rni|copy|cpi|xcopy|robocopy|remove-item|move-item|copy-item|rename-item|clear-content|set-content|out-file|tee-object|expand-archive)(?:\.exe)?(?:[\s;)'"]|$)"#,
         r"(?im)\bgit(?:\.exe)?\b[^;&|\n]*\s(?:checkout|switch|restore|reset|clean|stash|rebase|merge|pull|cherry-pick|revert|am|apply|filter-branch|filter-repo|read-tree|worktree\s+remove)\b",
         // Edits in place.
         r"(?m)\b(?:sed|perl)\b[^;&|\n]*\s(?:-[a-zA-Z]*i|--in-place)",
-        // `find … -delete` and `rsync --delete`.
+        // `find … -delete`.
         r"(?m)\s--?delete\b",
     ]
     .map(|pattern| Regex::new(pattern).unwrap())
 });
+
+/// Where `>` sends what a command prints, which replaces that file. Not `>>`,
+/// which adds to it, nor `=>` and `->`, which are code.
+static REPLACES: LazyLock<Regex> = LazyLock::new(|| {
+    let pattern = r#"(?m)(?:^|[^-=<>])(?:&|[0-9])?>\|?[ \t]*("[^"\n]*"|'[^'\n]*'|[^\s;&|()<>"']+)"#;
+    Regex::new(pattern).unwrap()
+});
+const NOWHERE: [&str; 5] = ["/dev/null", "/dev/stdout", "/dev/stderr", "$null", "nul"];
+
+fn is_risky(command: &str) -> bool {
+    let to_a_file = |found: regex::Captures| {
+        let file = found[1].trim_matches(['"', '\'']).to_lowercase();
+        !NOWHERE.contains(&file.as_str())
+    };
+    RISKY.iter().any(|pattern| pattern.is_match(command))
+        || REPLACES.captures_iter(command).any(to_a_file)
+}
 
 /// Whether now is the time for a checkpoint, and why: when a session starts,
 /// and before a command that can lose work. After a compaction the same work
@@ -431,8 +511,7 @@ pub fn due(moment: &Moment) -> Option<Reason> {
         Moment::SessionStart { .. } => Some(Reason::SessionStart),
         Moment::ToolCall { tool, input } => {
             let command = input["command"].as_str()?;
-            let risky = COMMAND_TOOLS.contains(tool)
-                && RISKY.iter().any(|pattern| pattern.is_match(command));
+            let risky = COMMAND_TOOLS.contains(tool) && is_risky(command);
             risky.then_some(Reason::RiskyCommand)
         }
     }
@@ -679,7 +758,21 @@ impl Place {
                 seen.index.insert(listed.path, listed.entry);
             }
         }
-        for path in split(&self.git(&["ls-files", "-o", "--exclude-standard", "-z"], b"")?) {
+        let args = ["ls-files", "-o", "--exclude-standard", "-z"];
+        let untracked = run(self.command()?, &args, b"")?;
+        if !untracked.status.success() {
+            return Err(failed(args[0], &untracked));
+        }
+        // Git leaves out a folder that it can't read, and only warns.
+        for line in String::from_utf8_lossy(&untracked.stderr).lines() {
+            let folder = line.split_once("could not open directory '");
+            let folder = folder.and_then(|(_, rest)| rest.rsplit_once("':"));
+            let folder = folder.and_then(|(path, _)| path.strip_prefix(&*self.prefix));
+            if let Some(folder) = folder {
+                skip(folder, Why::Unreadable);
+            }
+        }
+        for path in split(&untracked.stdout) {
             match std::str::from_utf8(path) {
                 // A folder in this list is another repository.
                 Ok(path) if path.ends_with('/') => skip(path, Why::OtherRepository),
@@ -793,6 +886,34 @@ impl Place {
         args.extend(store.then_some("-w"));
         let output = self.git(&args, bytes)?;
         Ok(String::from_utf8(output)?.trim().to_string())
+    }
+
+    /// Takes out the files that git can't give back, although it said that it
+    /// stored them. It doesn't store one again that it has, even when a power
+    /// cut left that one empty.
+    fn name_missing(&self, seen: &mut Seen) -> Result<()> {
+        let hashes: String = seen
+            .files
+            .values()
+            .map(|entry| entry.hash.clone() + "\n")
+            .collect();
+        let found = self.git(
+            &["cat-file", "--batch-check=%(objecttype)"],
+            hashes.as_bytes(),
+        )?;
+        let found = String::from_utf8_lossy(&found);
+        if found.lines().count() != seen.files.len() {
+            bail!("git looked for fewer files than Grace asked about");
+        }
+        let missing = seen.files.keys().zip(found.lines());
+        let missing = missing.filter(|(_, found)| *found != "blob");
+        let missing: Vec<String> = missing.map(|(path, _)| path.clone()).collect();
+        for path in missing {
+            seen.files.remove(&path);
+            let why = Why::Unreadable;
+            seen.skipped.insert(Skipped { path, why });
+        }
+        Ok(())
     }
 
     /// Writes the checkpoint of what [`Place::look`] stored.
@@ -934,8 +1055,9 @@ impl Place {
             bail!(Stop::Sparse);
         }
         let ignores_case = self.ask(&["config", "--bool", "core.ignorecase"])?;
-        let (files, left_alone) = differences(target, now, ignores_case.as_deref() == Some("true"));
-        if let Some(path) = self.in_the_way(&files, now)? {
+        let ignores_case = ignores_case.as_deref() == Some("true");
+        let (files, left_alone) = differences(target, now, ignores_case);
+        if let Some(path) = self.in_the_way(&files, now, ignores_case)? {
             bail!(Stop::InTheWay(path));
         }
         let mut staged = Vec::new();
@@ -977,7 +1099,12 @@ impl Place {
 
     /// The first file that can't go where it was, because something Grace
     /// doesn't keep is there.
-    fn in_the_way(&self, files: &[FileChange], now: &Seen) -> Result<Option<String>> {
+    fn in_the_way(
+        &self,
+        files: &[FileChange],
+        now: &Seen,
+        ignores_case: bool,
+    ) -> Result<Option<String>> {
         let goes = files.iter().filter(|file| file.what == What::Goes);
         let goes: BTreeSet<&str> = goes.map(|file| file.path.as_str()).collect();
         for file in files.iter().filter(|file| file.what != What::Goes) {
@@ -998,7 +1125,9 @@ impl Place {
             if free && Folders::new(&self.root).all_real(&file.path) {
                 free = match fs::symlink_metadata(self.on_disk(&file.path)) {
                     Ok(found) if found.is_dir() => self.holds_only(&file.path, &goes)?,
-                    Ok(_) => now.files.contains_key(&file.path),
+                    Ok(_) if now.files.contains_key(&file.path) => true,
+                    // The same file under another name, which goes.
+                    Ok(_) => ignores_case && goes.iter().any(|goes| alike(goes, &file.path)),
                     Err(_) => true,
                 };
             }
@@ -1043,6 +1172,8 @@ impl Place {
             .map(|file| (file.path.as_str(), &target.files[&file.path]))
             .collect();
         self.write_out(&new, work)?;
+        // From here on, something has to be brought back after a power cut.
+        fs::write(work.path.join("undo"), &work.undo)?;
 
         // A rename takes the file as it is at that moment, and keeps an edit
         // made since Grace looked.
@@ -1098,50 +1229,20 @@ impl Place {
         if files.is_empty() {
             return Ok(());
         }
-        let mut git = self.command()?;
-        git.args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut running = git.spawn().context("couldn't start git")?;
-        let mut stdin = running.stdin.take().context("git takes no input")?;
-        let stdout = running.stdout.take().context("git gives no output")?;
-        let asked: String = files
-            .iter()
-            .map(|(_, entry)| entry.hash.clone() + "\n")
-            .collect();
-        let written = std::thread::scope(|scope| {
-            scope.spawn(move || stdin.write_all(asked.as_bytes()));
-            let mut output = BufReader::new(stdout);
-            for (n, (path, entry)) in files.iter().enumerate() {
-                // "3b18e5… blob 12", the bytes, and a line break.
-                let mut about = String::new();
-                output.read_line(&mut about)?;
-                let size = about.trim_end().rsplit_once(" blob ");
-                let size: u64 = match size.and_then(|(_, size)| size.parse().ok()) {
-                    Some(size) => size,
-                    None => bail!("{path} is missing from the checkpoint"),
-                };
-                let mut bytes = output.by_ref().take(size);
-                let to = work.after(n);
-                if entry.mode == LINK {
-                    let mut target = Vec::new();
-                    bytes.read_to_end(&mut target)?;
-                    make_link(target, &to)?;
-                } else {
-                    let mut file = File::create_new(&to)?;
-                    std::io::copy(&mut bytes, &mut file)
-                        .with_context(|| format!("{path} can't be written"))?;
-                }
-                output.read_exact(&mut [0])?;
+        let hashes = files.iter().map(|(_, entry)| entry.hash.as_str());
+        self.read_blobs(hashes, |n, bytes| {
+            let (path, entry) = files[n];
+            let bytes = bytes.with_context(|| format!("{path} is missing from the checkpoint"))?;
+            let to = work.after(n);
+            if entry.mode == LINK {
+                let mut target = Vec::new();
+                bytes.read_to_end(&mut target)?;
+                return make_link(target, &to);
             }
+            let mut file = File::create_new(&to)?;
+            std::io::copy(bytes, &mut file).with_context(|| format!("{path} can't be written"))?;
             Ok(())
-        });
-        // When Grace stopped reading, git is still trying to write.
-        if written.is_err() {
-            let _ = running.kill();
-        }
-        running.wait()?;
-        written?;
+        })?;
         let on_disk: Vec<PathBuf> = (0..files.len()).map(|n| work.after(n)).collect();
         for ((path, entry), hash) in files.iter().zip(self.hash_all(&on_disk)?) {
             if entry.hash != hash {
@@ -1149,6 +1250,82 @@ impl Place {
             }
         }
         Ok(())
+    }
+
+    /// Reads files from git: `each` gets their number and what's in them, or
+    /// `None` for one that git doesn't have.
+    fn read_blobs<'a>(
+        &self,
+        hashes: impl Iterator<Item = &'a str>,
+        mut each: impl FnMut(usize, Option<&mut dyn Read>) -> Result<()>,
+    ) -> Result<()> {
+        let hashes: Vec<&str> = hashes.collect();
+        let asked: String = hashes.iter().map(|hash| format!("{hash}\n")).collect();
+        let mut git = self.command()?;
+        git.args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut running = git.spawn().context("couldn't start git")?;
+        let mut stdin = running.stdin.take().context("git takes no input")?;
+        let stdout = running.stdout.take().context("git gives no output")?;
+        let read = std::thread::scope(|scope| {
+            scope.spawn(move || stdin.write_all(asked.as_bytes()));
+            let mut output = BufReader::new(stdout);
+            for n in 0..hashes.len() {
+                // "3b18e5… blob 12", the bytes, and a line break.
+                let mut about = String::new();
+                output.read_line(&mut about)?;
+                let size = about.trim_end().rsplit_once(" blob ");
+                let Some(size) = size.and_then(|(_, size)| size.parse().ok()) else {
+                    each(n, None)?;
+                    continue;
+                };
+                let mut bytes = output.by_ref().take(size);
+                each(n, Some(&mut bytes))?;
+                // What `each` had no use for.
+                std::io::copy(&mut bytes, &mut std::io::sink())?;
+                output.read_exact(&mut [0])?;
+            }
+            Ok(())
+        });
+        // When Grace stopped reading, git is still trying to write.
+        if read.is_err() {
+            let _ = running.kill();
+        }
+        running.wait()?;
+        read
+    }
+
+    /// Whether git gives back each of these files and links, byte for byte.
+    fn git_has(&self, files: Vec<(PathBuf, String)>) -> bool {
+        if files.is_empty() {
+            return true;
+        }
+        let hashes = files.iter().map(|(_, hash)| hash.as_str());
+        let read = self.read_blobs(hashes, |n, bytes| {
+            let bytes = bytes.context("git doesn't have it")?;
+            let file = &files[n].0;
+            let same = match file.is_symlink() {
+                true => same_bytes(&mut &link_target(file)?[..], bytes)?,
+                false => same_bytes(&mut File::open(file)?, bytes)?,
+            };
+            match same {
+                true => Ok(()),
+                false => bail!("git has something else"),
+            }
+        });
+        read.is_ok()
+    }
+
+    /// Whether the files that going back took away are in the checkpoint from
+    /// before it, just as they are now. Only then can they go.
+    fn undo_has(&self, now: &Seen, work: &Work, moves: &Moves) -> bool {
+        let held = moves.held.iter().enumerate();
+        self.git_has(
+            held.map(|(n, path)| (work.before(n), now.files[path].hash.clone()))
+                .collect(),
+        )
     }
 
     /// The hashes of files and links.
@@ -1359,15 +1536,22 @@ fn differences(target: &Target, now: &Seen, ignores_case: bool) -> (Vec<FileChan
     )
 }
 
+/// One name where capitals don't count.
+fn alike(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// `path`, and each folder above it.
 fn at_or_above(path: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(path), |path| Some(path.rsplit_once('/')?.0))
 }
 
 /// The person's rules are in Grace's folder. One they added because of what
-/// the AI did mustn't go when they go back.
+/// the AI did mustn't go when they go back. Neither must Grace's hooks, and
+/// what the person lets the AI do, in Claude Code's local settings.
 fn is_graces(path: &str) -> bool {
-    path.starts_with(".grace/")
+    let path = format!("/{path}");
+    path.contains("/.grace/") || path.ends_with("/.claude/settings.local.json")
 }
 
 /// The files that going back moved so far: the ones it took away, and the
@@ -1380,12 +1564,12 @@ struct Moves {
 
 impl Moves {
     fn has_alike(&self, path: &str) -> bool {
-        let path = path.to_lowercase();
-        self.held.iter().any(|held| held.to_lowercase() == path)
+        self.held.iter().any(|held| alike(held, path))
     }
 }
 
-/// How old a work folder is when whoever made it must have been cut off.
+/// How old a work folder is when whoever made it must have been cut off. Only
+/// for disks that can't lock a file, such as some network drives.
 const STALE: Duration = Duration::from_secs(10 * 60);
 
 fn is_stale(folder: &Path) -> bool {
@@ -1394,9 +1578,14 @@ fn is_stale(folder: &Path) -> bool {
 }
 
 /// Where the files are that going back moves: those from before, and the new
-/// ones until their turn. It's there only meanwhile, and keeps a second
-/// Grace out.
-struct Work(PathBuf);
+/// ones until their turn. It's there only meanwhile.
+struct Work {
+    path: PathBuf,
+    /// The checkpoint from before, which the folder names once files move.
+    undo: String,
+    /// Keeps a second Grace out. The system opens it when she's cut off.
+    _lock: Option<File>,
+}
 
 impl Work {
     /// On the project's own disk, since files can't be renamed to another.
@@ -1411,48 +1600,117 @@ impl Work {
         }
     }
 
+    /// `None` when the disk has no locks.
+    fn lock(place: &Place) -> Result<Option<File>> {
+        let folder = place.git_dir.join("grace");
+        fs::create_dir_all(&folder)?;
+        // It stays there: taking it away could let two in.
+        let lock = File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(folder.join("going-back.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(lock)),
+            Err(TryLockError::WouldBlock) => bail!(Stop::Busy),
+            Err(TryLockError::Error(_)) => Ok(None),
+        }
+    }
+
+    /// Whether Grace is going back here at this moment.
+    fn in_use(place: &Place) -> bool {
+        let path = Work::path(place);
+        path.exists()
+            && match Work::lock(place) {
+                Ok(Some(_)) => false,
+                Ok(None) => !is_stale(&path),
+                Err(_) => true,
+            }
+    }
+
+    /// Whether what a cut off Grace left there has anything of the person's.
+    /// Before she moves a file, it's only copies.
+    fn matters(path: &Path) -> bool {
+        let holds =
+            |part| fs::read_dir(path.join(part)).is_ok_and(|mut files| files.next().is_some());
+        holds("before") || (path.join("undo").exists() && holds("after"))
+    }
+
     fn start(place: &Place, now_ms: i64) -> Result<Work> {
         let path = Work::path(place);
-        if let Some(parent) = path.parent() {
+        let work = Work {
+            _lock: Work::lock(place)?,
+            undo: String::new(),
+            path,
+        };
+        if let Some(parent) = work.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        if is_stale(&path) {
-            Work(path.clone()).set_aside(now_ms);
+        if work.path.exists() {
+            if work._lock.is_none() && !is_stale(&work.path) {
+                bail!(Stop::Busy);
+            }
+            work.make_way(now_ms);
         }
-        match fs::create_dir(&path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => bail!(Stop::Busy),
-            Err(err) => return Err(err).context("Grace couldn't make her work folder"),
-        }
-        let work = Work(path);
-        fs::create_dir(work.0.join("before"))?;
-        fs::create_dir(work.0.join("after"))?;
+        fs::create_dir(&work.path).context("Grace couldn't make her work folder")?;
+        fs::create_dir(work.path.join("before"))?;
+        fs::create_dir(work.path.join("after"))?;
         Ok(work)
     }
 
     fn before(&self, n: usize) -> PathBuf {
-        self.0.join("before").join(n.to_string())
+        self.path.join("before").join(n.to_string())
     }
 
     fn after(&self, n: usize) -> PathBuf {
-        self.0.join("after").join(n.to_string())
+        self.path.join("after").join(n.to_string())
     }
 
-    /// Everything in it is in a checkpoint, checked by its hash.
+    /// Everything in it is in a checkpoint or back in its place.
     fn finish(self, now_ms: i64) {
-        if fs::remove_dir_all(&self.0).is_err() {
-            self.set_aside(now_ms);
+        // First under another name, so that what's left after a power cut
+        // isn't taken for something to bring back.
+        let done = self.path.with_extension("done");
+        let _ = fs::remove_dir_all(&done);
+        match fs::rename(&self.path, &done) {
+            Ok(()) => drop(fs::remove_dir_all(&done)),
+            Err(_) if fs::remove_dir_all(&self.path).is_ok() => {}
+            Err(_) => drop(self.set_aside(now_ms)),
         }
     }
 
     /// Makes way for the next time, and keeps what's in it.
     fn set_aside(self, now_ms: i64) -> PathBuf {
-        let name = self.0.file_name().unwrap_or_default().to_string_lossy();
-        let aside = self.0.with_file_name(format!("{name}-{now_ms}"));
-        match fs::rename(&self.0, &aside) {
-            Ok(()) => aside,
-            Err(_) => self.0,
+        self.make_way(now_ms)
+    }
+
+    fn make_way(&self, now_ms: i64) -> PathBuf {
+        if !Work::matters(&self.path) && fs::remove_dir_all(&self.path).is_ok() {
+            return self.path.clone();
         }
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let aside = self.path.with_file_name(format!("{name}-{now_ms}"));
+        match fs::rename(&self.path, &aside) {
+            Ok(()) => aside,
+            Err(_) => self.path.clone(),
+        }
+    }
+}
+
+/// Whether both give the same bytes.
+fn same_bytes(a: &mut dyn Read, b: &mut dyn Read) -> std::io::Result<bool> {
+    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
+    loop {
+        let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+        let len = left.len().min(right.len());
+        if len == 0 {
+            return Ok(left.len() == right.len());
+        }
+        if left[..len] != right[..len] {
+            return Ok(false);
+        }
+        a.consume(len);
+        b.consume(len);
     }
 }
 
@@ -1870,6 +2128,27 @@ mod tests {
         let kept = work.set_aside(3);
         let edited = fs::read_to_string(kept.join("after").join("0")).unwrap();
         assert_eq!(edited, "edited in between\n");
+    }
+
+    /// A program that had the file open wrote more, after Grace's checks.
+    #[test]
+    fn what_was_written_to_a_held_file_is_not_thrown_away() {
+        let (_temp, place, id) = messy();
+        let target = place.target(&id).unwrap();
+        let now = place.look(true, &target.paths()).unwrap();
+        let did = place.compare(&target, &now).unwrap();
+        for late in [false, true] {
+            let work = Work::start(&place, 2).unwrap();
+            let mut moves = Moves::default();
+            place.go(&target, &now, &did, &work, &mut moves).unwrap();
+            if late {
+                fs::write(work.before(0), "now\nand more\n").unwrap();
+            }
+            let safe = place.undo_has(&now, &work, &moves);
+            assert_eq!(safe, !late);
+            place.put_back(&target, &work, &moves).unwrap();
+            work.finish(3);
+        }
     }
 
     #[test]
