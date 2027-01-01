@@ -8,7 +8,7 @@
 
 mod anthropic;
 mod http;
-mod ollama;
+pub(crate) mod ollama;
 mod openai;
 
 use crate::keys::Key;

@@ -858,7 +858,10 @@ fn next_for_an_ai(card: &Card, clip: impl Fn(&str) -> String) -> String {
             format!("carry on with “{}”.", clip(&task.text))
         }
         Some(task) => format!("“{}”.", clip(&task.text)),
-        None if card.last_asked.is_some() => "carry on with what I last asked.".into(),
+        // A saved web chat is only quoted: a page may have put words in it.
+        None if card.last_asked.is_some() && !card.last_session.tool.is_web() => {
+            "carry on with what I last asked.".into()
+        }
         None => "look at the project, then ask me what to do.".into(),
     }
 }

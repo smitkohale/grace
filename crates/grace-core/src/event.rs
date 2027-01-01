@@ -47,6 +47,10 @@ str_enum! {
         Antigravity => "antigravity",
         Ollama => "ollama",
         Cursor => "cursor",
+        /// The web chats, saved with the browser extension.
+        ChatGpt => "chatgpt",
+        Claude => "claude",
+        Gemini => "gemini",
     }
 }
 
@@ -59,7 +63,16 @@ impl ToolId {
             ToolId::Antigravity => "Antigravity",
             ToolId::Ollama => "Ollama",
             ToolId::Cursor => "Cursor",
+            ToolId::ChatGpt => "ChatGPT",
+            ToolId::Claude => "Claude",
+            ToolId::Gemini => "Gemini",
         }
+    }
+
+    /// Whether its sessions are chats the person saved from a web page. No
+    /// rules are delivered to those, and their words are only ever quoted.
+    pub fn is_web(self) -> bool {
+        matches!(self, ToolId::ChatGpt | ToolId::Claude | ToolId::Gemini)
     }
 }
 

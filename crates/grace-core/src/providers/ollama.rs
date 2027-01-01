@@ -22,7 +22,7 @@ pub(super) struct About {
 
 /// Ollama's cloud models are reached through this computer but run on
 /// Ollama's. It says so, and their names do too.
-fn is_cloud(name: &str, about: &Value) -> bool {
+pub(crate) fn is_cloud(name: &str, about: &Value) -> bool {
     let told = |field: &str| about[field].as_str().is_some_and(|text| !text.is_empty());
     told("remote_host") || told("remote_model") || name.ends_with("cloud")
 }
