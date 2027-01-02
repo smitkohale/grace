@@ -64,17 +64,33 @@ test("pairs with the code, spaces and all, and carries on", async () => {
   fireEvent.change(await screen.findByLabelText("Code from Grace"), {
     target: { value: "123 456" },
   });
-  await press("Pair");
+  await press("Agree and pair");
   await button("Insert context");
   expect(outside.pair).toHaveBeenCalledWith("123456");
   expect(kept.token).toBe("new-token");
+});
+
+// The store asks for this before anything is collected (docs/store/rules.md).
+test("says what it reads and where that goes, and asks for a yes, before pairing", async () => {
+  kept.token = undefined;
+  render(<App outside={outside} />);
+  const agree = await button("Agree and pair");
+  const about = screen.getByRole("region", { name: "What I read, and where it goes" });
+  expect(about).toHaveTextContent("only when you press its button");
+  expect(about).toHaveTextContent("its messages, title and address");
+  expect(about).toHaveTextContent("the Grace app on this computer, and nowhere else");
+  expect(about).toHaveTextContent("Grace keeps the chat and can quote it in later context");
+  expect(agree).toHaveAccessibleDescription(expect.stringContaining("and nowhere else"));
+  expect(outside.pair).not.toHaveBeenCalled();
+  expect(outside.openTab).not.toHaveBeenCalled();
+  expect(outside.read).not.toHaveBeenCalled();
 });
 
 test("asks for six digits before asking Grace", async () => {
   kept.token = undefined;
   render(<App outside={outside} />);
   fireEvent.change(await screen.findByLabelText("Code from Grace"), { target: { value: "123" } });
-  await press("Pair");
+  await press("Agree and pair");
   expect(await screen.findByRole("alert")).toHaveTextContent("six digits");
   expect(outside.pair).not.toHaveBeenCalled();
 });
@@ -86,9 +102,9 @@ test("a wrong code is explained, and can be tried again", async () => {
   fireEvent.change(await screen.findByLabelText("Code from Grace"), {
     target: { value: "123456" },
   });
-  await press("Pair");
+  await press("Agree and pair");
   expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't work");
-  await press("Pair");
+  await press("Agree and pair");
   await button("Insert context");
 });
 

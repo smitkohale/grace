@@ -16,7 +16,7 @@
   "javascript": { "formatter": { "quoteStyle": "double", "semicolons": "always" } },
   "overrides": [
     {
-      "includes": ["e2e/**"],
+      "includes": ["e2e/**", "store/**"],
       "linter": { "rules": { "performance": { "useDomNodeTextContent": "off" } } }
     }
   ],

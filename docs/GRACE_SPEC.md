@@ -491,7 +491,7 @@ Grace detects the user's RAM and GPU and suggests only local models that fit.
 - **Browser extension** (`extension/`, WXT, Manifest V3, Chromium first):
   - "Insert context" pastes a pack into the chat box on chatgpt.com, claude.ai and gemini.google.com.
   - "Save this chat" sends the visible conversation to the local Grace API, only when the user clicks. Each save is a snapshot, redacted on arrival, and Undo takes that one back. It's only ever quoted to other AIs, never passed on as a request.
-  - Least permissions (those three sites + localhost), pairing with a code shown in the app, and one adapter per site so a redesign breaks only that adapter.
+  - Least permissions (the open tab, only after a click on the extension's icon, + localhost), pairing with a code shown in the app, and one adapter per site so a redesign breaks only that adapter.
 - **Acceptance:** packs fit their budget; the extension works on all three sites; saved chats show up on Home.
 
 ### 8.8 Safety: Quick check, Memory check, Safe stop (M7)
