@@ -433,12 +433,13 @@ Built in five sessions side by side, then joined on `claude/join-m6-m7-m8`. Ever
 - **Where the branches clashed:** the lists of modules, commands and routes (both sides stay), the database's migrations (M6 has 11, Memory check 12), and `fingerprint.rs` (M8's hashing in parts, with `main`'s newer way to cut blocks). A test takes a database from M5 up and compares it with a fresh one.
 - **Two parts that each worked, but not together,** each fixed with a test: saving a web chat hid a project's open tasks, and hid on Home that a hand-off had lost rules.
 - **The review of the whole** found more, all fixed with tests:
-  - Safe stop: going back could delete a file whose name git refuses to keep, such as `git~1`, while the undo didn't have it. Six smaller ones are in its plan.
+  - Safe stop: going back could delete a file whose name git refuses to keep, such as `git~1`, while the undo didn't have it. The other ones are in its plan.
   - Secrets in quotes inside a tool call's arguments stayed readable in the chats Grace keeps from Ollama. The fix is in the redactor, so it counts for every AI. What Grace stored before isn't redacted again.
   - Ollama may search the web for a model on this computer, which would send words out. Such a request now waits for a yes too.
   - A saved web chat could be marked as breaking a rule, and got a made-up reason. It can't be marked any more.
 - **The real extension with the real Grace,** by hand on made-up pages: pairing, inserting, saving, Undo and unpairing worked for all three sites.
-- **Checked on Linux:** 1,060 Rust tests, 231 UI tests, 43 end-to-end tests, the extension's 60 tests and 11 end to end, lint, licenses, and the desktop app's lint. One Rust test, `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, fails for root, which the cloud container runs as, and passes there as an ordinary user. Windows and macOS: only GitHub's checks on the pull request.
+- **Checked on Linux:** 1,063 Rust tests, 231 UI tests, 43 end-to-end tests, the extension's 60 tests and 11 end to end, lint, licenses, and the desktop app's lint. One Rust test, `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, fails for root, which the cloud container runs as, and passes there as an ordinary user. All 8 of GitHub's checks on the pull request pass, with the Rust tests on Windows, macOS and Linux.
+- **GitHub's first runs on Windows and the Mac** found two more problems in Safe stop, both fixed: undoing going back didn't bring back a name's capitals, and the lock could stay held for a moment, so Grace said that she was busy.
 - **The CLI was too large:** 15.67 MB on Linux, over the limit of 15. Releases are now built for size (`opt-level = "s"`): 11.50 MB. Reading takes about an eighth longer, far from any limit: 100 MB from Claude Code in 0.8 s and from Codex in 1.5 s (limit 10), a hook's own time 6.3 ms at p95 (limit 30), search 16 ms at most (limit 100). With Safe stop on or off, its hook takes 4.3 ms when there's nothing to do. A checkpoint of 10,000 files takes 0.9 s, and going back with 1,000 changed files 1.2 s, syncing included.
 - **Found while checking dependencies:** three new advisories for zbus, Linux only, which `main` has too (the security checklist). None of these branches added a Rust dependency.
 - **The app doesn't notify** about memories yet, and a notification about Ollama opens the app but not the right page.
@@ -488,7 +489,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
       - the copy has what the chat had, and doesn't load the rules again;
       - on Windows, `claude.cmd` and `codex.cmd` start with the empty argument and the JSON setting intact, and stopping stops what they started;
       - on a Mac, the app finds `claude` and `codex` although it was opened from the Dock.
-    - **Safe stop,** above all on Windows:
+    - **Safe stop,** above all on Windows. GitHub's checks ran its tests there and on a Mac, with made-up input:
       - going back while a file is open in Word or Excel, or locked by the virus scanner: everything is put back;
       - paths over 260 letters, a network share, OneDrive, a worktree on another drive, read-only files, and `readme.md` renamed to `README.md`;
       - `core.autocrlf=true` with files of both kinds;
