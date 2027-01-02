@@ -98,7 +98,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 **Rules**
 - `keep.rs`: `.grace/keep.toml` holds the rules, their pins and checks, and decisions. It imports bullet rules from AGENTS.md and CLAUDE.md, and writes Grace's block into AGENTS.md between `<!-- grace:begin … -->` and `<!-- grace:end -->`. Hand edits keep their comments and layout (`toml_edit`).
 - `checks.rs`: the four kinds of check (a command, an edit in a folder, text written into a file, a command that must run first), the plain words for each pattern, and Grace's suggestion from a rule's words. `ui/src/lib/checks.ts` mirrors the plain words.
-- `connect.rs`: Connect plans Grace's block in AGENTS.md and the `@AGENTS.md` line in CLAUDE.md.
+- `connect.rs`: Connect plans Grace's block in AGENTS.md and the `@AGENTS.md` line in CLAUDE.md, which can also lie in `.claude/`. When one of the files is a link to the other, the block is enough.
 
 **Proving delivery (M1)**
 - `manifest.rs`: the delivery check (4.2).
@@ -135,7 +135,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `hook/antigravity.rs` and `antigravity_settings.rs`: the same for Antigravity, from its guide and not tried in the real app. A switch of their own, apart from the Block switch.
 - `hooklog.rs`: one JSON line per hook decision.
 - `claude_settings.rs`: Grace's entries in `.claude/settings.local.json`, leaving everything else in the file as it was.
-- `sidecar.rs`: the CLI copy in `~/.grace/bin` that those entries run.
+- `sidecar.rs`: the CLI copy in `~/.grace/bin` that those entries run. The app puts a missing one back when it starts, and `hooks.rs` says "off" until then.
 
 **Everywhere (M6)**
 - `pack.rs` and `profile.rs`: a context pack for a web chat, fitted to a budget, and what the person lets Grace say about them.
@@ -317,7 +317,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **This computer only.** The API binds 127.0.0.1, in the app and in `grace serve`. Its guard refuses a request sent to another host name (DNS rebinding), a page from another website, and any `/api/` call without the token. The window's content security policy lets it connect only to the app itself, 127.0.0.1 and Tauri's IPC. Tests: `api::tests` and `tests/api_guard.rs`.
 - **The browser extension's address** answers only requests that name it exactly, come from the paired extension and carry its token. Only the token's hash is kept. Tests: `tests/extension.rs`.
 - **Network.** Only `providers/` can reach another computer, for the AI the person set up (M5). Ollama's address must be a loopback one. The Ollama proxy listens and talks on this computer only, refuses web pages it doesn't know, and holds what Ollama would send to its own servers until there's a yes. The Quick check starts the person's own AI after a yes. Find the moment sends a whole chat, unredacted, to the person's own Anthropic account, only with the token of the preview they said yes to. No telemetry (R7).
-- **Secrets.** Text is redacted before it's stored or shown, and Grace never opens credential files (R8).
+- **Secrets.** Text is redacted before it's stored or shown, and Grace never opens credential files (R8). On macOS and Linux, only the person can open Grace's own folder; `Store::open` sees to that each time.
 - **A project can come from anyone.** `files.rs` reads and writes the files a project brings. A link there never leads Grace to a login, and instructions such as AGENTS.md have to be in the project's repository. A file that isn't UTF-8 text is never taken for a missing one. Every file is written under a new name, then renamed into place. `process::git` runs no hook or file watcher that a repository names. The Quick check asks nothing when the project's settings could redirect the AI. Tests: `tests/project_files.rs` and `tests/quick_ask.rs`.
 - **Cite, don't quote.** Reports and tests in a project cite the transcript. The full evidence stays in the app.
 - **A broken Grace never stops work.** When Grace itself fails, the hook lets the call through, and a crash in a scan or a check ends that job with an error (`panics.rs`).

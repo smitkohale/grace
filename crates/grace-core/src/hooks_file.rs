@@ -40,6 +40,26 @@ pub(crate) fn group_hooks(group: &Value) -> impl Iterator<Item = &Value> {
     group["hooks"].as_array().into_iter().flatten()
 }
 
+/// Whether `command` has Grace's own program before `mark`, such as `hook
+/// codex`: one called `grace`, in any folder. Another program can take the
+/// same words.
+pub(crate) fn is_graces(command: &str, mark: &str) -> bool {
+    command.match_indices(mark).any(|(at, _)| {
+        let ends = command[at + mark.len()..].chars().next();
+        let program = command[..at].trim_end();
+        // Within quotes, a space belongs to the name.
+        let name = match program.strip_suffix('"') {
+            Some(quoted) => quoted.rsplit(['/', '\\', '"']).next(),
+            None => program
+                .rsplit(|c: char| c.is_whitespace() || "/\\\"".contains(c))
+                .next(),
+        };
+        let name = name.unwrap_or_default();
+        ends.is_none_or(char::is_whitespace)
+            && (name == "grace" || name.eq_ignore_ascii_case("grace.exe"))
+    })
+}
+
 /// Whether `command` starts Grace's own program: the copy in `grace_home`,
 /// or the one running now. And starts it as `asked`, such as `hook codex
 /// pre-tool-use`: a settings file can come with a project, and Grace's program
@@ -62,6 +82,11 @@ pub(crate) fn runs_grace(command: &[String], grace_home: &Path, asked: &str) -> 
     .flatten()
     .filter_map(|own| std::fs::canonicalize(own).ok())
     .any(|own| own == program)
+}
+
+/// Whether the program that `command` starts is there.
+pub(crate) fn program_is_there(command: Option<Vec<String>>) -> bool {
+    command.is_some_and(|command| Path::new(&command[0]).is_file())
 }
 
 /// A program's path in double quotes, with the characters escaped that bash

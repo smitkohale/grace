@@ -18,7 +18,7 @@ pub(crate) mod antigravity;
 use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::adapters::codex::context::{self, Missing};
 use crate::evidence::{self, InstructionLoad, RequestRef};
-use crate::keep::{Keep, Rule};
+use crate::keep::{self, Keep, Rule};
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
 use crate::{BoundaryKind, ToolId, timefmt};
 use anyhow::{Result, bail};
@@ -90,7 +90,11 @@ impl Absent {
         if loaded("AGENTS.md") {
             Absent::NotSynced
         } else if loaded("CLAUDE.md") && project.join("AGENTS.md").exists() {
-            Absent::Shadowed
+            // A link from one to the other loads the block all the same.
+            match keep::claude_is_agents(project) {
+                true => Absent::NotSynced,
+                false => Absent::Shadowed,
+            }
         } else {
             Absent::NotLoaded
         }
@@ -444,7 +448,8 @@ pub fn check_session(
         Some(project)
             if loaded.contains(&"CLAUDE.md")
                 && !loaded.contains(&"AGENTS.md")
-                && project.join("AGENTS.md").exists() =>
+                && project.join("AGENTS.md").exists()
+                && !keep::claude_is_agents(project) =>
         {
             Some(
                 "Claude Code loaded CLAUDE.md, so it skipped AGENTS.md, where Grace keeps your rules. Add a line with `@AGENTS.md` to CLAUDE.md so both load."

@@ -444,7 +444,7 @@ fn load_notes(path: &Path) -> Result<BTreeMap<String, OrderState>> {
 /// the same moment never sees half a file.
 fn save_notes(path: &Path, notes: &BTreeMap<String, OrderState>) -> Result<()> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+        files::create_own_dirs(dir)?;
     }
     files::save(path, serde_json::to_string(notes)?.as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))

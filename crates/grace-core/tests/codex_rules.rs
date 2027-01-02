@@ -1551,6 +1551,14 @@ fn repairs_the_safety_check_in_codex() {
     let new_chat = "Then start a new chat: one that's open already goes on without it.";
     assert_eq!(plan.advice.unwrap(), format!("{waits} {new_chat}"));
 
+    // Bringing a missing program back wouldn't be enough then.
+    let program = grace_core::sidecar::installed_cli(&s.hooks().grace_home);
+    fs::remove_file(&program).unwrap();
+    assert_eq!(
+        s.fix(incident).advice.unwrap(),
+        format!("{waits} {new_chat}")
+    );
+
     let settings = s.codex().join("config.toml");
     fs::write(&settings, "[features]\nhooks = false\n").unwrap();
     assert_eq!(
@@ -1565,6 +1573,7 @@ fn repairs_the_safety_check_in_codex() {
     s.logged("exec-1", Decision::Allow, &now_rfc3339());
     let plan = s.fix(incident);
     assert_eq!(plan.kind, FixKind::RepairHook);
+    // Applying it brings the program back.
     assert!(changed(&plan).is_empty());
     assert_eq!(
         plan.summary,

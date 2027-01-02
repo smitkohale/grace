@@ -182,8 +182,7 @@ impl Store {
     /// Opens (creating if needed) the database at `path` and migrates it.
     pub fn open(path: &Path) -> Result<Store> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("couldn't create {}", parent.display()))?;
+            crate::files::own_home(parent)?;
         }
         let conn = Connection::open(path)
             .with_context(|| format!("couldn't open the database at {}", path.display()))?;

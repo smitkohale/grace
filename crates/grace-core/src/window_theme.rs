@@ -26,8 +26,7 @@ pub fn remember(grace_home: &Path, dark: bool) -> Result<()> {
     if was_dark(grace_home) == Some(dark) {
         return Ok(());
     }
-    fs::create_dir_all(grace_home)
-        .with_context(|| format!("couldn't create {}", grace_home.display()))?;
+    crate::files::own_home(grace_home)?;
     let note = note(grace_home);
     fs::write(&note, if dark { "dark" } else { "light" })
         .with_context(|| format!("couldn't write {}", note.display()))

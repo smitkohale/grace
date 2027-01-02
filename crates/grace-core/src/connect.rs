@@ -4,10 +4,10 @@
 
 use crate::changes::Structural;
 use crate::files;
-use crate::keep::{self, BEGIN_PREFIX, Keep};
+use crate::keep::{self, BEGIN_PREFIX, CLAUDE_FILES, Keep};
 use anyhow::{Result, bail};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One file Grace would change, shown before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -61,18 +61,36 @@ pub fn planned(folder: &Path) -> Result<Vec<PlannedChange>> {
             structural: Some(structural),
         });
     }
-    let claude = folder.join("CLAUDE.md");
-    if let Some(text) = files::instructions(folder, "CLAUDE.md")?
-        && let Some(after) = keep::with_agents_import(&text)
-    {
-        planned.push(PlannedChange {
-            file: "CLAUDE.md".into(),
-            path: claude.display().to_string(),
-            summary: "Add @AGENTS.md to CLAUDE.md, so Claude Code also loads AGENTS.md".into(),
+    planned.extend(import_line(folder)?);
+    Ok(planned)
+}
+
+/// The line that makes a CLAUDE.md of the project import AGENTS.md, in the first
+/// one there is. `None` when one imports it already or is the same file, and
+/// without any: then Claude Code loads AGENTS.md by itself.
+fn import_line(folder: &Path) -> Result<Option<PlannedChange>> {
+    if keep::claude_is_agents(folder) {
+        return Ok(None);
+    }
+    let mut planned = None;
+    for (file, import) in CLAUDE_FILES {
+        let Some(text) = files::instructions(folder, file)? else {
+            continue;
+        };
+        let Some(after) = keep::with_import(&text, import) else {
+            return Ok(None);
+        };
+        planned.get_or_insert_with(|| PlannedChange {
+            file: file.into(),
+            path: folder
+                .join(PathBuf::from_iter(file.split('/')))
+                .display()
+                .to_string(),
+            summary: format!("Add {import} to {file}, so Claude Code also loads AGENTS.md"),
             before: Some(text),
             after,
             optional: true,
-            structural: Some(Structural::RemoveLine("@AGENTS.md".into())),
+            structural: Some(Structural::RemoveLine(import.into())),
         });
     }
     Ok(planned)

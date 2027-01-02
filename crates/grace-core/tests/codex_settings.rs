@@ -421,3 +421,27 @@ fn a_hook_that_ran_is_trusted() {
     s.ran("SessionStart", ToolId::Codex, &soon(60));
     assert_eq!(s.states(), (On, On));
 }
+
+/// Someone else's program can take the same words.
+#[test]
+fn another_programs_hook_is_not_graces() {
+    let with = |command: &str| {
+        json!({ "hooks": { "PreToolUse": [
+            { "matcher": "Bash", "hooks": [{ "type": "command", "command": command }] }
+        ] } })
+        .to_string()
+    };
+    for command in [
+        "lint-rules hook codex pre-tool-use",
+        r#"C:\Tools\"not grace.exe" hook codex pre-tool-use"#,
+    ] {
+        assert_eq!(installed(&with(command)), NONE, "{command}");
+        assert_eq!(without_grace_hooks(&with(command)).unwrap(), None);
+    }
+    for command in [
+        r#"C:\Users\"Test User"\.grace\bin\grace.exe hook codex pre-tool-use"#,
+        r#""/home/test user/.grace/bin/grace" hook codex pre-tool-use"#,
+    ] {
+        assert_eq!(installed(&with(command)), CHECK, "{command}");
+    }
+}

@@ -394,7 +394,7 @@ impl Tester<'_> {
             }
             if !resend_installed(project) {
                 failed.push(format!(
-                "Grace's re-send hook for {id} isn't in Claude Code's settings for this project any more."
+                "Grace's re-send hook for {id} isn't on in Claude Code for this project any more."
             ));
             }
         }
@@ -477,7 +477,7 @@ fn read_text(path: &Path) -> Option<String> {
 }
 
 fn resend_installed(project: &Path) -> bool {
-    claude_settings::installed_in(project).is_ok_and(|hooks| hooks.session_start_compact)
+    claude_settings::running_in(project).is_ok_and(|hooks| hooks.session_start_compact)
 }
 
 /// Whether Grace's block in AGENTS.md has the rule's line, as keep.toml words
@@ -497,8 +497,11 @@ fn agents_has(project: &Path, rule: &Rule) -> bool {
 }
 
 fn claude_imports_agents(project: &Path) -> bool {
-    read_text(&project.join("CLAUDE.md"))
-        .is_some_and(|text| keep::with_agents_import(&text).is_none())
+    keep::claude_is_agents(project)
+        || keep::CLAUDE_FILES.iter().any(|(file, import)| {
+            read_text(&project.join(file))
+                .is_some_and(|text| keep::with_import(&text, import).is_none())
+        })
 }
 
 /// Clauses as one sentence: "R1 still blocks `npm install` in Bash."

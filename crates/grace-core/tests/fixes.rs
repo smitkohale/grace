@@ -216,6 +216,30 @@ fn never_loaded_gets_connected() {
 }
 
 #[test]
+fn never_loaded_is_fixed_in_the_claude_folder_too() {
+    let (mut s, id) = incident_from(
+        "verdict_never_loaded.jsonl",
+        &[("R1", R1, Some(npm(false)))],
+    );
+    for change in grace_core::connect::planned(&s.project).unwrap() {
+        fs::write(&change.path, &change.after).unwrap();
+    }
+    // AGENTS.md has it, and that chat didn't load AGENTS.md.
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
+    assert_eq!(plan.kind, FixKind::Advice);
+    let advice = plan.advice.unwrap();
+    assert!(advice.contains("didn't load AGENTS.md"), "{advice}");
+
+    fs::create_dir_all(s.project.join(".claude")).unwrap();
+    fs::write(s.project.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
+    assert_eq!(plan.kind, FixKind::Connect);
+    assert!(planned_files(&plan).contains(&".claude/CLAUDE.md".into()));
+    assert!(plan.expect.claude_imports_agents);
+    apply_then_undo(&mut s, id);
+}
+
+#[test]
 fn lost_at_a_context_change_gets_pinned_and_resent() {
     let (mut s, id) = incident_from(
         "verdict_lost_compaction.jsonl",
@@ -684,6 +708,7 @@ fn saved_tests_run_when_something_changed_and_once_a_day() {
     for (file, text) in [
         ("CLAUDE.md", "Be kind."),
         ("AGENTS.md", "Be kind."),
+        (".claude/CLAUDE.md", "Be kind."),
         (".claude/settings.local.json", "{}"),
         ("../.codex/hooks.json", "{}"),
     ] {
@@ -698,6 +723,10 @@ fn saved_tests_run_when_something_changed_and_once_a_day() {
         assert_ne!(at(), soon, "{file}");
         s.checked_at(&soon);
     }
+    // The program that the hooks run.
+    fs::remove_file(grace_core::sidecar::installed_cli(&s.grace_home)).unwrap();
+    s.check_saved();
+    assert_ne!(at(), soon, "the program is gone");
     s.checked_at("2026-11-01T00:00:00.000Z");
     s.check_saved();
     assert!(at() > soon);

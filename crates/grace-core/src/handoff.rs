@@ -10,7 +10,7 @@ use crate::adapters::codex::context;
 use crate::connect::{self, PlannedChange};
 use crate::discover::DiscoveryEnv;
 use crate::fixes::{self, AppliedSwitch, SwitchPlan};
-use crate::keep::{self, Keep, Rule};
+use crate::keep::{self, CLAUDE_FILES, Keep, Rule};
 use crate::manifest::{self, Absent, Check, Cleaned, Delivery, Status};
 use crate::open_in::{self, App, Opening};
 use crate::resume::{self, Card};
@@ -312,9 +312,15 @@ impl Loaded {
             return Loaded::Antigravity(files);
         }
         let file = |name: &str| planned(name).or_else(|| files::readable(&folder.join(name)));
-        let mut files = Vec::from_iter(file("CLAUDE.md"));
-        let imports = |text: &String| keep::with_agents_import(text).is_none();
-        if files.iter().all(imports) {
+        let mut files = Vec::new();
+        let mut imports = keep::claude_is_agents(folder);
+        for (name, import) in CLAUDE_FILES {
+            if let Some(text) = file(name) {
+                imports |= keep::with_import(&text, import).is_none();
+                files.push(text);
+            }
+        }
+        if files.is_empty() || imports {
             files.extend(file("AGENTS.md"));
         }
         Loaded::ClaudeCode(files)

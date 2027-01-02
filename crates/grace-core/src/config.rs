@@ -102,8 +102,7 @@ impl Config {
 
     /// Saves settings, keeping everything else in the file as it was.
     pub fn save(&self, grace_home: &Path) -> Result<()> {
-        std::fs::create_dir_all(grace_home)
-            .with_context(|| format!("couldn't create {}", grace_home.display()))?;
+        files::own_home(grace_home)?;
         let path = Self::path(grace_home);
         let existing = files::text(&path)?;
         let mut doc: DocumentMut = match &existing {

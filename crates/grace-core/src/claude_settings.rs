@@ -1,7 +1,7 @@
 //! Grace's hook entries in Claude Code's `.claude/settings.local.json`
 //! (design §6). Claude Code reads hooks from there, in the desktop app too,
 //! and the file stays on this computer: Grace's entries name its own copy of
-//! the CLI. Grace's entries are the ones whose command runs `hook
+//! the CLI. Grace's entries are the ones whose command runs `grace hook
 //! claude-code`. Everything else in the file stays as it was, in its order
 //! and layout.
 
@@ -11,7 +11,9 @@ use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
 use crate::files;
 use crate::hook::{self, SelfTestResult};
-use crate::hooks_file::{self, Style, command, group_hooks, read_text, runs_grace, split_command};
+use crate::hooks_file::{
+    self, Style, command, group_hooks, program_is_there, read_text, runs_grace, split_command,
+};
 use crate::keep::{self, Rule};
 use crate::process;
 use anyhow::Result;
@@ -197,6 +199,11 @@ pub fn without_grace_hooks(current: &str) -> Result<Option<String>> {
 /// Grace's hooks in the settings as they are. Nothing for a file Grace
 /// can't read.
 pub fn installed(current: &str) -> HookPlan {
+    installed_as(current, is_graces)
+}
+
+/// The hooks that `own` takes for Grace's.
+fn installed_as(current: &str, own: impl Fn(&Value) -> bool) -> HookPlan {
     let mut plan = HookPlan::default();
     let Ok(root) = parse(Some(current)) else {
         return plan;
@@ -205,7 +212,7 @@ pub fn installed(current: &str) -> HookPlan {
         let matcher = group["matcher"].as_str().unwrap_or_default();
         let runs = |argument: &str| {
             group_hooks(&group)
-                .any(|hook| is_graces(hook) && command(hook).is_some_and(|c| c.ends_with(argument)))
+                .any(|hook| own(hook) && command(hook).is_some_and(|c| c.ends_with(argument)))
         };
         match event.as_str() {
             "PreToolUse" if runs("pre-tool-use") => plan.pre_tool_use = Some(matcher.into()),
@@ -224,6 +231,16 @@ pub fn installed(current: &str) -> HookPlan {
 pub fn installed_in(project: &Path) -> Result<HookPlan> {
     let current = read_text(&settings_path(project))?;
     Ok(current.as_deref().map(installed).unwrap_or_default())
+}
+
+/// Those of them that work, because the program they name is there.
+pub fn running_in(project: &Path) -> Result<HookPlan> {
+    let current = read_text(&settings_path(project))?;
+    let works =
+        |hook: &Value| is_graces(hook) && program_is_there(command(hook).and_then(split_command));
+    Ok(current
+        .map(|current| installed_as(&current, works))
+        .unwrap_or_default())
 }
 
 /// Grace's PreToolUse hook in the settings, as Claude Code would run it.
@@ -392,7 +409,7 @@ fn parse(current: Option<&str>) -> Result<Map<String, Value>> {
 }
 
 fn is_graces(hook: &Value) -> bool {
-    command(hook).is_some_and(|command| command.contains(MARK))
+    command(hook).is_some_and(|command| hooks_file::is_graces(command, MARK))
 }
 
 /// Every group holding one of Grace's hooks, with its event, in file order.

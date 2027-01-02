@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime};
 
 const NAME: &str = if cfg!(windows) { "grace.exe" } else { "grace" };
 
+type Rename<'r> = &'r dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
 /// `~/.grace/bin/grace` (`grace.exe` on Windows).
 pub fn installed_cli(grace_home: &Path) -> PathBuf {
     grace_home.join("bin").join(NAME)
@@ -22,11 +24,12 @@ pub fn bundled(app_exe: &Path) -> Option<PathBuf> {
     cli.is_file().then_some(cli)
 }
 
-/// Updates [`installed_cli`] from `source` when a copy is there already, as
-/// after the app updates, and returns where it is. `None` when there's no
-/// copy: Grace makes one the first time a hook needs it.
+/// Updates [`installed_cli`] from `source`, as after the app updates, and
+/// returns where it is. A copy that went missing comes back. `None` when there
+/// never was one: Grace makes it, and its folder, the first time a hook needs
+/// it.
 pub fn refresh(source: &Path, grace_home: &Path) -> Result<Option<PathBuf>> {
-    if !installed_cli(grace_home).is_file() {
+    if !grace_home.join("bin").is_dir() {
         return Ok(None);
     }
     install(source, grace_home).map(Some)
@@ -41,7 +44,7 @@ pub fn refresh(source: &Path, grace_home: &Path) -> Result<Option<PathBuf>> {
 pub fn install(source: &Path, grace_home: &Path) -> Result<PathBuf> {
     let target = installed_cli(grace_home);
     let bin = grace_home.join("bin");
-    fs::create_dir_all(&bin).with_context(|| format!("couldn't create {}", bin.display()))?;
+    crate::files::create_own_dirs(&bin)?;
     clear_leftovers(&bin);
     if same_bytes(source, &target)? {
         return Ok(target);
@@ -56,19 +59,42 @@ pub fn install(source: &Path, grace_home: &Path) -> Result<PathBuf> {
         return Err(err)
             .with_context(|| format!("couldn't copy {} to {}", source.display(), bin.display()));
     }
-    if cfg!(windows) && target.exists() {
-        let aside = bin.join(format!("grace.old-{stamp}.exe"));
-        if let Err(err) = fs::rename(&target, &aside) {
-            let _ = fs::remove_file(&fresh);
-            return Err(err).with_context(|| format!("couldn't move {} aside", target.display()));
-        }
-    }
-    if let Err(err) = fs::rename(&fresh, &target) {
+    let aside =
+        (cfg!(windows) && target.exists()).then(|| bin.join(format!("grace.old-{stamp}.exe")));
+    if let Err(err) = swap(&fresh, &target, aside.as_deref(), &|from, to| {
+        fs::rename(from, to)
+    }) {
         let _ = fs::remove_file(&fresh);
-        return Err(err).with_context(|| format!("couldn't put {} in place", target.display()));
+        return Err(err);
     }
     clear_leftovers(&bin);
     Ok(target)
+}
+
+/// Puts `fresh` in `target`'s place, with the one there moved `aside` first,
+/// and back again when that fails: the hooks need one to run.
+fn swap(fresh: &Path, target: &Path, aside: Option<&Path>, rename: Rename) -> Result<()> {
+    if let Some(aside) = aside {
+        patiently(|| rename(target, aside))
+            .with_context(|| format!("couldn't move {} aside", target.display()))?;
+    }
+    let placed = patiently(|| rename(fresh, target));
+    if let (Err(_), Some(aside)) = (&placed, aside) {
+        let _ = patiently(|| rename(aside, target));
+    }
+    placed.with_context(|| format!("couldn't put {} in place", target.display()))
+}
+
+/// Tries a few times within a second: on Windows, a virus scanner can have a
+/// new file open for a moment.
+fn patiently(act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for wait in [50, 150, 300] {
+        if act().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+    }
+    act()
 }
 
 fn same_bytes(source: &Path, target: &Path) -> Result<bool> {
@@ -110,5 +136,40 @@ fn clear_leftovers(bin: &Path) {
         if name.starts_with("grace.old-") || stale {
             let _ = fs::remove_file(file.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::io::ErrorKind;
+
+    /// A swap in which putting the new copy in place fails `times` times, as
+    /// when a virus scanner has it open: what it says, and what's there after.
+    fn swapped(times: u32) -> (Result<()>, Option<Vec<u8>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let [fresh, target, aside] = ["new", "grace", "old"].map(|name| dir.path().join(name));
+        fs::write(&fresh, "new").unwrap();
+        fs::write(&target, "old").unwrap();
+        let left = Cell::new(times);
+        let done = swap(&fresh, &target, Some(&aside), &|from, to| {
+            if from == fresh && left.get() > 0 {
+                left.set(left.get() - 1);
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            fs::rename(from, to)
+        });
+        (done, fs::read(&target).ok())
+    }
+
+    #[test]
+    fn a_swap_tries_again_and_else_keeps_the_old_copy() {
+        let (done, there) = swapped(2);
+        assert!(done.is_ok());
+        assert_eq!(there.unwrap(), b"new");
+        let (done, there) = swapped(u32::MAX);
+        assert!(done.is_err());
+        assert_eq!(there.expect("the old copy is back"), b"old");
     }
 }

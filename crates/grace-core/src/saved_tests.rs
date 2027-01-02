@@ -140,17 +140,18 @@ fn saved(store: &Store, project_path: &str) -> Result<Vec<Saved>> {
 }
 
 /// Stands for everything the project's tests rest on, besides themselves: its
-/// rules, and the AIs' settings.
+/// rules, the AIs' settings, and whether the hooks' program is there.
 fn around(project: &Path, hooks: &Hooks) -> String {
-    let files = [
+    let mut files = vec![
         keep::Keep::path_for(project),
         project.join("AGENTS.md"),
-        project.join("CLAUDE.md"),
         claude_settings::settings_path(project),
         codex_settings::hooks_path(&hooks.codex_home),
     ];
+    files.extend(keep::CLAUDE_FILES.map(|(file, _)| project.join(file)));
     let texts: Vec<_> = files.iter().map(|path| files::readable(path)).collect();
-    fnv1a64(format!("{texts:?}\n{:?}", hooks.states_in_codex()).as_bytes())
+    let (codex, gone) = (hooks.states_in_codex(), hooks.program_is_missing());
+    fnv1a64(format!("{texts:?}\n{codex:?}\n{gone}").as_bytes())
 }
 
 /// The project's saved tests that failed at the last check, without the ones

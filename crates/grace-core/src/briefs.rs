@@ -133,7 +133,8 @@ pub fn apply(
     now_ms: i64,
 ) -> Result<AppliedSwitch> {
     let plan = plan(store, hooks, project, on)?;
-    if plan.on && !plan.changes.is_empty() {
+    // Also when the settings have the hook already: its program can be gone.
+    if plan.on {
         hooks.install_program()?;
     }
     let applied = fixes::apply_switch(store, &hooks.grace_home, &project.path, plan, files)?;
@@ -202,7 +203,7 @@ pub fn read(grace_home: &Path, folder: &Path) -> Result<Option<String>> {
 pub fn write(grace_home: &Path, folder: &Path, text: &str) -> Result<PathBuf> {
     let path = file(grace_home, folder);
     let dir = dir(grace_home);
-    fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    files::create_own_dirs(&dir)?;
     files::save(&path, text.as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))?;
     Ok(path)

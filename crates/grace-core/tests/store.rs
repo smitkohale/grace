@@ -349,3 +349,31 @@ fn keeps_each_sessions_latest_tasks_and_its_edits() {
     assert!(store.session_tasks(id).unwrap().is_empty());
     assert!(store.session_edits(id).unwrap().is_empty());
 }
+
+/// Grace's folder holds what the person and their AIs wrote, so it's theirs
+/// alone, also where one is there already.
+#[cfg(unix)]
+#[test]
+fn graces_folder_is_the_persons_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let rights =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let home = dir.path().join("new");
+    Store::open(&home.join("grace.db")).unwrap();
+    assert_eq!(rights(&home), 0o700);
+
+    std::fs::set_permissions(&home, PermissionsExt::from_mode(0o755)).unwrap();
+    Store::open(&home.join("grace.db")).unwrap();
+    assert_eq!(rights(&home), 0o700);
+
+    // Something else can need the folder before the database is there.
+    let home = dir.path().join("config first");
+    grace_core::config::Config::default().save(&home).unwrap();
+    assert_eq!(rights(&home), 0o700);
+    let cli = dir.path().join("grace");
+    std::fs::write(&cli, "grace").unwrap();
+    let home = dir.path().join("hooks first");
+    grace_core::sidecar::install(&cli, &home).unwrap();
+    assert_eq!(rights(&home), 0o700);
+}
