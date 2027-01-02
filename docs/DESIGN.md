@@ -127,7 +127,8 @@ Grace's engine is sophisticated. Users should never feel that.
 - **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Overridden, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
 - **Show evidence** expands the transcript lines, read from the person's own transcript.
 - Under the timeline, a quiet button, **Find the moment** (M8). Once it's found, its sentence stands there and the moment is marked in the timeline. Only for Claude Code, because the others don't keep what they sent.
-- After a fix, small print: "I saved a test so this can't come back silently.", and Undo.
+- After a fix, small print: "I saved a check, and I'll tell you if this happens again.", and Undo.
+- When that check fails, the page says what isn't so any more and names its file. **Fix it** is offered again. **It's fine like this** ends the alert.
 
 ### Ask Grace (drawer)
 - Available from every screen, from the button at the top of the sidebar or with Ctrl or Cmd and K. Escape closes it. It's a column beside the page on wide windows and lies over it on narrow ones, and it stays open while the person looks at a source.
@@ -180,6 +181,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
 - From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 - From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks for Safe stop: "Claude Code asks you for Safe stop".
+- When checks saved with a fix fail, one for all of them: "R1 could be broken again", or "2 fixes don't hold any more". Not again with each scan.
 - From M8, one when looking for a moment ends, unless Grace's window is in front or the person stopped it.
 
 ### Browser extension popup (M6)

@@ -22,6 +22,10 @@ pub fn session(id: i64) -> String {
     format!("/sessions/{id}")
 }
 
+pub fn problem(id: i64) -> String {
+    format!("/problems/{id}")
+}
+
 pub fn moment(problem: i64) -> String {
     format!("/problems/{problem}/moment")
 }
@@ -30,7 +34,7 @@ pub fn moment(problem: i64) -> String {
 /// one, or else to the list of them.
 pub fn problems(new: &[NewIncident]) -> String {
     match new {
-        [one] => format!("/problems/{}", one.id),
+        [one] => problem(one.id),
         _ => "/problems".into(),
     }
 }

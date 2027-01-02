@@ -333,7 +333,8 @@ fn own_hook(codex_home: &Path, hook: &Hook, grace_home: &Path) -> Result<OwnHook
     let Some((matcher, command)) = own else {
         return Ok(Err("Grace's hook isn't in Codex's settings.".into()));
     };
-    let command = split(command).filter(|command| runs_grace(command, grace_home));
+    let asked = format!("{MARK} {}", hook.argument);
+    let command = split(command).filter(|command| runs_grace(command, grace_home, &asked));
     Ok(command
         .map(|command| (matcher.map(str::to_string), command))
         .ok_or_else(|| {

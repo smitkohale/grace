@@ -946,7 +946,7 @@ mod tests {
 
     #[test]
     fn a_database_from_m5_or_m7_goes_up_to_the_newest_and_keeps_what_it_had() {
-        for from in [10, 12] {
+        for from in [10, 12, 13] {
             goes_up(from);
         }
     }
@@ -990,6 +990,7 @@ mod tests {
             "quick_checks",
             "moment_runs",
             "moments",
+            "saved_tests",
         ] {
             assert!(schema.iter().any(|(name, _)| name == table), "{table}");
         }

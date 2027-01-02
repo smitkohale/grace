@@ -21,6 +21,7 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - **Experimental, not tried in the real app:** blocks in Antigravity, and letting it ask Grace.
 - **Notifications open the page they're about** when you click them, or when you open Grace within five minutes.
 - **A user guide** in everyday words, in [`docs/guide/`](docs/guide/README.md).
+- **Grace checks her own fixes:** after she fixes a problem, she looks by herself whether the fix still holds. If it doesn't, she tells you once, and you can fix it again from there.
 - **CLI:** `grace pack`, `grace proxy ollama`, `grace memory`, `grace quick-check`, `grace safe-stop`, `grace checkpoints`, `grace moment` and `grace scoreboard`.
 
 ### Changed
@@ -33,6 +34,7 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - "From your projects" counted hand-offs that nobody had answered, counted some for the wrong AI, and counted context changes twice in some older Codex chats.
 - A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
 - Passwords in quotes inside a tool call weren't always hidden.
+- Grace's test of her own safety check is stricter about what it starts.
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
 
 ## Not released yet: Ask Grace and Suggest an AI

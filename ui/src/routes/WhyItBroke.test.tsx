@@ -18,6 +18,7 @@ vi.mock("../lib/api", async (importOriginal) => {
       applyFix: vi.fn(),
       saveReport: vi.fn(),
       undoGroup: vi.fn(),
+      testIsFine: vi.fn(),
       hooks: vi.fn(),
     },
   };
@@ -79,6 +80,7 @@ function incident(changes: Partial<Incident> = {}): Incident {
     confidence: "high",
     confidence_reasons: [],
     citations: [],
+    failed_test: null,
     ...changes,
   };
 }
@@ -178,7 +180,7 @@ describe("Why it broke", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
     await waitFor(() => expect(api.applyFix).toHaveBeenCalledWith(2, { files: [".gitignore"] }));
     expect(
-      await screen.findByText("I saved a test so this can't come back silently."),
+      await screen.findByText("I saved a check, and I'll tell you if this happens again."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(api.undoGroup).toHaveBeenCalledWith(7));
@@ -198,10 +200,45 @@ describe("Why it broke", () => {
     show();
     expect(await screen.findByText("Fixed.")).toBeInTheDocument();
     expect(
-      screen.getByText("I saved a test so this can't come back silently."),
+      screen.getByText("I saved a check, and I'll tell you if this happens again."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
     expect(api.fixPreview).not.toHaveBeenCalled();
+  });
+
+  const again = {
+    fix_group: 7,
+    row: { ...incident().row, state: "fixed" as const },
+    failed_test: {
+      file: ".grace/tests/2026-11-30-R1.toml",
+      message: "R1 no longer blocks `npm install` in Bash.",
+    },
+  };
+
+  it("offers Fix it again when its saved check fails, and names the file", async () => {
+    current = incident(again);
+    show();
+    expect(
+      await screen.findByText("R1 no longer blocks `npm install` in Bash."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The check is in .grace/tests/2026-11-30-R1.toml."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Fixed.")).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Fix it" }));
+    expect(await screen.findByText("Fixed.")).toBeInTheDocument();
+  });
+
+  it("leaves it when the person says it's fine", async () => {
+    current = incident(again);
+    vi.mocked(api.testIsFine).mockImplementation(async () => {
+      current = incident({ ...again, failed_test: null });
+      return current;
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "It's fine like this" }));
+    expect(await screen.findByText("Fixed.")).toBeInTheDocument();
+    expect(api.testIsFine).toHaveBeenCalledWith(2);
   });
 
   it("lets people word an Overridden decision themselves", async () => {

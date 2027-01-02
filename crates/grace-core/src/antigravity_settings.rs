@@ -177,7 +177,7 @@ pub fn self_test(
     let command = own["PreToolUse"][0]["hooks"][0]["command"].as_str();
     let installed = match command.map(codex_settings::split) {
         None => Err("Grace's hook isn't in Antigravity's settings.".to_string()),
-        Some(words) => words.filter(|words| runs_grace(words, grace_home)).ok_or_else(|| {
+        Some(words) => words.filter(|words| runs_grace(words, grace_home, &format!("{MARK} pre-tool-use"))).ok_or_else(|| {
             "Antigravity's settings run another program as Grace's hook, so Grace didn't run it."
                 .to_string()
         }),

@@ -51,7 +51,12 @@ function withCode(text: string): ReactNode {
 /** Why a rule broke (DESIGN §3): the sentence, the verdict, the moment, and one fix. */
 export function WhyItBroke({ id }: { id: number }) {
   usePageTitle(t.why.pageTitle);
-  const incident = useQuery({ queryKey: ["incident", id], queryFn: () => api.incident(id) });
+  const incident = useQuery({
+    queryKey: ["incident", id],
+    queryFn: () => api.incident(id),
+    // An alert can lead here just after the page showed the problem as fixed.
+    staleTime: 0,
+  });
   const notFound = incident.error instanceof ApiError && incident.error.status === 404;
 
   return (
@@ -208,7 +213,9 @@ function FixPanel({ incident }: { incident: Incident }) {
   const [, navigate] = useLocation();
   const decisionId = useId();
   const id = incident.row.id;
-  const group = incident.row.state === "fixed" ? incident.fix_group : null;
+  // A fix that no longer holds can be made again.
+  const failed = incident.row.state === "fixed" ? incident.failed_test : null;
+  const group = incident.row.state === "fixed" && !failed ? incident.fix_group : null;
   const [skipped, setSkipped] = useState<string[]>([]);
   const [decision, setDecision] = useState<string | null>(null);
   const [applied, setApplied] = useState<AppliedFix | null>(null);
@@ -234,6 +241,7 @@ function FixPanel({ incident }: { incident: Incident }) {
       ["changes"],
       ["change-groups"],
       ["project"],
+      ["home"],
     ]) {
       await queryClient.invalidateQueries({ queryKey });
     }
@@ -261,6 +269,10 @@ function FixPanel({ incident }: { incident: Incident }) {
       setUndone(true);
       await refresh();
     },
+  });
+  const fine = useMutation({
+    mutationFn: () => api.testIsFine(id),
+    onSuccess: refresh,
   });
   const save = useMutation({
     mutationFn: () => api.saveReport(id),
@@ -305,6 +317,21 @@ function FixPanel({ incident }: { incident: Incident }) {
   return (
     <div className="mt-3 space-y-4">
       {undone && <p role="status">{t.why.undone}</p>}
+      {failed && (
+        <Card className="space-y-2 px-4 py-3">
+          <p className="font-medium">{t.why.testFailed}</p>
+          <p className="break-words">{failed.message}</p>
+          <p className="text-sm break-words text-muted">{t.why.testFile(failed.file)}</p>
+          <Button variant="ghost" onClick={() => fine.mutate()} disabled={fine.isPending}>
+            {t.why.testFine}
+          </Button>
+          {fine.isError && (
+            <p role="alert" className="text-coral">
+              {errorMessage(fine.error, t.why.testFineError)}
+            </p>
+          )}
+        </Card>
+      )}
       {preview.isPending && <Skeleton className="h-24" />}
       {preview.isError && (
         <p role="alert" className="text-coral">

@@ -514,6 +514,15 @@ Two tests were wrong, not Grace:
 - **The question about a cloud model** failed once on GitHub. The page takes a press in the first 0.6 s after a question goes for a double-click, and the test was that quick. It waits now.
 - **Safe stop on a network share** failed on the maintainer's computer, where git doesn't trust such a folder. There the test now checks that Grace says so and changes nothing.
 
+## Saved tests run by themselves (2027-01-02)
+
+On `claude/saved-tests`. Why it broke promised that a problem "can't come back silently", but only `grace test` ran the tests. Now the app does, and tells when one fails (spec §8.3).
+
+- **Only tests that Grace saved on this computer run.** One that came with a project, also from a teammate, doesn't: `grace test` still runs it.
+- **Found on the way, and fixed:** the hook's self-test starts Grace's own program only as the hook now.
+- **Database:** migration 14.
+- **Left:** seeing the notification on a real computer.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.

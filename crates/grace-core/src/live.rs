@@ -9,7 +9,8 @@ use crate::keep::Rule;
 use crate::manifest::{self, Check, Status};
 use crate::store::{Store, project_name};
 use crate::{
-    BoundaryKind, Redactor, ToolId, briefs, handoff, listed, memory_watch, pages, scan, timefmt,
+    BoundaryKind, Redactor, ToolId, briefs, handoff, listed, memory_watch, pages, saved_tests,
+    scan, timefmt,
 };
 use anyhow::{Context, Result, bail};
 use notify::{RecursiveMode, Watcher as _};
@@ -70,6 +71,8 @@ pub struct Found {
     pub incidents: Vec<NewIncident>,
     /// Memories that go against a rule or a decision.
     pub memories: Vec<memory_watch::NewFinding>,
+    /// Tests saved with a fix that no longer hold.
+    pub tests: Vec<saved_tests::NewFailure>,
 }
 
 /// Reads new session data, re-checks rules and looks for broken ones, adding
@@ -92,6 +95,8 @@ pub fn check(
     }
     found.memories = memory_watch::check_or_log(store, config, env);
     briefs::refresh_or_log(store, &env.grace_home);
+    saved_tests::check_or_log(store, config, env);
+    found.tests = saved_tests::untold(store)?;
     if !report.unread.is_empty() {
         let unread: Vec<String> = report.unread.iter().map(ToString::to_string).collect();
         bail!("couldn't read {}", unread.join("; "));

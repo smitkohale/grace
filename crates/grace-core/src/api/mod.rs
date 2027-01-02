@@ -288,6 +288,10 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
             "/api/incidents/{id}/fix",
             get(incidents::fix_preview).post(incidents::fix_apply),
         )
+        .route(
+            "/api/incidents/{id}/test/fine",
+            post(incidents::test_is_fine),
+        )
         .route("/api/incidents/{id}/report", post(incidents::save_report))
         .merge(safe_stop::routes())
         .merge(moment::routes())
@@ -541,6 +545,7 @@ fn run_scan(state: &AppState) {
         });
         crate::memory_watch::check_or_log(&store, &config, &state.opts.discovery);
         crate::briefs::refresh_or_log(&store, &state.opts.grace_home);
+        crate::saved_tests::check_or_log(&store, &config, &state.opts.discovery);
         Ok((report, found))
     });
     let mut job = state.job();

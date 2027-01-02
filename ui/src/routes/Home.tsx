@@ -255,6 +255,12 @@ function look(item: NeedsALook): { key: string; href: string; text: string } {
         href: `/projects/${item.project_id}`,
         text: t.memory.look(t.memory.sources[item.source], item.rules, item.project),
       };
+    case "saved_test":
+      return {
+        key: `saved-test-${item.incident_id}`,
+        href: `/problems/${item.incident_id}`,
+        text: t.why.testLook(item.rule_id, item.project, item.file),
+      };
     case "safe_stop":
       return {
         key: `safe-stop-${item.project_id}`,
