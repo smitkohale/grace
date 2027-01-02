@@ -139,6 +139,9 @@ test("a cloud model waits for your yes, and no keeps it here", async ({ page, re
 
   await section.getByRole("button", { name: /^Ask me again/ }).press("Enter");
   const again = chat(request, "big:cloud", "And now?");
+  // For 0.6 s after an answered question goes, a press counts as its double-click.
+  await expect(question).toBeVisible();
+  await page.waitForTimeout(700);
   await question.getByRole("button", { name: /^Let it go/ }).press("Enter");
   expect((await again).ok()).toBe(true);
   expect(asked).toEqual(["big:cloud"]);
