@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** everything up to M9 is built, and on `main` since 2027-01-02: M6 (Everywhere), M7 (Safety), M8 (Find the moment) and M9 (the Scoreboard, and Antigravity), with their screens (pull requests 17 and 18), the security review's fixes (20), and six smaller pieces (19, "The six pieces"). Next: try it all on the maintainer's Windows computer (Queue item 12), and fix what that shows. The engine parts of M6 to M8 are on `main` since 2027-01-01 (pull request 14), and the browser extension's store package since 2027-01-02 (pull request 16). Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2027-01-02. Six finished pieces were joined ("The six pieces"), and everything that was ready went into `main`. Before it, the same day: M8's screen was built, and fitted to the other screens ("M8's screen"). Before it, the same day: Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2027-01-02. Grace's words became plainer, and the same everywhere ("Plainer words"). Before it, the same day: Six finished pieces were joined ("The six pieces"), and everything that was ready went into `main`. Before it, the same day: M8's screen was built, and fitted to the other screens ("M8's screen"). Before it, the same day: Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -514,6 +514,33 @@ Two tests were wrong, not Grace:
 - **The question about a cloud model** failed once on GitHub. The page takes a press in the first 0.6 s after a question goes for a double-click, and the test was that quick. It waits now.
 - **Safe stop on a network share** failed on the maintainer's computer, where git doesn't trust such a folder. There the test now checks that Grace says so and changes nothing.
 
+## Plainer words (2027-01-02)
+
+The maintainer said yes to five new names and about 40 smaller changes, so that someone who has never programmed understands Grace. One idea has one word now, in the app, the tray, notifications, the guide with its pictures, the browser extension and what the CLI prints. The tables are in `docs/DESIGN.md`, section 4.
+
+| Before | Now |
+|---|---|
+| Session | Chat |
+| Connections | Settings. Its setup button says "Add my rules" |
+| Safe stop, checkpoint | Save points. The switch says "Keep a way back" |
+| Hand-off | "Continue in…", "Moving to Codex", "Moved to Codex", "Lost when you moved to Codex" |
+| Compaction, context change | "Chat summarised", "when the chat changed" |
+| Turn | Message: one of yours, with the AI's work on it |
+| Pinned | Important |
+
+- **What keeps its name:** commands and flags, the API, code, files, the database, and what an AI reads. So the code, the specs and this file still say session, checkpoint, hand-off and pinned.
+- **An old word can't come back:** `ui/src/strings/en.test.ts` fails when one is in `en.ts`. Nothing checks the Rust texts for it.
+- **Different from the list, because the code says so (R14):**
+  - Important rules don't go first in a move to another AI: all rules go. They go first where there isn't room for all, such as in a Quick check, so the switch says that.
+  - There's no tray entry yet to copy text for a web chat. DESIGN.md names it "Copy project info for…", as still to come.
+  - Grace stores one reason for a save point that you made and for one from when an AI asked for help. It says "You made it, or an AI asked you to step in".
+  - In Codex, "so it can ask me first" is only true for blocks. For the note it's "so it can ask me for the note".
+  - A model can read more at once in two places, Ollama's settings or the app that sent the chat. Grace names the one that's true.
+- **Sentences that are stored stay as they were:** problems and changes that Grace wrote down before the update. Chats from 0.3.0 are read again after it, so their events get the new words. Where a build of `main` has read a chat already, that chat's events keep the old ones.
+- **At 320 px and in dark,** every page that changed was looked at. Five places were too tight and have room now.
+- **Checked:** every check in AGENTS.md on Linux, except `cargo deny`, which GitHub runs. That's 1,269 Rust tests, 355 UI tests and 67 end-to-end tests, and 64 tests and 12 browser tests of the extension.
+- **Not seen yet:** the tray and the notifications on a real computer. The Windows try-out shows them, and its steps have the new names.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.
@@ -545,8 +572,8 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 12. Try everything from M6 to M9 on Windows. Follow `docs/plans/windows-tryout.md`: the kit in `scripts/tryout/` makes the throwaway folder. An agent does steps 1 to 7 alone, 8 to 18 take the maintainer about an hour, and the rest is optional. Copy `~/.grace` before the first update of the real Grace. Below is the whole list, also what the try-out leaves for later. **(M)** marks what only the maintainer can do: it needs their accounts, their own chats, or a yes because it costs money or sends something. An agent can do the rest on that computer.
 
     **Look and click**
-    1. Every new page with a screen reader (Narrator), and in the desktop window itself: Quick check, Safe stop, the Scoreboard, Connections, and the text for web chats.
-    2. A notification, clicked with the window open and then closed: does it open the page it's about? Also one about a memory, and one when an AI asks for Safe stop.
+    1. Every new page with a screen reader (Narrator), and in the desktop window itself: Quick check, Save points, the Scoreboard, Settings, and the text for web chats.
+    2. A notification, clicked with the window open and then closed: does it open the page it's about? Also one about a memory, and one when an AI asks you to step in.
     3. The text for ChatGPT, Claude and Gemini: copy it and paste it there. Does its size suit them? **(M)**
     4. Pair the browser extension in Chrome or Edge, then the 15 minutes of steps in `extension/README.md` on the real three sites, signed in. Does it find every message, does a long text go in whole, and does Ctrl+Z take out only that? **(M)**
     5. The Scoreboard with your own chats: do the numbers look right, and does each lead to the right line? **(M)**
@@ -558,7 +585,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
     7. The ten steps in `docs/plans/m7-windows-by-hand.md` (about 40 minutes), most of them in the try-out. GitHub's Windows computer tests the rest of what stood here as 7 to 12. **(M, yes)**
 
     **Antigravity**
-    13. Turn it on in Connections. Do the chats, projects, times and first requests look right? Are helper chats missing, as they should be? Keep a chat busy while Grace scans: nothing should go wrong in either. **(M)**
+    13. Turn it on in Settings. Do the chats, projects, times and first requests look right? Are helper chats missing, as they should be? Keep a chat busy while Grace scans: nothing should go wrong in either. **(M)**
     14. A small made-up project with an `AGENTS.md` and two rules, and one chat: the Rules tab should say that both arrived. Look at how the rules stand in the request. Then ask for something a rule forbids: does Why it broke name the right step? **(M)**
     15. Turn on the hook with Fix it or `grace hook add antigravity`, in the app and in `agy`. Does it refuse a blocked command? Does the note show up in a new chat, once? Is `{}` accepted as an answer? **(M)**
     16. Let Antigravity ask Grace: does `grace mcp antigravity` start in the project's folder? And **Continue in Antigravity**, with the note pasted by hand: does the page say what arrived? **(M)**
