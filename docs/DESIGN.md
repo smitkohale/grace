@@ -69,8 +69,9 @@ Grace's engine is sophisticated. Users should never feel that.
 - Grace greets the user with today's status: "All rules reached your AIs today." or "1 thing needs a look.", with each thing named and linked to where to look. She promises only what was checked: with no rules checked today she says "Nothing needs a look today."
 - One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". Uncommitted changes appear a moment after the card, since git can be slow.
 - Each card ends with one **Next step**, and a link to act on it: "Look at why R1 broke", "Carry on with “Add the tea list”.", "Review the 3 uncommitted files, then commit them.", or "Pick up from what you last asked".
-- Buttons: **Open project**, and from M4 **Continue in…**: the other AI on this computer that Grace can read (Codex after Claude Code, and the other way round; ChatGPT, Claude and Gemini join in M6). It's the project page's main button too.
+- Buttons: **Open project**, and from M4 **Continue in…**: the other AI on this computer that Grace can read (Codex after Claude Code, and the other way round; ChatGPT, Claude and Gemini have a link below it, since M6). It's the project page's main button too.
 - A hand-off that lost rules is one of the things that need a look: "R1 didn't make it to Codex after the hand-off in Maple & Moss."
+- An AI's memory that goes against a rule is one of them too, when Grace is sure (M7): "Claude Code's memory goes against R1 in Maple & Moss." It leads to the Rules tab. So is an AI that asked for Safe stop.
 - When there's an AI on this computer that Grace doesn't read yet, one line offers it: "I found Codex on this computer. Shall I read its sessions too?", with the folder she'd read, **Read its sessions** and **Not now**. She asks once.
 - Empty state, with Grace: "No sessions in the last 30 days. Start a chat in Claude Code or Codex and I'll pick it up." It names the AIs she reads. During the first scan she says she's still reading.
 
@@ -82,8 +83,12 @@ Grace's engine is sophisticated. Users should never feel that.
 - **What I changed** lists the change to AGENTS.md, with Undo. **Show the note** has the note's exact words.
 - An edited note, half a note, a note in another folder or one that never arrives is said plainly, and is never a problem.
 
+### Continue in ChatGPT, Claude or Gemini (M6)
+- One page for all web chats. The site is picked there, and the text shows in full before **Copy** copies exactly that.
+- What didn't fit is listed by name, and "Include everything" asks for a longer text.
+
 ### Project
-- Tabs: **Overview**, **Rules**, **Tasks**, **Problems**, **Sessions**. (M3 has the first three. Problems and Sessions are screens of their own, in the sidebar.)
+- Tabs: **Overview**, **Rules**, **Tasks** and **Safe stop** (M7). Problems and Sessions are screens of their own, in the sidebar.
 
 ### Overview tab
 - **Tell new sessions where you left off:** a switch, off until the person turns it on. It shows the exact note and the change to Claude Code's settings first, then waits for a yes. Once it's on, "What the note says now" shows the current one.
@@ -97,7 +102,18 @@ Grace's engine is sophisticated. Users should never feel that.
 - Each rule is a row with one status cube per AI used in the project, each checked in its latest session there: reached, cut short, lost, not checked yet (section 6). With only one AI there's one cube, and its name is left out.
 - Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands that run “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
 - **What's left to do** (M4): when a block is on but an AI doesn't run it, a card above the rules says so. If the AI's settings don't have it, the card shows the change and a button that adds it. If Codex waits for the person, it says "Now press Trust in Codex" with three steps and a button that opens that page. It goes away by itself once it's done, and says so. The rule's Block switch says "It doesn't work in Codex yet." and leads to the card. The note's switch on the Overview tab and Why it broke use the same card.
+- **Your AIs' memories** (M7): a card for each thing an AI wrote down for itself that goes against a rule. It says what both say, why, and Sure or Likely. **Take it out** shows the lines that go and waits for a yes, then offers Undo. **It's fine** puts it away, and it can be shown again. claude-mem's memory is the person's to change, and the card says which number to delete.
+- One line leads to the **Quick check** (M7), and says so when the latest chat was compacted and not checked since.
+- When something doesn't work with an AI the project uses, a line says so instead of showing nothing: "Antigravity: I read its chats, but not what it writes down for itself, and I can't ask it a Quick check." (M9)
 - Each rule says how often its block refused a call this week, and links to Why it broke while a problem is open. The project's decisions are listed at the end.
+
+### Quick check (M7)
+- A page of its own. It asks a copy of the latest chat, or a new one, and shows the cost and the exact questions before **Ask now**. It goes on when the page is left, and **Stop** ends it.
+- The result names the missed rules first, then each answer: Right, Wrong, Didn't know or No answer, with the AI's words as "Model opinion". One next step: **Copy the missed rules**, or after a new chat, **See whether they arrived**.
+
+### Safe stop tab (M7)
+- What needs you comes first, then the switch, the checkpoints, and always what those leave out.
+- Going back is a page of its own: what would change, "Stop the AI in this project first", **Go back**, then **Undo**.
 
 ### Problems
 - Every broken rule, newest first: the rule, the project, a verdict chip and when. A fixed problem says Fixed until its fix is undone.
@@ -126,13 +142,22 @@ Grace's engine is sophisticated. Users should never feel that.
 - "From your projects" gives counts with their totals, or "Not enough yet" under five sessions in 90 days. They don't change the order.
 - Local models that need more memory than this computer has are left out, and one line says how many. "(my estimate)" marks a need that its maker doesn't state.
 
+### Scoreboard (M9)
+- A page of Suggest an AI, reached from there. A period and a project to choose, both kept in the address.
+- A card for each AI, the one used most first, and a line that says this isn't a ranking. Three counts with their totals, each with the count that AIs are compared by, or "Not enough yet" and what it takes. Each opens its sessions, what went wrong first, and each of those opens the session at its line. Models and versions are folded under their AI.
+- Side by side names a difference only when luck is an unlikely reason; otherwise "No clear difference. It could be chance."
+- No percentages, and no colour for who did well. How this is counted is at the end.
+
 ### Connections (Settings)
 - **What I read:** a switch for each AI whose sessions Grace can read, with the folder. Turning one off keeps what she has already read. When Codex has compressed some of its sessions, she says how many she can't read.
 - **Who can ask me:** a switch for each AI on this computer, off at first. Turning one on shows Grace's entry first, and it counts from the next chat. While it works, that AI can then look up the rules and where you left off, and save a decision, a task or a rule it broke.
 - **Who writes my answers:** the AIs for Ask Grace. Pick one from Ollama, or give a key: "Check it" tries it, then a model is picked and saved. Each card has Use this one or Stop using it, Change and Remove, and Remove also deletes the key. The key's field says where it's kept.
+- **About you** (M6): a few lines that go into the text for web chats, with Undo after each save.
+- **Ollama through me** (M6): the switch, with the address to give other apps. A question about a model or a web search on Ollama's servers comes first, and **Keep it here** is its main button.
+- **Browser extension** (M6): **Pair a browser** shows the code, and the paired browsers are listed. The code stops working when the page is left.
 - **Changes to your files:** every change Grace made, with Undo.
 - Every tool, Connected or Not connected, with what Grace changed and an Undo button.
-- Ollama status, browser extension pairing, AI providers and keys (kept in the OS keychain), privacy, and "Remove Grace completely".
+- Still to come: privacy, and "Remove Grace completely".
 
 ### About Grace
 - Linked at the bottom of the sidebar. Grace waves, next to her version and her own license.
@@ -149,22 +174,18 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Notifications
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
-- In M1 a click doesn't open anything yet: the notification plugin has no click event on desktop. The tray's status line names the problem instead.
+- On Windows and Linux a click opens the page it's about. On every system, opening Grace within five minutes of a notification goes there, once. On a Mac the click itself doesn't open the page yet.
 - From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
 - From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
+- From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks for Safe stop: "Claude Code asks you for Safe stop".
 
 ### Browser extension popup (M6)
 - Built in `extension/`, with Grace's small avatar. Pairing once with the six digits from Connections.
 - A project picker with "No project". **Insert context**, with **See what goes in** beside it. She never sends it: "send it yourself". **Save this chat** says how many messages it saved, with Undo. **Unpair this browser**.
 - When a page isn't recognised she says so and saves nothing, and offers **Copy it instead** when inserting didn't work.
 
-### Still to be drawn (M6 to M8)
-The engine, API and commands of these are built. Each plan says what its screen needs.
-- **Connections:** "Browser extension" with **Pair a browser**, the code and the paired browsers; the Ollama proxy's switch with the address to give other apps; and the question about a model or a web search on Ollama's servers (`docs/plans/m6-packs-proxy.md`).
-- **Continue in ChatGPT, Claude or Gemini:** the pack's text and what was left out, before it's copied (same plan).
-- **Memory check** and **Quick check,** on the Rules tab. A finding is **Sure** or **Likely**. An AI's answers are labelled "model opinion" (`docs/plans/m7-screens.md`, which waits for the maintainer).
-- **Safe stop:** the switch, the checkpoints, the preview in words, and a page for each reason that stops it. The sentences in `checkpoints.rs` are a first draft (`docs/plans/m7-safe-stop.md`).
-- **Find the moment:** the estimate and the cap first, then progress with a way to stop (`docs/plans/m8-core.md`).
+### Still to be drawn (M8)
+- **Find the moment:** the estimate and the limit first, then progress with a way to stop. The engine, the API and `grace moment` are built; the page is planned in `docs/plans/m8-screen.md`.
 
 ### Empty states
 - Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code or Codex and I'll pick it up."

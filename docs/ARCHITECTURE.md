@@ -55,23 +55,21 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | Ask Grace | | `chat.rs`, `search.rs`, `providers/`, table `chat_messages` |
 | Suggest an AI | | `suggest.rs`, `catalog.rs`, `catalog/models.toml` |
 | Continue in… | Hand-off | `handoff.rs`, `open_in.rs`, table `handoffs` |
-
 | Context pack | | `pack.rs`, `profile.rs` |
 | Memory check | Clearance | `memory_check.rs`, `memory_watch.rs`, tables `memory_…` |
 | Quick check | Readback | `quick_check.rs`, `quick_ask.rs`, table `quick_checks` |
 | Safe stop | Go-Around | `safe_stop.rs`, `checkpoints.rs` |
-| Find the moment | Bisect | `bisect.rs` |
-
-DESIGN.md's last name, Retention Index, belongs to M9.
+| Find the moment | Bisect | `bisect.rs`, `moment.rs`, tables `moment_runs` and `moments` |
+| Scoreboard | Retention Index | `scoreboard.rs` |
 
 ## 2. The repo
 
 | Folder | What's there |
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
-| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `chat.rs`, `suggest.rs`, `pack.rs`, `proxy.rs`, `memory.rs`, `quick_check.rs`, `safe_stop.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
-| `app/src-tauri/` | The desktop app: `src/main.rs`, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
-| `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
+| `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `chat.rs`, `suggest.rs`, `pack.rs`, `proxy.rs`, `memory.rs`, `quick_check.rs`, `safe_stop.rs`, `moment.rs`, `scoreboard.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
+| `app/src-tauri/` | The desktop app: `src/main.rs`, `src/notices.rs`, which shows notifications and remembers the last one's page, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
+| `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/lib/outside.ts` (the same for web chats, Ollama and the extension), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `extension/` | The browser extension (WXT, React): `lib/sites/` (one file for each site, with only its selectors), `lib/page.ts` (reading and inserting), `lib/grace.ts` (the requests), `lib/contract.ts`, and `stand-in/`, a made-up Grace and made-up pages for its tests. |
 | `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
 | `catalog/` | `models.toml`: what's known about the AIs that Suggest an AI picks from, each with its source and the day it was read. Built into the engine. |
@@ -150,7 +148,14 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `checkpoints.rs`: one git commit for each checkpoint, under `refs/grace/checkpoints`, with git's filters and hooks off. Going back moves files and never overwrites one. `safe_stop.rs` connects it: the switch, the hooks, what an AI may ask for, and what it reads afterwards. Its hook entries (`safe_stop/settings.rs`) run `grace safe-stop-for AI EVENT`, apart from `grace hook`.
 
 **Find the moment (M8)**
-- `bisect.rs`: finds the point from which the AI was going to break a rule. It rebuilds earlier requests from the transcript in one pass, checks each against its `requestDigest`, asks a model through the `Replayer` trait, judges the answers with the rule's check, and keeps them through the `Cache` trait. It never sends anything itself, and nothing uses it yet.
+- `bisect.rs`: finds the point from which the AI was going to break a rule. It rebuilds earlier requests from the transcript in one pass, checks each against its `requestDigest`, asks a model through the `Replayer` trait, judges the answers with the rule's check, and keeps them through the `Cache` trait. It never sends anything itself.
+- `moment.rs`: from a problem to its moment. It says what a search would send, to whom and for how much, makes the token that stands for exactly that, and searches only with it. It keeps the answers in `moment_runs` and the last result of each problem in `moments`. `providers::replay` and `send_replay` turn a recorded request into one for Anthropic and send it; `catalog::prices` says what a model costs, by its exact name.
+
+**Scoreboard (M9)**
+- `scoreboard.rs`: how well each AI kept the rules, by tool, model and version, and the counts behind "From your projects". It only reads: the database, and one line of a Claude Code transcript to learn its version. Only AIs whose sessions Grace judges are on it (`ToolId::is_judged`), so saved web chats and Ollama aren't.
+
+**Notifications**
+- `pages.rs`: the pages a notification can lead to.
 
 **Changing files**
 - `changes.rs`: backups, change groups and undo (4.6).
@@ -161,7 +166,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `incidents.rs`: problems, their evidence, Fix it, reports and flags.
 - `left_off.rs`: Home, a project's Overview, its tasks, its uncommitted changes and the brief's switch.
 - `handoffs.rs`: which AIs Grace reads or could read, what a hand-off would take, starting one, opening the other app, and what arrived.
-- `packs.rs`, `ollama.rs`, `memory.rs`, `quick_check.rs` and `safe_stop.rs`: one for each part above.
+- `packs.rs`, `ollama.rs`, `memory.rs`, `quick_check.rs`, `safe_stop.rs`, `moment.rs` and `scoreboard.rs`: one for each part above. `quick_check.rs` keeps each project's latest check in memory: asking, done, stopped or failed. `moment.rs` runs the search in the background.
 - `extension.rs`: what the browser extension talks to, on a listener of its own, and pairing on Connections.
 - `beside.rs`: starts what runs beside the API, on 127.0.0.1:11435 (the proxy) and 127.0.0.1:24723 (the extension).
 
@@ -243,7 +248,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 
 ### 4.8 Where you left off
 
-1. `resume::home` builds Home from the database alone: a card for each project worked on in the last 30 days, and what needs a look today. Git's uncommitted changes come from a second request for each card (`GET /api/projects/{id}/uncommitted`), so a slow repository never holds Home back.
+1. `resume::home` builds Home from the database alone: a card for each project worked on in the last 30 days, and what needs a look today, with `memory_watch::worth_a_look` for memories. An AI that asked for Safe stop isn't in the database, so the API adds it. Git's uncommitted changes come from a second request for each card (`GET /api/projects/{id}/uncommitted`), so a slow repository never holds Home back.
 2. `next_step` picks each card's next step by fixed rules, with no AI. The first that applies: an open problem, the task in progress, uncommitted changes, what you last asked.
 3. Turning on a project's brief (`/api/projects/{id}/brief`) adds a SessionStart entry to `.claude/settings.local.json`, shown first and undone like any other change, and copies the CLI to `~/.grace/bin`. Grace then tries the entry at once, and says so if the note wouldn't get through.
 4. After each scan, `briefs::refresh` writes the brief of each project that has it on, and removes the rest. A brief has at most 300 tokens, is redacted, and says when it was written.
@@ -276,7 +281,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | `briefs/` | "Where you left off" for new sessions, one file for each project that has it on. |
 | `chats/` | The transcripts of chats with Ollama and saved web chats, redacted. |
 | `safe-stop-projects.txt` | The projects where Safe stop is on. |
-| `safe-stop/` | What Safe stop missed or was asked for, this month's and last month's, and what an AI should read after going back. |
+| `safe-stop/` | What Safe stop missed or was asked for, this month's and last month's, and what an AI should read after going back. `told` has the time of the newest request that was notified. |
 
 **Each project's `.grace/`**, safe to commit and share: `keep.toml`, reports in `incidents/` and tests in `tests/`.
 
@@ -300,6 +305,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 10 | M5 | `event_words`, `chat_messages` | The search index, and Ask Grace's chats |
 | 11 | M6 | `profile`, `saved_chats`, `proxy_requests`, `proxy_told`, `browsers` | What Grace may say about the person, the chats she keeps herself, each request to Ollama and how much of it fitted, the cut rules already told, and the paired browsers with a hash of their token |
 | 12 | M7 | `memory_checks`, `memory_entries`, `memory_findings`, `quick_checks` | Which memories were compared with which rules, what was found (never the words), and how each Quick check went |
+| 13 | M8 | `moment_runs`, `moments` | Each replayed answer that was paid for, judged and without its words, and the last result for each problem |
 
 Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 
@@ -307,7 +313,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 
 - **This computer only.** The API binds 127.0.0.1, in the app and in `grace serve`. Its guard refuses a request sent to another host name (DNS rebinding), a page from another website, and any `/api/` call without the token. The window's content security policy lets it connect only to the app itself, 127.0.0.1 and Tauri's IPC. Tests: `api::tests` and `tests/api_guard.rs`.
 - **The browser extension's address** answers only requests that name it exactly, come from the paired extension and carry its token. Only the token's hash is kept. Tests: `tests/extension.rs`.
-- **Network.** Only `providers/` can reach another computer, for the AI the person set up (M5). Ollama's address must be a loopback one. The Ollama proxy listens and talks on this computer only, refuses web pages it doesn't know, and holds what Ollama would send to its own servers until there's a yes. The Quick check starts the person's own AI after a yes. No telemetry (R7).
+- **Network.** Only `providers/` can reach another computer, for the AI the person set up (M5). Ollama's address must be a loopback one. The Ollama proxy listens and talks on this computer only, refuses web pages it doesn't know, and holds what Ollama would send to its own servers until there's a yes. The Quick check starts the person's own AI after a yes. Find the moment sends a whole chat, unredacted, to the person's own Anthropic account, only with the token of the preview they said yes to. No telemetry (R7).
 - **Secrets.** Text is redacted before it's stored or shown, and Grace never opens credential files (R8).
 - **Cite, don't quote.** Reports and tests in a project cite the transcript. The full evidence stays in the app.
 - **A broken Grace never stops work.** When Grace itself fails, the hook lets the call through, and a crash in a scan or a check ends that job with an error (`panics.rs`).
@@ -318,7 +324,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **Engine and CLI:** unit tests sit in each module. Integration tests are in `crates/grace-core/tests/`, one file per area, and in `crates/grace-cli/tests/` (the commands, the hook's speed and the uninstaller step). Snapshots (`insta`) are in `crates/grace-core/tests/snapshots/`. The API's tests need the `server` feature: plain `cargo test` turns it on through the CLI, and on its own the engine needs `cargo test -p grace-core --all-features`.
 - **Fixtures:** `tests/fixtures/claude_code/` and `tests/fixtures/codex/` hold tiny synthetic transcripts for a made-up project, "Maple & Moss": one per case, such as a lost rule, CLAUDE.md shadowing AGENTS.md, secrets, each verdict, and each way Codex has written its sessions. Never commit real transcripts (R9).
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
-- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), the hand-off (M4), Ask Grace (M5), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion). They keep what a page copies inside the page, so they never touch the clipboard of the person at the computer.
+- **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), the hand-off (M4), Ask Grace (M5), web chats, Ollama and pairing (M6), Memory check, Quick check and Safe stop (M7), the Scoreboard (M9), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion). They keep what a page copies inside the page, so they never touch the clipboard of the person at the computer.
 - **The browser extension:** Vitest, and Playwright with the built extension in Chromium, against the stand-in and made-up pages.
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
