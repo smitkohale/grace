@@ -168,7 +168,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
 - The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss". With no problem, it says where you left off: "Last worked in Maple & Moss, 2 hours ago".
 - While she looks for a moment, it says "Looking for the moment: 7 of at most 27". That comes before every other line, also while paused, because it costs money.
-- After a check that failed, it says "Grace couldn't check your sessions" instead. She tries again every minute until one works.
+- After a check that failed, it says "Grace couldn't check your sessions" instead. She tries again every minute until one works. It says so too while she can't watch all the sessions, because other programs use up the folders that a computer watches. She then looks once a minute.
 - Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
 - Only one Grace runs. Opening her again, from a shortcut, the Start menu or a Mac's Dock, brings her window back.
 - Windows 11 hides a new app's tray icon behind the ^ next to the clock. Until it's dismissed, a note in the desktop window's sidebar says that closing it doesn't stop Grace, and where her icon is: "Closing this window doesn't stop me: I keep watching from the tray. To open me again, click ^ next to the clock, then my icon." On a Mac it names the menu bar.

@@ -6,8 +6,8 @@
 #
 # First the public Grace, with a made-up person's projects and chats
 # (made-up.mjs). Then the new package over it: is everything still there, does
-# she start, stay and quit, and do the system's own updates leave her alone?
-# Then she's removed.
+# she start, stay and quit, does she say when something's wrong, and do the
+# system's own updates leave her alone? Then she's removed.
 set -euo pipefail
 
 if [ -z "${GITHUB_ACTIONS:-}" ] && [ "${GRACE_THROWAWAY:-}" != yes ]; then
@@ -44,11 +44,12 @@ has_window() { xwininfo -name Grace -stats 2>/dev/null | grep -q "Map State: IsV
 page_ran() { grep -qxE "light|dark" "$HOME/.grace/window-theme"; }
 running() { [ "$(pgrep -xc grace-app)" = "$1" ]; }
 
-# Starts Grace from the entry her package puts in the menu.
+# Opens Grace from the entry her package puts in the menu.
+launch() { gio launch "$(dpkg -L "$1" | grep '\.desktop$')" >>"$work/grace.log" 2>&1; }
 start() {
   # Her window's page writes light or dark here, once it runs.
   mkdir -p "$HOME/.grace" && echo unknown >"$HOME/.grace/window-theme"
-  gio launch "$(dpkg -L "$1" | grep '\.desktop$')" >>"$work/grace.log" 2>&1
+  launch "$1"
   check "she starts, with a window called Grace" soon 60 has_window
   check "the page in it runs" soon 30 page_ran
 }
@@ -115,6 +116,21 @@ made_up same /usr/bin/grace
 made_up refuses
 check "she quits from her tray menu" quit
 check "nothing of her still runs" soon 20 running 0
+
+say "When other programs use up the folders a computer watches"
+could_not_check() { grep "^Grace's tray says" "$work/grace.log" | tail -1 | grep -q "couldn't check"; }
+could_check() { ! could_not_check; }
+room=$(sysctl -n fs.inotify.max_user_watches)
+if as_root sysctl -q fs.inotify.max_user_watches=0 2>/dev/null; then
+  start "$name"
+  check "her tray says she couldn't check" soon 10 could_not_check
+  as_root sysctl -q fs.inotify.max_user_watches="$room"
+  check "and within a minute after there's room, she could" soon 75 could_check
+  check "she quits from her tray menu" quit
+  check "nothing of her still runs" soon 20 running 0
+else
+  echo "Not tried: this computer's limit can't be changed from here."
+fi
 
 say "The system's own updates"
 as_root apt-get -s dist-upgrade >"$work/upgrade" || true

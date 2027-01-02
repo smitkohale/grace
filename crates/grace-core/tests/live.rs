@@ -11,7 +11,7 @@ use grace_core::store::{SessionQuery, Store};
 use grace_core::{live, manifest};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct Setup {
     _dir: tempfile::TempDir,
@@ -242,20 +242,24 @@ fn unpinned_rules_and_projects_without_rules_stay_quiet() {
     assert!(live::new_alerts(&s.store).unwrap().is_empty());
 }
 
+/// Watches one folder, until it has been quiet for so many milliseconds, or for
+/// three seconds if it never is.
+fn watch(folder: &Path, quiet: u64, on_change: impl FnMut() + Send + 'static) -> live::Watcher {
+    let (quiet, longest) = (Duration::from_millis(quiet), Duration::from_secs(3));
+    let mut watcher = live::watch(quiet, longest, on_change).unwrap();
+    watcher.follow(&[folder.to_path_buf()]).unwrap();
+    watcher
+}
+
 #[test]
 fn the_watcher_reports_changes_after_a_quiet_moment() {
     let dir = tempfile::tempdir().unwrap();
     let watched = dir.path().join("projects");
     fs::create_dir_all(watched.join("maple")).unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
-    let _watcher = live::watch(
-        std::slice::from_ref(&watched),
-        Duration::from_millis(300),
-        move || {
-            let _ = sender.send(());
-        },
-    )
-    .unwrap();
+    let _watcher = watch(&watched, 300, move || {
+        let _ = sender.send(());
+    });
 
     let file = watched.join("maple").join("session.jsonl");
     for line in 0..5 {
@@ -270,16 +274,37 @@ fn the_watcher_reports_changes_after_a_quiet_moment() {
 }
 
 #[test]
+fn the_watcher_reports_changes_that_never_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let watched = dir.path().join("projects");
+    fs::create_dir_all(&watched).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _watcher = watch(&watched, 500, move || {
+        let _ = sender.send(());
+    });
+
+    let started = Instant::now();
+    while receiver.try_recv().is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "nothing was reported while the AIs kept writing"
+        );
+        fs::write(watched.join("session.jsonl"), "x\n").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn the_watcher_follows_a_change_of_folders() {
     let dir = tempfile::tempdir().unwrap();
     let [claude, codex] = ["projects", "sessions"].map(|name| dir.path().join(name));
     fs::create_dir_all(&claude).unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     let both = [claude.clone(), codex.clone()];
-    let mut watcher = live::watch(&both, Duration::from_millis(200), move || {
+    let mut watcher = watch(&claude, 200, move || {
         let _ = sender.send(());
-    })
-    .unwrap();
+    });
+    watcher.follow(&both).unwrap();
     let changed = |folder: &Path, wait: u64| {
         fs::write(folder.join("session.jsonl"), "x\n").unwrap();
         receiver.recv_timeout(Duration::from_millis(wait)).is_ok()
@@ -305,16 +330,11 @@ fn the_watcher_keeps_going_after_a_check_crashes() {
     fs::create_dir_all(watched.join("maple")).unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut checks = 0;
-    let _watcher = live::watch(
-        std::slice::from_ref(&watched),
-        Duration::from_millis(300),
-        move || {
-            checks += 1;
-            let _ = sender.send(checks);
-            assert!(checks > 1, "the first check crashes");
-        },
-    )
-    .unwrap();
+    let _watcher = watch(&watched, 300, move || {
+        checks += 1;
+        let _ = sender.send(checks);
+        assert!(checks > 1, "the first check crashes");
+    });
 
     let file = watched.join("maple").join("session.jsonl");
     fs::write(&file, "x\n").unwrap();

@@ -68,6 +68,11 @@ const FAILED: &str = "Grace couldn't check your sessions";
 /// How often the status line is written again: "2 hours ago" goes out of date
 /// by itself. A check that failed is tried again as often.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
+/// Changed sessions are checked once the AIs have been quiet for this long.
+const QUIET: Duration = Duration::from_secs(2);
+/// At the latest this long after the first change: AIs that work side by side
+/// may not pause for hours.
+const LONGEST: Duration = Duration::from_secs(30);
 
 /// The tray's status line (DESIGN §3): the latest problem, else where you left
 /// off, else what Grace is doing.
@@ -78,6 +83,9 @@ struct Status {
     /// Whether the last check failed. Until one works, the rest of what the
     /// line could say may be out of date.
     failed: Arc<AtomicBool>,
+    /// Whether she can't watch some of the sessions. Counts as a failed check:
+    /// she only hears about them when she looks by herself.
+    unwatched: Arc<AtomicBool>,
     /// The latest pinned rule a check found lost. Lost rules are reported once,
     /// so the line keeps naming it until a broken rule is open.
     lost: Arc<Mutex<Option<String>>>,
@@ -100,6 +108,10 @@ impl Status {
         }
     }
 
+    fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst) || self.unwatched.load(Ordering::SeqCst)
+    }
+
     /// While she looks for a moment, says how far she is. Otherwise names the
     /// latest open problem, else the latest lost rule, else where you last
     /// worked, else says Grace is watching; while paused or after a failed
@@ -111,7 +123,7 @@ impl Status {
             looking
         } else if self.paused.load(Ordering::SeqCst) {
             PAUSED.to_string()
-        } else if self.failed.load(Ordering::SeqCst) {
+        } else if self.has_failed() {
             FAILED.to_string()
         } else {
             latest
@@ -154,6 +166,16 @@ impl Latest {
 fn session_folders(discovery: &DiscoveryEnv) -> anyhow::Result<Vec<PathBuf>> {
     let config = Config::load(&discovery.grace_home)?;
     Ok(scan::folders_for(&config, discovery))
+}
+
+/// Watches those folders, as they are now: a tool can be switched on or off, or
+/// used for the first time, while Grace runs.
+fn follow_sessions(watcher: &mut live::Watcher, discovery: &DiscoveryEnv, status: &Status) {
+    let followed = session_folders(discovery).and_then(|folders| watcher.follow(&folders));
+    status.unwatched.store(followed.is_err(), Ordering::SeqCst);
+    if let Err(err) = followed {
+        eprintln!("Grace can't watch for new sessions: {err:#}");
+    }
 }
 
 /// The page background (`--paper` in `ui/src/styles.css`), painted behind the
@@ -308,6 +330,7 @@ fn main() {
                 item: MenuItem::with_id(app, "status", WATCHING, false, None::<&str>)?,
                 paused: paused.clone(),
                 failed: Arc::default(),
+                unwatched: Arc::default(),
                 lost: Arc::default(),
                 looking: Arc::default(),
                 shown: Arc::new(Mutex::new(WATCHING.to_string())),
@@ -399,44 +422,29 @@ fn main() {
             tray.build(app)?;
 
             // Live checks: once at start, then whenever session files change.
-            let folders = session_folders(&discovery).unwrap_or_else(|err| {
-                eprintln!("Grace couldn't read her settings: {err:#}");
-                Vec::new()
-            });
             let handle = app.handle().clone();
             let watch_status = status.clone();
             let watch_discovery = discovery.clone();
-            let watcher = live::watch(&folders, Duration::from_secs(2), move || {
+            let mut watcher = live::watch(QUIET, LONGEST, move || {
                 if !paused.load(Ordering::SeqCst) {
                     check_and_notify(&handle, &watch_discovery, &watch_status);
                 }
-            });
-            let mut watcher = match watcher {
-                Ok(watcher) => Some(watcher),
-                Err(err) => {
-                    eprintln!("Grace can't watch for new sessions: {err:#}");
-                    None
-                }
-            };
+            })?;
+            follow_sessions(&mut watcher, &discovery, &status);
             let (line, db) = (status.clone(), discovery.grace_home.join("grace.db"));
             let (retry_handle, retry_discovery) = (app.handle().clone(), discovery.clone());
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(STATUS_EVERY);
-                    // A tool can be switched on or off, or used for the first
-                    // time, while Grace runs.
-                    if let Some(watcher) = &mut watcher
-                        && let Err(err) = session_folders(&retry_discovery)
-                            .and_then(|folders| watcher.follow(&folders))
-                    {
-                        eprintln!("Grace can't watch for new sessions: {err:#}");
-                    }
+                    let failed = line.has_failed();
+                    follow_sessions(&mut watcher, &retry_discovery, &line);
                     if line.paused.load(Ordering::SeqCst) {
                         continue;
                     }
                     // Hours can pass before a session changes, and what went
-                    // wrong may be over by now.
-                    if line.failed.load(Ordering::SeqCst) {
+                    // wrong may be over by now. Once she can watch again, a
+                    // last look finds what she wasn't told about.
+                    if failed || line.has_failed() {
                         check_and_notify(&retry_handle, &retry_discovery, &line);
                         continue;
                     }

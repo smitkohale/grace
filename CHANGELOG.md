@@ -37,6 +37,8 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - On Ubuntu and Debian, a system update could put another program in Grace's place: a tool for drawing charts that's also called `grace`, with a higher version number. Grace's package is called `grace-app` now. Installing it over 0.3.0 replaces the old one and keeps your data.
 - On Windows, updating or uninstalling Grace while she was in the tray took half a minute longer than it should, because she didn't end when Windows asked her to. Updating from 0.3.0 still takes that long, as it's the old version that has to end.
 - On a Mac, opening Grace again from the Dock, Launchpad or Finder did nothing once her window was closed. It brings her window back now.
+- On Linux, other programs can use up the folders that a computer watches. Grace then checked your sessions once and never again, and didn't say so. Now her tray says she couldn't, she looks once a minute, and she watches again as soon as there's room.
+- While several AIs wrote without a pause, Grace checked nothing. She now does after 30 seconds at the latest.
 
 ## Not released yet: Ask Grace and Suggest an AI
 
