@@ -93,14 +93,14 @@ Rules are found as Grace writes them: `[R1] …` at the start of a line, in AGEN
 - **At most 64 connections** at once; the next gets a 503.
 - **The sink gets what was asked, not the answer.** An app sends the whole chat each time, so earlier answers are in it, and only the last one is missing.
 
-- **Ollama can search the web for a model,** also one on this computer, by asking its own servers. A request with such a tool (`web_search…`) is held like one to a cloud model, under the name "web search". That newer versions do this is from memory and wasn't tried.
+- **Ollama can search the web for a model,** also one on this computer, by asking its own servers. A request with such a tool (`web_search…`) is held like one to a cloud model, under the name "web search". Ollama 0.40.26 does (`docs/plans/ollama-real-try.md`).
 
 ## Known limits
 
 - **Ollama's own word** is all Grace has for where a model runs. If a later version names it in another way, and the model's name doesn't say so either, Grace won't notice. Look at this again with each large release of Ollama.
 - **With the default window, the report comes late.** It's only known for sure once the model is loaded, so the first report can arrive as the answer starts. An answer that doesn't stream with `keep_alive: 0` can have unloaded the model by then, and the window stays unknown.
 - **Rules without Grace's IDs** aren't found in a prompt.
-- **Tried on a real Ollama** since, but with a made-up model and no cloud model: `docs/plans/ollama-real-try.md`.
+- **Tried on a real Ollama** since, but not with a cloud model: `docs/plans/ollama-real-try.md`.
 
 ## Chats Grace keeps herself
 
@@ -152,7 +152,7 @@ All under `/api`, with the main token.
 ## Still to do
 
 - The screens above, and **Verdict**: a rule that's certain to be cut is evidence for "Cut short" (§8.3), and its fix is a larger context window.
-- A try on a real Ollama, as listed under "Known limits", with a cloud model too.
+- A try of a cloud model on a real Ollama.
 - A try of the extension on the real sites by someone signed in.
 
 ## For the shared documents
