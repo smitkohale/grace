@@ -1,6 +1,6 @@
 # Grace: Design Guide
 
-*How Grace looks, sounds and feels. Read this before any UI, copy or setup work. Updated 2026-11-26.*
+*How Grace looks, sounds and feels. Read this before any UI, copy or setup work. Updated 2027-01-02.*
 
 ---
 
@@ -20,7 +20,7 @@ Grace's engine is sophisticated. Users should never feel that.
    - colour is never the only signal;
    - reduced motion is respected;
    - usable at 200% zoom, with nothing scrolling sideways down to 320 px wide;
-   - every screen names itself in the window title ("Sessions · Grace").
+   - every screen names itself in the window title ("Chats · Grace").
 
    `ui/e2e/accessibility.spec.ts` checks contrast, reflow, titles, the skip control and screen-reader labels on every screen, in light and dark.
 
@@ -40,18 +40,18 @@ Grace's engine is sophisticated. Users should never feel that.
 1. **Hello.** Grace waves: "Hi, I'm Grace. I keep your AIs on the same page. Setup takes about two minutes." [Let's go]
 2. **Find your tools.** "Let me look for the AI tools you use." Grace scans read-only and shows cards: Claude Code ✓, Codex ✓, Ollama ✓, Cursor (not found). Each card says exactly which folder she will read, with a toggle.
 3. **Your rules.** Pick a project folder, or one of the recent projects Grace found. Grace imports rules from AGENTS.md or CLAUDE.md as cards. The user ticks the ones that matter and can add new ones in plain words ("Never touch the migrations folder").
-4. **Connect.** Each change Grace would make, in plain words, with a checkbox and "Show exact changes".
+4. **Give your AIs your rules.** Each change Grace would make, in plain words, with a checkbox and "Show exact changes", then **Add my rules**.
    - In M1: "Add a rules block with 2 rules to AGENTS.md", and "Add @AGENTS.md to CLAUDE.md" when the project has a CLAUDE.md.
-   - Connect adds no hooks. From M2, Grace adds its hooks to the project's `.claude/settings.local.json` only when a rule's block is turned on, from Fix it or the Rules tab, with the same preview and yes.
+   - This step adds no hooks. From M2, Grace adds its hooks to the project's `.claude/settings.local.json` only when a rule's block is turned on, from Fix it or the Rules tab, with the same preview and yes.
 
-   Then, optionally: "Want me to answer questions and suggest AIs? Pick a brain: No AI (default) · On this computer (Ollama) · Use an API key (free or paid)."
+   Then, optionally: "Want me to answer questions?", and **Choose who writes my answers**: No AI (default) · On this computer (Ollama) · Use a key from an AI company (API key).
 
 **Done:** the Home screen with the first "Where you left off" card, or a friendly empty state.
 
 ### Setup rules
 - Nothing changes on disk before the user says yes. Every change is listed in plain words, with the exact diff on request.
-- Grace backs up anything she edits. "Disconnect" restores it.
-- "Remove Grace completely" (Settings) undoes every connection and deletes Grace's data after confirmation.
+- Grace backs up anything she edits. Undo restores it.
+- "Remove Grace completely" (Settings) undoes every change and deletes Grace's data after confirmation.
 - Power users get the same flow in the terminal: `grace init`.
 - Agent plugins are a second way in: Grace's Claude Code or Codex plugin offers to install the app, with consent.
 
@@ -60,72 +60,75 @@ Grace's engine is sophisticated. Users should never feel that.
 ## 3. Screens
 
 **Layout:**
-- A sidebar (Home · Projects · Problems · Suggest an AI · Connections), the main area, and the Ask Grace drawer on the right.
+- A sidebar (Home · Projects · Problems · Chats · Suggest an AI · Settings), the main area, and the Ask Grace drawer on the right.
 - Minimum window 960 × 640.
 - On narrow windows, including the smallest one at 200% zoom, the sidebar becomes a top bar and tables stack into lines.
 - People can zoom the desktop window with Ctrl or Cmd and + or −.
 
 ### Home: "Where you left off"
 - Grace greets the user with today's status: "All rules reached your AIs today." or "1 thing needs a look.", with each thing named and linked to where to look. She promises only what was checked: with no rules checked today she says "Nothing needs a look today."
-- One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". Uncommitted changes appear a moment after the card, since git can be slow.
-- Each card ends with one **Next step**, and a link to act on it: "Look at why R1 broke", "Carry on with “Add the tea list”.", "Review the 3 uncommitted files, then commit them.", or "Pick up from what you last asked".
+- One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". How many changed files aren't saved in git yet appears a moment after the card, since git can be slow.
+- Each card ends with one **Next step**, and a link to act on it: "Look at why “Use pnpm, never npm” (R1) broke.", "Carry on with “Add the tea list”.", "Check the 3 changed files, then save them in git (commit).", or "Pick up from what you last asked".
 - Buttons: **Open project**, and from M4 **Continue in…**: the other AI on this computer that Grace can read (Codex after Claude Code, and the other way round; ChatGPT, Claude and Gemini have a link below it, since M6). It's the project page's main button too.
-- A hand-off that lost rules is one of the things that need a look: "R1 didn't make it to Codex after the hand-off in Maple & Moss."
-- An AI's memory that goes against a rule is one of them too, when Grace is sure (M7): "Claude Code's memory goes against R1 in Maple & Moss." It leads to the Rules tab. So is an AI that asked for Safe stop.
-- When there's an AI on this computer that Grace doesn't read yet, one line offers it: "I found Codex on this computer. Shall I read its sessions too?", with the folder she'd read, **Read its sessions** and **Not now**. She asks once.
-- Empty state, with Grace: "No sessions in the last 30 days. Start a chat in Claude Code or Codex and I'll pick it up." It names the AIs she reads. During the first scan she says she's still reading.
+- Each broken or lost rule is named by its own words first, then its number: "“Use pnpm, never npm” (R1) was broken in Maple & Moss."
+- A move that lost rules is one of the things that need a look: "“Use pnpm, never npm” (R1) was lost in Maple & Moss when you moved to Codex."
+- An AI's memory that goes against a rule is one of them too, when Grace is sure (M7): "Claude Code's memory goes against R1 in Maple & Moss." It leads to the Rules tab. So is an AI that asks the person to step in.
+- When there's an AI on this computer that Grace doesn't read yet, one line offers it: "I found Codex on this computer. Shall I read its chats too?", with the folder she'd read, **Read its chats** and **Not now**. She asks once.
+- Empty state, with Grace: "No chats in the last 30 days. Start one in Claude Code or Codex and I'll pick it up." It names the AIs she reads. During the first scan she says she's still reading.
 
 ### Continue in… (M4)
 - **Before:** a page only when there's something to decide. "Codex wouldn't get R1 and R2.", the rules in full, the exact change that puts it right, then **Add them and continue** or **Continue without them**. When all of them would arrive, the button on that page is just **Continue in Codex**.
-- **After:** the hand-off's own page. Its headline says what to do now: "Press Enter in Codex", or "Paste your note in Codex" when the app couldn't be opened or can't fill the note in, with the steps in order. Continue has copied the note either way, and **Copy the note** copies it again.
+- **After:** a page of its own, called "Moving to Codex", and "Moved to Codex" once the note is there. Its headline says what to do now: "Press Enter in Codex", or "Paste your note in Codex" when the app couldn't be opened or can't fill the note in, with the steps in order. Continue has copied the note either way, and **Copy the note** copies it again.
 - She watches for the note while the page is open, and then the headline says what arrived: "Codex received 5 of 5 rules and your note." Below it, each rule and decision with its status cube and why, and the line she checked.
 - If rules got lost: why, and one button that puts it right, usually **Continue again in Codex**, because a chat keeps the rules it started with.
 - **What I changed** lists the change to AGENTS.md, with Undo. **Show the note** has the note's exact words.
 - An edited note, half a note, a note in another folder or one that never arrives is said plainly, and is never a problem.
+- With no other AI on this computer, the project's page says so and offers the web chats: "I didn't find Codex or Antigravity on this computer. You can still continue in a web chat:"
 
 ### Continue in ChatGPT, Claude or Gemini (M6)
 - One page for all web chats. The site is picked there, and the text shows in full before **Copy** copies exactly that.
 - What didn't fit is listed by name, and "Include everything" asks for a longer text.
 
 ### Project
-- Tabs: **Overview**, **Rules**, **Tasks** and **Safe stop** (M7). Problems and Sessions are screens of their own, in the sidebar.
+- Tabs: **Overview**, **Rules**, **Tasks** and **Save points** (M7). Problems and Chats are screens of their own, in the sidebar.
 
 ### Overview tab
-- **Tell new sessions where you left off:** a switch, off until the person turns it on. It shows the exact note and the change to Claude Code's settings first, then waits for a yes. Once it's on, "What the note says now" shows the current one.
-- The last 7 days as a timeline, by day, newest first: sessions, hand-offs, context changes, problems, decisions and tasks. A session's line says which AI, how long and how many files changed. A hand-off's says how many rules arrived, and opens its page. The others open the session at the line they came from. The small context graph joins it after the public beta.
+- **Tell new chats where you left off:** a switch, off until the person turns it on. It shows the exact note and the change to Claude Code's settings first, then waits for a yes. Once it's on, "What the note says now" shows the current one. Where Antigravity is used too, a line says that its new chats don't get the note.
+- The last 7 days as a timeline, by day, newest first: chats and when they changed, moves to another AI, problems, decisions and tasks. A chat's line says which AI, how long and how many files changed. A move's says how many rules arrived, and opens its page. The others open the chat at the line they came from. The small context graph joins it after the public beta.
 
 ### Tasks tab
 - **Your tasks** first: add, tick and delete, with Undo. They stay on this computer, and the tab says so.
-- **From your AI sessions:** each session's task list as the AI last left it, with done tasks folded away.
+- **From your chats:** each chat's task list as the AI last left it, with done tasks folded away.
 
 ### Rules tab
-- Each rule is a row with one status cube per AI used in the project, each checked in its latest session there: reached, cut short, lost, not checked yet (section 6). With only one AI there's one cube, and its name is left out.
-- Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("Commands that run “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch, which shows its changes and waits for a yes.
-- **What's left to do** (M4): when a block is on but an AI doesn't run it, a card above the rules says so. If the AI's settings don't have it, the card shows the change and a button that adds it. If Codex waits for the person, it says "Now press Trust in Codex" with three steps and a button that opens that page. It goes away by itself once it's done, and says so. The rule's Block switch says "It doesn't work in Codex yet." and leads to the card. The note's switch on the Overview tab and Why it broke use the same card.
+- Each rule is a row with one status cube per AI used in the project, each checked in its latest chat there: reached, cut short, lost, not checked yet (section 6). With only one AI there's one cube, and its name is left out. One line says how far that goes: "Reached means the AI got the rule. It doesn't show whether it followed it."
+- The **Important** switch on a rule: Grace tells the person when that rule gets lost, and it goes first where there isn't room for all of them.
+- Add or edit rules in plain words. "Advanced" reveals the automatic check in plain words ("The AI runs a command with “npm”"), Grace's suggestion with "Use this", a small editor, and the Block switch ("Block steps that break R1"), which shows its changes and waits for a yes.
+- **What's left to do** (M4): when a block is on but an AI doesn't run it, a card above the rules says so. If the AI's settings don't have it, the card shows the change and a button that adds it. If Codex waits for the person, it says "Press Trust in Codex, so it can ask me first" with three steps and a button that opens that page. It goes away by itself once it's done, and says so. The rule's Block switch says "It doesn't work in Codex yet." and leads to the card. The note's switch on the Overview tab and Why it broke use the same card.
 - **Your AIs' memories** (M7): a card for each thing an AI wrote down for itself that goes against a rule. It says what both say, why, and Sure or Likely. **Take it out** shows the lines that go and waits for a yes, then offers Undo. **It's fine** puts it away, and it can be shown again. claude-mem's memory is the person's to change, and the card says which number to delete.
-- One line leads to the **Quick check** (M7), and says so when the latest chat was compacted and not checked since.
+- One line leads to the **Quick check** (M7), and says so when the latest chat was summarised and not checked since.
 - When something doesn't work with an AI the project uses, a line says so instead of showing nothing: "Antigravity: I read its chats, but not what it writes down for itself, and I can't ask it a Quick check." (M9)
-- Each rule says how often its block refused a call this week, and links to Why it broke while a problem is open. The project's decisions are listed at the end.
+- Each rule says how often its block stopped a step this week ("Blocked 1 step this week"), and links to Why it broke while a problem is open. The project's decisions are listed at the end.
 
 ### Quick check (M7)
 - A page of its own. It asks a copy of the latest chat, or a new one, and shows the cost and the exact questions before **Ask now**. It goes on when the page is left, and **Stop** ends it.
 - The result names the missed rules first, then each answer: Right, Wrong, Didn't know or No answer, with the AI's words as "Model opinion". One next step: **Copy the missed rules**, or after a new chat, **See whether they arrived**.
 
-### Safe stop tab (M7)
-- What needs you comes first, then the switch, the checkpoints, and always what those leave out.
+### Save points tab (M7)
+- What needs you comes first, then the switch, **Keep a way back**, the save points, and always what those leave out. "A save point is a copy of your files that you can go back to." stands there once.
 - Going back is a page of its own: what would change, "Stop the AI in this project first", **Go back**, then **Undo**.
 
 ### Problems
 - Every broken rule, newest first: the rule, the project, a verdict chip and when. A fixed problem says Fixed until its fix is undone.
-- Problems come from watched checks and from "This broke a rule" on any turn of a session, in projects with rules. It asks which rule and what went wrong, then opens Why it broke.
+- Problems come from watched checks and from "This broke a rule" on any message of a chat, in projects with rules. It asks which rule and what went wrong, then opens Why it broke.
 - Empty state, with Grace: "No problems found. When an AI breaks one of your rules, I'll show you why here."
 
 ### Why it broke
-- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." After a hand-off (M4): "Codex ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Claude Code, but was lost in the hand-off: it's in CLAUDE.md, which Codex doesn't read."
+- One sentence first: "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it." After a move (M4): "Codex ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Claude Code, but was lost when you moved to Codex: it's in CLAUDE.md, which Codex doesn't read."
 - A verdict chip (e.g. "Ignored") with a one-line explanation, and how sure Grace is, with its reasons.
-- A timeline of the session's context changes, with the rule's status cube at each one and the break marked.
-- **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Overridden, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
-- **Show evidence** expands the transcript lines, read from the person's own transcript.
+- A timeline of each time the chat changed, with the rule's status cube at each one and the break marked.
+- **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Asked otherwise later, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
+- **Show evidence** expands the lines of the chat it rests on, read from the person's own file.
 - Under the timeline, a quiet button, **Find the moment** (M8). Once it's found, its sentence stands there and the moment is marked in the timeline. Only for Claude Code, because the others don't keep what they sent.
 - After a fix, small print: "I saved a test so this can't come back silently.", and Undo.
 
@@ -140,21 +143,21 @@ Grace's engine is sophisticated. Users should never feel that.
 ### Suggest an AI
 - "What do you want to do?" plus toggles: Free only · Runs on my computer.
 - Up to five ranked cards, each with a "Why" section, a "From your projects" section, and a "Last checked" date with the page the facts are from. Best match first; among equals, the AIs already in use, then cheaper ones.
-- "From your projects" gives counts with their totals, or "Not enough yet" under five sessions in 90 days. They don't change the order.
+- "From your projects" gives counts with their totals, or "Not enough yet" under five chats in 90 days. They don't change the order.
 - Local models that need more memory than this computer has are left out, and one line says how many. "(my estimate)" marks a need that its maker doesn't state.
 
 ### Scoreboard (M9)
 - A page of Suggest an AI, reached from there. A period and a project to choose, both kept in the address.
-- A card for each AI, the one used most first, and a line that says this isn't a ranking. Three counts with their totals, each with the count that AIs are compared by, or "Not enough yet" and what it takes. Each opens its sessions, what went wrong first, and each of those opens the session at its line. Models and versions are folded under their AI.
+- A card for each AI, the one used most first, and a line that says this isn't a ranking. Three counts with their totals, each with the count that AIs are compared by, or "Not enough yet" and what it takes. Each opens its chats, what went wrong first, and each of those opens the chat at its line. Models and versions are folded under their AI.
 - Side by side names a difference only when luck is an unlikely reason; otherwise "No clear difference. It could be chance."
 - No percentages, and no colour for who did well. How this is counted is at the end.
 
-### Connections (Settings)
-- **What I read:** a switch for each AI whose sessions Grace can read, with the folder. Turning one off keeps what she has already read. When Codex has compressed some of its sessions, she says how many she can't read.
-- **Who can ask me:** a switch for each AI on this computer, off at first. Turning one on shows Grace's entry first, and it counts from the next chat. While it works, that AI can then look up the rules and where you left off, and save a decision, a task or a rule it broke.
-- **Who writes my answers:** the AIs for Ask Grace. Pick one from Ollama, or give a key: "Check it" tries it, then a model is picked and saved. Each card has Use this one or Stop using it, Change and Remove, and Remove also deletes the key. The key's field says where it's kept.
+### Settings
+- **What I read:** a switch for each AI whose chats Grace can read, with the folder. Turning one off keeps what she has already read. When Codex has compressed some of its chats, she says how many she can't read.
+- **AIs that can look things up in Grace:** a switch for each AI on this computer, off at first. Turning one on shows Grace's entry first, and it counts from the next chat. While it works, that AI can then look up the rules and where you left off, and save a decision, a task or a rule it broke.
+- **Who writes my answers:** the AIs for Ask Grace. Pick one from Ollama, or **Use a key from an AI company (API key)**: "Check it" tries it, then a model is picked and saved. Each card has Use this one or Stop using it, Change and Remove, and Remove also deletes the key. The key's field says where it's kept.
 - **About you** (M6): a few lines that go into the text for web chats, with Undo after each save.
-- **Ollama through me** (M6): the switch, with the address to give other apps. A question about a model or a web search on Ollama's servers comes first, and **Keep it here** is its main button.
+- **Your Ollama chats** (M6): the switch, **Let me see your Ollama chats**, with the address to give other apps. A question about a model or a web search on Ollama's servers comes first, and **Keep it here** is its main button.
 - **Browser extension** (M6): **Pair a browser** shows the code, and the paired browsers are listed. The code stops working when the page is left.
 - **Changes to your files:** every change Grace made, with Undo.
 - Every tool, Connected or Not connected, with what Grace changed and an Undo button.
@@ -165,10 +168,10 @@ Grace's engine is sophisticated. Users should never feel that.
 - **Made with open source:** every part other people made, in four folds: Fonts, The window, The engine, Also inside. Each part opens to its license text, and says where its source is when its license asks for that.
 
 ### Tray / menu bar
-- A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
-- The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss". With no problem, it says where you left off: "Last worked in Maple & Moss, 2 hours ago".
+- A status line, Open Grace, Pause watching (blocks and notes go on), Quit. Still to come: Copy project info for….
+- The status line names the latest problem, the rule's own words first: "“Use pnpm, never npm” (R1) was broken in Maple & Moss", or "“Never edit files in migrations/” (R2) was lost in Maple & Moss when the chat was summarised". With no problem, it says where you left off: "Last worked in Maple & Moss, 2 hours ago".
 - While she looks for a moment, it says "Looking for the moment: 7 of at most 27". That comes before every other line, also while paused, because it costs money.
-- After a check that failed, it says "Grace couldn't check your sessions" instead. She tries again every minute until one works.
+- After a check that failed, it says "Grace couldn't check your chats" instead. She tries again every minute until one works.
 - Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
 - Only one Grace runs. Opening her again, from a shortcut or the Start menu, brings her window back.
 - Windows 11 hides a new app's tray icon behind the ^ next to the clock. Until it's dismissed, a note in the desktop window's sidebar says that closing it doesn't stop Grace, and where her icon is: "Closing this window doesn't stop me: I keep watching from the tray. To open me again, click ^ next to the clock, then my icon." On a Mac it names the menu bar.
@@ -177,28 +180,28 @@ Grace's engine is sophisticated. Users should never feel that.
 ### Notifications
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
 - A click opens the page it's about. Opening Grace within five minutes of a notification goes there too, once.
-- From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
-- From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
-- From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks for Safe stop: "Claude Code asks you for Safe stop".
+- From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Steps Grace blocked as asked, and flags, never notify.
+- From M4, one for each move that lost rules: "R1 was lost when you moved to Codex", or "2 rules were lost when you moved to Codex". None for rules the person left behind on purpose, or changed since.
+- From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks the person to step in: "Claude Code asks you to step in".
 - From M8, one when looking for a moment ends, unless Grace's window is in front or the person stopped it.
 
 ### Browser extension popup (M6)
-- Built in `extension/`, with Grace's small avatar. Pairing once with the six digits from Connections.
-- A project picker with "No project". **Insert context**, with **See what goes in** beside it. She never sends it: "send it yourself". **Save this chat** says how many messages it saved, with Undo. **Unpair this browser**.
-- When a page isn't recognised she says so and saves nothing, and offers **Copy it instead** when inserting didn't work.
+- Built in `extension/`, with Grace's small avatar. Pairing once with the six digits from Settings.
+- A project picker with "No project". **Add my project info**, with **See what goes in** beside it. She never sends it: "send it yourself". **Save this chat** says how many messages it saved, with Undo. **Unpair this browser**.
+- When a page isn't recognised she says so and saves nothing, and offers **Copy it instead** when it couldn't add the text.
 
 ### Find the moment (M8)
 - A page of its own, from Why it broke, with one main button in each state.
 - First what goes where, what it likely costs and the limit, which can be changed. **See what's sent** opens every request. Right above **Send and look** stands how many parts look like a secret, and that they're sent as well.
-- Without an API key, the page shows the cost and leads to Connections, under "Who writes my answers".
+- Without an API key, the page shows the cost and leads to Settings, under "Who writes my answers".
 - While she looks: the answers and the cost so far, and **Stop**. Leaving the page doesn't stop it.
 - The answer says that it's how the AI acts when it's asked again, not proof of what it did then. With it: what came in just before, how sure she is, and every point she tried.
 
 ### Empty states
-- Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code or Codex and I'll pick it up."
+- Teach the next step, with Grace: "No chats yet. Start one in Claude Code or Codex and I'll pick it up."
 
 ### When a check fails
-- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When a folder with a tool's sessions can't be read, it names the tool: "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe." What was read from that folder before stays.
+- Every page that checks your chats says so at the top: "I couldn't finish checking your chats, so what you see here may be out of date. Your data is safe." When a folder with an AI's chats can't be read, it names the AI: "I couldn't read all of Claude Code's chats, so what you see here may be out of date. Your data is safe." What was read from that folder before stays.
 - **Try again** checks again. **Show details** has the reason, as the computer gave it.
 - What Grace already knew stays on the page. She never says there's nothing, or that all is well, when she couldn't look.
 
@@ -273,10 +276,10 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 |---|---|
 | Welcome | "Hi, I'm Grace. I keep your AIs on the same page." |
 | All clear | "All 6 rules reached Claude Code today." |
-| Problem | "R1 didn't make it to Codex after the hand-off. Want me to fix it?" |
-| Working | "Reading your Claude Code sessions…" |
-| Fixed | "Done. I'll re-send R1 after every compaction. [Undo]" |
-| Error | "I couldn't read Codex's session files. They may have moved after an update. Your data is safe. [Show details]" |
+| Problem | "R1 was lost when you moved to Codex. Want me to fix it?" |
+| Working | "Reading your chats…" |
+| Fixed | "Done. I'll send R1 again each time a chat is summarised. [Undo]" |
+| Error | "I couldn't read Codex's chats. Their files may have moved after an update. Your data is safe. [Show details]" |
 
 ### States (poses)
 
@@ -287,10 +290,10 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | All clear | Home with no problems | Relaxed, eyes softly curved |
 | Found something | Problem alerts | Top strand up, amber eyes brighter |
 | Investigating | Why it broke | Holding a small clipboard |
-| Carrying | Hand-off in progress | Tail cubes streaming away along her tail, with a few more joining in |
+| Carrying | While you move to another AI | Tail cubes streaming away along her tail, with a few more joining in |
 | Sleeping | Paused, or nothing yet | Eyes closed, cubes resting |
 
-**Where she appears:** onboarding, empty states, the Home greeting, problem alerts, the chat drawer avatar, the tray menu header, the extension popup and the website. Data screens (Rules, Sessions) stay clean.
+**Where she appears:** onboarding, empty states, the Home greeting, problem alerts, the chat drawer avatar, the tray menu header, the extension popup and the website. Data screens (Rules, Chats) stay clean.
 
 **Live 3D (maintainer's decision, 2026-11-27):** Grace is a real low-poly 3D model drawn with three.js, matching the master render's camera, colours and soft studio light.
 - **Interaction:** she turns her head toward the pointer, blinks, and perks up her top strand on hover. Clicking her, or pressing Enter or Space on the big Grace, makes her wave, hop and burst her cubes. You can drag to turn her, and she springs back.
@@ -366,7 +369,7 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | Changed | Half-filled cube | `--amber` fill, `--amber-strong` outline | "Changed" (something close, but different, arrived) |
 | Lost | Hollow cube | `--coral` outline | "Lost" |
 | Not checked | Dashed cube | `--muted` outline | "Not checked yet" |
-| Not on record | Dashed cube | `--muted` outline | "Couldn't check" (the rule isn't in what's on record, and some of what arrived isn't) |
+| Not on record | Dashed cube | `--muted` outline | "Couldn't tell" (the rule isn't in what's on record, and some of what arrived isn't) |
 
 Always pair shape and colour with the label or a tooltip.
 
