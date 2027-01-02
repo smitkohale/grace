@@ -917,6 +917,22 @@ impl Judge<'_> {
                 return Ok(());
             }
         }
+        // A copied chat, such as a fork, has the same calls as the first one.
+        let elsewhere: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM breaks b JOIN incidents i ON i.id = b.incident_id
+                            WHERE b.tool_use_id = ?1 AND ?1 != '' AND i.rule_id = ?2
+                              AND i.project_path = ?3 AND i.session_id != ?4)",
+            params![
+                hit.call.tool_use_id,
+                rule.id,
+                self.project_path,
+                session.session_id
+            ],
+            |row| row.get(0),
+        )?;
+        if elsewhere {
+            return Ok(());
+        }
         // Judged by the check that found it, which may since have changed.
         let judged = Rule {
             check: Some(hit.period.check.clone()),

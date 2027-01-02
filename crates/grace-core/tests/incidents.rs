@@ -563,6 +563,31 @@ fn a_transcript_that_was_replaced_is_judged_from_its_start() {
     assert_eq!(s.find().breaks, 0);
 }
 
+/// A fork holds the chat it came from, with the same calls.
+#[test]
+fn a_copied_chat_doesnt_report_old_breaks_again() {
+    let text = fixture("verdict_ignored.jsonl");
+    let mut s = watched_r1(&text, false);
+    assert_eq!(s.find().new_incidents.len(), 1);
+
+    let fork = "77777777-7777-4777-8777-777777777701";
+    let original = s.file.clone();
+    s.file = s.file.with_file_name(format!("{fork}.jsonl"));
+    fs::write(&s.file, s.moved(&text).replace(SESSION, fork)).unwrap();
+    s.scan();
+    let found = s.find();
+    assert_eq!((found.new_incidents.len(), found.breaks), (0, 0));
+
+    // What it breaks by itself is its own.
+    for line in [SECOND_CALL, SECOND_RESULT] {
+        s.append(&line.replace(SESSION, fork));
+    }
+    s.scan();
+    let found = s.find();
+    assert_eq!((found.new_incidents.len(), found.breaks), (1, 1));
+    assert!(original.exists());
+}
+
 #[test]
 fn flags_record_a_break_without_notifying() {
     let mut s = session(&fixture("verdict_ignored.jsonl"));
