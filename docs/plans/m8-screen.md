@@ -135,6 +135,8 @@ On 2027-01-02 `claude/join-screens-m8-m9` (`a110e2b`, then `304a96c`) was merged
 
 ## Text for the shared documents
 
+All of it is in them since 2027-01-02.
+
 - **STATUS, done:** "M8's screen: Find the moment, from Why it broke. What's sent, the cost and the limit first, then progress with Stop, then the answer with its evidence. Tried only with a stand-in AI."
 - **STATUS, decisions:** "**Find the moment's screen** (maintainer, 2027-01-02, passed on by the planning session): it has a page of its own, the limit can be changed, the button shows without a key, and a notification tells when a search ends."
 - **STATUS, open:** "One real request for Find the moment. The tray line and the notification on a real computer."

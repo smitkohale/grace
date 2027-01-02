@@ -102,11 +102,11 @@ impl Server {
             .unwrap();
         let body = body.to_string();
         let (port, length) = (self.port, body.len());
-        write!(
-            stream,
+        // In one piece: Grace can refuse it and hang up before the rest of it came.
+        let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}",
-        )
-        .unwrap();
+        );
+        stream.write_all(request.as_bytes()).unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         let status = response[9..12].parse().unwrap();

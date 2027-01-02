@@ -8,14 +8,19 @@ export function contrastProblems(): string[] {
   type Rgba = { r: number; g: number; b: number; a: number };
   // Buttons fade to their new colour when light turns dark. What counts is the
   // colour they end with, not one in the middle of the fade.
-  for (const fade of document.getAnimations()) {
-    if (fade instanceof CSSTransition) fade.finish();
-  }
+  // Switched off rather than finished: inside a closed fold, a fade only starts
+  // once its colour is asked for.
+  const settled = document.createElement("style");
+  settled.textContent = "*, *::before, *::after { transition: none !important; }";
+  document.head.append(settled);
   const canvas = document.createElement("canvas");
   canvas.width = 1;
   canvas.height = 1;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return ["no 2D canvas to resolve colours"];
+  if (!ctx) {
+    settled.remove();
+    return ["no 2D canvas to resolve colours"];
+  }
   const rgba = (css: string): Rgba => {
     ctx.clearRect(0, 0, 1, 1);
     ctx.fillStyle = "#000";
@@ -107,5 +112,6 @@ export function contrastProblems(): string[] {
         `border of ${input.tagName.toLowerCase()} "${input.getAttribute("placeholder") ?? input.id}": ${actual.toFixed(2)}:1, needs 3:1`,
       );
   }
+  settled.remove();
   return problems;
 }

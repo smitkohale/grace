@@ -16,12 +16,24 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 const PLENTY: Duration = Duration::from_secs(30);
 
+/// Hooks have 2 seconds for real. Tests that run one have the computer to
+/// themselves, or they'd measure the git of all the others.
+static COMPUTER: RwLock<()> = RwLock::new(());
+
+#[allow(dead_code)] // Only held.
+enum Turn {
+    Shared(RwLockReadGuard<'static, ()>),
+    Alone(RwLockWriteGuard<'static, ()>),
+}
+
 struct Setup {
+    _turn: Turn,
     f: Fixture,
     folder: PathBuf,
     hooks: Hooks,
@@ -64,6 +76,17 @@ fn project(f: &mut Fixture, name: &str) -> PathBuf {
 }
 
 fn setup() -> Setup {
+    let turn = COMPUTER.read().unwrap_or_else(PoisonError::into_inner);
+    setup_in(Turn::Shared(turn))
+}
+
+/// For a test that runs a hook.
+fn setup_alone() -> Setup {
+    let turn = COMPUTER.write().unwrap_or_else(PoisonError::into_inner);
+    setup_in(Turn::Alone(turn))
+}
+
+fn setup_in(turn: Turn) -> Setup {
     let mut f = Fixture::new();
     let folder = project(&mut f, "Maple & Moss");
     let cli = f.dir.path().join("grace-cli");
@@ -76,7 +99,12 @@ fn setup() -> Setup {
         ais: vec![ToolId::ClaudeCode, ToolId::Codex],
         codex_home,
     };
-    Setup { f, folder, hooks }
+    Setup {
+        _turn: turn,
+        f,
+        folder,
+        hooks,
+    }
 }
 
 impl Setup {
@@ -378,7 +406,7 @@ fn the_uninstaller_takes_these_hooks_out_too() {
 
 #[test]
 fn a_session_that_starts_gets_a_checkpoint_and_old_ones_go() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     s.write("menu.txt", "tea\ncoffee\n");
     s.starts("compact");
@@ -401,7 +429,7 @@ fn a_session_that_starts_gets_a_checkpoint_and_old_ones_go() {
 
 #[test]
 fn a_risky_command_waits_for_its_checkpoint() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     s.write("menu.txt", "only copy\n");
     s.runs("ls");
@@ -415,7 +443,7 @@ fn a_risky_command_waits_for_its_checkpoint() {
 
 #[test]
 fn a_command_goes_ahead_when_the_checkpoint_takes_too_long_and_it_is_noted() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     s.write("menu.txt", "only copy\n");
     let started = Instant::now();
@@ -436,7 +464,7 @@ fn a_command_goes_ahead_when_the_checkpoint_takes_too_long_and_it_is_noted() {
 
 #[test]
 fn a_checkpoint_that_fails_lets_the_command_go_and_is_noted() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     fs::remove_dir_all(s.folder.join(".git")).unwrap();
     s.runs("rm -rf .");
@@ -448,7 +476,7 @@ fn a_checkpoint_that_fails_lets_the_command_go_and_is_noted() {
 
 #[test]
 fn a_project_where_it_is_off_gets_nothing() {
-    let mut s = setup();
+    let mut s = setup_alone();
     let fern = project(&mut s.f, "Fern");
     s.switch(true);
     s.runs_in(&fern, "rm -rf .", PLENTY);
@@ -473,7 +501,7 @@ fn a_project_where_it_is_off_gets_nothing() {
 /// Claude Code works in worktrees inside the project.
 #[test]
 fn a_worktree_inside_the_project_gets_its_own_checkpoints() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     let side = s.folder.join(".claude").join("worktrees").join("side");
     git(
