@@ -33,8 +33,11 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 
 - "From your projects" counted hand-offs that nobody had answered, counted some for the wrong AI, and counted context changes twice in some older Codex chats.
 - A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
-- Passwords in quotes inside a tool call weren't always hidden.
+- Some passwords and keys weren't hidden. Grace knows more of the forms they come in now.
 - Grace's test of her own safety check is stricter about what it starts.
+- Your rules now reach Claude Code when CLAUDE.md is in the `.claude` folder, or is a link to AGENTS.md.
+- Grace says that her hooks are off while the program they run is missing, and puts it back.
+- Each change Grace makes to a file is in her history, so it can always be undone, also when her data was busy.
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
 
 ## Not released yet: Ask Grace and Suggest an AI
