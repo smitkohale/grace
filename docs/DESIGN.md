@@ -176,7 +176,7 @@ Grace's engine is sophisticated. Users should never feel that.
 
 ### Notifications
 - Only for problems that need action, one per problem, and they can be turned off. Clicking one opens "Why it broke".
-- On Windows and Linux a click opens the page it's about. On every system, opening Grace within five minutes of a notification goes there, once. On a Mac the click itself doesn't open the page yet.
+- A click opens the page it's about. Opening Grace within five minutes of a notification goes there too, once.
 - From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
 - From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 - From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks for Safe stop: "Claude Code asks you for Safe stop".
