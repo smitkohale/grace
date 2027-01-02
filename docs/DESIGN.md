@@ -125,7 +125,8 @@ Grace's engine is sophisticated. Users should never feel that.
 - A verdict chip (e.g. "Ignored") with a one-line explanation, and how sure Grace is, with its reasons.
 - A timeline of the session's context changes, with the rule's status cube at each one and the break marked.
 - **Fix it** (with undo) as the main button. Every change is shown first, with a checkbox for the optional ones; for Overridden, the decision in the person's words. **Not now** leaves it. A verdict with no fix yet gives advice and **Save report**.
-- **Show evidence** expands the transcript lines, read from the person's own transcript. **Find the moment** (M8) shows a cost estimate first if it needs an API key.
+- **Show evidence** expands the transcript lines, read from the person's own transcript.
+- Under the timeline, a quiet button, **Find the moment** (M8). Once it's found, its sentence stands there and the moment is marked in the timeline. Only for Claude Code, because the others don't keep what they sent.
 - After a fix, small print: "I saved a test so this can't come back silently.", and Undo.
 
 ### Ask Grace (drawer)
@@ -166,6 +167,7 @@ Grace's engine is sophisticated. Users should never feel that.
 ### Tray / menu bar
 - A status line, Open Grace, Copy context for…, Pause Grace, Quit. (M1 has all but Copy context for….)
 - The status line names the latest problem: "R1 was broken in Maple & Moss", or "R2 was lost after a compaction in Maple & Moss". With no problem, it says where you left off: "Last worked in Maple & Moss, 2 hours ago".
+- While she looks for a moment, it says "Looking for the moment: 7 of at most 27". That comes before every other line, also while paused, because it costs money.
 - After a check that failed, it says "Grace couldn't check your sessions" instead. She tries again every minute until one works.
 - Closing the window keeps Grace in the tray and frees the window's memory. Open Grace, or a click on the tray icon, brings it back.
 - Only one Grace runs. Opening her again, from a shortcut or the Start menu, brings her window back.
@@ -178,14 +180,19 @@ Grace's engine is sophisticated. Users should never feel that.
 - From M2, one notification for the rules a check finds broken: "R1 was broken in Maple & Moss", or "3 rules were broken". Calls Grace refused as asked, and flags, never notify.
 - From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 - From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks for Safe stop: "Claude Code asks you for Safe stop".
+- From M8, one when looking for a moment ends, unless Grace's window is in front or the person stopped it.
 
 ### Browser extension popup (M6)
 - Built in `extension/`, with Grace's small avatar. Pairing once with the six digits from Connections.
 - A project picker with "No project". **Insert context**, with **See what goes in** beside it. She never sends it: "send it yourself". **Save this chat** says how many messages it saved, with Undo. **Unpair this browser**.
 - When a page isn't recognised she says so and saves nothing, and offers **Copy it instead** when inserting didn't work.
 
-### Still to be drawn (M8)
-- **Find the moment:** the estimate and the limit first, then progress with a way to stop. The engine, the API and `grace moment` are built; the page is planned in `docs/plans/m8-screen.md`.
+### Find the moment (M8)
+- A page of its own, from Why it broke, with one main button in each state.
+- First what goes where, what it likely costs and the limit, which can be changed. **See what's sent** opens every request. Right above **Send and look** stands how many parts look like a secret, and that they're sent as well.
+- Without an API key, the page shows the cost and leads to Connections, under "Who writes my answers".
+- While she looks: the answers and the cost so far, and **Stop**. Leaving the page doesn't stop it.
+- The answer says that it's how the AI acts when it's asked again, not proof of what it did then. With it: what came in just before, how sure she is, and every point she tried.
 
 ### Empty states
 - Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code or Codex and I'll pick it up."

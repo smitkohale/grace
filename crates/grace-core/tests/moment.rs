@@ -12,7 +12,7 @@ use grace_core::providers::{Kind, Provider};
 use grace_core::scan::scan;
 use grace_core::store::Store;
 use problem::{KEY, Setup, npm, setup, setup_with, swayed};
-use serde_json::Value;
+use serde_json::{Value, json};
 use standin::{Asked, Reply};
 use std::fs;
 
@@ -129,6 +129,9 @@ fn a_secret_is_hidden_in_the_preview_and_counted() {
         }
     });
     let ready = s.ready();
+    // Once, though every request has it.
+    assert_eq!(ready.secrets, 1);
+    assert_eq!(setup(swayed).ready().secrets, 0);
     let shown = ready.shown(ready.first.number).unwrap();
     assert!(!shown.body.contains(secret) && shown.body.contains("[redacted:"));
     assert_eq!(shown.hidden, 1);
@@ -164,6 +167,28 @@ fn without_a_yes_to_exactly_this_nothing_is_sent() {
     let elsewhere = moment::prepare(&s.store, &elsewhere, s.incident, Wanted::default());
     assert_ne!(elsewhere.unwrap().token, ready.token);
     assert!(s.server.asked().is_empty());
+}
+
+/// What stands above Send is never less than the preview shows.
+#[test]
+fn a_password_told_by_its_field_is_counted_too() {
+    let s = setup_with(8, swayed, |chat| {
+        let message = json!({ "role": "assistant", "content": [{ "type": "tool_use",
+            "id": "call-x", "name": "Login", "input": { "password": "hunter2hunter2" } }] });
+        for line in &mut chat.lines {
+            let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            if entry["type"] == "api-request-blob" && entry["message"]["content"] == "Add dish 1" {
+                let hash = entry["hash"].as_str().unwrap().to_string();
+                entry["message"] = message.clone();
+                chat.known.insert(hash, message.clone());
+                *line = entry.to_string();
+            }
+        }
+    });
+    let ready = s.ready();
+    let shown = ready.shown(ready.last.number).unwrap();
+    assert!(!shown.body.contains("hunter2"), "{}", shown.body);
+    assert_eq!((ready.secrets, shown.hidden), (1, 1));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # Architecture
 
-How Grace is built today, as of 2027-01-01: 0.3.0, plus M4, M5 and the engine parts of M6 to M8, which have no screens yet. The spec ([`GRACE_SPEC.md`](GRACE_SPEC.md) §6–7) describes where Grace is going; this file describes the code as it is. When the parts, or the way they fit together, change, update this file in the same commit.
+How Grace is built today, as of 2027-01-02: 0.3.0, plus M4 to M9. The spec ([`GRACE_SPEC.md`](GRACE_SPEC.md) §6–7) describes where Grace is going; this file describes the code as it is. When the parts, or the way they fit together, change, update this file in the same commit.
 
 ## 1. The big picture
 
@@ -150,6 +150,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 **Find the moment (M8)**
 - `bisect.rs`: finds the point from which the AI was going to break a rule. It rebuilds earlier requests from the transcript in one pass, checks each against its `requestDigest`, asks a model through the `Replayer` trait, judges the answers with the rule's check, and keeps them through the `Cache` trait. It never sends anything itself.
 - `moment.rs`: from a problem to its moment. It says what a search would send, to whom and for how much, makes the token that stands for exactly that, and searches only with it. It keeps the answers in `moment_runs` and the last result of each problem in `moments`. `providers::replay` and `send_replay` turn a recorded request into one for Anthropic and send it; `catalog::prices` says what a model costs, by its exact name.
+- `api/moment.rs`: keeps the searches under way, and tells the app through `Beside` how far they are (the tray) and when one ends (the notification). The page (`FindTheMoment.tsx`) asks every second while one runs.
 
 **Scoreboard (M9)**
 - `scoreboard.rs`: how well each AI kept the rules, by tool, model and version, and the counts behind "From your projects". It only reads: the database, and one line of a Claude Code transcript to learn its version. Only AIs whose sessions Grace judges are on it (`ToolId::is_judged`), so saved web chats and Ollama aren't.

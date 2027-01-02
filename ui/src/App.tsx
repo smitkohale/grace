@@ -8,6 +8,7 @@ import { About } from "./routes/About";
 import { Connections } from "./routes/Connections";
 import { ConnectStep, ProjectConnect } from "./routes/ConnectStep";
 import { ContinueIn } from "./routes/ContinueIn";
+import { FindTheMoment } from "./routes/FindTheMoment";
 import { FindTools } from "./routes/FindTools";
 import { HandoffPage } from "./routes/HandoffPage";
 import { Home } from "./routes/Home";
@@ -177,6 +178,13 @@ export function App() {
             <AppShell>
               <Problems />
             </AppShell>
+          </Route>
+          <Route path="/problems/:id/moment">
+            {(params) => (
+              <AppShell>
+                <FindTheMoment id={Number(params.id)} />
+              </AppShell>
+            )}
           </Route>
           <Route path="/problems/:id">
             {(params) => (

@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** M6 (Everywhere), M7 (Safety) and M9 (the Scoreboard, and Antigravity) have their screens, and M8 (Find the moment) works through the API and `grace moment`. All of it is joined on `claude/join-screens-m8-m9`, in one pull request to `main` that waits for the maintainer's yes ("The second join"). Next: that yes, M8's screen (`docs/plans/m8-screen.md`), clicks on the Mac's notifications, the security review's fixes, and the tries on a real computer (Queue item 12). The engine parts of M6 to M8 are on `main` since 2027-01-01 (pull request 14), and the browser extension's store package since 2027-01-02 (pull request 16). Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2027-01-02. Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M6 (Everywhere), M7 (Safety) and M9 (the Scoreboard, and Antigravity) have their screens, on `main` since 2027-01-02 (pull request 17, "The second join"). M8 (Find the moment) has its screen too, on `claude/sharp-darwin-ofhfab`, in pull request 18, which waits for the maintainer's yes ("M8's screen"). Next: that yes, clicks on the Mac's notifications, the security review's fixes, and the tries on a real computer (Queue item 12). The engine parts of M6 to M8 are on `main` since 2027-01-01 (pull request 14), and the browser extension's store package since 2027-01-02 (pull request 16). Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2027-01-02. M8's screen was built, and fitted to the other screens ("M8's screen"). Before it, the same day: Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -40,6 +40,7 @@
 - **M6, M7, M8 and M9's engine parts started side by side** (maintainer, 2027-01-01), each in its own session, ahead of rule R2's usual plan and OK for each milestone. Their plans were written as they were built. The maintainer also approved joining the five branches for M6 to M8 into one pull request. Merging that into `main` needs their own yes.
 - **The finished screens, M8, the Scoreboard and Antigravity joined into one pull request** (maintainer, 2027-01-01, passed on by the planning session). Merging that into `main` needs their own yes. They also confirmed the four choices in `docs/plans/m7-screens.md`. The other plans' choices are still theirs to change.
 - **Linux notifications through `notify-rust`** (maintainer, 2027-01-01): named as a dependency. Tauri's plugin already brings it, so no package is new.
+- **Find the moment's screen** (maintainer, 2027-01-02, passed on by the planning session): it has a page of its own, the limit can be changed, the button shows without a key, and a notification tells when a search ends.
 - **Rust 1.89 is the oldest version that builds Grace** (2027-01-01), up from 1.88, for Safe stop's file locks.
 
 ## Discovery findings (2026-11-27)
@@ -473,8 +474,19 @@ Seven finished branches, on `claude/join-screens-m8-m9`. The maintainer said yes
   - A double-click on one question about a cloud model could answer the next one.
   - `grace hook remove --all` missed Codex's hooks in a folder named `config`.
 - **Still open from the reviews:** when an AI worked in a worktree, the page can't go back there yet, and says so. Its checkpoints are kept. Whether `grace safe-stop back` does it there wasn't tried.
-- **The security review of `main`** (`claude/charming-babbage-w7n7we`) has findings of its own. They're fixed in the next section.
+- **The security review of `main`** (`claude/charming-babbage-w7n7we`) has findings of its own. They're fixed, under "Security fixes" below.
 - **Checked on Linux:** 1,226 Rust tests, 320 UI tests, 63 end-to-end tests, the extension's own tests and 12 end to end, lint, licenses, and the desktop app's lint. One Rust test, `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, fails for root, which the cloud container runs as. The release CLI is 12.4 MB of 15. Nothing was sent to a real AI provider.
+
+## M8's screen (2027-01-02)
+
+Find the moment, from Why it broke, on `claude/sharp-darwin-ofhfab` (`docs/plans/m8-screen.md`). Tried only with a stand-in AI.
+
+- **What people can do:** see what goes where, the likely cost and the limit, and read every request. Then watch it, stop it, and read the answer with its evidence. Why it broke marks the moment in its timeline.
+- **Secrets are sent too,** because the newest models refuse a chat that was changed. The page says so right above **Send and look**, with how many parts look like one. `grace moment` says it too.
+- **Stop cuts off the answer under way.** It isn't counted or kept, and the provider may still charge for it. The page says so.
+- **In the tray and as a notification:** how far she is, and that she's done. They compile, and nobody has seen them on a real computer.
+- **Still open:** one real request (Queue item 12, number 20).
+- **Checked on Linux:** 1,228 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too. The release CLI is 12.4 MB of 15.
 
 ## Security fixes (2027-01-02)
 
@@ -542,7 +554,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 
     **These cost something**
     19. A Quick check with Claude Code and one with Codex. The first chat's file stays byte for byte the same, no new chat shows up, and the real tokens are close to the estimate. The copy has what the chat had, and doesn't load the rules again. `claude.cmd` and `codex.cmd` start with the empty argument and the JSON setting intact, and Stop ends what they started. **(M, yes)**
-    20. Find the moment, once, as `docs/plans/m8-core.md` says under "Trying it once for real": does Anthropic take a rebuilt request at all? It sends a whole chat, unredacted. **(M, yes)**
+    20. Find the moment, once, as `docs/plans/m8-core.md` says under "Trying it once for real": does Anthropic take a rebuilt request at all? It sends a whole chat, unredacted. **(M, yes)** While it looks, does the tray say how far it is? And does the notification come at the end, with the window in the back, and open the answer?
 
     On a Mac, later: does the app find `claude` and `codex` although it was opened from the Dock, and is `~/.gemini` right for Antigravity?
 
@@ -599,7 +611,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
 - M5 Ask Grace and Suggest an AI: built (`docs/plans/m5.md`), on `main` since 2027-01-01.
 - M6 Everywhere and M7 Safety: built with their screens ("The second join"); they close with Queue item 12.
-- M8 Find the moment: works as `grace moment`. Left: its screen, and one real request.
+- M8 Find the moment: built with its screen ("M8's screen"); it closes with one real request and a look at the tray, Queue item 12.
 - M9 Scoreboard and Antigravity: built; they close with Queue item 12. Cursor is still to come.
 - Then the public beta and the launch.
 
@@ -607,7 +619,6 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 
 ## Open questions
 
-- M8's screen: the four questions in `docs/plans/m8-screen.md`.
 - The Scoreboard: should it have a place of its own in the sidebar, and should "Side by side" name a difference at all? And should Grace store an AI's version on each event the next time the parser's version goes up?
 - Antigravity: how rules look when they arrive, and what a compaction in an ordinary long chat looks like.
 - Safe stop's limits: are 2 seconds, 50 checkpoints, 7 and 30 days, and 100 MB right?
