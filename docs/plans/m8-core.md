@@ -151,7 +151,7 @@ Looking for the same kind of mistake found one more, not seen in real chats: whe
 | `metadata` and `speed` aren't sent | `metadata` names the person's account. Fast mode costs double and changes no answer | `anthropic::replay` |
 | A chat with tools that run at the provider (web search, code execution, connected servers) can't be replayed | "Nothing it asks for is ever run" wouldn't hold | `anthropic::RUN_HERE` |
 | 32,000 tokens as the longest answer, when the record doesn't say | Room to think, and still a bound on the cost | `Settings::max_output_tokens` |
-| The requests aren't marked for caching at the provider | Simpler, and the estimate holds. Marked, three answers from one point could cost about half, so it's worth adding later | `anthropic::replay` |
+| The requests aren't marked for caching at the provider, and marks on record are taken off | Simpler, and the estimate holds. Marked, three answers from one point could cost about half, so it's worth adding later | `anthropic::replay` |
 | A failed answer isn't tried again by itself, and its cost isn't counted | Nobody says what it cost | `bisect.rs` |
 | The answers' words aren't kept, only the part that broke the rule, redacted | Less of the chat on disk | `moment::Kept` |
 | Only the last result of each problem is kept | One screen shows one answer | migration 13 |
