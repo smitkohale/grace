@@ -601,7 +601,8 @@ try {
             .replacen(':', "", 1);
         // It would hand over to a copy of itself otherwise, and end at once.
         let stay = "-o Daemonize=no";
-        let line = format!("{stay} -l \"/{named}\" -e /usr/bin/bash -c \"grace safe-stop back {id}\"");
+        let line =
+            format!("{stay} -l \"/{named}\" -e /usr/bin/bash -c \"grace safe-stop back {id}\"");
         let mintty = git_for_windows(r"usr\bin\mintty.exe");
         let start = calling(
             &home,
