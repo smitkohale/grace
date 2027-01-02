@@ -245,7 +245,7 @@ The tray's status line names the latest open problem, else the latest lost pinne
 
 Closing the window destroys the web view, which is most of Grace's memory, and Grace keeps watching from the tray. Quit really quits.
 
-Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). That counts every copy on the computer, `tauri dev` and copies with their own `GRACE_HOME` included. The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
+Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). That counts every copy on the computer, `tauri dev` and copies with their own `GRACE_HOME` included. A Mac doesn't start a second one: it tells the one that runs (`RunEvent::Reopen`). The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
 
 ### 4.8 Where you left off
 

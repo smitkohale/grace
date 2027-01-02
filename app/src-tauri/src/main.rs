@@ -469,6 +469,12 @@ fn main() {
             {
                 api.prevent_exit();
             }
+            // A Mac doesn't start a second copy when Grace is opened again, from
+            // the Dock or Finder. It tells the one that runs.
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                open_window(app);
+            }
             // Windows asked her to end, because it shuts down or an installer
             // updates or removes her. Tauri then leaves ending the process to
             // Windows, which gives it half a minute while the installer waits.

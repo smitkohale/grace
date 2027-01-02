@@ -36,6 +36,7 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
 - On Ubuntu and Debian, a system update could put another program in Grace's place: a tool for drawing charts that's also called `grace`, with a higher version number. Grace's package is called `grace-app` now. Installing it over 0.3.0 replaces the old one and keeps your data.
 - On Windows, updating or uninstalling Grace while she was in the tray took half a minute longer than it should, because she didn't end when Windows asked her to. Updating from 0.3.0 still takes that long, as it's the old version that has to end.
+- On a Mac, opening Grace again from the Dock, Launchpad or Finder did nothing once her window was closed. It brings her window back now.
 
 ## Not released yet: Ask Grace and Suggest an AI
 
