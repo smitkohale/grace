@@ -301,6 +301,7 @@ impl Store {
                     tx.execute("DELETE FROM session_tasks WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM session_edits WHERE session_ref = ?1", [id])?;
                     tx.execute("DELETE FROM rule_deliveries WHERE session_ref = ?1", [id])?;
+                    tx.execute("DELETE FROM check_progress WHERE session_ref = ?1", [id])?;
                     tx.execute(
                         "UPDATE sessions SET event_count = 0, bad_lines = 0, parse_state = NULL WHERE id = ?1",
                         [id],

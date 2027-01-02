@@ -546,6 +546,23 @@ fn run_this_first_gives_running_sessions_the_benefit_of_the_doubt() {
     assert_eq!(s.find().breaks, 0, "the test ran first, a scan earlier");
 }
 
+/// A chat that's read again from its start is judged again too.
+#[test]
+fn a_transcript_that_was_replaced_is_judged_from_its_start() {
+    let text = fixture("verdict_ignored.jsonl");
+    let mut s = watched_r1(&format!("{text}{SECOND_CALL}\n{SECOND_RESULT}\n"), false);
+    assert_eq!(s.find().breaks, 2);
+    // Shorter now, with another call where the first one was.
+    fs::write(
+        &s.file,
+        s.moved(&text.replace("toolu_v6011", "toolu_v6019")),
+    )
+    .unwrap();
+    s.scan();
+    assert_eq!(s.find().breaks, 1);
+    assert_eq!(s.find().breaks, 0);
+}
+
 #[test]
 fn flags_record_a_break_without_notifying() {
     let mut s = session(&fixture("verdict_ignored.jsonl"));
