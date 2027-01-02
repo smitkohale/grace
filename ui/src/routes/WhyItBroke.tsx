@@ -282,7 +282,12 @@ function FixPanel({ incident }: { incident: Incident }) {
               <ul className="mt-1 list-disc pl-5">
                 {applied.self_test.map((result) => (
                   <li key={`${result.rule_id} ${result.tool} ${result.sample}`}>
-                    {t.why.selfTestResult(result.rule_id, result.refused, result.message)}
+                    {t.why.selfTestResult(
+                      result.rule_id,
+                      result.sample !== "",
+                      result.refused,
+                      result.message,
+                    )}
                   </li>
                 ))}
               </ul>

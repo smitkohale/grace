@@ -30,7 +30,7 @@ const quiet: SafeStopState = {
   asked_in: null,
   missed: [],
 };
-const SWITCH = { name: "Safe stop: keep a way back" };
+const SWITCH = { name: "Keep a way back, with save points" };
 const show = (state: Partial<SafeStopState> = {}) => {
   vi.spyOn(safeStop, "state").mockResolvedValue({ ...quiet, ...state });
   return renderWithQuery(<SafeStop id={7} />);
@@ -50,7 +50,7 @@ it("is off until you say yes, shows the change first, and has Undo", async () =>
       {
         file: "settings.local.json",
         path: "C:/p/.claude/settings.local.json",
-        summary: "Add Safe stop's hooks to Claude Code",
+        summary: "Add save points to Claude Code",
         before: null,
         after: "{}\n",
         optional: false,
@@ -65,12 +65,12 @@ it("is off until you say yes, shows the change first, and has Undo", async () =>
   expect(screen.getByText(/Turn on the switch above/)).toBeInTheDocument();
 
   fireEvent.click(off);
-  expect(await screen.findByText("Add Safe stop's hooks to Claude Code")).toBeInTheDocument();
+  expect(await screen.findByText("Add save points to Claude Code")).toBeInTheDocument();
   expect(preview).toHaveBeenCalledWith(7, true);
   expect(set).not.toHaveBeenCalled();
   vi.mocked(safeStop.state).mockResolvedValue({ ...quiet, checkpoints: [point(0)] });
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-  expect(await screen.findByText("Done. I made the first checkpoint.")).toBeInTheDocument();
+  expect(await screen.findByText("Done. I made the first save point.")).toBeInTheDocument();
   expect(set).toHaveBeenCalledWith(7, true, []);
   expect(screen.getByRole("switch", SWITCH)).toBeChecked();
 
@@ -80,9 +80,9 @@ it("is off until you say yes, shows the change first, and has Undo", async () =>
 
 it("says plainly what a checkpoint leaves out", async () => {
   show();
-  const heading = await screen.findByRole("heading", { name: "What a checkpoint leaves out" });
+  const heading = await screen.findByRole("heading", { name: "What a save point leaves out" });
   const section = heading.closest("section") as HTMLElement;
-  for (const part of [/git ignores/, /\.env/, /100 MB/, /Other repositories/, /databases/])
+  for (const part of [/git ignores/, /\.env/, /100 MB/, /Other git projects/, /databases/])
     expect(within(section).getByText(part)).toBeVisible();
   expect(within(section).getByText(/isn't a backup/)).toBeVisible();
 });
@@ -91,12 +91,16 @@ it("says why it can't work, instead of a switch that wouldn't", async () => {
   show({ on: false, unavailable: "This folder isn't in a git repository." });
   expect(await screen.findByText("This folder isn't in a git repository.")).toBeInTheDocument();
   expect(screen.queryByRole("switch")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Make a checkpoint now" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Make a save point now" })).toBeNull();
 });
 
 it("names all three entries to trust in Codex, and says when it's done", async () => {
   show({ runs: [{ tool: "codex", state: "waiting" }] });
-  expect(await screen.findByRole("heading", { name: "Now press Trust in Codex" })).toBeVisible();
+  expect(
+    await screen.findByRole("heading", {
+      name: "Press Trust in Codex, so I can make save points there",
+    }),
+  ).toBeVisible();
   for (const entry of [
     "“Saving your files with Grace”",
     "“Saving your files with Grace before a risky command”",
@@ -108,7 +112,7 @@ it("names all three entries to trust in Codex, and says when it's done", async (
     runs: [{ tool: "codex", state: "on" }],
   });
   expect(
-    await screen.findByText(/^Codex makes checkpoints now/, undefined, { timeout: 6_000 }),
+    await screen.findByText(/^I make save points in Codex now/, undefined, { timeout: 6_000 }),
   ).toBeInTheDocument();
 }, 10_000);
 
@@ -121,7 +125,7 @@ it("offers to add the hooks to an AI that doesn't have them", async () => {
       {
         file: "hooks.json",
         path: "C:/.codex/hooks.json",
-        summary: "Add Safe stop's hooks to Codex",
+        summary: "Let Grace make save points in Codex",
         before: null,
         after: "{}",
         optional: false,
@@ -131,8 +135,8 @@ it("offers to add the hooks to an AI that doesn't have them", async () => {
   const set = vi
     .spyOn(safeStop, "set")
     .mockResolvedValue({ group_id: 9, changes: [], checkpoint: null });
-  expect(await screen.findByText("Add Safe stop's hooks to Codex")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Add Safe stop to Codex" }));
+  expect(await screen.findByText("Let Grace make save points in Codex")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Add save points to Codex" }));
   await waitFor(() => expect(set).toHaveBeenCalledWith(7, true, []));
 });
 
@@ -153,7 +157,7 @@ it("lists the checkpoints, the older ones on request", async () => {
 it("makes a checkpoint now, and says when the newest has it all", async () => {
   show({ checkpoints: [point(1)] });
   const make = vi.spyOn(safeStop, "make").mockResolvedValue(point(0, { reason: "asked" }));
-  const button = await screen.findByRole("button", { name: "Make a checkpoint now" });
+  const button = await screen.findByRole("button", { name: "Make a save point now" });
   fireEvent.click(button);
   expect(await screen.findByText(/^Done\. Your files are kept/)).toBeInTheDocument();
   make.mockResolvedValue(point(1));
@@ -170,7 +174,7 @@ it("brings back what a cut-off restore left behind", async () => {
     checkpoints: [point(0, { reason: "before_restore" })],
     cut_off: { folders: ["C:/p/.git/grace/going-back"], bring_back: "cp-0" },
   });
-  expect(await screen.findByRole("heading", { name: "Going back was cut off" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Going back stopped partway" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Bring them back" })).toHaveAttribute(
     "href",
     "/projects/7/safe-stop/cp-0",
@@ -181,7 +185,7 @@ it("brings back what a cut-off restore left behind", async () => {
     cut_off: { folders: ["C:/p/.git/grace/going-back"], bring_back: null },
   });
   fireEvent.click(screen.getByRole("button", { name: "Nothing is missing" }));
-  expect(await screen.findByText(/aren't in any checkpoint, so I keep them/)).toBeVisible();
+  expect(await screen.findByText(/aren't in any save point, so I keep them/)).toBeVisible();
   expect(settle).toHaveBeenCalledWith(7);
   expect(screen.queryByRole("link", { name: "Bring them back" })).toBeNull();
   expect(screen.getByText("C:/p/.git/grace/going-back")).toBeVisible();
@@ -201,7 +205,7 @@ it("shows what an AI asked, in its own words, with the checkpoint from before", 
   show(state);
   expect(await screen.findByText("Codex says: “The migration deleted rows.”")).toBeVisible();
   expect(screen.getByText(/It can't go back by itself/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Look at the checkpoint from before" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Look at the save point from before" })).toHaveAttribute(
     "href",
     "/projects/7/safe-stop/cp-1",
   );
@@ -224,7 +228,7 @@ it("offers no checkpoint of this folder when the AI asked from a worktree", asyn
     asked_in: "C:/p/.claude/worktrees/side",
   });
   expect(await screen.findByText("C:/p/.claude/worktrees/side")).toBeVisible();
-  expect(screen.queryByRole("link", { name: "Look at the checkpoint from before" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Look at the save point from before" })).toBeNull();
   expect(screen.getByRole("button", { name: "I don't need it" })).toBeVisible();
 });
 
@@ -243,18 +247,20 @@ it("says when there was no checkpoint, and why", async () => {
   });
   expect(
     await screen.findByRole("heading", {
-      name: "2 times in the last 7 days, I made no checkpoint",
+      name: "2 times in the last 7 days, I made no save point",
     }),
   ).toBeVisible();
   expect(screen.getByText("Before a command in Claude Code")).toBeInTheDocument();
-  expect(screen.getByText("At the start of a Claude Code session")).toBeInTheDocument();
+  expect(screen.getByText("At the start of a Claude Code chat")).toBeInTheDocument();
   expect(screen.getAllByText("It took longer than 2 seconds.")).toHaveLength(2);
 });
 
 it("says so when it can't check, and tries again", async () => {
   const state = vi.spyOn(safeStop, "state").mockRejectedValue(new Error("no"));
   renderWithQuery(<SafeStop id={7} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("I couldn't check Safe stop here.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "I couldn't check your save points here.",
+  );
   state.mockResolvedValue(quiet);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("switch", SWITCH)).toBeChecked();

@@ -16,7 +16,8 @@ interface Item {
 
 /**
  * Choosing a project's first rules (DESIGN §2, step 3): rules found in its
- * instruction files arrive ticked; people untick, pin, or add their own.
+ * instruction files arrive ticked; people untick, mark as important, or add
+ * their own.
  */
 export function RulesPicker({
   projectId,
@@ -57,7 +58,10 @@ export function RulesPicker({
 
   return (
     <div className="space-y-4">
-      <p className="text-muted">{suggested.length > 0 ? t.rules.foundIn : t.rules.noneFound}</p>
+      <div className="space-y-2 text-muted">
+        <p>{suggested.length > 0 ? t.rules.foundIn : t.rules.noneFound}</p>
+        <p>{t.rules.pinHelp}</p>
+      </div>
       {items.length > 0 && (
         <ul className="space-y-2">
           {items.map((item) => (
@@ -68,12 +72,14 @@ export function RulesPicker({
                     type="checkbox"
                     checked={item.include}
                     onChange={(event) => change(item.key, { include: event.target.checked })}
-                    aria-label={t.rules.include(item.text)}
                     className="mt-1 size-4 shrink-0 accent-teal-strong"
                   />
                   <span className="min-w-0 break-words">
+                    {/* The space is for screen readers: the box goes by all of this. */}
                     {item.id && (
-                      <span className="mr-2 font-mono text-xs text-muted">{item.id}</span>
+                      <>
+                        <span className="mr-1 font-mono text-xs text-muted">{item.id}</span>{" "}
+                      </>
                     )}
                     {item.text}
                   </span>

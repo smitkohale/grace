@@ -100,8 +100,7 @@ export function RuleAdvanced({
         {(check || suggestion) && (
           <PreviewSwitch
             on={check?.block ?? false}
-            label={t.advanced.block}
-            name={t.advanced.blockLabel(rule.id)}
+            label={t.advanced.block(rule.id)}
             help={t.advanced.blockHelp}
             previewKey={["block-preview", projectId, rule.id]}
             preview={(on) => api.blockPreview(projectId, rule.id, on)}

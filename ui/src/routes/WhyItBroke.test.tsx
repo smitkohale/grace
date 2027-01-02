@@ -31,7 +31,7 @@ const verdict: Verdict = {
   changed_wording: false,
   sentence:
     "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.",
-  explanation: "R1 reached Claude Code, and nothing in the session asked for something else.",
+  explanation: "R1 reached Claude Code, and nothing in the chat asked for something else.",
   citations: [],
   conflict: null,
 };
@@ -85,7 +85,7 @@ function incident(changes: Partial<Incident> = {}): Incident {
 
 const blockPlan: FixPlan = {
   kind: "block",
-  summary: "Refuse calls that break R1 before Claude Code runs them.",
+  summary: "Block steps that break R1 before Claude Code does them.",
   changes: [
     {
       file: "keep.toml",
@@ -148,7 +148,7 @@ describe("Why it broke", () => {
     expect(screen.getByText("Ignored")).toBeInTheDocument();
     expect(screen.getByText(verdict.explanation)).toBeInTheDocument();
     expect(screen.getByText("High confidence")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open the session" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open the chat" })).toHaveAttribute(
       "href",
       "/sessions/9",
     );
@@ -159,20 +159,20 @@ describe("Why it broke", () => {
     const timeline = await screen.findByRole("list", { name: "Timeline" });
     const items = within(timeline).getAllByRole("listitem");
     expect(items).toHaveLength(3);
-    expect(items[0]).toHaveTextContent("Session started");
+    expect(items[0]).toHaveTextContent("Chat started");
     expect(items[0]).toHaveTextContent("Reached");
     expect(items[0]).toHaveTextContent("line 1");
-    expect(items[1]).toHaveTextContent("Context compacted");
+    expect(items[1]).toHaveTextContent("Chat summarised");
     expect(items[1]).toHaveTextContent("Not checked yet");
-    expect(items[1]).toHaveTextContent("line 4, turn 1");
+    expect(items[1]).toHaveTextContent("line 4, message 1");
     expect(items[2]).toHaveTextContent("R1 broke here");
-    expect(items[2]).toHaveTextContent("line 6, turn 2");
+    expect(items[2]).toHaveTextContent("line 6, message 2");
   });
 
   it("fixes it after showing every change, then offers Undo", async () => {
     show();
     expect(
-      await screen.findByText("Refuse calls that break R1 before Claude Code runs them."),
+      await screen.findByText("Block steps that break R1 before Claude Code does them."),
     ).toBeInTheDocument();
     expect(screen.getByText("Turn on R1's block in keep.toml")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
@@ -207,7 +207,7 @@ describe("Why it broke", () => {
   it("lets people word an Overridden decision themselves", async () => {
     vi.mocked(api.fixPreview).mockResolvedValue({
       kind: "decision",
-      summary: "Record which rule wins, so the next session knows.",
+      summary: "Record which rule wins, so the next chat knows.",
       changes: [],
       advice: null,
       decision_text: "R1 wins: Use pnpm, never npm.",
@@ -282,15 +282,19 @@ describe("Why it broke", () => {
       waits();
       show();
       expect(await screen.findByText("Fixed.")).toBeInTheDocument();
-      expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+      expect(
+        await screen.findByText("Press Trust in Codex, so it can ask me first"),
+      ).toBeInTheDocument();
     });
 
     it("shows the steps in place of the same advice", async () => {
       current = didntFire("hook_didnt_run");
       waits();
-      advises("Grace's safety check is waiting in Codex for your Trust.");
+      advises("Grace's block is waiting in Codex for your Trust.");
       show();
-      expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+      expect(
+        await screen.findByText("Press Trust in Codex, so it can ask me first"),
+      ).toBeInTheDocument();
       expect(screen.queryByText(/is waiting in Codex for your Trust/)).toBeNull();
       expect(screen.getByRole("button", { name: "Save report" })).toBeInTheDocument();
     });
@@ -304,7 +308,7 @@ describe("Why it broke", () => {
         await screen.findByText("Change R1's check, so it matches this call."),
       ).toBeInTheDocument();
       await waitFor(() => expect(api.hooks).toHaveBeenCalled());
-      expect(screen.queryByText("Now press Trust in Codex")).toBeNull();
+      expect(screen.queryByText("Press Trust in Codex, so it can ask me first")).toBeNull();
     });
   });
 
@@ -328,9 +332,9 @@ describe("Why it broke", () => {
     });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Fix it" }));
-    expect(await screen.findByText("I tested the safety check:")).toBeInTheDocument();
+    expect(await screen.findByText("I tried the block:")).toBeInTheDocument();
     expect(
-      screen.getByText("R1: refused. Grace's hook refused it in R1's words."),
+      screen.getByText("R1: it stopped the step. Grace's hook refused it in R1's words."),
     ).toBeInTheDocument();
   });
 
@@ -367,7 +371,7 @@ describe("Why it broke", () => {
     expect(await screen.findByText("npm install left-pad")).toBeInTheDocument();
     expect(screen.getByText("The command")).toBeInTheDocument();
     expect(
-      screen.getByText("66666666-6666-4666-8666-666666666601.jsonl, line 6, turn 2"),
+      screen.getByText("66666666-6666-4666-8666-666666666601.jsonl, line 6, message 2"),
     ).toBeInTheDocument();
   });
 
@@ -389,9 +393,9 @@ describe("Why it broke", () => {
       ],
     });
     show();
-    expect(await screen.findByText("R1 broke 2 times in this session.")).toBeInTheDocument();
+    expect(await screen.findByText("R1 broke 2 times in this chat.")).toBeInTheDocument();
     expect(screen.getByText("Your note: it ran npm again")).toBeInTheDocument();
-    expect(screen.getByText("Line 9, turn 3")).toBeInTheDocument();
+    expect(screen.getByText("Line 9, message 3")).toBeInTheDocument();
   });
 
   it("labels what the AI says about it as its opinion", async () => {

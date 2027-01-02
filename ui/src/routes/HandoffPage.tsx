@@ -61,9 +61,10 @@ export function HandoffPage({ mark }: { mark: string }) {
   const scan = useScan();
   const handoff = useQuery({ queryKey: ["handoff", mark], queryFn: () => api.handoff(mark) });
   const view = handoff.data;
-  const answered = view && leading(view.arrivals)?.got;
-  useWatch(view?.reads === true && !answered, scan.rescan);
-  usePageTitle(view && t.handoff.pageTitle(t.toolNames[view.to_tool], view.project.name));
+  const arrival = view && leading(view.arrivals);
+  const moved = arrival !== undefined;
+  useWatch(view?.reads === true && !arrival?.got, scan.rescan);
+  usePageTitle(view && t.handoff.pageTitle(t.toolNames[view.to_tool], moved, view.project.name));
   const unknown = handoff.error instanceof ApiError && handoff.error.status === 404;
 
   return (
@@ -84,7 +85,7 @@ export function HandoffPage({ mark }: { mark: string }) {
       {view && (
         <>
           <h1 className="mt-4 font-display text-3xl font-semibold tracking-tight">
-            {t.handoff.title(t.toolNames[view.to_tool])}
+            {t.handoff.title(t.toolNames[view.to_tool], moved)}
           </h1>
           <ScanProblem scan={scan} />
           <Report view={view} scan={scan} />

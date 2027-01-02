@@ -122,6 +122,7 @@ function Requests({ id }: { id: number }) {
           <Fix request={last} />
         </Card>
       )}
+      {last && <p className="mt-2 text-sm text-muted">{t.token}</p>}
       {earlier.length > 0 && (
         <details className="mt-3">
           <summary className="cursor-pointer text-teal-strong">

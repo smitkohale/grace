@@ -144,7 +144,7 @@ describe("Ask Grace", () => {
     expect(await screen.findByText("Going to Groq (cloud)")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Your question, what was said just before it, and 2 notes. 1 secret or address hidden.",
+        "Your question, what was said just before it, and 2 notes. 1 secret or email address hidden.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("See it all")).toHaveValue('{ "model": "big" }');
@@ -223,6 +223,7 @@ describe("Ask Grace", () => {
       "Ollama: huge:cloud (cloud)",
       "Groq: big (cloud)",
     ]);
+    expect(screen.getByText("(cloud): runs on the company's computers, not yours.")).toBeVisible();
     vi.mocked(api.saveAi).mockResolvedValue({ ...ais, chosen: "ollama" });
     fireEvent.change(picker, { target: { value: "ollama/small:2b" } });
     await waitFor(() => expect(api.saveAi).toHaveBeenCalledWith("ollama", { model: "small:2b" }));

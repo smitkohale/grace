@@ -216,12 +216,38 @@ Use plain labels in the UI. The aviation names are the brand: use them on the we
 | Find the moment | Bisect | `bisect` |
 | Quick check | Readback | `readback` |
 | Memory check | Clearance | `clearance` |
-| Safe stop and retry | Go-Around | `safe_stop` |
+| Save points | Go-Around | `safe_stop` |
 | Scoreboard | Retention Index | `retention` |
-| Context change | Boundary | `boundary` |
+| When the chat changed | Boundary | `boundary` |
 | Continue in… | Hand-off | `handoff` |
 
-**Verdict labels:** Never loaded · Not on record · Lost at a context change (say which: compaction, resume, model switch, AGENTS.md change) · Lost in hand-off · Cut short · Overridden · Safety check didn't fire · Ignored.
+**One idea, one word.** The people who use Grace don't program. So the app, the tray, notifications, what the CLI prints and the guide all say it the same way:
+
+| Say | Not |
+|---|---|
+| chat | session |
+| Settings | Connections |
+| save point, Save points | checkpoint, Safe stop |
+| move: "Moving to Codex", "Moved to Codex" | hand-off, handed off |
+| the chat was summarised, "Chat summarised" | compaction, compacted |
+| when the chat changed: it started, was summarised, resumed, switched model or got new rules | context change |
+| message 23: the person's message and the AI's work on it (say so once on a page) | turn 23 |
+| the chat | transcript |
+| Important | Pin, Pinned |
+| Couldn't tell | Not on record, Couldn't check |
+| block, stop a step | refuse a call, safety check |
+| your AIs' instructions file (AGENTS.md) | AGENTS.md by itself |
+| a key from an AI company (API key) | API key by itself |
+| git's list of changes ready to save | staged |
+| Add my project info | Insert context |
+| token: "A token is a piece of a word." (say so once on a page) | tokens turned into words |
+
+- **A rule goes by its own words first,** cut at about 40 characters, then its number: "“Use pnpm, never npm” (R1) was broken in Maple & Moss." A list of rules goes by number.
+- **The old words stay** in the names of CLI commands and flags, the API, code, files and the database, and in texts that an AI reads. Codex's own words stay as Codex writes them: Trust, Hooks, User config, `/hooks`.
+- **These names stay as they are:** Model opinion, Block, Scoreboard, Quick check, Ask Grace, Find the moment, memory.
+- `ui/src/strings/en.test.ts` fails when an old word comes back.
+
+**Verdict labels:** Never reached the AI · Couldn't tell · Lost when the chat changed (say how: it started, was summarised, resumed, switched model or got new rules) · Lost when you moved to Codex (or the AI it was) · Cut short · Asked otherwise later · The block didn't work · Ignored.
 
 ### Writing rules
 - Short sentences, everyday words, active voice.

@@ -17,7 +17,7 @@ import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Skeleton } from "./ui/skeleton";
 
-/** What the hook is for: a project's blocks, or its note for new sessions. */
+/** What the hook is for: a project's blocks, or its note for new chats. */
 export type HookUse = "blocks" | "note";
 
 /** Puts Grace's hook in the settings of the AIs that don't have it. */
@@ -123,7 +123,7 @@ function InCodex({ use, state }: { use: HookUse; state: HookRun["state"] }) {
   return (
     <>
       <div>
-        <p className="font-medium">{off ? t.hooks.switchedOff[use] : t.hooks.trust}</p>
+        <p className="font-medium">{off ? t.hooks.switchedOff[use] : t.hooks.trust[use]}</p>
         <p className="mt-1 text-muted">{off ? t.hooks.offMeans[use] : t.hooks.trustMeans[use]}</p>
       </div>
       <ol className="list-decimal space-y-1 pl-5">

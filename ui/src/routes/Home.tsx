@@ -227,27 +227,19 @@ function look(item: NeedsALook): { key: string; href: string; text: string } {
       return {
         key: `problem-${item.incident_id}`,
         href: `/problems/${item.incident_id}`,
-        text: t.home.look.broken(item.rule_id, item.project),
+        text: t.home.look.broken(item.rule_id, item.rule_text, item.project),
       };
     case "lost":
       return {
         key: `lost-${item.project_id}-${item.at.line_no}-${item.change}`,
         href: `/projects/${item.project_id}`,
-        text: t.home.look.lost(
-          item.rules.map((rule) => rule.rule_id),
-          item.change,
-          item.project,
-        ),
+        text: t.home.look.lost(item.rules, item.change, item.project),
       };
     case "handoff":
       return {
         key: `handoff-${item.mark}`,
         href: `/handoffs/${item.mark}`,
-        text: t.home.look.handoff(
-          item.rules.map((rule) => rule.rule_id),
-          t.toolNames[item.tool],
-          item.project,
-        ),
+        text: t.home.look.handoff(item.rules, t.toolNames[item.tool], item.project),
       };
     case "memory":
       return {

@@ -19,7 +19,7 @@ import { api, type Check, errorMessage, type Rule, type SessionCheck } from "../
 import { cn } from "../lib/cn";
 import { notRunBy, useHooks } from "../lib/useHooks";
 import { usePageTitle } from "../lib/usePageTitle";
-import { useReaders } from "../lib/useReaders";
+import { useNoOther, useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
 import { ProjectOverview } from "./ProjectOverview";
 import { ProjectTasks } from "./ProjectTasks";
@@ -56,6 +56,7 @@ function tabHref(id: number, tab: ProjectTab): string {
 export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTab }) {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const project = projects.data?.find((p) => p.id === id);
+  const noOther = useNoOther(project?.last_tool ?? null);
   usePageTitle(project ? t.project.pageTitle(project.name, t.project.tab[tab]) : undefined);
 
   return (
@@ -77,6 +78,9 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
         {project?.exists && (
           <div className="space-y-2">
             <ContinueButton project={id} name={project.name} last={project.last_tool} />
+            {noOther.length > 0 && (
+              <p className="max-w-sm text-muted">{t.handoff.noOther(noOther)}</p>
+            )}
             <PackLink project={id} name={project.name} />
           </div>
         )}
@@ -161,6 +165,7 @@ function ProjectRules({ id }: { id: number }) {
       {rules.data?.has_rules && (
         <>
           <p className="text-muted">{t.project.rulesHelp}</p>
+          <p className="text-muted">{t.project.reachedHelp}</p>
           <QuickCheckOffer projectId={id} />
           <MemoryFindings projectId={id} />
           <NotInAntigravity about="rules" />
@@ -219,6 +224,7 @@ function ProjectRules({ id }: { id: number }) {
               }}
             />
           )}
+          <p className="mt-4 text-muted">{t.rules.pinHelp}</p>
           <ul className="mt-3 space-y-2">
             {rules.data.rules.map((rule) => (
               <RuleRow

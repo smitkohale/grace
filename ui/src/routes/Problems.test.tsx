@@ -66,7 +66,7 @@ describe("Problems", () => {
       "R1: Use pnpm, never npm. Maple & Moss. Ignored. 5 minutes ago",
     );
     expect(links[1]).toHaveAccessibleName(
-      "R2: Never edit files in migrations/. Maple & Moss. Lost at a context change. Fixed. 2 days ago",
+      "R2: Never edit files in migrations/. Maple & Moss. Lost when the chat changed. Fixed. 2 days ago",
     );
     expect(screen.getByText("Ignored")).toBeInTheDocument();
     expect(screen.getByText("Broke 3 times")).toBeInTheDocument();

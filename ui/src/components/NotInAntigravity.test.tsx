@@ -17,7 +17,7 @@ const antigravity: Reader = {
 it("says what doesn't work only to people who use it with Grace", async () => {
   const tools = vi.spyOn(api, "tools").mockResolvedValue([antigravity]);
   const { unmount } = renderWithQuery(<NotInAntigravity about="safeStop" />);
-  expect(await screen.findByText(/can't make checkpoints by myself in Antigravity/)).toBeVisible();
+  expect(await screen.findByText(/can't make save points by myself in Antigravity/)).toBeVisible();
   unmount();
 
   for (const more of [{ on: false }, { found: false }]) {

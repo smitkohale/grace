@@ -48,6 +48,7 @@ export function SafeStop({ id }: { id: number }) {
       )}
       {state.data && (
         <>
+          <p className="mt-6 text-muted">{t.safeStop.means}</p>
           <SafeStopNotices projectId={id} state={state.data} />
           <OnOff id={id} state={state.data} />
           {state.data.on && <NotInAntigravity about="safeStop" />}

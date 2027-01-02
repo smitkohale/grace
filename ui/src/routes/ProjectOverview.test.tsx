@@ -97,7 +97,7 @@ it("shows the last 7 days by day, each line linked to where it came from", async
   renderWithQuery(<ProjectOverview id={7} />);
   const today = within(await screen.findByRole("region", { name: "Today" }));
   expect(
-    await screen.findByRole("switch", { name: "Tell new sessions where you left off" }),
+    await screen.findByRole("switch", { name: "Tell new chats where you left off" }),
   ).toBeChecked();
   expect(
     today.getByRole("link", { name: "Worked on “Fix the sprite sheet” in Claude Code" }),
@@ -109,9 +109,9 @@ it("shows the last 7 days by day, each line linked to where it came from", async
     .getAllByRole("listitem")
     .map((row) => row.querySelector("[data-what]")?.textContent);
   expect(rows).toEqual([
-    "Handed off to Codex with 5 of 5 rules and your note",
-    "Handed off to Claude Code. It hasn't answered yet.",
-    "Context compacted",
+    "Moved to Codex with 5 of 5 rules and your note",
+    "Moved to Claude Code. It hasn't answered yet.",
+    "Chat summarised",
     "R1 was broken: “Use pnpm.”",
     "Finished “Fix the loader”",
     "You finished “Call the café”",
@@ -119,8 +119,8 @@ it("shows the last 7 days by day, each line linked to where it came from", async
     "Decided: Sell loose-leaf only. (D1)",
   ]);
   const href = (name: string) => yesterday.getByRole("link", { name }).getAttribute("href");
-  expect(href("Handed off to Codex with 5 of 5 rules and your note")).toBe("/handoffs/7K2F");
-  expect(href("Context compacted")).toBe("/sessions/3/line/11");
+  expect(href("Moved to Codex with 5 of 5 rules and your note")).toBe("/handoffs/7K2F");
+  expect(href("Chat summarised")).toBe("/sessions/3/line/11");
   expect(href("R1 was broken: “Use pnpm.”")).toBe("/problems/4");
   expect(href("Finished “Fix the loader”")).toBe("/sessions/3/line/9");
   // A decision has a day but no time.
@@ -129,7 +129,7 @@ it("shows the last 7 days by day, each line linked to where it came from", async
   expect(yesterday.getAllByRole("listitem")[0]?.querySelector("time")).not.toBeNull();
 
   expect(
-    screen.getByRole("link", { name: "Worked on “Untitled session” in Claude Code" }),
+    screen.getByRole("link", { name: "Worked on “Untitled chat” in Claude Code" }),
   ).toHaveAttribute("href", "/sessions/2");
   // Left open for days, its length says nothing.
   expect(screen.getByText("1 file changed")).toBeInTheDocument();

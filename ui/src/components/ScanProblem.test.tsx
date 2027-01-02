@@ -43,7 +43,7 @@ const worked: ScanJob = {
 };
 const failed: ScanJob = { ...worked, error: "couldn't open grace.db: disk I/O error" };
 const unfinished =
-  "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe.";
+  "I couldn't finish checking your chats, so what you see here may be out of date. Your data is safe.";
 
 beforeEach(() => {
   vi.mocked(api.startScan).mockReset().mockResolvedValue({ started: true });
@@ -129,7 +129,7 @@ describe("a failed check", () => {
     vi.mocked(api.scanStatus).mockResolvedValue({ ...worked, last: report });
     renderWithQuery(<Sessions />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe.",
+      "I couldn't read all of Claude Code's chats, so what you see here may be out of date. Your data is safe.",
     );
     expect(screen.getByText(/Access is denied.*Not ready/)).toBeInTheDocument();
     expect(screen.queryByText(/The rest are up to date/)).toBeNull();

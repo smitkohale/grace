@@ -38,8 +38,8 @@ function show() {
 describe("FlagTurn", () => {
   it("asks which rule the turn broke, then shows why", async () => {
     const location = show();
-    fireEvent.click(screen.getByRole("button", { name: "Turn 2 broke a rule" }));
-    expect(screen.getByText("Which rule did turn 2 break?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "This broke a rule: message 2" }));
+    expect(screen.getByText("Which rule broke at message 2?")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Rule" }), {
       target: { value: "R2" },
     });
@@ -59,7 +59,7 @@ describe("FlagTurn", () => {
 
   it("picks the first rule and sends no note when none is given", async () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: "Turn 2 broke a rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "This broke a rule: message 2" }));
     expect(screen.getByRole("combobox", { name: "Rule" })).toHaveValue("R1");
     expect(screen.getByRole("option", { name: "R1: Use pnpm, never npm." })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show why" }));
@@ -70,9 +70,9 @@ describe("FlagTurn", () => {
 
   it("closes without recording anything on Cancel", () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: "Turn 2 broke a rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "This broke a rule: message 2" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText("Which rule did turn 2 break?")).not.toBeInTheDocument();
+    expect(screen.queryByText("Which rule broke at message 2?")).not.toBeInTheDocument();
     expect(api.flag).not.toHaveBeenCalled();
   });
 
@@ -81,7 +81,7 @@ describe("FlagTurn", () => {
       new ApiError(400, JSON.stringify({ error: "Set up rules for this project first." })),
     );
     show();
-    fireEvent.click(screen.getByRole("button", { name: "Turn 2 broke a rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "This broke a rule: message 2" }));
     fireEvent.click(screen.getByRole("button", { name: "Show why" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Set up rules for this project first.",

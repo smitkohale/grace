@@ -83,13 +83,17 @@ beforeEach(() => {
 describe("Session detail", () => {
   it("offers “This broke a rule” once on each turn", async () => {
     renderWithQuery(<SessionDetail id={4} />);
-    expect(await screen.findByRole("button", { name: "Turn 1 broke a rule" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Turn 2 broke a rule" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "This broke a rule: message 1" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "This broke a rule: message 2" }),
+    ).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /broke a rule/ })).toHaveLength(2);
     const first = screen.getByText("user_message 1").closest("li");
     expect(first).not.toBeNull();
     expect(
-      within(first as HTMLElement).getByRole("button", { name: "Turn 1 broke a rule" }),
+      within(first as HTMLElement).getByRole("button", { name: "This broke a rule: message 1" }),
     ).toBeInTheDocument();
   });
 

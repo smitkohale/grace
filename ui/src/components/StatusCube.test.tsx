@@ -10,7 +10,7 @@ describe("StatusCube", () => {
       ["changed", "Changed"],
       ["lost", "Lost"],
       ["not_checked", "Not checked yet"],
-      ["not_on_record", "Couldn't check"],
+      ["not_on_record", "Couldn't tell"],
     ] as const;
     for (const [status, label] of statuses) {
       const { container, unmount } = render(<StatusCube status={status} />);

@@ -41,7 +41,7 @@ beforeEach(() => {
   });
 });
 
-const toggle = () => screen.findByRole("switch", { name: "Pass Ollama's chats through Grace" });
+const toggle = () => screen.findByRole("switch", { name: "Let me see your Ollama chats" });
 const refused = (status: number, error: string) => new ApiError(status, JSON.stringify({ error }));
 
 it("is off at first, and says which address to use once it's on", async () => {

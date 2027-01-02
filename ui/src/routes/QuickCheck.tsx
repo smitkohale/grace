@@ -192,7 +192,9 @@ function Before({
         <div>
           <h2 className="font-medium">{t.quick.cost}</h2>
           {changed && <p role="alert">{t.quick.changed}</p>}
-          <p className="break-words">{ready.cost.sentence}</p>
+          <p className="break-words">
+            {ready.cost.sentence} {t.token}
+          </p>
           <details className="mt-2">
             <summary className="cursor-pointer text-teal-strong">{t.quick.prompt}</summary>
             <pre className="mt-2 rounded-control border border-line bg-surface p-3 font-mono text-xs break-words whitespace-pre-wrap">
@@ -381,7 +383,7 @@ function After({
         </p>
         <p className="mt-1 break-words text-muted">
           {now.session ? t.quick.inCopy(now.session.title, when) : t.quick.inNew(when)}
-          {tokens !== null && ` ${t.quick.took(tokens)}`}
+          {tokens !== null && ` ${t.quick.took(tokens)} ${t.token}`}
         </p>
       </div>
       {rules && now.session && <Remind id={id} missed={missed} askAgain={askAgain(false)} />}

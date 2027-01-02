@@ -47,7 +47,9 @@ const show = () => renderAt("/projects/3/pack", <PackPage id={3} />);
 it("shows the text before it's copied, for the chat that's picked", async () => {
   show();
   expect(await screen.findByText(pack.text)).toBeInTheDocument();
-  expect(screen.getByText("Everything fits: about 1,234 tokens.")).toBeInTheDocument();
+  expect(
+    screen.getByText("Everything fits: about 1,234 tokens. A token is a piece of a word."),
+  ).toBeInTheDocument();
   expect(copyText).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("radio", { name: "Claude" }));
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Continue in Claude");
@@ -71,7 +73,9 @@ it("names what was left out, and can include it", async () => {
   expect(left.getByText("Name plants in Latin.")).toBeInTheDocument();
   expect(left.getByText("Files changed: menu.md")).toBeInTheDocument();
   expect(left.queryByText("Decisions")).not.toBeInTheDocument();
-  expect(screen.getByText("About 1,234 of at most 2,000 tokens.")).toBeInTheDocument();
+  expect(
+    screen.getByText("About 1,234 of at most 2,000 tokens. A token is a piece of a word."),
+  ).toBeInTheDocument();
   fireEvent.click(left.getByRole("button", { name: "Include everything" }));
   const usual = await screen.findByRole("button", { name: "Back to the usual size" });
   expect(screen.queryByRole("region", { name: /^Left out/ })).not.toBeInTheDocument();

@@ -47,7 +47,7 @@ it("leads with the last request, and names the rules the model doesn't get", asy
   expect(cut).toHaveTextContent("Use pnpm, never npm.");
   expect(cut).not.toHaveTextContent("Latin");
   expect(screen.getByText("The model may not get:").parentElement).toHaveTextContent("Latin");
-  expect(screen.getByText(/context length in Ollama's settings\.$/)).toBeInTheDocument();
+  expect(screen.getByText(/raise “context length” in Ollama's settings\.$/)).toBeInTheDocument();
   expect(screen.getByText("1 earlier request")).toBeInTheDocument();
   expect(screen.getByText("The whole chat fits.")).toBeInTheDocument();
 });

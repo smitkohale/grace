@@ -44,6 +44,7 @@ export function Problems() {
             {incidents.data.map((row) => {
               const when = relativeTime(row.opened_at);
               const fixed = row.state === "fixed";
+              const verdict = t.verdict(row.verdict, t.toolNames[row.tool]);
               return (
                 <li key={row.id}>
                   <Card className="p-0 hover:bg-paper">
@@ -53,7 +54,7 @@ export function Problems() {
                         rule: row.rule_id,
                         text: row.rule_text,
                         project: row.project_name,
-                        verdict: t.verdict[row.verdict],
+                        verdict,
                         fixed,
                         when,
                       })}
@@ -75,7 +76,7 @@ export function Problems() {
                         </span>
                       </span>
                       <span className="flex flex-wrap items-center gap-2">
-                        <VerdictChip label={t.verdict[row.verdict]} />
+                        <VerdictChip label={verdict} />
                         {fixed && (
                           <span className="rounded-full border border-teal-strong px-2.5 py-0.5 text-sm text-teal-strong">
                             {t.problems.fixed}

@@ -62,7 +62,7 @@ function boundaryDetail(boundary: BoundaryRow): string | null {
   }
 }
 
-/** One session, from its start or from the transcript line a finding cites. */
+/** One chat, from its start or from the line of its file that a finding cites. */
 export function SessionDetail({ id, line }: { id: number; line?: number }) {
   const detail = useInfiniteQuery({
     queryKey: ["session", id, line ?? null],
@@ -158,7 +158,11 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
             <h2 id="context-changes" className="font-display text-lg font-semibold">
               {t.detail.contextChanges}
             </h2>
-            <p className="text-muted">{t.detail.contextChangesHelp}</p>
+            <p className="text-muted">
+              {t.detail.contextChangesHelp}
+              {first.boundaries.some((one) => typeof one.detail.pre_tokens === "number") &&
+                ` ${t.token}`}
+            </p>
             <ol className="mt-3 space-y-2">
               {first.boundaries.map((boundary) => {
                 const Icon = BOUNDARY_ICON[boundary.kind];
@@ -197,6 +201,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
             <h2 id="what-happened" className="font-display text-lg font-semibold">
               {t.detail.events}
             </h2>
+            <p className="text-muted">{t.detail.turnHelp}</p>
             {line !== undefined && (
               <p className="flex flex-wrap gap-x-3">
                 <span className="text-muted">{t.detail.fromLine(line, session.tool)}</span>

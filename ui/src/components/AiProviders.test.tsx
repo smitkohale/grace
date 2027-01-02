@@ -30,10 +30,15 @@ beforeEach(() => {
 describe("Who writes Grace's answers", () => {
   it("checks a key, then saves it with a model", async () => {
     renderWithQuery(<AiProviders />);
-    fireEvent.click(await screen.findByRole("button", { name: "Use an API key" }));
-    const key = screen.getByLabelText("API key");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use a key from an AI company (API key)" }),
+    );
+    const key = screen.getByLabelText("Key from the company (API key)");
     expect(key).toHaveAttribute("type", "password");
-    expect(screen.getByText(/never in a file/)).toBeInTheDocument();
+    expect(key).toHaveAccessibleDescription(
+      /It isn't the same as a ChatGPT or Claude subscription\. .*never in a file/,
+    );
+    expect(screen.queryByText(/not yours\.$/)).toBeNull();
     vi.mocked(api.aiModels).mockRejectedValueOnce(
       new ApiError(400, '{"error":"Groq didn\'t accept the key."}'),
     );
@@ -46,6 +51,9 @@ describe("Who writes Grace's answers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check it" }));
     const save = await screen.findByRole("button", { name: "Save and use it" });
     expect(save).toBeDisabled();
+    expect(
+      screen.getByText("(cloud): runs on the company's computers, not yours."),
+    ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "big" } });
     vi.mocked(api.saveAi).mockResolvedValue({ ...nothing, chosen: "groq", set_up: [saved] });
     fireEvent.click(save);

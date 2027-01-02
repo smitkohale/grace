@@ -33,11 +33,11 @@ describe("Offering to read another AI's sessions", () => {
   it("names the folder, and reads it only after a yes", async () => {
     renderWithQuery(<ReaderOffer reader={codex} rescan={rescan} />);
     expect(
-      screen.getByText("I found Codex on this computer. Shall I read its sessions too?"),
+      screen.getByText("I found Codex on this computer. Shall I read its chats too?"),
     ).toBeInTheDocument();
     expect(screen.getByText(codex.folder)).toBeInTheDocument();
     expect(api.saveConfig).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Read its sessions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Read its chats" }));
     await waitFor(() => expect(rescan).toHaveBeenCalledTimes(1));
     expect(api.saveConfig).toHaveBeenCalledWith({ tools: { codex: { enabled: true } } });
     expect(screen.queryByRole("button")).toBeNull();
@@ -54,11 +54,11 @@ describe("Offering to read another AI's sessions", () => {
   it("says when that couldn't be saved", async () => {
     vi.mocked(api.saveConfig).mockRejectedValue(new TypeError("Failed to fetch"));
     renderWithQuery(<ReaderOffer reader={codex} rescan={rescan} />);
-    fireEvent.click(screen.getByRole("button", { name: "Read its sessions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Read its chats" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "I couldn't save that. Your data is safe. Try again.",
     );
     expect(rescan).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Read its sessions" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Read its chats" })).toBeEnabled();
   });
 });

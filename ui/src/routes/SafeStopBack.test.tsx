@@ -42,7 +42,7 @@ it("says in plain words what would change, and changes nothing without a yes", a
   const goBack = vi.spyOn(safeStop, "goBack").mockResolvedValue(went);
   show();
   expect(await screen.findByText("3 files would change.")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Go back to this checkpoint?" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Go back to this save point?" })).toBeVisible();
   expect(screen.getByText("1 file goes away, because it wasn't there then")).toBeVisible();
   expect(screen.getByText("1 file goes back to how it was")).toBeVisible();
   expect(screen.getByText("1 file comes back")).toBeVisible();
@@ -90,7 +90,7 @@ it("says where the files are when it was cut off partway", async () => {
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Go back" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Some files are still missing.Going back was cut off partway. I still have the files: C:/p/.git/grace/kept-1",
+    "Some files are still missing.Going back stopped partway. I still have the files: C:/p/.git/grace/kept-1",
   );
 });
 
@@ -113,7 +113,7 @@ it("has nothing to press when nothing would change, or it's gone", async () => {
   expect(await screen.findByText(/already as they were then/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
   unmount();
-  const gone = "This checkpoint isn't there any more.";
+  const gone = "This save point isn't there any more.";
   vi.mocked(safeStop.look).mockRejectedValue(refuse("gone", gone));
   show();
   expect(await screen.findByRole("alert")).toHaveTextContent(gone);
@@ -124,13 +124,13 @@ it("says when the AI won't hear of it, and where the originals are", async () =>
   vi.spyOn(safeStop, "goBack").mockResolvedValue({
     ...went,
     kept: "C:/p/.git/grace/kept-1",
-    problem: "Safe stop is off in this project.",
+    problem: "Save points are off in this project.",
   });
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Go back" }));
   expect(
     await screen.findByText(
-      "Tell the AI yourself that you went back. Safe stop is off in this project.",
+      "Tell the AI yourself that you went back. Save points are off in this project.",
     ),
   ).toBeVisible();
   expect(screen.getByText("C:/p/.git/grace/kept-1")).toBeVisible();

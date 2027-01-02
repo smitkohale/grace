@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { t } from "../strings/en";
 import { api, type ToolId } from "./api";
 
-/** The AIs whose sessions Grace reads, or could read. */
+/** The AIs whose chats Grace reads, or could read. */
 export function useReaders() {
   const tools = useQuery({ queryKey: ["tools"], queryFn: api.tools });
   const readers = tools.data ?? [];
@@ -23,7 +23,16 @@ export function useOtherTool(last: ToolId | null): ToolId | null {
   return readers.find((reader) => reader.found && reader.tool !== last)?.tool ?? null;
 }
 
-/** Turns reading an AI's sessions on or off, and reads them at once when it's on. */
+/** The AIs that aren't here to carry on in, when the one of the last chat is the only one. */
+export function useNoOther(last: ToolId | null): string[] {
+  const { readers } = useReaders();
+  const others = readers.filter((reader) => reader.tool !== last);
+  return last === null || others.some((reader) => reader.found)
+    ? []
+    : others.map((reader) => reader.name);
+}
+
+/** Turns reading an AI's chats on or off, and reads them at once when it's on. */
 export function useReading(rescan: () => Promise<unknown>) {
   const queryClient = useQueryClient();
   return useMutation({

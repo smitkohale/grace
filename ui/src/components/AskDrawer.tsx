@@ -238,19 +238,20 @@ function Ask({
 }
 
 /** Each AI as one choice: a model Ollama has, or a cloud one that's set up. */
-export function choices(ais: Ais): { value: string; label: string }[] {
+export function choices(ais: Ais): { value: string; label: string; cloud: boolean }[] {
   const local = (ais.ollama ?? []).map((model) => ({
     value: `ollama/${model.id}`,
     label: model.cloud ? t.chat.cloud("Ollama", model.id) : t.chat.here(model.id),
+    cloud: model.cloud,
   }));
   const saved = ais.set_up.find((ai) => ai.kind === "ollama");
   // It stays in the list while Ollama isn't running.
   if (saved && !local.some((choice) => choice.value === `ollama/${saved.model}`)) {
-    local.push({ value: `ollama/${saved.model}`, label: t.chat.here(saved.model) });
+    local.push({ value: `ollama/${saved.model}`, label: t.chat.here(saved.model), cloud: false });
   }
   const cloud = ais.set_up
     .filter((ai) => ai.kind !== "ollama")
-    .map((ai) => ({ value: ai.id, label: t.chat.cloud(ai.name, ai.model) }));
+    .map((ai) => ({ value: ai.id, label: t.chat.cloud(ai.name, ai.model), cloud: true }));
   return [...local, ...cloud];
 }
 
@@ -284,6 +285,7 @@ function ModelPicker() {
           ))}
         </select>
       </label>
+      {list.some((choice) => choice.cloud) && <p className="mt-1 text-xs">{t.ais.cloudMeans}</p>}
       {ais.isSuccess && list.length === 0 && (
         <Link
           href="/connections"

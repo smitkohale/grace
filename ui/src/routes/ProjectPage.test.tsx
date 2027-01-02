@@ -150,34 +150,39 @@ beforeEach(() => {
 });
 
 describe("Project page, Rules tab", () => {
-  it("shows whether each rule reached Claude Code after the latest context change", async () => {
+  it("shows whether each rule reached Claude Code when its chat last changed", async () => {
     renderWithQuery(<ProjectPage id={1} />);
     const r2 = await screen.findByRole("listitem", { name: /R2/ });
+    expect(
+      screen.getByText(
+        "Reached means the AI got the rule. It doesn't show whether it followed it.",
+      ),
+    ).toBeVisible();
     expect(await within(r2).findByText("Lost")).toBeInTheDocument();
     expect(
       within(screen.getByRole("listitem", { name: /R1/ })).getByText("Reached"),
     ).toBeInTheDocument();
     expect(screen.getByText("Checked in “Wire up the build”")).toBeInTheDocument();
     expect(
-      screen.getAllByText("Context compacted at line 11. First request after it: line 17.").length,
+      screen.getAllByText("Chat summarised at line 11. First request after it: line 17.").length,
     ).toBeGreaterThan(0);
   });
 
-  it("has a cube for each AI with a session here, and says which is which", async () => {
+  it("has a cube for each AI with a chat here, and says which is which", async () => {
     const both = await vi.mocked(api.projectManifest)(1);
     vi.mocked(api.projectManifest).mockResolvedValue([inCodex, ...both]);
     renderWithQuery(<ProjectPage id={1} />);
     const r2 = within(await screen.findByRole("listitem", { name: /R2/ }));
-    expect(await r2.findByText("Couldn't check")).toBeInTheDocument();
+    expect(await r2.findByText("Couldn't tell")).toBeInTheDocument();
     const cubes = r2.getAllByRole("listitem").map((cube) => cube.textContent);
-    expect(cubes).toEqual(["Codex:Couldn't checkCodex", "Claude Code:LostClaude Code"]);
+    expect(cubes).toEqual(["Codex:Couldn't tellCodex", "Claude Code:LostClaude Code"]);
     const evidence = r2.getByText("Show evidence").closest("details");
     expect(evidence).toHaveTextContent(
-      "Codex: Session started at line 2. First answer after it: line 9.",
+      "Codex: Chat started at line 2. First answer after it: line 9.",
     );
     expect(evidence).toHaveTextContent("The chat it continues isn't on this computer.");
     expect(evidence).toHaveTextContent(
-      "Claude Code: Context compacted at line 11. First request after it: line 17.",
+      "Claude Code: Chat summarised at line 11. First request after it: line 17.",
     );
     expect(screen.getByRole("link", { name: "Checked Codex in “Price the teas”" })).toHaveAttribute(
       "href",
@@ -189,9 +194,11 @@ describe("Project page, Rules tab", () => {
     expect(screen.getByText("AGENTS.override.md hides AGENTS.md.")).toBeInTheDocument();
   });
 
-  it("pins a rule", async () => {
+  it("marks a rule as important", async () => {
     renderWithQuery(<ProjectPage id={1} />);
-    fireEvent.click(await screen.findByRole("switch", { name: "Notify me if R1 is lost" }));
+    fireEvent.click(
+      await screen.findByRole("switch", { name: "Important: tell me when R1 gets lost" }),
+    );
     await waitFor(() => expect(api.updateRule).toHaveBeenCalledWith(1, "R1", { pinned: true }));
   });
 
@@ -248,10 +255,10 @@ describe("Project page, Rules tab", () => {
     renderWithQuery(<ProjectPage id={1} />);
     expect(
       await screen.findByText(
-        "AGENTS.md has your latest rules, but CLAUDE.md doesn't load it yet.",
+        "Claude Code's instructions file (CLAUDE.md) doesn't point to your rules yet.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText("AGENTS.md doesn't have your latest rules yet.")).toBeNull();
+    expect(screen.queryByText(/AGENTS\.md\) doesn't have your latest rules yet/)).toBeNull();
     expect(screen.getByRole("link", { name: "Review changes" })).toBeInTheDocument();
   });
 
@@ -276,7 +283,7 @@ describe("Project page, Rules tab", () => {
     });
     renderWithQuery(<ProjectPage id={1} />);
     const r1 = await screen.findByRole("listitem", { name: /R1/ });
-    expect(within(r1).getByText("Blocked 3 times this week")).toBeInTheDocument();
+    expect(within(r1).getByText("Blocked 3 steps this week")).toBeInTheDocument();
     expect(within(r1).getByRole("link", { name: "Why R1 broke" })).toHaveAttribute(
       "href",
       "/problems/12",
@@ -352,7 +359,7 @@ describe("Project page, Rules tab", () => {
     expect(within(r1).getByText("Not checked yet")).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "I haven't checked a session for this project yet. Start a chat in Claude Code or Codex here and I'll check it.",
+        "I haven't checked a chat for this project yet. Start one in Claude Code or Codex here and I'll check it.",
       ),
     ).toBeInTheDocument();
   });
@@ -372,6 +379,21 @@ describe("Project page, tabs", () => {
     expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
   });
 
+  it("says why it offers only a web chat when there's no other AI here", async () => {
+    vi.mocked(api.tools).mockResolvedValue([
+      claude,
+      { ...claude, tool: "codex", name: "Codex", found: false },
+      { ...claude, tool: "antigravity", name: "Antigravity", found: false },
+    ]);
+    renderWithQuery(<ProjectPage id={1} />);
+    expect(
+      await screen.findByText(
+        "I didn't find Codex or Antigravity on this computer. You can still continue in a web chat:",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
+  });
+
   it("links the tabs and marks the open one", async () => {
     renderWithQuery(<ProjectPage id={1} />);
     const tabs = within(await screen.findByRole("navigation", { name: "Project" }));
@@ -384,7 +406,7 @@ describe("Project page, tabs", () => {
       { name: "Overview", href: "/projects/1/overview", current: null },
       { name: "Rules", href: "/projects/1", current: "page" },
       { name: "Tasks", href: "/projects/1/tasks", current: null },
-      { name: "Safe stop", href: "/projects/1/safe-stop", current: null },
+      { name: "Save points", href: "/projects/1/safe-stop", current: null },
     ]);
     await waitFor(() => expect(document.title).toBe("Maple & Moss: Rules · Grace"));
   });

@@ -4,12 +4,13 @@ import { notRunBy, useHooks } from "../lib/useHooks";
 import { useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
 import { HookHelp } from "./HookHelp";
+import { NotInAntigravity } from "./NotInAntigravity";
 import { PreviewSwitch } from "./PreviewSwitch";
 import { Card } from "./ui/card";
 import { Skeleton } from "./ui/skeleton";
 
 /**
- * Whether new sessions in a project start with where you left off
+ * Whether new chats in a project start with where you left off
  * (spec §8.4). Off until the person turns it on, and the note is shown first.
  */
 export function BriefSwitch({ projectId }: { projectId: number }) {
@@ -44,6 +45,7 @@ export function BriefSwitch({ projectId }: { projectId: number }) {
           onChanged={() => queryClient.invalidateQueries({ queryKey: ["project", projectId] })}
         />
       )}
+      {brief.data && <NotInAntigravity about="note" />}
       {brief.data?.on && (
         <HookHelp
           projectId={projectId}

@@ -52,7 +52,7 @@ describe("Sessions", () => {
     vi.mocked(api.sessions).mockResolvedValue([]);
     renderWithQuery(<Sessions />);
     expect(
-      await screen.findByText("No sessions yet. Start a chat in Claude Code and I'll pick it up."),
+      await screen.findByText("No chats yet. Start one in Claude Code and I'll pick it up."),
     ).toBeInTheDocument();
   });
 
@@ -62,8 +62,8 @@ describe("Sessions", () => {
     expect(await screen.findByText("Fix the sprite sheet")).toBeInTheDocument();
     expect(screen.getByText("Maple & Moss")).toBeInTheDocument();
     expect(screen.getByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("2 turns")).toBeInTheDocument();
-    expect(screen.getByText("1 compaction")).toBeInTheDocument();
+    expect(screen.getByText("2 messages")).toBeInTheDocument();
+    expect(screen.getByText("summarised once")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /^Fix the sprite sheet.*Maple & Moss\. Claude Code\./ }),
     ).toHaveAttribute("href", "/sessions/1");

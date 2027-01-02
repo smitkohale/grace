@@ -61,7 +61,7 @@ vi.mock("../mascot/GraceMascot", () => ({ GraceMascot: () => <div data-testid="g
 
 beforeEach(() => vi.clearAllMocks());
 
-const reads = (name: string) => screen.findByRole("switch", { name: `Read ${name} sessions` });
+const reads = (name: string) => screen.findByRole("switch", { name: `Read ${name} chats` });
 const next = () => fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
 describe("FindTools", () => {
@@ -71,7 +71,7 @@ describe("FindTools", () => {
     expect(screen.getByRole("heading", { name: "Codex" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Ollama" })).toBeInTheDocument();
     expect(screen.getByText("C:\\Users\\Test User\\.claude\\projects")).toBeInTheDocument();
-    expect(screen.getByText("Version 2.1.330 · 3 sessions")).toBeInTheDocument();
+    expect(screen.getByText("Version 2.1.330 · 3 chats")).toBeInTheDocument();
   });
 
   it("reads what it found once people go on", async () => {

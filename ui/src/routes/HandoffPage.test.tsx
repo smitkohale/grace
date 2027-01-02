@@ -149,8 +149,8 @@ describe("A hand-off that's on its way", () => {
       "Press Enter.",
     ]);
     expect(screen.getByTestId("grace")).toHaveTextContent("carrying");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hand-off to Codex");
-    expect(document.title).toBe("Hand-off to Codex: Maple & Moss · Grace");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Moving to Codex");
+    expect(document.title).toBe("Moving to Codex: Maple & Moss · Grace");
     expect(screen.getByRole("link", { name: "Maple & Moss" })).toHaveAttribute(
       "href",
       "/projects/7/overview",
@@ -280,6 +280,8 @@ describe("What arrived", () => {
     vi.mocked(api.handoff).mockResolvedValue(view(allArrived));
     show({});
     await status("Codex received 2 of 2 rules, 1 of 1 decision and your note.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Moved to Codex");
+    expect(document.title).toBe("Moved to Codex: Maple & Moss · Grace");
     expect(rules()).toEqual([
       "ReachedR1Use pnpm, never npm.",
       "ReachedR2Never edit files in migrations/.",
@@ -331,7 +333,7 @@ describe("What arrived", () => {
     );
     show();
     await status("Codex received at least 1 of 2 rules and your note, as you edited it.");
-    expect(rules()[1]).toBe(`Couldn't checkR2Never edit files in migrations/.${why}`);
+    expect(rules()[1]).toBe(`Couldn't tellR2Never edit files in migrations/.${why}`);
   });
 
   it("says that it went to another folder, and with which AI", async () => {
@@ -422,12 +424,12 @@ describe("Around a hand-off", () => {
     show({});
     expect(
       await screen.findByText(
-        "I'm not reading Codex's sessions, so I can't check what arrives. Shall I?",
+        "I'm not reading Codex's chats, so I can't check what arrives. Shall I?",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(reader.folder)).toBeInTheDocument();
     expect(screen.queryByText(/I'm watching for your note/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Read its sessions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Read its chats" }));
     await status("Codex received 2 of 2 rules, 1 of 1 decision and your note.");
     expect(api.saveConfig).toHaveBeenCalledWith({ tools: { codex: { enabled: true } } });
   });
@@ -436,7 +438,7 @@ describe("Around a hand-off", () => {
     vi.mocked(api.handoff).mockRejectedValue(new ApiError(404, "{}"));
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "I don't know this hand-off. Its note may come from Grace on another computer.",
+      "I don't know this move. Its note may come from Grace on another computer.",
     );
     expect(screen.queryByTestId("grace")).toBeNull();
   });

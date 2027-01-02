@@ -115,7 +115,9 @@ function Picks({
           {t.suggest.none} {switches && t.suggest.turnOff}
         </p>
       ) : (
-        <p className="text-muted">{t.suggest.order}</p>
+        <p className="text-muted">
+          {t.suggest.order} {t.token}
+        </p>
       )}
       <ol className="mt-3 space-y-4">
         {found.picks.map((pick, at) => (

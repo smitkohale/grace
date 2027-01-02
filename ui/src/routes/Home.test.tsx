@@ -156,15 +156,18 @@ describe("Home", () => {
       .getAllByRole("link")
       .map((link) => [link.textContent, link.getAttribute("href")]);
     expect(hrefs).toEqual([
-      ["R1 was broken in Fern.", "/problems/4"],
-      ["R2 didn't load when the session started in Maple & Moss.", "/projects/7"],
-      ["R1, R2 and R3 were lost after a compaction in Maple & Moss.", "/projects/7"],
-      ["4 rules were lost when the session resumed in Maple & Moss.", "/projects/7"],
-      ["R1 didn't make it to Codex after the hand-off in Maple & Moss.", "/handoffs/7K2F"],
+      ["“Use pnpm, never npm” (R1) was broken in Fern.", "/problems/4"],
       [
-        "4 rules didn't make it to Claude Code after the hand-off in Maple & Moss.",
-        "/handoffs/9A4C",
+        "“Use pnpm, never npm” (R2) didn't reach the AI in Maple & Moss when the chat started.",
+        "/projects/7",
       ],
+      ["R1, R2 and R3 were lost in Maple & Moss when the chat was summarised.", "/projects/7"],
+      ["4 rules were lost in Maple & Moss when the chat resumed.", "/projects/7"],
+      [
+        "“Use pnpm, never npm” (R1) was lost in Maple & Moss when you moved to Codex.",
+        "/handoffs/7K2F",
+      ],
+      ["4 rules were lost in Maple & Moss when you moved to Claude Code.", "/handoffs/9A4C"],
     ]);
   });
 
@@ -197,7 +200,7 @@ describe("Home", () => {
     renderWithQuery(<Home />);
     const card = await screen.findByRole("region", { name: "Maple & Moss" });
     const inCard = within(card);
-    expect(inCard.getByText(/Claude Code · 2 hours ago · 20 min · 4 turns/)).toBeInTheDocument();
+    expect(inCard.getByText(/Claude Code · 2 hours ago · 20 min · 4 messages/)).toBeInTheDocument();
     expect(inCard.getByRole("link", { name: "“Now add a test”" })).toHaveAttribute(
       "href",
       "/sessions/3/line/13",
@@ -215,7 +218,7 @@ describe("Home", () => {
       "href",
       "/projects/7/overview",
     );
-    expect(inCard.getByRole("link", { name: "Open the session" })).toHaveAttribute(
+    expect(inCard.getByRole("link", { name: "Open the chat" })).toHaveAttribute(
       "href",
       "/sessions/3/line/9",
     );
@@ -240,7 +243,7 @@ describe("Home", () => {
     home({ cards: [idle] });
     renderWithQuery(<Home />);
     expect(
-      await screen.findByText("Review the 2 uncommitted files, then commit them."),
+      await screen.findByText("Check the 2 changed files, then save them in git (commit)."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Pick up from what you last asked/)).not.toBeInTheDocument();
   });
@@ -251,7 +254,7 @@ describe("Home", () => {
     });
     home({ cards: [maple] });
     renderWithQuery(<Home />);
-    expect(await screen.findByText("1 file isn't committed yet.")).toBeInTheDocument();
+    expect(await screen.findByText("1 changed file isn't saved in git yet.")).toBeInTheDocument();
     expect(screen.getByText("Carry on with “Fix the loader”.")).toBeInTheDocument();
   });
 
@@ -285,7 +288,7 @@ describe("Home", () => {
     vi.mocked(api.tools).mockResolvedValue([claude, { ...codex, on: false, offer: true }]);
     renderWithQuery(<Home />);
     expect(
-      await screen.findByText("I found Codex on this computer. Shall I read its sessions too?"),
+      await screen.findByText("I found Codex on this computer. Shall I read its chats too?"),
     ).toBeInTheDocument();
     expect(screen.getByText(codex.folder)).toBeInTheDocument();
     vi.mocked(api.saveConfig).mockImplementation(async () => {
@@ -293,7 +296,7 @@ describe("Home", () => {
       return { onboarding_done: true, redact_emails: false, tools: {} };
     });
     const scans = vi.mocked(api.startScan).mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Read its sessions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Read its chats" }));
     await waitFor(() => expect(screen.queryByText(/^I found Codex/)).toBeNull());
     expect(api.saveConfig).toHaveBeenCalledWith({ tools: { codex: { enabled: true } } });
     await waitFor(() => expect(api.startScan).toHaveBeenCalledTimes(scans + 1));
@@ -305,7 +308,7 @@ describe("Home", () => {
     const { unmount } = renderWithQuery(<Home />);
     expect(
       await screen.findByText(
-        "No sessions in the last 30 days. Start a chat in Claude Code or Codex and I'll pick it up.",
+        "No chats in the last 30 days. Start one in Claude Code or Codex and I'll pick it up.",
       ),
     ).toBeInTheDocument();
     unmount();
@@ -313,7 +316,7 @@ describe("Home", () => {
     renderWithQuery(<Home />);
     expect(
       await screen.findByText(
-        "I'm not reading any AI's sessions yet. You can turn that on in Connections.",
+        "I'm not reading any AI's chats yet. You can turn that on in Settings.",
       ),
     ).toBeInTheDocument();
   });
@@ -323,7 +326,7 @@ describe("Home", () => {
     renderWithQuery(<Home />);
     expect(
       await screen.findByText(
-        "No sessions in the last 30 days. Start a chat in Claude Code and I'll pick it up.",
+        "No chats in the last 30 days. Start one in Claude Code and I'll pick it up.",
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByTestId("grace")).toHaveLength(1);
@@ -340,9 +343,9 @@ describe("Home", () => {
     });
     home({ cards: [] });
     renderWithQuery(<Home />);
-    expect(await screen.findByText("Reading your sessions…")).toBeInTheDocument();
-    expect(await screen.findByText(/No sessions in the last 30 days/)).toBeInTheDocument();
-    expect(screen.queryByText("Reading your sessions…")).not.toBeInTheDocument();
+    expect(await screen.findByText("Reading your chats…")).toBeInTheDocument();
+    expect(await screen.findByText(/No chats in the last 30 days/)).toBeInTheDocument();
+    expect(screen.queryByText("Reading your chats…")).not.toBeInTheDocument();
   });
 
   it("promises nothing after a failed check, but keeps what it knows", async () => {

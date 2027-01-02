@@ -53,7 +53,7 @@ export function patternToPlain(pattern: string): string | null {
   return plain === "" ? null : plain;
 }
 
-/** A check in plain words, such as “Commands that run “npm install””. */
+/** What a check counts as breaking its rule, such as “The AI runs a command with “npm install””. */
 export function checkWords(check: CheckKind): string {
   switch (check.type) {
     case "bash_forbid": {

@@ -49,13 +49,15 @@ describe("What's left to do before an AI runs Grace's hooks", () => {
     vi.mocked(api.openCodexHooks).mockResolvedValue({ app: "vs_code" });
     const client = queryClient();
     renderWithQuery(<HookHelp projectId={1} use="blocks" />, client);
-    expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Press Trust in Codex, so it can ask me first"),
+    ).toBeInTheDocument();
     expect(steps()).toEqual([
-      "In Codex, open Settings, then Hooks, then User config.",
+      "In Codex, open Settings, then Hooks (where Codex lets other apps help), then User config.",
       "Press Trust beside “Checking your rules with Grace”.",
       "Start a new chat. One that's open already goes on without it.",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "Open Hooks in Codex" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Codex's settings" }));
     expect(
       await screen.findByText(
         "I opened VS Code. If VS Code asks whether Codex may open a link, choose Open.",
@@ -67,7 +69,7 @@ describe("What's left to do before an AI runs Grace's hooks", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Codex runs your blocks now, in every new chat.",
     );
-    expect(screen.queryByText("Now press Trust in Codex")).toBeNull();
+    expect(screen.queryByText("Press Trust in Codex, so it can ask me first")).toBeNull();
   });
 
   it("says when there's no app to open, or it didn't open", async () => {
@@ -76,7 +78,7 @@ describe("What's left to do before an AI runs Grace's hooks", () => {
     renderWithQuery(<HookHelp projectId={1} use="blocks" />);
     expect(await screen.findByText("Blocks are switched off in Codex")).toBeInTheDocument();
     expect(steps()[1]).toBe("Switch on “Checking your rules with Grace”.");
-    fireEvent.click(screen.getByRole("button", { name: "Open Hooks in Codex" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Codex's settings" }));
     expect(
       await screen.findByText("I didn't find an app to open. Open Codex yourself."),
     ).toBeInTheDocument();
@@ -84,7 +86,7 @@ describe("What's left to do before an AI runs Grace's hooks", () => {
     vi.mocked(api.openCodexHooks).mockRejectedValue(
       new ApiError(500, JSON.stringify({ error: why })),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Open Hooks in Codex" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Codex's settings" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(why);
   });
 
@@ -96,7 +98,9 @@ describe("What's left to do before an AI runs Grace's hooks", () => {
     expect(repair.apply).not.toHaveBeenCalled();
     codexIs("waiting");
     fireEvent.click(screen.getByRole("button", { name: "Add them to Codex" }));
-    expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Press Trust in Codex, so it can ask me first"),
+    ).toBeInTheDocument();
     expect(repair.apply).toHaveBeenCalledTimes(1);
     codexIs("off");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

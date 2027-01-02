@@ -49,7 +49,7 @@ describe("ConnectPanel (setup step 4)", () => {
     const onDone = vi.fn();
     renderWithQuery(<ConnectPanel projectId={1} onDone={onDone} />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Change CLAUDE.md" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add my rules" }));
     await waitFor(() => expect(api.connect).toHaveBeenCalledWith(1, ["AGENTS.md"]));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
   });

@@ -64,6 +64,7 @@ function PickModel({
           ))}
         </select>
       )}
+      {models.some((one) => one.cloud) && <p className="mt-1 text-muted">{t.ais.cloudMeans}</p>}
     </div>
   );
 }
@@ -217,6 +218,7 @@ export function KeyForm({
         />
       </label>
       <div id={keyHelp} className="space-y-2 text-sm text-muted">
+        <p>{t.ais.keyMeans}</p>
         <p>{t.ais.keyKept}</p>
         {preset && (
           <p>

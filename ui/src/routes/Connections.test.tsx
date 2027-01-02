@@ -85,8 +85,8 @@ describe("What Grace reads", () => {
   it("has a switch for each AI, with the folder and what it can't read", async () => {
     renderWithQuery(<Connections />);
     const reads = within(await screen.findByRole("region", { name: "What I read" }));
-    expect(await reads.findByRole("switch", { name: "Read Claude Code sessions" })).toBeChecked();
-    expect(reads.getByRole("switch", { name: "Read Codex sessions" })).not.toBeChecked();
+    expect(await reads.findByRole("switch", { name: "Read Claude Code chats" })).toBeChecked();
+    expect(reads.getByRole("switch", { name: "Read Codex chats" })).not.toBeChecked();
     expect(reads.getByText(claude.folder)).toBeInTheDocument();
     expect(reads.getByText(codex.folder)).toBeInTheDocument();
     expect(
@@ -100,7 +100,7 @@ describe("What Grace reads", () => {
       return { onboarding_done: true, redact_emails: false, tools: {} };
     });
     renderWithQuery(<Connections />);
-    const reading = await screen.findByRole("switch", { name: "Read Codex sessions" });
+    const reading = await screen.findByRole("switch", { name: "Read Codex chats" });
     fireEvent.click(reading);
     await waitFor(() => expect(reading).toBeChecked());
     expect(api.saveConfig).toHaveBeenCalledWith({ tools: { codex: { enabled: true } } });
@@ -116,12 +116,12 @@ describe("What Grace reads", () => {
     vi.mocked(api.saveConfig).mockRejectedValue(new TypeError("Failed to fetch"));
     renderWithQuery(<Connections />);
     expect(await screen.findByText("Not found")).toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: "Read Codex sessions" })).toBeNull();
-    fireEvent.click(screen.getByRole("switch", { name: "Read Claude Code sessions" }));
+    expect(screen.queryByRole("switch", { name: "Read Codex chats" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Read Claude Code chats" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "I couldn't save that. Your data is safe. Try again.",
     );
-    expect(screen.getByRole("switch", { name: "Read Claude Code sessions" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Read Claude Code chats" })).toBeChecked();
   });
 });
 
@@ -143,9 +143,13 @@ describe("Who can ask Grace", () => {
     });
     vi.mocked(api.setAsk).mockResolvedValue({ group_id: 5, changes: [] });
     renderWithQuery(<Connections />);
-    const asking = within(await screen.findByRole("region", { name: "Who can ask me" }));
-    expect(await asking.findByRole("switch", { name: "Let Claude Code ask me" })).toBeChecked();
-    const codexs = asking.getByRole("switch", { name: "Let Codex ask me" });
+    const asking = within(
+      await screen.findByRole("region", { name: "AIs that can look things up in Grace" }),
+    );
+    expect(
+      await asking.findByRole("switch", { name: "Let Claude Code look things up in Grace" }),
+    ).toBeChecked();
+    const codexs = asking.getByRole("switch", { name: "Let Codex look things up in Grace" });
     expect(codexs).not.toBeChecked();
     fireEvent.click(codexs);
     expect(await asking.findByText("[mcp_servers.grace]")).toBeInTheDocument();
@@ -153,7 +157,7 @@ describe("Who can ask Grace", () => {
     expect(api.setAsk).not.toHaveBeenCalled();
     fireEvent.click(asking.getByRole("button", { name: "Turn on" }));
     expect(await asking.findByRole("status")).toHaveTextContent(
-      "Codex can ask me from your next chat on.",
+      "Codex can look things up in Grace from your next chat on.",
     );
     expect(api.setAsk).toHaveBeenCalledWith("codex", true);
     expect(api.askers).toHaveBeenCalledTimes(2);
@@ -165,13 +169,15 @@ describe("Who can ask Grace", () => {
     vi.mocked(api.askers).mockResolvedValue([]);
     const { unmount } = renderWithQuery(<Connections />);
     await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "Who can ask me" })).toBeNull(),
+      expect(
+        screen.queryByRole("region", { name: "AIs that can look things up in Grace" }),
+      ).toBeNull(),
     );
     unmount();
     vi.mocked(api.askers).mockRejectedValue(new TypeError("Failed to fetch"));
     renderWithQuery(<Connections />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "I couldn't check who can ask me. Your data is safe.",
+      "I couldn't check which AIs can look things up in Grace. Your data is safe.",
     );
   });
 });
@@ -239,14 +245,14 @@ describe("Connections", () => {
       {
         id: 3,
         made_at: "2026-12-10T10:00:00Z",
-        summary: "Refuse calls that break R1 before Claude Code runs them.",
+        summary: "Block steps that break R1 before Claude Code does them.",
         undone_at: null,
         changes: fix,
       },
     ]);
     renderWithQuery(<Connections />);
     const undo = await screen.findByRole("button", {
-      name: "Undo: Refuse calls that break R1 before Claude Code runs them.",
+      name: "Undo: Block steps that break R1 before Claude Code does them.",
     });
     expect(screen.getByText("2 files")).toBeInTheDocument();
     expect(screen.getByText("Turn on R1's block in keep.toml")).toBeInTheDocument();
@@ -265,7 +271,7 @@ describe("Connections", () => {
       {
         id: 3,
         made_at: "2026-12-10T10:00:00Z",
-        summary: "Refuse calls that break R1 before Claude Code runs them.",
+        summary: "Block steps that break R1 before Claude Code does them.",
         undone_at: "2026-12-10T11:00:00Z",
         changes: [
           {
@@ -282,7 +288,7 @@ describe("Connections", () => {
     ]);
     renderWithQuery(<Connections />);
     expect(
-      await screen.findByText("Refuse calls that break R1 before Claude Code runs them."),
+      await screen.findByText("Block steps that break R1 before Claude Code does them."),
     ).toBeInTheDocument();
     expect(screen.getByText("Undone")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();

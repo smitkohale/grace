@@ -116,7 +116,9 @@ const button = (name: string) => screen.findByRole("button", { name });
 describe("QuickCheck", () => {
   it("shows the cost and the exact question first, and asks after a yes", async () => {
     show();
-    expect(await screen.findByText(plan.cost.sentence)).toBeInTheDocument();
+    expect(
+      await screen.findByText(`${plan.cost.sentence} A token is a piece of a word.`),
+    ).toBeInTheDocument();
     expect(screen.getByText(plan.prompt)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /In a copy of “Wire up the build”/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Claude Code" })).toBeChecked();
@@ -171,7 +173,7 @@ describe("QuickCheck", () => {
       token: "t-2",
     });
     fireEvent.click(ask);
-    expect(await screen.findByText("About 30,000 tokens.")).toBeInTheDocument();
+    expect(await screen.findByText(/^About 30,000 tokens\./)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("I asked nothing");
     fireEvent.click(ask);
     await waitFor(() => expect(api.quickAsk).toHaveBeenLastCalledWith(7, {}, "t-2"));

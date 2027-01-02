@@ -21,7 +21,9 @@ beforeEach(() => vi.clearAllMocks());
 describe("QuickCheckOffer", () => {
   it("leads to the check", async () => {
     show({ now: null, offer: null });
-    expect(screen.getByText("See whether an AI still knows these rules.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Ask an AI a few questions about these rules. I show the cost first."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Quick check" })).toHaveAttribute(
       "href",
       "/projects/7/quick-check",
@@ -35,7 +37,7 @@ describe("QuickCheckOffer", () => {
     });
     expect(
       await screen.findByText(
-        "Claude Code's chat was compacted 20 minutes ago. Does it still know your rules?",
+        "Claude Code's chat was summarised 20 minutes ago. Does it still know your rules?",
       ),
     ).toBeInTheDocument();
   });

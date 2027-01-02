@@ -203,7 +203,7 @@ describe("before", () => {
     vi.mocked(momentApi.plan).mockResolvedValue({ ...plan, to: null, needs, token: null });
     show();
     expect(await screen.findByText(needs)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Go to Connections" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Go to Settings" })).toHaveAttribute(
       "href",
       "/connections",
     );
@@ -274,8 +274,8 @@ describe("after", () => {
     // In the chat's order.
     const tried = screen.getAllByText(/^broke the rule in/, { selector: "li" });
     expect(tried.map((one) => one.textContent)).toEqual([
-      "line 40, turn 4broke the rule in 0 of 3",
-      "line 50, turn 5broke the rule in 3 of 3",
+      "line 40, message 4broke the rule in 0 of 3",
+      "line 50, message 5broke the rule in 3 of 3",
     ]);
     expect(momentApi.plan).not.toHaveBeenCalled();
   });
@@ -289,7 +289,11 @@ describe("after", () => {
   });
 
   it.each([
-    [{ type: "cap_reached" }, "Look again with a higher limit", "after turn 4 and no later than"],
+    [
+      { type: "cap_reached" },
+      "Look again with a higher limit",
+      "after message 4 and no later than",
+    ],
     [{ type: "stopped_by_you" }, "Look again", "you may still pay for it"],
     [{ type: "model_failed", error: "Overloaded." }, "Look again", "It said: Overloaded."],
   ] as const)("when it ended early: %o", async (why, next, said) => {

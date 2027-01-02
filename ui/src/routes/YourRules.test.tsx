@@ -70,14 +70,14 @@ describe("Your rules (setup step 3)", () => {
     expect(screen.getByRole("radio", { name: /Old thing/ })).toBeDisabled();
   });
 
-  it("saves the ticked rules, pins and added ones, then moves on to Connect", async () => {
+  it("saves the ticked rules, the important and the added ones, then moves on to Connect", async () => {
     renderWithQuery(<YourRules />);
     const r2 = await screen.findByRole("checkbox", {
-      name: "Keep: Never edit files in migrations/.",
+      name: "R2 Never edit files in migrations/.",
     });
     expect(r2).toBeChecked();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Keep: Use pnpm, never npm." }));
-    fireEvent.click(screen.getByRole("switch", { name: "Notify me if R2 is lost" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "R1 Use pnpm, never npm." }));
+    fireEvent.click(screen.getByRole("switch", { name: "Important: tell me when R2 gets lost" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Add a rule in plain words" }), {
       target: { value: "Write tests first." },
     });

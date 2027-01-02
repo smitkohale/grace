@@ -137,7 +137,7 @@ describe("Scoreboard", () => {
     show();
     const first = await card("Claude Code");
     expect(within(first).getByText("212 of 220")).toBeInTheDocument();
-    expect(within(first).getByText("Every rule arrived in 38 of 40 sessions.")).toBeInTheDocument();
+    expect(within(first).getByText("Every rule arrived in 38 of 40 chats.")).toBeInTheDocument();
     expect(within(first).getByText("3 of 41")).toBeInTheDocument();
     expect(
       within(first).getByText("Where a check was watching, it caught one in 2 of 40."),
@@ -153,7 +153,7 @@ describe("Scoreboard", () => {
     const first = await card("Claude Code");
     expect(within(first).getByText("Not enough yet")).toBeInTheDocument();
     expect(
-      within(first).getByText("It takes 5 hand-offs with rules to bring. So far: 2."),
+      within(first).getByText("It takes 5 moves with rules to bring. So far: 2."),
     ).toBeInTheDocument();
     expect(within(first).queryByText("1 of 2")).toBeNull();
     expect(within(await card("Codex")).getAllByText("Not enough yet")).toHaveLength(3);
@@ -171,28 +171,31 @@ describe("Scoreboard", () => {
         ]);
     expect(within(first).queryByRole("link")).toBeNull();
     // Screen readers hear which number it's behind.
-    expect(within(first).getByText("See the 2 sessions").textContent).toBe(
-      "See the 2 sessions: Rules that arrived, Claude Code",
+    expect(within(first).getByText("See the 2 chats").textContent).toBe(
+      "See the 2 chats: Rules that arrived, Claude Code",
     );
-    const byRules = unfold(first, /^See the 2 sessions$/);
+    const byRules = unfold(first, /^See the 2 chats$/);
     expect(places(byRules)).toEqual([
-      ["R1 and R2 didn't arrive as writtenShop · s2.jsonl · line 9 · turn 2", "/sessions/8/line/9"],
-      ["All 5 rules arrivedMaple & Moss · s1.jsonl · line 5 · turn 1", "/sessions/7/line/5"],
+      [
+        "R1 and R2 didn't arrive as writtenShop · s2.jsonl · line 9 · message 2",
+        "/sessions/8/line/9",
+      ],
+      ["All 5 rules arrivedMaple & Moss · s1.jsonl · line 5 · message 1", "/sessions/7/line/5"],
     ]);
-    const byBreaks = unfold(first, /^See the 3 sessions$/);
+    const byBreaks = unfold(first, /^See the 3 chats$/);
     expect(places(byBreaks)).toEqual([
-      ["R1 broke: you flagged itShop · s2.jsonl · line 8 · turn 1", "/sessions/8/line/8"],
+      ["R1 broke: you flagged itShop · s2.jsonl · line 8 · message 1", "/sessions/8/line/8"],
       // That session is gone, so there's nothing to open.
       ["R2 broke: a check caught its3.jsonl · line 30", null],
       [
-        "No broken rule found, but no check was watchingMaple & Moss · s1.jsonl · line 6 · turn 1",
+        "No broken rule found, but no check was watchingMaple & Moss · s1.jsonl · line 6 · message 1",
         "/sessions/7/line/6",
       ],
     ]);
-    const byHandoffs = unfold(first, /^See the 2 hand-offs/);
+    const byHandoffs = unfold(first, /^See the 2 moves/);
     expect(places(byHandoffs)).toEqual([
-      ["R3 got lostThe session isn't on this computer any more.", "/handoffs/7K2F"],
-      ["Every rule came alongShop · s2.jsonl · line 1 · turn 1", "/handoffs/8M3P"],
+      ["R3 got lostThe chat isn't on this computer any more.", "/handoffs/7K2F"],
+      ["Every rule came alongShop · s2.jsonl · line 1 · message 1", "/handoffs/8M3P"],
     ]);
   });
 
@@ -202,7 +205,7 @@ describe("Scoreboard", () => {
     const long = { ...tool, arrived: measure(of(225, 225), of(45, 45), evidence) };
     vi.mocked(api.scoreboard).mockResolvedValue({ ...board, tools: [long] });
     show();
-    const fold = unfold(await card("Claude Code"), /^See the 1 session/);
+    const fold = unfold(await card("Claude Code"), /^See the 1 chat/);
     expect(within(fold).getAllByRole("listitem")).toHaveLength(20);
     fireEvent.click(within(fold).getByRole("button", { name: "Show 20 more of 25" }));
     const items = within(fold).getAllByRole("listitem");
@@ -227,7 +230,7 @@ describe("Scoreboard", () => {
     // One version has the model's own numbers, so it isn't folded out again.
     const other = unfold(await card("Codex"), /^By model and version/);
     expect(within(other).getByText("Unknown model")).toBeInTheDocument();
-    expect(within(other).getByText("1 session · Version 0.180.0")).toBeInTheDocument();
+    expect(within(other).getByText("1 chat · Version 0.180.0")).toBeInTheDocument();
     expect(within(other).queryByText(/^By version/)).toBeNull();
   });
 
@@ -255,7 +258,7 @@ describe("Scoreboard", () => {
       HTMLElement,
     ];
     expect(differs).toHaveTextContent(
-      "Every rule arrived more often with Codex.Sessions where every rule arrived: Claude Code 20 of 40, Codex 39 of 40.If both were equally good, luck alone would give a difference this big less than once in 100.",
+      "Every rule arrived more often with Codex.Chats where every rule arrived: Claude Code 20 of 40, Codex 39 of 40.If both were equally good, luck alone would give a difference this big less than once in 100.",
     );
     expect(chance).toHaveTextContent(/^No clear difference\..*It could be chance\.$/);
     const parts = unfold(section, /^Models and versions \(1\)$/);
@@ -268,7 +271,7 @@ describe("Scoreboard", () => {
       await screen.findByText(/^Not enough yet\. It takes two AIs with at least 5/),
     ).toBeInTheDocument();
     unfold(document.body, /^How this is counted$/);
-    expect(screen.getByText(/^With fewer than 5 sessions/)).toBeInTheDocument();
+    expect(screen.getByText(/^With fewer than 5 chats/)).toBeInTheDocument();
   });
 
   it("keeps the period and the project in its address", async () => {
@@ -305,7 +308,7 @@ describe("Scoreboard", () => {
     const [, unwatched] = board.tools as [ScoreRow, ScoreRow];
     vi.mocked(api.scoreboard).mockResolvedValue({ ...board, tools: [unwatched] });
     show("/scoreboard/90/3");
-    expect(await screen.findByText(/^No check was watching these sessions/)).toBeInTheDocument();
+    expect(await screen.findByText(/^No check was watching these chats/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open its rules" })).toHaveAttribute(
       "href",
       "/projects/3",
@@ -318,9 +321,9 @@ describe("Scoreboard", () => {
     vi.mocked(api.scanStatus).mockReturnValue(new Promise((resolve) => (finish = resolve)));
     show();
     await screen.findByTestId("grace");
-    expect(screen.queryByText(/^No sessions in the last/)).toBeNull();
+    expect(screen.queryByText(/^No chats in the last/)).toBeNull();
     finish(idle);
-    expect(await screen.findByText(/^No sessions in the last 90 days\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^No chats in the last 90 days\./)).toBeInTheDocument();
   });
 
   it("doesn't claim there's nothing after a check that failed", async () => {
@@ -329,7 +332,7 @@ describe("Scoreboard", () => {
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent(/^I couldn't finish checking/);
     await waitFor(() => expect(screen.queryByTestId("grace")).toBeNull());
-    expect(screen.queryByText(/^No sessions/)).toBeNull();
+    expect(screen.queryByText(/^No chats/)).toBeNull();
   });
 
   it.each([

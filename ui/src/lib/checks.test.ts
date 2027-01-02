@@ -22,16 +22,16 @@ describe("plain words and patterns", () => {
 describe("checkWords", () => {
   it("says each kind of check in plain words", () => {
     expect(checkWords({ type: "bash_forbid", pattern: String.raw`\bnpm\s+install\b` })).toBe(
-      "Commands that run “npm install”",
+      "The AI runs a command with “npm install”",
     );
     expect(checkWords({ type: "bash_forbid", pattern: "^rm -rf" })).toBe(
-      "Commands matching the pattern ^rm -rf",
+      "The AI runs a command with “^rm -rf” (using a pattern)",
     );
     expect(checkWords({ type: "path_forbid", glob: "migrations/**" })).toBe(
-      "Edits in migrations/**",
+      "The AI changes files in the migrations folder and everything in it",
     );
     expect(checkWords({ type: "text_forbid", pattern: String.raw`\bconsole\.log\b` })).toBe(
-      "Text in edits containing “console.log”",
+      "The AI writes text with “console.log”",
     );
     expect(
       checkWords({
@@ -40,6 +40,16 @@ describe("checkWords", () => {
         // biome-ignore lint/suspicious/noThenProperty: the engine's name for the second command
         then: String.raw`\bgit\s+commit\b`,
       }),
-    ).toBe("Run “pnpm test” before “git commit”");
+    ).toBe("The AI runs “git commit” without “pnpm test” first");
+  });
+
+  it("names a folder, a file and a pattern for what they are", () => {
+    const words = (glob: string) => checkWords({ type: "path_forbid", glob });
+    expect(words("src/")).toBe("The AI changes files in the src folder and everything in it");
+    expect(words("src/db/**")).toBe(
+      "The AI changes files in the src/db folder and everything in it",
+    );
+    expect(words("package.json")).toBe("The AI changes “package.json”");
+    expect(words("**/*.test.ts")).toBe("The AI changes files in “**/*.test.ts” (using a pattern)");
   });
 });

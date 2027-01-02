@@ -21,7 +21,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 });
 
 const NOTE = "Where you left off in Maple & Moss, from Grace.\nLast asked: “Now add a test”";
-const SWITCH = { name: "Tell new sessions where you left off" };
+const SWITCH = { name: "Tell new chats where you left off" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -30,12 +30,12 @@ beforeEach(() => {
   vi.mocked(api.brief).mockResolvedValue({ on: false, text: NOTE });
   vi.mocked(api.briefPreview).mockResolvedValue({
     on: true,
-    summary: "Tell each new Claude Code session in Maple & Moss where you left off.",
+    summary: "Tell each new Claude Code chat in Maple & Moss where you left off.",
     changes: [
       {
         file: "settings.local.json",
         path: "C:/p/.claude/settings.local.json",
-        summary: "Add Grace's hook to Claude Code, to tell new sessions where you left off",
+        summary: "Add Grace's hook to Claude Code, to tell new chats where you left off",
         before: null,
         after: "{}\n",
         optional: false,
@@ -52,10 +52,11 @@ it("doesn't promise the note to Antigravity, which has a hook of its own", async
     { ...reader, tool: "antigravity", name: "Antigravity" },
   ]);
   renderWithQuery(<BriefSwitch projectId={7} />);
-  expect(
-    await screen.findByText(/^Whe.* Codex session .*Codex sends the note/),
-  ).toBeInTheDocument();
-  expect(screen.queryByText(/Antigravity/)).not.toBeInTheDocument();
+  expect(await screen.findByText(/^Whe.* Codex chat .*Codex sends the note/)).toBeInTheDocument();
+  // She says so, in one line of its own.
+  expect(screen.getAllByText(/Antigravity/).map((line) => line.textContent)).toEqual([
+    "Antigravity: new chats there don't get the note from this switch.",
+  ]);
 });
 
 it("is off until you say yes, and shows the exact note first", async () => {
@@ -71,7 +72,7 @@ it("is off until you say yes, and shows the exact note first", async () => {
   await waitFor(() => expect(api.briefPreview).toHaveBeenCalledWith(7, true));
   expect(
     await screen.findByText(
-      "Add Grace's hook to Claude Code, to tell new sessions where you left off",
+      "Add Grace's hook to Claude Code, to tell new chats where you left off",
     ),
   ).toBeInTheDocument();
   expect(api.setBrief).not.toHaveBeenCalled();
@@ -80,7 +81,7 @@ it("is off until you say yes, and shows the exact note first", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   await waitFor(() => expect(api.setBrief).toHaveBeenCalledWith(7, true, []));
   expect(
-    await screen.findByText("Done. The next session in this project starts with the note."),
+    await screen.findByText("Done. The next chat in this project starts with the note."),
   ).toBeInTheDocument();
   expect(screen.getByRole("switch", SWITCH)).toBeChecked();
 
@@ -109,12 +110,14 @@ it("names every AI that gets the note, and says when Codex waits for Trust", asy
     await screen.findByText(/Claude Code and Codex send the note to their AI/),
   ).toBeInTheDocument();
   // Nothing is left to do for what's off.
-  expect(screen.queryByText("Now press Trust in Codex")).toBeNull();
+  expect(screen.queryByText(/^Press Trust in Codex/)).toBeNull();
   fireEvent.click(await screen.findByRole("switch", SWITCH));
-  await screen.findByText(/^Tell each new Claude Code session/);
+  await screen.findByText(/^Tell each new Claude Code chat/);
   vi.mocked(api.brief).mockResolvedValue({ on: true, text: NOTE });
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-  expect(await screen.findByText("Now press Trust in Codex")).toBeInTheDocument();
+  expect(
+    await screen.findByText("Press Trust in Codex, so it can ask me for the note"),
+  ).toBeInTheDocument();
   expect(screen.getByText("Press Trust beside “Getting your notes from Grace”.")).toBeVisible();
   expect(screen.getByText("It's on. One thing is left to do in Codex.")).toBeInTheDocument();
   expect(screen.queryByText(/^Done\./)).toBeNull();
@@ -125,7 +128,7 @@ it("says when it's on but the note didn't get through", async () => {
   vi.mocked(api.setBrief).mockResolvedValue({ group_id: 8, changes: [], problem: why });
   renderWithQuery(<BriefSwitch projectId={7} />);
   fireEvent.click(await screen.findByRole("switch", SWITCH));
-  await screen.findByText(/^Tell each new Claude Code session/);
+  await screen.findByText(/^Tell each new Claude Code chat/);
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     `It's on, but when I tried it, the note didn't get through. ${why}`,

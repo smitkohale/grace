@@ -7,7 +7,7 @@ import {
   MessageCircle,
   Monitor,
   Moon,
-  Plug,
+  Settings,
   Sparkles,
   Sun,
 } from "lucide-react";
@@ -168,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </NavLink>
             </li>
             <li>
-              <NavLink href="/connections" icon={Plug}>
+              <NavLink href="/connections" icon={Settings}>
                 {t.nav.connections}
               </NavLink>
             </li>

@@ -91,7 +91,9 @@ export function PackPage({ id }: { id: number }) {
               <Copy aria-hidden="true" />
               {words.copy(site)}
             </Button>
-            <p className="text-muted">{size(pack.data)}</p>
+            <p className="text-muted">
+              {size(pack.data)} {t.token}
+            </p>
           </div>
           <p role="status" className="mt-3 empty:hidden">
             {copied ? words.copied(site, pasteKeys()) : null}
