@@ -118,6 +118,25 @@ it("keeps it on this computer when the person says so", async () => {
   expect(outside.answerCloud).toHaveBeenCalledWith("big:cloud", false);
 });
 
+it("doesn't take a double-click for an answer to the next question", async () => {
+  now = { ...off, on: true, running: true, waiting: ["big:cloud", "other:cloud"] };
+  vi.mocked(outside.answerCloud).mockImplementation(async (model, allow) => {
+    const waiting = now.waiting.filter((one) => one !== model);
+    now = { ...now, waiting, cloud: { ...now.cloud, [model]: allow === true } };
+    return now;
+  });
+  renderWithQuery(<OllamaProxy />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Let it go to Ollama.*big:cloud/ }));
+  await waitFor(() => expect(screen.getAllByRole("group", { name: /^An app/ })).toHaveLength(1));
+  const next = screen.getByRole("button", { name: /^Let it go to Ollama.*other:cloud/ });
+  fireEvent.click(next);
+  expect(outside.answerCloud).toHaveBeenCalledTimes(1);
+  // Once there was time to read it, it can be answered.
+  await new Promise((done) => setTimeout(done, 700));
+  fireEvent.click(next);
+  await waitFor(() => expect(outside.answerCloud).toHaveBeenLastCalledWith("other:cloud", true));
+});
+
 it("lets a web page in, and takes it off the list", async () => {
   now = { ...off, on: true, running: true };
   renderWithQuery(<OllamaProxy />);

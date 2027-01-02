@@ -652,6 +652,52 @@ fn an_ai_can_only_ask() {
 }
 
 #[test]
+fn a_request_from_a_worktree_stays_until_something_is_done_there() {
+    let mut s = setup();
+    let on = s.switch(true);
+    let side = s.folder.join(".claude").join("worktrees").join("side");
+    fs::create_dir_all(side.parent().unwrap()).unwrap();
+    git(
+        &s.folder,
+        &["worktree", "add", "-q", "--detach", &side.to_string_lossy()],
+    );
+    ask(&s, &side, "I deleted the menu.");
+    let state = s.state();
+    assert!(state.asked.is_some());
+    let asked_in = state.asked_in.unwrap();
+    assert!(asked_in.ends_with("side"), "{asked_in}");
+
+    // Going back in the project's own folder doesn't mend the worktree.
+    s.write("menu.txt", "mine\n");
+    s.back(&on.checkpoint.unwrap().id);
+    assert!(s.state().asked.is_some());
+    safe_stop::dismiss(s.home(), &s.folder, ms(NOW) + 1).unwrap();
+    assert_eq!((s.state().asked, s.state().asked_in), (None, None));
+}
+
+#[test]
+fn a_project_inside_another_keeps_its_requests_to_itself() {
+    let mut s = setup();
+    s.switch(true);
+    let inner = s.folder.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    let list = s.home().join("safe-stop-projects.txt");
+    let listed = fs::read_to_string(&list).unwrap();
+    fs::write(&list, format!("{listed}{}\n", inner.display())).unwrap();
+
+    ask(&s, &inner, "Stuck in the inner one.");
+    assert_eq!(s.state().asked, None);
+    let waiting = safe_stop::waiting(s.home()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(Path::new(&waiting[0].project), inner);
+
+    ask(&s, &s.folder, "Stuck in the outer one.");
+    safe_stop::dismiss(s.home(), &inner, ms(NOW) + 1).unwrap();
+    assert!(s.state().asked.is_some());
+}
+
+#[test]
 fn an_ai_that_asks_where_it_is_off_is_told_to_stop_all_the_same() {
     let s = setup();
     let said = ask(&s, &s.folder, "Stuck.");

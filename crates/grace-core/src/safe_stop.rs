@@ -426,7 +426,9 @@ fn tell(
     now_ms: i64,
 ) -> Result<()> {
     let last = notes(grace_home, folder)?;
-    let last = last.into_iter().find(|note| note.kind == Kind::WentBack);
+    let here = |note: &Note| is_same(&note.folder, folder);
+    let mut last = last.into_iter();
+    let last = last.find(|note| note.kind == Kind::WentBack && here(note));
     write_note(
         grace_home,
         &Note {
@@ -540,7 +542,12 @@ fn write_note(grace_home: &Path, note: &Note) -> Result<()> {
     Ok(())
 }
 
-/// What happened in `folder` and the worktrees inside it, newest first.
+fn is_same(folder: &str, other: &Path) -> bool {
+    paths::folder_key(folder) == paths::folder_key(&other.to_string_lossy())
+}
+
+/// What happened in `folder` and the worktrees inside it, newest first. What
+/// happened in another project inside it is that one's.
 fn notes(grace_home: &Path, folder: &Path) -> Result<Vec<Note>> {
     let key = paths::folder_key(&folder.to_string_lossy());
     let mut notes = Vec::new();
@@ -550,12 +557,16 @@ fn notes(grace_home: &Path, folder: &Path) -> Result<Vec<Note>> {
         let lines = text.lines().rev();
         notes.extend(lines.filter_map(|line| serde_json::from_str::<Note>(line).ok()));
     }
+    let holds = |outer: &str, inner: &str| {
+        let rest = inner.strip_prefix(outer);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let on = projects(grace_home).into_iter();
+    let mut inside: Vec<String> = on.map(|folder| paths::folder_key(&folder)).collect();
+    inside.retain(|other| *other != key && holds(&key, other));
     notes.retain(|note| {
         let of = paths::folder_key(&note.folder);
-        of == key
-            || of
-                .strip_prefix(&key)
-                .is_some_and(|rest| rest.starts_with('/'))
+        holds(&key, &of) && !inside.iter().any(|other| holds(other, &of))
     });
     Ok(notes)
 }
@@ -624,7 +635,7 @@ pub fn waiting(grace_home: &Path) -> Result<Vec<Waiting>> {
     let mut waiting = Vec::new();
     for project in projects(grace_home) {
         let notes = notes(grace_home, Path::new(&project))?;
-        if let Some(asked) = open_request(&notes) {
+        if let Some(asked) = open_request(&notes, Path::new(&project)) {
             let asked = asked.clone();
             waiting.push(Waiting { project, asked });
         }
@@ -632,11 +643,23 @@ pub fn waiting(grace_home: &Path) -> Result<Vec<Waiting>> {
     Ok(waiting)
 }
 
-/// The latest request since the person last did something about one.
-fn open_request(notes: &[Note]) -> Option<&Note> {
-    let handled = |note: &&Note| matches!(note.kind, Kind::Dismissed | Kind::WentBack);
-    let mut since = notes.iter().take_while(|note| !handled(note));
-    since.find(|note| note.kind == Kind::Asked)
+/// The latest request that the person did nothing about since. Going back
+/// counts for the folder it happened in: a worktree is as broken as before when
+/// the project's own folder went back.
+fn open_request<'a>(notes: &'a [Note], project: &Path) -> Option<&'a Note> {
+    let handles = |note: &Note, asked: &Note| match note.kind {
+        Kind::Dismissed => {
+            is_same(&note.folder, project) || is_same(&note.folder, Path::new(&asked.folder))
+        }
+        Kind::WentBack => is_same(&note.folder, Path::new(&asked.folder)),
+        _ => false,
+    };
+    let mut asked = notes
+        .iter()
+        .enumerate()
+        .filter(|(_, note)| note.kind == Kind::Asked);
+    let open = asked.find(|(at, asked)| !notes[..*at].iter().any(|note| handles(note, asked)));
+    open.map(|(_, asked)| asked)
 }
 
 /// One notification for each project where an AI asked since the last time
@@ -699,6 +722,9 @@ pub struct State {
     pub cut_off: Option<Interrupted>,
     /// What an AI asked the person for, and nobody did anything about yet.
     pub asked: Option<Note>,
+    /// The folder it asked from, when that's a worktree: `checkpoints` has none
+    /// of its checkpoints, and going back here wouldn't touch it.
+    pub asked_in: Option<String>,
     /// What had no checkpoint in the last days, newest first.
     pub missed: Vec<Note>,
 }
@@ -716,7 +742,10 @@ pub fn state(hooks: &Hooks, project: &Path, now_ms: i64) -> Result<State> {
         Err(err) => unavailable = Some(format!("{err:#}")),
     }
     let notes = notes(home, project)?;
-    let asked = open_request(&notes).cloned();
+    let asked = open_request(&notes, project).cloned();
+    let elsewhere = |asked: &&Note| !is_same(&asked.folder, project);
+    let asked_in = asked.as_ref().filter(elsewhere);
+    let asked_in = asked_in.map(|asked| asked.folder.clone());
     let since = timefmt::format_rfc3339_ms(now_ms - SHOW_MISSED_MS);
     let missed = notes
         .into_iter()
@@ -736,6 +765,7 @@ pub fn state(hooks: &Hooks, project: &Path, now_ms: i64) -> Result<State> {
         checkpoints,
         cut_off,
         asked,
+        asked_in,
         missed: missed.take(SHOW_MISSED).collect(),
     })
 }

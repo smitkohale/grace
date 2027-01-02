@@ -77,7 +77,7 @@ fn show(app: &AppHandle, title: String, body: String, page: String) {
     std::thread::spawn(move || {
         let shown = notify_rust::Notification::new()
             .summary(&title)
-            .body(&body)
+            .body(&written(&body))
             .auto_icon()
             .action(CLICK, "Open Grace")
             .show();
@@ -90,6 +90,34 @@ fn show(app: &AppHandle, title: String, body: String, page: String) {
             Err(err) => eprintln!("Grace couldn't show a notification: {err}"),
         }
     });
+}
+
+/// Most Linux desktops read a notification's words as simple HTML, and they can
+/// come from a project's rules or from an AI.
+#[cfg(target_os = "linux")]
+fn written(body: &str) -> String {
+    let plain = notify_rust::get_capabilities()
+        .is_ok_and(|can| !can.iter().any(|one| one == "body-markup"));
+    if plain {
+        return body.to_string();
+    }
+    escaped(body)
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn escaped(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => safe.push_str("&amp;"),
+            '<' => safe.push_str("&lt;"),
+            '>' => safe.push_str("&gt;"),
+            // XML has no place for these.
+            c if c.is_control() => safe.push(' '),
+            c => safe.push(c),
+        }
+    }
+    safe
 }
 
 /// What the window runs to go to a page.
@@ -155,25 +183,10 @@ mod toast {
     }
 
     fn xml(title: &str, body: &str) -> String {
-        let (title, body) = (escaped(title), escaped(body));
+        let (title, body) = (super::escaped(title), super::escaped(body));
         format!(
             r#"<toast><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual><audio silent="true"/></toast>"#
         )
-    }
-
-    fn escaped(text: &str) -> String {
-        let mut safe = String::with_capacity(text.len());
-        for c in text.chars() {
-            match c {
-                '&' => safe.push_str("&amp;"),
-                '<' => safe.push_str("&lt;"),
-                '>' => safe.push_str("&gt;"),
-                // XML has no place for these.
-                c if c.is_control() => safe.push(' '),
-                c => safe.push(c),
-            }
-        }
-        safe
     }
 }
 
@@ -197,6 +210,15 @@ mod tests {
         assert!(is_click("default"));
         // What notify-rust says when it was closed or its time was up.
         assert!(!is_click("__closed"));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn words_from_a_project_are_no_markup() {
+        assert_eq!(
+            escaped("<a href=\"https://x\">Open</a> & Vec<T>"),
+            "&lt;a href=\"https://x\"&gt;Open&lt;/a&gt; &amp; Vec&lt;T&gt;"
+        );
     }
 
     #[test]

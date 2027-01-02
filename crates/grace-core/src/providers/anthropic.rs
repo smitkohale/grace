@@ -186,10 +186,17 @@ pub(super) fn replay(provider: &Provider, request: &Request) -> Checked<Replay> 
     }
     for (name, value) in [("system", &request.system), ("tools", &request.tools)] {
         if !value.is_null() {
-            body.insert(name.into(), value.clone());
+            let mut value = value.clone();
+            unmark(&mut value);
+            body.insert(name.into(), value);
         }
     }
-    body.insert("messages".into(), json!(request.messages));
+    let mut messages = request.messages.clone();
+    for message in &mut messages {
+        unmark(&mut message["content"]);
+    }
+    body.remove(CACHE_MARK);
+    body.insert("messages".into(), messages.into());
     if let Some(longest) = request.max_output_tokens {
         body.insert("max_tokens".into(), longest.into());
     }
@@ -199,6 +206,23 @@ pub(super) fn replay(provider: &Provider, request: &Request) -> Checked<Replay> 
         betas: betas.join(","),
         body: Value::Object(body).to_string(),
     })
+}
+
+/// Keeping a part at Anthropic costs more than sending it, and the limit
+/// doesn't count that. The mark changes nothing in the answer.
+const CACHE_MARK: &str = "cache_control";
+
+/// Takes the marks off blocks, also the ones inside a tool's result.
+fn unmark(blocks: &mut Value) {
+    for block in blocks.as_array_mut().into_iter().flatten() {
+        let result = block["type"] == "tool_result";
+        if let Value::Object(block) = block {
+            block.remove(CACHE_MARK);
+            if let Some(inside) = block.get_mut("content").filter(|_| result) {
+                unmark(inside);
+            }
+        }
+    }
 }
 
 /// Sends it, and gives back what the AI would do next. Only a whole answer

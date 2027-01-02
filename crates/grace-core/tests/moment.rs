@@ -180,6 +180,32 @@ fn a_chat_that_changed_since_the_preview_isnt_sent() {
 }
 
 #[test]
+fn another_chat_in_its_place_isnt_sent() {
+    let s = setup(swayed);
+    let ready = s.ready();
+    // As if another program had written the file again: whole, and with the
+    // right fingerprints for what it says now.
+    let other = setup_with(8, swayed, |chat| {
+        for line in &mut chat.lines {
+            *line = line.replace("Add dish 1", "Add dish X");
+        }
+        for message in chat.known.values_mut() {
+            if message["content"] == "Add dish 1" {
+                message["content"] = "Add dish X".into();
+            }
+        }
+    });
+    assert!(other.ready().token.is_some());
+    let file = |s: &Setup| s.dir.path().join("projects/-menu/s.jsonl");
+    fs::copy(file(&other), file(&s)).unwrap();
+    assert!(ready.shown(1).is_err());
+    let stopped = s.search(&ready).unwrap();
+    let why = Stop::ChatChanged;
+    assert!(matches!(stopped.outcome, Outcome::Stopped { why: one, .. } if one == why));
+    assert!(s.server.asked().is_empty());
+}
+
+#[test]
 fn stops_when_asked_and_keeps_what_was_paid_for() {
     use std::sync::{Arc, OnceLock};
     let watch: Arc<OnceLock<Arc<Watch>>> = Arc::default();

@@ -93,6 +93,21 @@ fn sends_the_request_as_it_was_to_the_same_model() {
 }
 
 #[test]
+fn what_was_marked_to_be_kept_there_isnt_marked_again() {
+    let server = StandIn::new(|_| claude_calls(&[], (1, 1)));
+    let plain = providers::replay(&provider(&server, Kind::Anthropic), &request()).unwrap();
+    let mut marked = request();
+    let mark = json!({ "type": "ephemeral", "ttl": "1h" });
+    marked.params["cache_control"] = mark.clone();
+    marked.system[0]["cache_control"] = mark.clone();
+    marked.tools[0]["cache_control"] = mark.clone();
+    marked.messages[2]["content"][0]["cache_control"] = mark;
+    let replay = providers::replay(&provider(&server, Kind::Anthropic), &marked).unwrap();
+    let body = |replay: &Replay| serde_json::from_str::<Value>(&replay.body).unwrap();
+    assert_eq!(body(&replay), body(&plain));
+}
+
+#[test]
 fn gives_back_every_call_by_its_name_and_what_it_took() {
     let calls = [
         ("Read", json!({ "file_path": "/home/test/é.md" })),

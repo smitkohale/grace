@@ -49,6 +49,8 @@ export interface SafeStopState {
   checkpoints: Checkpoint[];
   cut_off: { folders: string[]; bring_back: string | null } | null;
   asked: Note | null;
+  /** The worktree it asked from: the checkpoints here have nothing of it. */
+  asked_in: string | null;
   missed: Note[];
 }
 

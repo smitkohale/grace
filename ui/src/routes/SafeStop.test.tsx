@@ -27,6 +27,7 @@ const quiet: SafeStopState = {
   checkpoints: [],
   cut_off: null,
   asked: null,
+  asked_in: null,
   missed: [],
 };
 const SWITCH = { name: "Safe stop: keep a way back" };
@@ -208,6 +209,23 @@ it("shows what an AI asked, in its own words, with the checkpoint from before", 
   fireEvent.click(screen.getByRole("button", { name: "I don't need it" }));
   await waitFor(() => expect(screen.queryByText(/asks you to step in/)).toBeNull());
   expect(dismiss).toHaveBeenCalledWith(7);
+});
+
+it("offers no checkpoint of this folder when the AI asked from a worktree", async () => {
+  show({
+    checkpoints: [point(1), point(2)],
+    asked: {
+      at: new Date().toISOString(),
+      ai: "claude_code",
+      tool_use_id: null,
+      checkpoint: "cp-in-the-worktree",
+      text: null,
+    },
+    asked_in: "C:/p/.claude/worktrees/side",
+  });
+  expect(await screen.findByText("C:/p/.claude/worktrees/side")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Look at the checkpoint from before" })).toBeNull();
+  expect(screen.getByRole("button", { name: "I don't need it" })).toBeVisible();
 });
 
 it("says when there was no checkpoint, and why", async () => {
