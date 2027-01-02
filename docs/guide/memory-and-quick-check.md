@@ -33,4 +33,6 @@ Your own chat and your files stay as they are. If the AI missed a rule, press **
 
 **What you need:** the Claude Code or Codex command on your computer. Having only the desktop app isn't enough. If it's missing, the page says so.
 
+Grace asks nothing when the project's own settings for that AI could send your login elsewhere or start a program. She says which setting it is.
+
 **This is new, and hasn't been tried with the real AIs yet.**

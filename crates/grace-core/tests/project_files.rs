@@ -4,7 +4,7 @@
 
 use grace_core::keep::{self, Keep};
 use grace_core::store::Store;
-use grace_core::{changes, claude_settings, connect};
+use grace_core::{changes, connect};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -101,7 +101,7 @@ fn asking_git_about_a_project_runs_none_of_its_programs() {
     let _ = fs::remove_file(&ran);
     git(&["config", "core.fsmonitor", &program.display().to_string()]);
 
-    let change = claude_settings::gitignore_change(&s.project);
+    let change = grace_core::claude_settings::gitignore_change(&s.project);
     assert!(change.is_some());
     assert!(!ran.exists());
 }
@@ -154,7 +154,7 @@ fn a_folder_that_leads_to_logins_gets_no_new_files() {
     let logins = s.home.join(".ssh");
     fs::create_dir(&logins).unwrap();
     std::os::unix::fs::symlink(&logins, s.project.join(".claude")).unwrap();
-    let settings = claude_settings::settings_path(&s.project);
+    let settings = grace_core::claude_settings::settings_path(&s.project);
     assert!(s.write(&settings, "{}").is_err());
     assert!(names(&logins).is_empty());
 }
@@ -170,11 +170,11 @@ fn a_gitignore_outside_the_project_is_left_alone() {
         assert!(done.unwrap().success());
     };
     git(&s.project);
-    assert!(claude_settings::gitignore_change(&s.project).is_some());
+    assert!(grace_core::claude_settings::gitignore_change(&s.project).is_some());
     let outside = s.home.join("other/list");
     fs::write(&outside, "mine\n").unwrap();
     std::os::unix::fs::symlink(&outside, s.project.join(".gitignore")).unwrap();
-    assert!(claude_settings::gitignore_change(&s.project).is_none());
+    assert!(grace_core::claude_settings::gitignore_change(&s.project).is_none());
 }
 
 #[cfg(unix)]

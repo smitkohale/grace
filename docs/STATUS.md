@@ -494,6 +494,8 @@ All nine findings of the security review (`docs/plans/security-review-2027-01.md
 
 What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Two effects to know: the Quick check asks nothing in a project whose settings for the AI hold more than a short list of harmless names, and connecting a project stops when AGENTS.md or CLAUDE.md isn't UTF-8 text or is a link out of the repository. Redacting got about a third slower (853 KB of code and text: 0.3 to 0.4 s in a test that hits every rule).
 
+**Checked on Linux,** with pull requests 17, 18 and 19 in: 1,266 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too, and passes as another user. For Windows only the lint ran; GitHub's checks have still to run the tests there and on macOS.
+
 ## Queue
 
 One piece at a time; nothing here is urgent. "Maintainer" marks the steps only you can do.

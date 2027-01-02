@@ -40,7 +40,7 @@ Grace can't bring these back, and going back doesn't touch them:
 - anything outside the project: databases, other folders, what was sent online
 - what changed between two checkpoints
 
-**A checkpoint isn't a backup.** It's in the project's own git folder. If you delete the project, its checkpoints go with it.
+**A checkpoint isn't a backup.** It's in the project's own git folder. If you delete the project, its checkpoints go with it. An ordinary `git push` doesn't send them, but `git push --mirror` does.
 
 ## Good to know
 
