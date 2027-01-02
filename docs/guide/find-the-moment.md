@@ -8,7 +8,7 @@ Grace asks the same AI again from earlier points in that chat, and sees from whi
 
 ## Before you use it
 
-- **Your own API account pays.** You need an API key from Anthropic. A Claude plan isn't one. Add the key under **Connections**, in **Who writes my answers**.
+- **Your own API account pays.** You need a key from Anthropic (an API key). That's a code from its developer site, and not the same as a Claude subscription. Add it under **Settings**, in **Who writes my answers**.
 - **The chat is sent as it was, with any password or key that's in it.** Grace can't take those out, because the newest models refuse a chat that was changed. She counts what looks like a secret and tells you, but she can miss some.
 - **It works for chats with Claude Code,** on rules that have a [check](rules.md#let-grace-notice-when-a-rule-is-broken). Some chats can't be replayed, and then she says why.
 
@@ -26,7 +26,7 @@ You can leave the page while she looks. Near the clock, her icon's menu says how
 
 ## Read the answer
 
-**What I found** starts with one sentence, such as "Turn 23: from here, the AI broke R1 in 3 of 3 replays". Below it are what came in just before, how sure she is, and what it cost.
+**What I found** starts with one sentence, such as "Message 23: from here, the AI broke R1 in 3 of 3 replays". Below it are what came in just before, how sure she is, and what it cost.
 
 This is how the AI acts when it's asked again. It isn't proof of what it did then.
 

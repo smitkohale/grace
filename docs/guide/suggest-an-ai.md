@@ -11,7 +11,7 @@ Tell Grace what you want to do, and she shows up to five AIs that suit it. She d
 
 ## Read a suggestion
 
-- **Why** has the facts: what the AI is good at, what it costs, and how much it can read at once. The price is for using it with an API key. A plan you pay by the month is something else.
+- **Why** has the facts: what the AI is good at, what it costs, and how much it can read at once. The price is for a million tokens, with a key from that company (an API key). A token is a piece of a word. A subscription you pay by the month is something else.
 - **From your projects** shows how well that AI's tool kept your rules, or "Not enough yet".
 - **Last checked** says when the facts were read, with the page they're from. Prices change, so look there before you decide.
 

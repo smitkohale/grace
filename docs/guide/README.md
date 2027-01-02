@@ -34,14 +34,20 @@ She's free, needs no account, and works on your computer.
 
 This guide is for the next version of Grace. The one you can download today is **0.3.0**, an early preview. It has the rules, why a rule broke, and where you left off, for Claude Code only. Everything about Codex and Antigravity, and everything else in this guide comes with the next version.
 
+Some names are older in 0.3.0. It says **Sessions** where this guide says **Chats**, **Connections** for **Settings**, and **Pin** for **Important**.
+
 ## Words you'll meet
 
 | Word | What it means |
 |---|---|
 | Project | A folder you work in with an AI. |
-| Session | One chat with an AI in a project. |
-| Turn | One message from you, and everything the AI does with it. |
-| Context change | A moment when what the AI has in front of it changes, such as when a chat starts or is compacted. |
-| Compaction | When a chat gets too long, the AI replaces most of it with a summary. Rules can get lost there. |
-| Token | How AIs measure text. A short word is about one. |
-| AGENTS.md and CLAUDE.md | Files in your project that your AIs read when a chat starts. Claude Code reads CLAUDE.md, the others AGENTS.md. |
+| Chat | One conversation with an AI, from start to end. |
+| Message | One message from you, and everything the AI does with it. |
+| Summarised | When a chat gets too long, the AI replaces most of it with a summary. Rules can get lost there. |
+| When a chat changes | It starts, is summarised, resumes, switches model or gets new rules. Each time, the AI has something else in front of it. |
+| Move | You carry on in another AI, with a note from Grace. |
+| Save point | A copy of your files that you can go back to. |
+| Git | A tool that keeps track of the changes in a project. Saving your changes in git is called a commit. |
+| Token | A piece of a word. AIs measure text in tokens. |
+| API key | A code from an AI company's developer site, so that an app can use its AI. It isn't the same as a ChatGPT or Claude subscription. |
+| AGENTS.md and CLAUDE.md | Your AIs' instructions files. They're in your project, and your AIs read them when a chat starts. Claude Code reads CLAUDE.md, the others AGENTS.md. |

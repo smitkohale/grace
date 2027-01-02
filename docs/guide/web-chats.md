@@ -16,7 +16,7 @@ A chat in your browser doesn't know your project. Grace can put your rules and w
 
 ## Say something about yourself
 
-Under **Connections**, in **About you**, write a few lines on who you are and how you like your answers. They go into this text and nowhere else. To stop, empty the box and press **Save**.
+Under **Settings**, in **About you**, write a few lines on who you are and how you like your answers. They go into this text and nowhere else. To stop, empty the box and press **Save**.
 
 ## The browser extension
 
@@ -25,18 +25,18 @@ Grace's extension does the same from inside the chat page, and can save a chat t
 **You can't get it from a browser's store yet,** and it has only been tried on copies of the three sites, not on the real ones. Until it's there, use copy and paste. This is how it will work, in Chrome or Edge.
 
 **Pair it once for each browser**
-1. In Grace, open **Connections**. Under **Browser extension**, press **Pair a browser**. A six-digit code shows. It lasts five minutes.
-2. In the browser, click Grace, type the code and press **Pair**.
+1. In Grace, open **Settings**. Under **Browser extension**, press **Pair a browser**. A six-digit code shows. It lasts five minutes.
+2. In the browser, click Grace. She says what she reads and where it goes. Type the code and press **Agree and pair**.
 
-**Bring your project into a chat**
+**Add your project info to a chat**
 1. Open a chat on one of the three sites and click Grace.
 2. Pick the project. **See what goes in** shows the text.
-3. Press **Insert context**. Read it in the chat box, then send it yourself. Grace never sends it.
+3. Press **Add my project info**. Read it in the chat box, then send it yourself. Grace never sends it.
 
 **Save a chat to Grace**
 1. Click Grace on the chat's page and press **Save this chat**.
 2. She says how many messages she saved. That's what the page had loaded. If the chat is longer, scroll up and save it again. **Undo** takes it back.
 
-The saved chat stays on your computer, and shows under **Sessions** and in your project. To delete it there, open it and press **Delete this chat**.
+The saved chat stays on your computer, and shows under **Chats** and in your project. To delete it there, open it and press **Delete this chat**.
 
 The extension does nothing until you click it, and it talks only to Grace on your own computer.

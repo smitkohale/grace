@@ -5,9 +5,9 @@ Start in Claude Code and carry on in Codex, or the other way round. Grace writes
 ## What you need
 
 - Two of these on the same computer: Claude Code, Codex, Antigravity.
-- Grace reading both. If one is off, turn it on under **Connections**, in **What I read**.
+- Grace reading both. If one is off, turn it on under **Settings**, in **What I read**.
 
-To take a project to ChatGPT, Claude or Gemini in your browser, see [Web chats](web-chats.md).
+If Grace finds only one of them, the project's page says so. You can still take a project to ChatGPT, Claude or Gemini in your browser: see [Web chats](web-chats.md).
 
 ## Carry on
 
@@ -21,13 +21,13 @@ If the message box is empty, paste the note. If no app opens, as with Antigravit
 
 ## See what arrived
 
-Leave the page open. Once the other AI has answered, it says what arrived, for example "Codex received 5 of 5 rules and your note." Each rule has its own mark below.
+Leave the page open. It's called **Moving to Codex**, and **Moved to Codex** once your note is there. When the other AI has answered, it says what arrived, for example "Codex received 5 of 5 rules and your note." Each rule has its own mark below.
 
 If a rule got lost, the page says why, and how to put it right. Usually that's **Continue again in Codex**, because a chat keeps the rules it started with.
 
 ## Let an AI look things up by itself
 
-Under **Connections**, in **Who can ask me**, you can turn on **Let Claude Code ask me** or **Let Codex ask me**. From your next chat on, that AI can look up your rules and where you left off. It can also save a decision, a task, or a rule it broke. It can't change or remove anything.
+Under **Settings**, in **AIs that can look things up in Grace**, you can turn on **Let Claude Code look things up in Grace**. Codex has the same switch. From your next chat on, that AI can look up your rules and where you left off. It can also save a decision, a task, or a rule it broke. It can't change or remove anything.
 
 The same switch for Antigravity is an experiment, and nobody has tried it in the real app.
 

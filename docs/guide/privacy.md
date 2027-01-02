@@ -4,7 +4,7 @@ Grace works on your computer. There's no account, she reports nothing about you 
 
 ## What Grace reads
 
-- The sessions that Claude Code, Codex and Antigravity keep, if you left them on under **Connections**, in **What I read**
+- The chats that Claude Code, Codex and Antigravity keep, if you left them on under **Settings**, in **What I read**
 - Your projects' rules files, and which files git says you've changed
 - The notes your AIs write for themselves (the [Memory check](memory-and-quick-check.md))
 
@@ -12,9 +12,9 @@ She never opens the files where your AIs keep their logins.
 
 ## Where she keeps things
 
-- **In the `.grace` folder in your home folder:** her own data, your tasks, your chats with her, saved web chats, and a copy of each file she changes. She blanks out the passwords, keys and email addresses she recognises in your sessions. She can miss some.
+- **In the `.grace` folder in your home folder:** her own data, your tasks, your chats with her, saved web chats, and a copy of each file she changes. She blanks out the passwords, keys and email addresses she recognises in your chats. She can miss some.
 - **In your project's own `.grace` folder:** your rules, problem reports and tests. **If you share the project, they go along.**
-- **In your project's git folder:** the checkpoints of [Safe stop](safe-stop.md). An ordinary push to GitHub doesn't send them.
+- **In your project's git folder:** your [save points](safe-stop.md). An ordinary push to GitHub doesn't send them.
 - **In your computer's keychain:** API keys, if you gave her any.
 
 ## Every way something can leave your computer
@@ -25,13 +25,13 @@ Your AIs send your chats to their own companies. That's how they work, with or w
 
 | What | What's added to your chat | When |
 |---|---|---|
-| [Your rules](rules.md) | The rules and decisions in AGENTS.md | After you press **Connect** or accept a fix |
-| [A block](rules.md#stop-an-ai-before-it-breaks-a-rule) | The rule, when Grace refuses a step | After you turn it on |
-| [Rules again after a compaction](why-a-rule-broke.md#fix-it) | Your pinned rules | After you accept that fix |
-| [The note for new sessions](where-you-left-off.md#let-new-chats-know-where-you-were) | Where you left off | After you turn it on |
+| [Your rules](rules.md) | The rules and decisions in AGENTS.md | After you press **Add my rules** or accept a fix |
+| [A block](rules.md#stop-an-ai-before-it-breaks-a-rule) | The rule, when Grace stops a step | After you turn it on |
+| [Rules again after a chat was summarised](why-a-rule-broke.md#fix-it) | Your Important rules | After you accept that fix |
+| [The note for new chats](where-you-left-off.md#let-new-chats-know-where-you-were) | Where you left off | After you turn it on |
 | [Continue in another AI](continue-in-another-ai.md) | The note | When you press Enter there |
-| [Who can ask me](continue-in-another-ai.md#let-an-ai-look-things-up-by-itself) | What the AI looks up | After you turn it on |
-| [Safe stop](safe-stop.md) | That you went back, your rules, and where you left off | After you go back |
+| [AIs that can look things up in Grace](continue-in-another-ai.md#let-an-ai-look-things-up-by-itself) | What the AI looks up | After you turn it on |
+| [Save points](safe-stop.md) | That you went back, your rules, and where you left off | After you go back |
 | [Quick check](memory-and-quick-check.md) | Questions about your rules, in a copy of your chat or a new one. **It uses your tokens.** | When you press **Ask now** |
 
 **To somewhere else**
@@ -53,6 +53,6 @@ Windows draws Grace's window with a part of its own, called WebView2. It can sen
 ## Delete what Grace has
 
 - **Your chats with her:** open **Ask Grace** and press **Clear this chat**.
-- **A saved web chat, or one with Ollama:** open it under **Sessions** and press **Delete this chat**.
-- **A single session from Claude Code, Codex or Antigravity:** not possible yet. Turning that AI off stops new ones, but she keeps what she has read.
+- **A saved web chat, or one with Ollama:** open it under **Chats** and press **Delete this chat**.
+- **A single chat from Claude Code, Codex or Antigravity:** not possible yet. Turning that AI off stops new ones, but she keeps what she has read.
 - **Everything:** see [Remove Grace](../../README.md#remove-grace). Then delete the `.grace` folder in your home folder. On a Mac you may have to press Cmd, Shift and the full stop to see it.
