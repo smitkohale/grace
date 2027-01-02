@@ -443,7 +443,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     $text = Screen
-    if (-not $shell.HasExited) { $shell.Kill(); $text += "`n(still running)" }
+    if (-not $shell.HasExited) { taskkill.exe /t /f /pid $shell.Id | Out-Null; $text += "`n(still running)" }
 } catch { $text = "$text`n$_" }
 [IO.File]::WriteAllText($Shown, $text)
 "#;
@@ -491,8 +491,25 @@ try {
             "/d /s /c \"start \"Grace\" /wait powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\"\"",
             start.display()
         ));
-        let output = window.output().unwrap();
-        fs::read_to_string(&shown).unwrap_or_else(|err| panic!("{err}: {}", said(&output)))
+        ends_and_shows(window, &shown)
+    }
+
+    /// Waits a minute at most, and gives what the script wrote down. Without
+    /// pipes: a program left in the window would keep one open for ever.
+    fn ends_and_shows(mut window: Command, shown: &Path) -> String {
+        let quiet = window.stdin(Stdio::null()).stdout(Stdio::null());
+        let mut running = quiet.stderr(Stdio::null()).spawn().unwrap();
+        let started = Instant::now();
+        while running.try_wait().unwrap().is_none() {
+            if started.elapsed() > Duration::from_secs(60) {
+                let id = running.id().to_string();
+                let kill = ["/t", "/f", "/pid", &id];
+                let _ = Command::new("taskkill.exe").args(kill).output();
+                panic!("the window didn't end");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        fs::read_to_string(shown).unwrap_or_else(|err| panic!("nothing was written down: {err}"))
     }
 
     /// The path with this build's `grace` first, as if it were installed.
@@ -542,26 +559,30 @@ try {
     const IN_MINTTY: &str = r#"
 param($Mintty, $Line, $Log, $Shown)
 Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr letter, IntPtr more);'
+function Logged { if (Test-Path $Log) { "" + (Get-Content -Raw $Log) } else { "" } }
 $text = ''
 try {
-    $window = Start-Process -FilePath $Mintty -ArgumentList $Line -PassThru -RedirectStandardError "$Shown.err"
+    $window = Start-Process -FilePath $Mintty -ArgumentList $Line -PassThru
     $null = $window.Handle
     $asked = $false
-    for ($n = 0; $n -lt 300 -and -not $window.HasExited; $n++) {
+    for ($n = 0; $n -lt 200 -and -not $window.HasExited; $n++) {
         $window.Refresh()
-        if (-not $asked -and (Test-Path $Log) -and (Select-String -Quiet -SimpleMatch 'Type yes to go back' $Log)) {
+        if (-not $asked -and (Logged).Contains('Type yes to go back')) {
             foreach ($letter in "yes`r".ToCharArray()) {
                 [void][Win.Api]::PostMessageW($window.MainWindowHandle, 0x102, [IntPtr][int]$letter, [IntPtr]1)
             }
             $asked = $true
-            $text += "asked in window $($window.MainWindowHandle)`n"
         }
         Start-Sleep -Milliseconds 100
     }
-    if (-not $window.HasExited) { $window.Kill(); $text += "(still running)`n" }
-    $text += [IO.File]::ReadAllText($Log)
-} catch { $text += "$_`nexit $($window.ExitCode) after ${n}: $([IO.File]::ReadAllText("$Shown.err"))" }
-[IO.File]::WriteAllText($Shown, $text)
+    $text += "asked: $asked, window: $($window.MainWindowHandle), ended: $($window.HasExited) $($window.ExitCode) after $n`n"
+    if (-not $window.HasExited) {
+        $text += Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(grace|bash|mintty|conhost)' } |
+            ForEach-Object { "$($_.Name) $($_.ProcessId) in $($_.ParentProcessId): $($_.CommandLine)`n" }
+        taskkill.exe /t /f /pid $window.Id | Out-Null
+    }
+} catch { $text += "$_`n" }
+[IO.File]::WriteAllText($Shown, $text + (Logged))
 "#;
 
     /// Git Bash from the Start menu has a window of its own, mintty, which
@@ -590,14 +611,12 @@ try {
                 &shown.to_string_lossy(),
             ],
         );
-        let output = home
-            .run("powershell.exe")
+        let mut window = home.run("powershell.exe");
+        window
             .env("PATH", with_grace())
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&start)
-            .output()
-            .unwrap();
-        let shown = fs::read_to_string(&shown).unwrap_or_else(|_| said(&output));
+            .arg(&start);
+        let shown = ends_and_shows(window, &shown);
         assert!(
             shown.contains("The files are back as they were."),
             "{shown}"
