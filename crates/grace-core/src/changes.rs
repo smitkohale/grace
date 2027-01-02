@@ -163,7 +163,6 @@ pub fn write(store: &mut Store, grace_home: &Path, w: &Write) -> Result<Option<C
         Some(bytes) => Some(back_up(grace_home, w.path, bytes)?),
         None => None,
     };
-    replace(w.path, w.contents.as_bytes())?;
     let path_text = w.path.display().to_string();
     let backup_text = backup.as_ref().map(|b| b.display().to_string());
     let structural = w
@@ -171,7 +170,10 @@ pub fn write(store: &mut Store, grace_home: &Path, w: &Write) -> Result<Option<C
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    store.conn().execute(
+    // The row first, and it stays only if the file changes: a busy database
+    // then stops this before the file is different with no way to undo it.
+    let tx = store.conn().unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO changes (made_at, path, summary, backup, after_hash, group_id, structural)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -184,8 +186,11 @@ pub fn write(store: &mut Store, grace_home: &Path, w: &Write) -> Result<Option<C
             structural
         ],
     )?;
+    let id = tx.last_insert_rowid();
+    replace(w.path, w.contents.as_bytes())?;
+    tx.commit()?;
     Ok(Some(Change {
-        id: store.conn().last_insert_rowid(),
+        id,
         made_at,
         path: path_text,
         summary: w.summary.to_string(),
@@ -878,6 +883,7 @@ mod tests {
     use super::*;
     use crate::checks::{Check, CheckKind};
     use crate::keep::Keep;
+    use std::time::Duration;
 
     struct Setup {
         _dir: tempfile::TempDir,
@@ -897,6 +903,31 @@ mod tests {
             project,
             _dir: dir,
         }
+    }
+
+    /// A change without its row couldn't be undone, and a row without its
+    /// change would say what isn't so.
+    #[test]
+    fn a_file_and_its_row_change_together_or_not_at_all() {
+        let mut s = setup();
+        let db = s.project.join("grace.db");
+        s.store = Store::open(&db).unwrap();
+        let path = s.project.join("AGENTS.md");
+        std::fs::write(&path, "before").unwrap();
+
+        let busy = rusqlite::Connection::open(&db).unwrap();
+        busy.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.store.conn().busy_timeout(Duration::ZERO).unwrap();
+        assert!(write_file(&mut s.store, &s.grace_home, &path, "after", "Change").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before");
+        busy.execute_batch("ROLLBACK").unwrap();
+
+        // There's no room in this name for the temporary file's ending.
+        let long = s.project.join("a".repeat(250));
+        assert!(write_file(&mut s.store, &s.grace_home, &long, "after", "Change").is_err());
+        assert_eq!(list(&s.store).unwrap(), []);
+        let made = write_file(&mut s.store, &s.grace_home, &path, "after", "Change");
+        assert_eq!(list(&s.store).unwrap(), [made.unwrap().unwrap()]);
     }
 
     #[test]
