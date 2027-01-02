@@ -10,7 +10,7 @@ use grace_core::fixes::{self, AppliedSwitch, SwitchPlan};
 use grace_core::hooks::{Hooks, Runs};
 use grace_core::keep::Keep;
 use grace_core::store::ProjectRow;
-use grace_core::{ToolId, briefs, changes};
+use grace_core::{ToolId, briefs, changes, sidecar};
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
@@ -160,6 +160,35 @@ fn says_which_ais_run_a_projects_hooks() {
         states(s.hooks.blocks(&folder).unwrap()),
         [(ToolId::ClaudeCode, HookState::Off), waits]
     );
+}
+
+/// The settings alone do nothing: the program that they name has to be there.
+#[test]
+fn hooks_are_off_while_their_program_is_missing() {
+    let mut s = setup(&BOTH);
+    let folder = s.f.project("Maple & Moss");
+    s.block("Maple & Moss", "R1", true);
+    s.note("Maple & Moss", true);
+    let states = |s: &Setup| {
+        let blocks = s.hooks.blocks(&folder).unwrap();
+        let notes = s.hooks.notes(&folder).unwrap();
+        Vec::from_iter(blocks.iter().chain(&notes).map(|one| one.state))
+    };
+    let (on, waits, off) = (HookState::On, HookState::Waiting, HookState::Off);
+    assert_eq!(states(&s), [on, waits, on, waits]);
+
+    let program = sidecar::installed_cli(&s.hooks.grace_home);
+    for switch in [0, 1] {
+        fs::remove_file(&program).unwrap();
+        assert_eq!(states(&s), [off; 4]);
+        // Turning it on brings the program back, with no settings to change.
+        let made = match switch {
+            0 => s.block("Maple & Moss", "R1", true),
+            _ => s.note("Maple & Moss", true),
+        };
+        assert_eq!(made.group_id, None);
+        assert_eq!(states(&s), [on, waits, on, waits]);
+    }
 }
 
 #[test]

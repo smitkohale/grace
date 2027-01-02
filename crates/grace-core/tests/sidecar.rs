@@ -127,4 +127,12 @@ fn refresh_updates_only_a_copy_already_there() {
         Some(installed.clone())
     );
     assert_eq!(fs::read(&installed).unwrap(), b"grace 0.2.1");
+
+    // Something took the copy away: the settings still name it.
+    fs::remove_file(&installed).unwrap();
+    assert_eq!(
+        sidecar::refresh(&source, &grace_home).unwrap(),
+        Some(installed.clone())
+    );
+    assert_eq!(fs::read(&installed).unwrap(), b"grace 0.2.1");
 }

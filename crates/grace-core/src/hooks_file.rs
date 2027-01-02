@@ -59,6 +59,11 @@ pub(crate) fn runs_grace(command: &[String], grace_home: &Path) -> bool {
     .any(|own| own == program)
 }
 
+/// Whether the program that `command` starts is there.
+pub(crate) fn program_is_there(command: Option<Vec<String>>) -> bool {
+    command.is_some_and(|command| Path::new(&command[0]).is_file())
+}
+
 /// A program's path in double quotes, with the characters escaped that bash
 /// reads inside them.
 pub(crate) fn quoted(path: &str) -> String {

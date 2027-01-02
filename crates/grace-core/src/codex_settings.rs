@@ -10,7 +10,9 @@ use crate::changes::Structural;
 use crate::connect::PlannedChange;
 use crate::fingerprint::sha256;
 use crate::hook::{self, SelfTestResult};
-use crate::hooks_file::{self, Style, command, group_hooks, read_text, runs_grace, split_command};
+use crate::hooks_file::{
+    self, Style, command, group_hooks, program_is_there, read_text, runs_grace, split_command,
+};
 use crate::{ToolId, hooklog, paths, timefmt};
 use anyhow::Result;
 use regex::Regex;
@@ -40,7 +42,7 @@ pub struct CodexHooks {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookState {
-    /// It isn't in Codex's settings.
+    /// It isn't in Codex's settings, or the program it names is gone.
     Off,
     /// Someone switched it off in Codex, or all hooks.
     SwitchedOff,
@@ -119,7 +121,7 @@ impl Hook {
         let Hook { name, says, .. } = self;
         Some(match state {
             HookState::On => return None,
-            HookState::Off => format!("{name} isn't in Codex's settings."),
+            HookState::Off => format!("{name} isn't on in Codex."),
             HookState::Waiting => format!(
                 "{name} is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside “{says}”."
             ),
@@ -232,8 +234,16 @@ pub fn without_grace_hooks(current: &str) -> Result<Option<String>> {
 
 /// Grace's hooks in the file as it is. Nothing for one that Grace can't read.
 pub fn installed(current: &str) -> CodexHooks {
+    installed_as(current, &is_graces)
+}
+
+/// The hooks that `own` takes for Grace's.
+fn installed_as(current: &str, own: &dyn Fn(&Value) -> bool) -> CodexHooks {
     let root = parse(Some(current)).unwrap_or_default();
-    let has = |hook: Hook| groups(&root, hook.event).iter().any(has_graces);
+    let has = |hook: Hook| {
+        let mut groups = groups(&root, hook.event).iter();
+        groups.any(|group| group_hooks(group).any(own))
+    };
     CodexHooks {
         pre_tool_use: has(PRE_TOOL_USE),
         session_start: has(SESSION_START),
@@ -244,6 +254,15 @@ pub fn installed(current: &str) -> CodexHooks {
 pub fn installed_in(codex_home: &Path) -> Result<CodexHooks> {
     let current = read_text(&hooks_path(codex_home))?;
     Ok(current.as_deref().map(installed).unwrap_or_default())
+}
+
+/// Those of them that can work, because the program they name is there.
+pub(crate) fn running_in(codex_home: &Path) -> CodexHooks {
+    let current = read_text(&hooks_path(codex_home)).ok().flatten();
+    let works = |own: &Value| is_graces(own) && program_is_there(command(own).and_then(split));
+    current
+        .map(|current| installed_as(&current, &works))
+        .unwrap_or_default()
 }
 
 /// What giving Codex the `wanted` hooks of Grace's would change: nothing when

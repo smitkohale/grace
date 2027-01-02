@@ -368,7 +368,8 @@ pub fn apply_block(
     files: &[String],
 ) -> Result<AppliedSwitch> {
     let plan = plan_block(store, hooks, project, rule_id, on)?;
-    if plan.on && !plan.changes.is_empty() {
+    // Also when the settings have the hook already: its program can be gone.
+    if plan.on {
         hooks.install_program()?;
     }
     let path = project.to_string_lossy();
@@ -898,7 +899,10 @@ impl Fixer<'_> {
             pre_tool_use: true,
             ..now
         })?;
-        let summary = match (&change, self.hooks.states_in_codex().check_problem()) {
+        // Applying this brings a missing program back, and then tests it.
+        let problem = (self.hooks.states_in_codex().check_problem())
+            .filter(|_| !self.hooks.program_is_missing());
+        let summary = match (&change, problem) {
             (Some(_), _) => format!(
                 "Put Grace's safety check in Codex's settings, then test that it refuses {id}'s sample call. Codex runs it once you've pressed Trust for it there."
             ),

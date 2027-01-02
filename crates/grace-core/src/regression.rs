@@ -343,7 +343,7 @@ fn failures(project: &Path, hooks: &Hooks, test: &Test) -> Vec<String> {
         }
         if !resend_installed(project) {
             failed.push(format!(
-                "Grace's re-send hook for {id} isn't in Claude Code's settings for this project any more."
+                "Grace's re-send hook for {id} isn't on in Claude Code for this project any more."
             ));
         }
     }
@@ -425,7 +425,7 @@ fn read_text(path: &Path) -> Option<String> {
 }
 
 fn resend_installed(project: &Path) -> bool {
-    claude_settings::installed_in(project).is_ok_and(|hooks| hooks.session_start_compact)
+    claude_settings::running_in(project).is_ok_and(|hooks| hooks.session_start_compact)
 }
 
 /// Whether Grace's block in AGENTS.md has the rule's line, as keep.toml words

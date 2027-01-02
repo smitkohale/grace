@@ -78,7 +78,7 @@ impl Hooks {
     /// Grace's hooks run the CLI in her folder: it has to be there, or one to
     /// copy.
     pub(crate) fn ready(&self) -> Result<()> {
-        if self.cli.is_none() && !self.program().is_file() {
+        if self.cli.is_none() && self.program_is_missing() {
             bail!(
                 "Grace's safety check program isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
             );
@@ -91,6 +91,10 @@ impl Hooks {
             sidecar::install(cli, &self.grace_home)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn program_is_missing(&self) -> bool {
+        !self.program().is_file()
     }
 
     fn program(&self) -> PathBuf {
@@ -111,9 +115,16 @@ impl Hooks {
         codex_settings::planned(&self.codex_home, &self.program(), wanted)
     }
 
-    /// Whether Codex runs Grace's hooks.
+    /// Whether Codex runs Grace's hooks. They're off while their program is
+    /// missing, whatever its settings say.
     pub fn states_in_codex(&self) -> HookStates {
-        codex_settings::states(&self.codex_home, &self.grace_home)
+        let states = codex_settings::states(&self.codex_home, &self.grace_home);
+        let runs = codex_settings::running_in(&self.codex_home);
+        let state = |runs: bool, state| if runs { state } else { HookState::Off };
+        HookStates {
+            pre_tool_use: state(runs.pre_tool_use, states.pre_tool_use),
+            session_start: state(runs.session_start, states.session_start),
+        }
     }
 
     /// Whether each AI asks Grace before a call in `project`. Nothing when no
@@ -124,9 +135,7 @@ impl Hooks {
             return Ok(Vec::new());
         }
         self.runs(
-            claude_settings::installed_in(project)?
-                .pre_tool_use
-                .is_some(),
+            claude_settings::running_in(project)?.pre_tool_use.is_some(),
             |codex| codex.pre_tool_use,
         )
     }
@@ -138,7 +147,7 @@ impl Hooks {
             return Ok(Vec::new());
         }
         self.runs(
-            claude_settings::installed_in(project)?.session_start_brief,
+            claude_settings::running_in(project)?.session_start_brief,
             |codex| codex.session_start,
         )
     }

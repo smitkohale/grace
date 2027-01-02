@@ -133,7 +133,8 @@ pub fn apply(
     now_ms: i64,
 ) -> Result<AppliedSwitch> {
     let plan = plan(store, hooks, project, on)?;
-    if plan.on && !plan.changes.is_empty() {
+    // Also when the settings have the hook already: its program can be gone.
+    if plan.on {
         hooks.install_program()?;
     }
     let applied = fixes::apply_switch(store, &hooks.grace_home, &project.path, plan, files)?;

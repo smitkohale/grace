@@ -134,7 +134,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `hook/antigravity.rs` and `antigravity_settings.rs`: the same for Antigravity, from its guide and not tried in the real app. A switch of their own, apart from the Block switch.
 - `hooklog.rs`: one JSON line per hook decision.
 - `claude_settings.rs`: Grace's entries in `.claude/settings.local.json`, leaving everything else in the file as it was.
-- `sidecar.rs`: the CLI copy in `~/.grace/bin` that those entries run.
+- `sidecar.rs`: the CLI copy in `~/.grace/bin` that those entries run. The app puts a missing one back when it starts, and `hooks.rs` says "off" until then.
 
 **Everywhere (M6)**
 - `pack.rs` and `profile.rs`: a context pack for a web chat, fitted to a budget, and what the person lets Grace say about them.

@@ -2,10 +2,9 @@
 //! AGENTS.md block and the `@AGENTS.md` line in CLAUDE.md, planned before
 //! anything is written.
 
-use grace_core::changes::{self, Structural};
+use grace_core::changes::Structural;
 use grace_core::connect::planned;
 use grace_core::keep::Keep;
-use grace_core::store::Store;
 use std::path::PathBuf;
 
 fn maple(dir: &tempfile::TempDir) -> PathBuf {
@@ -72,6 +71,8 @@ fn with_a_rule(dir: &tempfile::TempDir) -> PathBuf {
 #[cfg(unix)]
 #[test]
 fn a_claude_md_that_is_a_link_to_agents_md_is_left_alone() {
+    use grace_core::changes;
+    use grace_core::store::Store;
     for (link, to) in [
         ("CLAUDE.md", "AGENTS.md"),
         (".claude/CLAUDE.md", "../AGENTS.md"),
