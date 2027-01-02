@@ -129,12 +129,20 @@ fn pick<'a>(
             });
     }
     let here = comparable(&canonical(here));
-    projects
-        .iter()
-        .filter(|project| {
-            let path = comparable(&project.path);
-            here == path || here.starts_with(&format!("{path}/"))
-        })
-        .max_by_key(|project| project.path.len())
+    let around = |path: String| {
+        let path = comparable(&path);
+        here == path || here.starts_with(&format!("{path}/"))
+    };
+    let named = projects.iter().filter(|one| around(one.path.clone()));
+    // The AI can have named it otherwise: through a link, or on Windows with
+    // short names. Without this, the command would go to another project.
+    let really = || {
+        let found = projects.iter();
+        let found = found.filter(|one| around(canonical(Path::new(&one.path))));
+        found.max_by_key(|one| one.path.len())
+    };
+    named
+        .max_by_key(|one| one.path.len())
+        .or_else(really)
         .or_else(|| projects.first())
 }

@@ -229,8 +229,13 @@ fn switch(project: &ProjectRow, on: bool, yes: bool) -> Result<()> {
     let (mut store, _) = rules::open_store()?;
     let done = safe_stop::apply(&mut store, &hooks, project, on, &[], timefmt::now_ms())?;
     println!("Safe stop is {word} in {name}.");
-    if let Some(change) = done.switch.changes.first() {
-        println!("Undo with `grace undo {}`.", change.id);
+    // Each file is a change of its own, and one alone leaves the others.
+    let changes = done.switch.changes.iter().rev();
+    let undo: Vec<String> = changes
+        .map(|change| format!("`grace undo {}`", change.id))
+        .collect();
+    if !undo.is_empty() {
+        println!("Undo with {}.", undo.join(" and "));
     }
     if let Some(problem) = done.problem {
         println!("The first checkpoint couldn't be made: {problem}");
