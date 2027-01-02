@@ -30,6 +30,7 @@ From then on, each new or resumed chat in that project starts with a short note:
 
 - **This sends something.** Claude Code or Codex sends the note to its AI along with your chat, so it counts towards your use of that AI. It's short.
 - **In Codex,** press **Trust** once. A card on the page says how.
+- **Antigravity** doesn't get the note from this switch.
 - **What the note says now** shows the current one.
 
 ## If something looks old

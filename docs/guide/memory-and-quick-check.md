@@ -2,6 +2,8 @@
 
 Two things can go wrong even when your rules arrived. An AI can have a note of its own that says the opposite, or it can forget a rule in a long chat. Grace has a check for each.
 
+Neither works with Antigravity yet.
+
 ## Memory check: notes that go against your rules
 
 Some AIs write notes to themselves and use them in later chats. Grace compares these with your rules by herself. It costs nothing, and nothing is sent.

@@ -12,6 +12,8 @@ Your project has to use git, the tool that keeps track of changes in code. In a 
 2. Turn on **Keep a way back**, look at what Grace would change, and press **Turn on**.
 3. If Codex is on your computer, a card asks you to press **Trust** there for three entries. Until you do, Codex makes no checkpoints.
 
+**With Antigravity,** Grace can't make checkpoints by herself yet. Press **Make a checkpoint now** before you start it.
+
 Grace then makes a checkpoint when an AI session starts, and before an AI runs a risky command, such as deleting files. You can press **Make a checkpoint now** at any time.
 
 ## Go back
@@ -23,7 +25,7 @@ Grace then makes a checkpoint when an AI session starts, and before an AI runs a
 
 ![The Safe stop tab, with its checkpoints](images/safe-stop.png)
 
-Your files are kept first, so **Undo** works for 30 days. With your next message, the AI hears that you went back, along with your rules and where you left off.
+Your files are kept first, so **Undo** works for 30 days. With your next message, the AI hears that you went back, along with your rules and where you left off. Antigravity doesn't hear it, so tell it yourself.
 
 If the page says "Tell the AI yourself", do that, because Grace couldn't.
 

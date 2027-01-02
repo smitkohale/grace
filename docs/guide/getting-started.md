@@ -4,7 +4,9 @@ Setup takes about two minutes. Grace changes none of your files until you say ye
 
 ## Before you begin
 
-Grace reads the sessions that **Claude Code** and **Codex** keep on your computer. Have at least one chat with one of them in a project folder first, so that she knows your project.
+Grace reads the sessions that **Claude Code**, **Codex** and **Antigravity** keep on your computer. Have at least one chat with one of them in a project folder first, so that she knows your project.
+
+Antigravity is new here, and not everything works with it yet. See [What Grace can't do yet](limits.md#antigravity).
 
 ## Install Grace
 

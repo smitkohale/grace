@@ -41,6 +41,10 @@ A fix also saves a short report and a small test in your project's `.grace` fold
 
 **Undo** takes all of it back, and the problem is open again.
 
+## Look further back
+
+For a chat with Claude Code, [Find the moment](find-the-moment.md) can show where in the chat it started to go wrong. That costs money and sends the chat to Anthropic, so Grace asks first.
+
 ## Mark one yourself
 
 For a rule without a check, or something Grace missed:
@@ -50,4 +54,4 @@ For a rule without a check, or something Grace missed:
 3. Pick the rule. If you like, say what went wrong.
 4. Press **Show why**.
 
-This works in projects that have rules, for chats with Claude Code and Codex.
+This works in projects that have rules, for chats with Claude Code, Codex and Antigravity.

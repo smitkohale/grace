@@ -1,6 +1,6 @@
 # Write your rules, and see whether they arrived
 
-A rule is a sentence your AIs should follow in one project, such as "Use pnpm, never npm." You write it once. Grace brings it to Claude Code and Codex, and checks that it got there.
+A rule is a sentence your AIs should follow in one project, such as "Use pnpm, never npm." You write it once. Grace brings it to your AIs, and checks that it got there.
 
 ## Add a rule
 
@@ -30,6 +30,8 @@ Each rule has a small cube for each AI. It shows what happened in that AI's late
 
 **Show evidence** names the line in the session that Grace looked at.
 
+For Antigravity you'll often see "Couldn't check". It keeps only its last request, so Grace can't tell about earlier ones.
+
 "Reached" means the AI got the rule. It doesn't mean the AI will follow it.
 
 ## Hear about it when a rule gets lost
@@ -57,6 +59,7 @@ Some rules can't be checked this way, such as "Write friendly error messages." Y
 Under **Advanced**, turn on **Block**. Grace shows what she'd change, and you press **Turn on**. When the AI is about to break the rule, Grace refuses that step and tells it the rule.
 
 - **Codex needs one more step.** A card says "Now press Trust in Codex". Press **Open Hooks in Codex** and follow the steps. Once is enough for all your projects.
+- **In Antigravity,** blocks are an experiment. Grace adds one only with **Fix it**, after Antigravity ignored a rule, and nobody has tried it in the real app.
 - If something goes wrong inside Grace, the AI's step goes ahead. A mistake of hers never stops your work.
 
 ## Good to know

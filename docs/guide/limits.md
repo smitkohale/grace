@@ -4,9 +4,17 @@ Grace is young. This page says where she stops, so that nothing surprises you.
 
 ## AIs she works with
 
-- **She reads Claude Code and Codex.** She can find Cursor and Antigravity on your computer, but can't read their sessions yet.
+- **She reads Claude Code, Codex and Antigravity.** Antigravity has [limits of its own](#antigravity). She can find Cursor on your computer, but can't read its sessions yet.
 - **ChatGPT, Claude and Gemini in the browser:** she gives you a text to paste. She can't check whether your rules arrived there, or were kept.
 - **Codex's compressed older chats** can't be read.
+
+## Antigravity
+
+Grace reads its chats, finds broken rules in them, and can carry on from there. But:
+
+- It keeps only its last request. For anything earlier, she says "Couldn't check".
+- She makes no checkpoints there by herself, doesn't read its notes, and can't ask it a Quick check.
+- Blocks, and letting it ask Grace, are experiments.
 
 ## What she can't tell
 
@@ -16,11 +24,10 @@ Grace is young. This page says where she stops, so that nothing surprises you.
 
 ## What's missing in the app
 
-- **Find the moment** has [no screen yet](find-the-moment.md).
 - **The browser extension** isn't in any store yet.
 - **You can't delete a rule,** only change it.
 - **You can't turn off notifications** in Grace. You can in your computer's own settings.
-- **You can't make her forget** a single Claude Code or Codex session.
+- **You can't make her forget** a single session from Claude Code, Codex or Antigravity.
 - **She doesn't update herself.** To get a new version, download it again.
 - She speaks English only.
 
@@ -31,6 +38,8 @@ These pass their tests, but only with made-up data so far:
 - the browser extension on the real ChatGPT, Claude and Gemini
 - Ollama through Grace, with a real Ollama
 - the Quick check, with the real Claude Code and Codex
+- Find the moment, with the real AI
+- everything with Antigravity
 - Safe stop, in daily work
 
 **On a Mac or Linux,** automatic tests run, but nobody has tried the app there by hand. Expect rough edges. On Linux there's a download for Ubuntu and Debian only.
