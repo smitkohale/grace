@@ -40,6 +40,8 @@ impl Repo {
         fs::create_dir(&dir).unwrap();
         let repo = Repo { _temp: temp, dir };
         repo.git(&["init", "-q", "-b", "main"]);
+        // Claude Code adds its settings file to what a person's git ignores.
+        repo.git(&["config", "core.excludesFile", ""]);
         repo
     }
 

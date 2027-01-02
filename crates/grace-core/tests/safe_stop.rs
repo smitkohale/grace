@@ -59,6 +59,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
 fn project(f: &mut Fixture, name: &str) -> PathBuf {
     let folder = f.project(name);
     git(&folder, &["init", "-q", "-b", "main"]);
+    // Claude Code adds its settings file to what a person's git ignores.
+    git(&folder, &["config", "core.excludesFile", ""]);
     fs::write(folder.join("menu.txt"), "tea\n").unwrap();
     git(&folder, &["add", "-A"]);
     git(&folder, &["commit", "-q", "-m", "Start"]);

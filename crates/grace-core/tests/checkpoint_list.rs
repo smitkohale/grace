@@ -39,6 +39,8 @@ impl Repo {
         fs::create_dir(&dir).unwrap();
         let repo = Repo { _temp: temp, dir };
         repo.git(&["init", "-q", "-b", "main"]);
+        // Git for Windows would write a worktree's files with other line ends.
+        repo.git(&["config", "core.autocrlf", "false"]);
         repo.write("menu.txt", "tea\n");
         repo.git(&["add", "-A"]);
         repo.git(&["commit", "-q", "-m", "Start"]);
