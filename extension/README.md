@@ -1,8 +1,8 @@
 # Grace's browser extension
 
-Puts your project's context into ChatGPT, Claude or Gemini, and saves a chat to Grace when you ask. The plan, the contract with Grace and the choices made are in `docs/plans/m6-extension.md`.
+Puts your project info into ChatGPT, Claude or Gemini, and saves a chat to Grace when you ask. The plan, the contract with Grace and the choices made are in `docs/plans/m6-extension.md`.
 
-Pair it from **Connections** in the Grace app. To try the extension without the app, a stand-in with made-up projects can take her place.
+Pair it from **Settings** in the Grace app. To try the extension without the app, a stand-in with made-up projects can take her place.
 
 ## Try it on the real sites
 
@@ -25,11 +25,11 @@ The first two steps need a terminal. Quit Grace first, because the stand-in list
 8. **Does it find every message?** Click Grace, then **Save this chat**.
    - Grace should say "Saved 4 messages". The stand-in's window lists them: you, the AI, you, the AI, each with its first words.
    - Look for a message that's missing, cut short, or has a button's name in it.
-9. **Does a long context go in whole?** Type `My draft` in the chat box and don't send it. Click Grace, pick the project **Harbour Notes** and press **Insert context**.
-   - The box should have `My draft`, then the context, down to "This is the last line." Scroll through it: does the list look as it does under **See what goes in**?
+9. **Does a long text go in whole?** Type `My draft` in the chat box and don't send it. Click Grace, pick the project **Harbour Notes** and press **Add my project info**.
+   - The box should have `My draft`, then the project info, down to "This is the last line." Scroll through it: does the list look as it does under **See what goes in**?
    - It must not be sent. If it is, stop there and write that down first.
 10. **What does Ctrl+Z take out?** Click in the chat box and press Ctrl+Z once (Cmd+Z on a Mac).
-    - The context should go, and `My draft` should stay.
+    - The project info should go, and `My draft` should stay.
 11. Empty the box, and delete the throwaway chat.
 
 ### Write down, for each site

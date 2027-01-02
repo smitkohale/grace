@@ -3,7 +3,7 @@
 **In force from:** [BLANK: the day you submit it]
 **Contact:** [BLANK: an address you're happy to make public]
 
-This is about the browser extension "Grace: context for your AI chats". It works with the Grace app on your computer.
+This is about the browser extension "Grace: project info for your AI chats". It works with the Grace app on your computer.
 
 ## In short
 
@@ -17,11 +17,11 @@ This is about the browser extension "Grace: context for your AI chats". It works
 
 **When you pair it.** It sends the six-digit code you type to the Grace app and gets a key back. As with any request, your browser also says which browser it is and which extension is asking. Grace keeps the names of the browser and the system (such as "Chrome on Windows"), the extension's ID, the time, and a fingerprint of the key that can't be turned back into it.
 
-**When you press Insert context or See what goes in.** It gets your project's context from the Grace app: your rules and decisions, where you left off, and the short profile you wrote about yourself, if you did. To insert it, it puts the text in the site's chat box, and looks at the box to check that all of it arrived. It doesn't save or pass on what's in the box. It never sends the message. Once text is in the chat box, the site can read it, as with anything you type there, and the site's own privacy policy applies.
+**When you press Add my project info or See what goes in.** It gets your project info from the Grace app: your rules and decisions, where you left off, and the short profile you wrote about yourself, if you did. To add it, it puts the text in the site's chat box, and looks at the box to check that all of it arrived. It doesn't save or pass on what's in the box. It never sends the message. Once text is in the chat box, the site can read it, as with anything you type there, and the site's own privacy policy applies.
 
 **When you press Save this chat.** It reads the messages on the page, the chat's title and its address, and sends them to the Grace app with the project you picked. A chat can include anything you or the AI wrote in it, private things too.
 
-**When you press Copy it instead.** It puts the context on your clipboard.
+**When you press Copy it instead.** It puts your project info on your clipboard.
 
 ## What's kept, and where
 
@@ -31,7 +31,7 @@ This is about the browser extension "Grace: context for your AI chats". It works
 
 ## How saved chats are used
 
-Grace shows them to you, finds them when you search, and can quote one in context she puts together later. That context reaches an AI company only if you send it. The Grace app can also answer questions with an AI you've set up yourself. If that AI is on another computer, Grace shows you what a question sends before it goes.
+Grace shows them to you, finds them when you search, and can quote one in project info she puts together later. That info reaches an AI company only if you send it. The Grace app can also answer questions with an AI you've set up yourself. If that AI is on another computer, Grace shows you what a question sends before it goes.
 
 ## Who it's shared with
 

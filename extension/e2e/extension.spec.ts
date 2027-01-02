@@ -9,7 +9,7 @@ import { BUILT, CHATS, expect, pair, test } from "./browser.ts";
 const sent = (page: Page) => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
 
 for (const site of Object.keys(CHATS) as SiteId[]) {
-  test(`${site}: inserts context without sending, and saves the chat`, async ({
+  test(`${site}: adds project info without sending, and saves the chat`, async ({
     context,
     grace,
     popupFor,
@@ -25,7 +25,7 @@ for (const site of Object.keys(CHATS) as SiteId[]) {
     await popup.getByRole("button", { name: "See what goes in" }).press("Enter");
     const shown = await popup.getByRole("region", { name: "See what goes in" }).innerText();
     expect(shown).toContain(`for ${site}`);
-    await popup.getByRole("button", { name: "Insert context" }).press("Enter");
+    await popup.getByRole("button", { name: "Add my project info" }).press("Enter");
     await expect(popup.getByRole("status")).toContainText("send it yourself");
 
     const lines = (text: string) => text.split("\n").filter((line) => line.trim());
@@ -60,7 +60,7 @@ test("a long pack goes in whole", async ({ context, grace, popupFor }) => {
   const popup = await popupFor(chat);
   await pair(popup, grace);
   await popup.getByLabel("Project").selectOption("Harbour Notes");
-  await popup.getByRole("button", { name: "Insert context" }).press("Enter");
+  await popup.getByRole("button", { name: "Add my project info" }).press("Enter");
   await expect(popup.getByRole("status")).toContainText("send it yourself");
   await expect(chat.locator("[data-box]")).toContainText("This is the last line.");
   expect(await sent(chat)).toEqual([]);
@@ -113,7 +113,7 @@ test("says so when a page isn't recognised, and when Grace isn't open", async ({
   });
   await popup.getByRole("button", { name: "Save this chat" }).press("Enter");
   await expect(popup.getByRole("alert")).toContainText("I don't recognise this page");
-  await popup.getByRole("button", { name: "Insert context" }).press("Enter");
+  await popup.getByRole("button", { name: "Add my project info" }).press("Enter");
   await expect(popup.getByRole("alert")).toContainText("I can't find the chat box");
   expect(grace.chats.size).toBe(0);
 
@@ -140,7 +140,7 @@ test("when the site throws the text out, offers to copy it", async ({
   });
   const popup = await popupFor(chat);
   await pair(popup, grace);
-  await popup.getByRole("button", { name: "Insert context" }).press("Enter");
+  await popup.getByRole("button", { name: "Add my project info" }).press("Enter");
   await expect(popup.getByRole("alert")).toContainText("didn't go in properly");
   await expect(popup.getByRole("button", { name: "Copy it instead" })).toBeVisible();
 });

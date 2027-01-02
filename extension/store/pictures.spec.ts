@@ -104,14 +104,14 @@ async function picture(
   );
 }
 
-test("1: insert context", async ({ context, grace, popupFor }) => {
+test("1: add project info", async ({ context, grace, popupFor }) => {
   const chat = await openChat(context, "");
   const popup = await popupFor(chat);
   await pair(popup, grace);
-  await popup.getByRole("button", { name: "Insert context" }).press("Enter");
+  await popup.getByRole("button", { name: "Add my project info" }).press("Enter");
   await expect(popup.getByRole("status")).toContainText("send it yourself");
   await expect(chat.locator("[data-box]")).toContainText("Pick the photos");
-  await picture(context, "1-insert.png", "Start a chat with your project's context", chat, popup);
+  await picture(context, "1-insert.png", "Start a chat with your project info in it", chat, popup);
 });
 
 test("2: see what goes in", async ({ context, grace, popupFor }) => {

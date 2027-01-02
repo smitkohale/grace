@@ -8,7 +8,7 @@ Read on **2027-01-01** on Google's own pages. "Page date" is the "Last updated" 
 
 | Rule | Page (page date) | The extension |
 | --- | --- | --- |
-| One narrow purpose that's easy to understand | `webstore/program-policies/quality-guidelines` (2024-07-10) | **Fits, by our wording.** Insert and Save are both "carry context between a web chat and Grace". A reviewer could see two purposes. |
+| One narrow purpose that's easy to understand | `webstore/program-policies/quality-guidelines` (2024-07-10) | **Fits, by our wording.** Add my project info and Save this chat are both "carry project info between a web chat and Grace". A reviewer could see two purposes. |
 | Ask for the narrowest permissions, and nothing for later | `webstore/program-policies/permissions` (2022-11-01) | **Fixed.** It used to ask for three whole sites. Now it gets only the open tab, after a click on its icon (`activeTab`), and Grace's address on this computer. Tests check both. |
 | If two permissions would do, take the one that reaches the least data | `webstore/program-policies/user-data-faq` (2016-04-23) | **Fixed**, the same way. |
 | No code from outside the package; what it does must be clear from the code | `webstore/program-policies/mv3-requirements` (2024-04-03) | **Fits.** The store script looks for outside code in the zip, and the extension's own policy blocks it. |

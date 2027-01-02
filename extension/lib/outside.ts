@@ -52,7 +52,7 @@ export const outside: Outside = {
   // These two functions are sent into the page, so they can use nothing from here.
   async insert(tab, text) {
     // What the person typed came before the popup opened. Waiting until that's
-    // a step of its own lets Ctrl+Z take out the context and leave their words.
+    // a step of its own lets Ctrl+Z take out the project info and leave their words.
     await new Promise((resolve) => setTimeout(resolve, UNDO_GAP - performance.now()));
     return inPage(tab, (words: string) => globalThis.gracePage.insert(words), [text]);
   },

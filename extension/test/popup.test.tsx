@@ -65,7 +65,7 @@ test("pairs with the code, spaces and all, and carries on", async () => {
     target: { value: "123 456" },
   });
   await press("Agree and pair");
-  await button("Insert context");
+  await button("Add my project info");
   expect(outside.pair).toHaveBeenCalledWith("123456");
   expect(kept.token).toBe("new-token");
 });
@@ -79,7 +79,7 @@ test("says what it reads and where that goes, and asks for a yes, before pairing
   expect(about).toHaveTextContent("only when you press its button");
   expect(about).toHaveTextContent("its messages, title and address");
   expect(about).toHaveTextContent("the Grace app on this computer, and nowhere else");
-  expect(about).toHaveTextContent("Grace keeps the chat and can quote it in later context");
+  expect(about).toHaveTextContent("Grace keeps the chat and can quote it in your project info");
   expect(agree).toHaveAccessibleDescription(expect.stringContaining("and nowhere else"));
   expect(outside.pair).not.toHaveBeenCalled();
   expect(outside.openTab).not.toHaveBeenCalled();
@@ -105,14 +105,14 @@ test("a wrong code is explained, and can be tried again", async () => {
   await press("Agree and pair");
   expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't work");
   await press("Agree and pair");
-  await button("Insert context");
+  await button("Add my project info");
 });
 
-test("inserts the context of the chosen project, and says that it isn't sent", async () => {
+test("adds the info of the chosen project, and says that it isn't sent", async () => {
   render(<App outside={outside} />);
-  await button("Insert context");
+  await button("Add my project info");
   await pick("Harbour Notes");
-  await press("Insert context");
+  await press("Add my project info");
   expect(await screen.findByText(/send it yourself/)).toBeInTheDocument();
   expect(grace.pack).toHaveBeenCalledWith(2, "claude");
   expect(outside.insert).toHaveBeenCalledWith({ id: 7, site: "claude" }, "Context of 2");
@@ -136,12 +136,12 @@ test("inserts exactly what it showed", async () => {
   await press("See what goes in");
   expect(await screen.findByText("Context of 1")).toBeInTheDocument();
   grace.pack.mockResolvedValue("Something newer");
-  await press("Insert context");
+  await press("Add my project info");
   await screen.findByText(/send it yourself/);
   expect(outside.insert).toHaveBeenCalledWith(expect.anything(), "Context of 1");
 });
 
-test("another project's context isn't left on show", async () => {
+test("another project's info isn't left on show", async () => {
   render(<App outside={outside} />);
   await press("See what goes in");
   await screen.findByText("Context of 1");
@@ -152,7 +152,7 @@ test("another project's context isn't left on show", async () => {
 test("when the box isn't found, offers to copy instead", async () => {
   outside.insert.mockResolvedValue({ problem: "no-box" });
   render(<App outside={outside} />);
-  await press("Insert context");
+  await press("Add my project info");
   expect(await screen.findByRole("alert")).toHaveTextContent("can't find the chat box");
   await press("Copy it instead");
   expect(await screen.findByText(/Paste it into the chat box/)).toBeInTheDocument();
@@ -179,11 +179,11 @@ test("an undo that didn't work can be tried again", async () => {
   expect(await screen.findByText(/took that save back/)).toBeInTheDocument();
 });
 
-test("a chat can belong to no project, which has no context to insert", async () => {
+test("a chat can belong to no project, which has no info to add", async () => {
   render(<App outside={outside} />);
-  await button("Insert context");
+  await button("Add my project info");
   await pick("No project");
-  expect(screen.queryByRole("button", { name: "Insert context" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add my project info" })).not.toBeInTheDocument();
   await press("Save this chat");
   await screen.findByText(/Saved 2 messages to Grace/);
   expect(grace.save).toHaveBeenCalledWith(chat, null);
@@ -228,7 +228,7 @@ test("while it works on one thing, the buttons show that they wait", async () =>
   );
   render(<App outside={outside} />);
   await press("Save this chat");
-  const insert = await button("Insert context");
+  const insert = await button("Add my project info");
   expect(insert).toHaveAttribute("aria-disabled", "true");
   await waitFor(() => expect(grace.save).toHaveBeenCalled());
   finish("save-1");
@@ -248,7 +248,7 @@ test("when Grace isn't open, says so and tries again", async () => {
   render(<App outside={outside} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Open the Grace app");
   await press("Try again");
-  await button("Insert context");
+  await button("Add my project info");
 });
 
 test("an older Grace is told apart from a missing project", async () => {
@@ -272,5 +272,5 @@ test("unpairs, also when Grace can't be reached", async () => {
   await screen.findByLabelText("Code from Grace");
   await waitFor(() => expect(kept.token).toBeUndefined());
   // Grace still lists it, and only she can end that now.
-  expect(screen.getByRole("alert")).toHaveTextContent("Connections");
+  expect(screen.getByRole("alert")).toHaveTextContent("open Settings in the Grace app");
 });

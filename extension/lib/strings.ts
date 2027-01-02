@@ -15,33 +15,33 @@ export const strings = {
 
   pairTitle: "Pair with Grace",
   pairHow:
-    "Open the Grace app on this computer, go to Connections, and choose Pair a browser. Then type the code it shows.",
+    "Open the Grace app on this computer, go to Settings, and choose Pair a browser. Then type the code it shows.",
   code: "Code from Grace",
   aboutTitle: "What I read, and where it goes",
   aboutInsert:
-    "Insert context puts your project's context from Grace in the chat box. You read it and send it yourself.",
+    "Add my project info puts your rules, decisions and where you left off in the chat box. You read it and send it yourself.",
   aboutSave:
-    "Save this chat reads the open chat: its messages, title and address. They go to the Grace app on this computer, and nowhere else. Grace keeps the chat and can quote it in later context.",
+    "Save this chat reads the open chat: its messages, title and address. They go to the Grace app on this computer, and nowhere else. Grace keeps the chat and can quote it in your project info.",
   aboutWhen: "I do each one only when you press its button.",
   pair: "Agree and pair",
   sixDigits: "The code has six digits. Check it in Grace, then try again.",
   unpair: "Unpair this browser",
   unpairedHereOnly:
-    "I forgot the pairing here, but couldn't tell Grace. To end it there too, open Connections in the Grace app.",
+    "I forgot the pairing here, but couldn't tell Grace. To end it there too, open Settings in the Grace app.",
 
   elsewhere: "Open a chat on ChatGPT, Claude or Gemini, then click me again.",
   project: "Project",
   noProject: "No project",
-  noProjects: "There are no projects in Grace yet, so there's no context to insert.",
-  pickProject: "Pick a project to insert its context.",
-  insert: "Insert context",
+  noProjects: "There are no projects in Grace yet, so there's no project info to add.",
+  pickProject: "Pick a project to add its info.",
+  insert: "Add my project info",
   look: "See what goes in",
   hide: "Hide what goes in",
   save: "Save this chat",
   undo: "Undo",
   copy: "Copy it instead",
 
-  inserted: "Your context is in the chat box. Read it, then send it yourself.",
+  inserted: "Your project info is in the chat box. Read it, then send it yourself.",
   copied: "Copied. Paste it into the chat box.",
   copyFailed: "I couldn't copy it. Choose See what goes in, and copy it from there.",
   saved: (count: number, project: string) =>
@@ -78,6 +78,6 @@ export const pageProblems = {
   "no-box": (site: string) =>
     `I can't find the chat box on this page, so I put nothing in. If the page is still loading, try again in a moment. If not, ${site} may have changed it, and I need an update.`,
   "not-whole": () =>
-    "The context didn't go in properly. Check what's in the chat box, or copy the context and paste it.",
+    "Your project info didn't go in properly. Check what's in the chat box, or copy the info and paste it.",
   "no-page": () => "I can't get into this page. Reload it, then try again.",
 };
