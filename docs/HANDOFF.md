@@ -148,6 +148,7 @@ The commands are in `AGENTS.md` under "Commands". In short:
 1. Bump the version in four places: `Cargo.toml` (workspace), `app/package.json`, `app/src-tauri/tauri.conf.json` and `ui/package.json`. Then run `cargo update --workspace`.
 2. Commit, push, and wait for green CI.
 3. `git tag -a vX.Y.Z`, then push the tag. `release.yml` builds the draft installers and checks their sizes.
+4. Once it's public, put its number and its installers' checksums in `scripts/try-app/released.mjs`. The trials then update from that version.
 
 ---
 

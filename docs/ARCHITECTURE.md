@@ -75,7 +75,7 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | `catalog/` | `models.toml`: what's known about the AIs that Suggest an AI picks from, each with its source and the day it was read. Built into the engine. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
 | `scripts/` | `check-licenses.mjs`, `check-sizes.mjs`, `prepare-sidecar.mjs`, and `licenses.mjs`, which collects the license text of everything that ships for the About page. Texts missing from a package are in `assets/licenses/`. |
-| `.github/workflows/` | `ci.yml`; `release.yml`, which also builds the installers without a release when it's started by hand; and `ollama-real.yml`, a try with a real Ollama. |
+| `.github/workflows/` | `ci.yml`; `release.yml`, which also builds the installers without a release, when a pull request changes them or it's started by hand, and then tries them (`scripts/try-app/`); and `ollama-real.yml`, a try with a real Ollama. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
 Planned in the spec but not built yet: an adapter for Cursor, the Claude Code and Codex plugins (`plugins/`) and the website (`site/`).
@@ -328,6 +328,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
 - **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), the hand-off (M4), Ask Grace (M5), web chats, Ollama and pairing (M6), Memory check, Quick check and Safe stop (M7), the Scoreboard (M9), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion). They keep what a page copies inside the page, so they never touch the clipboard of the person at the computer.
 - **The browser extension:** Vitest, and Playwright with the built extension in Chromium, against the stand-in and made-up pages.
+- **The real app:** `scripts/try-app/` installs, starts, updates and removes Grace on GitHub's own computers, which are thrown away afterwards. `windows.ps1`, `mac.sh` and `linux.sh` first use the public version with a made-up person's projects, chats and blocks (`made-up.mjs`), and then put the new one over it. On Windows that goes through the installer's own pages, with what each of them offers. `release.yml` runs them after building the installers, unless a tag was pushed. Never run them on a computer you keep.
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
 ## 8. Building and releasing

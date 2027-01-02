@@ -46,14 +46,17 @@ When Grace opens, setup takes about two minutes. Grace shows which folders she w
 
 Closing the window doesn't quit Grace: she keeps watching from the tray. On Windows, click **^** next to the clock to find her icon. To quit, right-click her icon and choose **Quit Grace**.
 
-Grace doesn't update itself yet. To get a new version, download it again here.
+Grace doesn't update itself yet. To get a new version, download it again here, and your data stays:
+
+- **Windows:** keep what the installer offers. It closes Grace, which can take half a minute, and takes the old version off first.
+- **Mac and Linux:** quit Grace first. Otherwise the old version keeps running.
 
 ## Remove Grace
 
 - **Windows:** in **Settings**, open **Apps**, then **Installed apps**. Find Grace and choose **Uninstall**. This also takes Grace's entries out of your projects' Claude Code settings.
 - **Mac and Linux:** first open **Connections** in Grace and choose **Undo** next to each change, because deleting the app doesn't do that. Then quit Grace and delete the app.
 
-Grace's data stays in the `.grace` folder in your home folder. What you wrote with her stays in your projects: their `.grace` folder, and the rules block in AGENTS.md. Once Grace is gone, delete any of these you don't want.
+Grace's data stays in the `.grace` folder in your home folder. On Windows, **Delete the application data** doesn't change that: it only removes what her window keeps, such as light or dark. What you wrote with her stays in your projects: their `.grace` folder, and the rules block in AGENTS.md. Once Grace is gone, delete any of these you don't want.
 
 ## Privacy
 
