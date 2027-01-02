@@ -899,9 +899,9 @@ impl Fixer<'_> {
             pre_tool_use: true,
             ..now
         })?;
-        // Applying this brings a missing program back, and then tests it.
-        let problem = (self.hooks.states_in_codex().check_problem())
-            .filter(|_| !self.hooks.program_is_missing());
+        // By Codex's own settings: applying this brings a missing program back.
+        let states = codex_settings::states(&self.hooks.codex_home, &self.hooks.grace_home);
+        let problem = states.check_problem();
         let summary = match (&change, problem) {
             (Some(_), _) => format!(
                 "Put Grace's safety check in Codex's settings, then test that it refuses {id}'s sample call. Codex runs it once you've pressed Trust for it there."

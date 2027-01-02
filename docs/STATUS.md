@@ -492,9 +492,21 @@ Find the moment, from Why it broke, on `main` since 2027-01-02 (pull request 18,
 
 All nine findings of the security review (`docs/plans/security-review-2027-01.md`) are fixed, on `main` since 2027-01-02 (pull request 20).
 
-What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Two effects to know: the Quick check asks nothing in a project whose settings for the AI hold more than a short list of harmless names, and connecting a project stops when AGENTS.md or CLAUDE.md isn't UTF-8 text or is a link out of the repository. Redacting covers more ways to write a password, and is a third faster than before that (1 MB of code and text: 0.4 s).
+What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Two effects to know: the Quick check asks nothing in a project whose settings for the AI hold more than a short list of harmless names, and connecting a project stops when AGENTS.md or CLAUDE.md isn't UTF-8 text or is a link out of the repository. Redacting covers more ways to write a password. It builds each pattern the first time a text needs it, so a refused call takes Grace 3 ms instead of 30 on the same computer (p95), and 9.7 MB of code and text 0.5 s instead of 3.3.
 
 **Checked on Linux,** with pull requests 17, 18 and 19 in: 1,266 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too, and passes as another user. GitHub's checks pass on Windows, macOS and Linux.
+
+## Writing into people's files (2027-01-02)
+
+Six findings of a code review, each shown by a failing test first:
+
+- **CLAUDE.md** is found in `.claude/` too, and one that is a link to AGENTS.md is left alone. When a chat didn't load AGENTS.md although it has the rule, Grace says so instead of offering a fix that changes nothing.
+- **The hooks' program** comes back when it's missing, at the app's next start or when a block or the note is turned on. Until then Grace says "off".
+- **A file and its row** in the history of changes change together, or not at all.
+- **Only a hook that runs `grace`** counts as Grace's.
+- **Grace's own folder** opens for its owner only, on macOS and Linux.
+
+Left, in files that other work had open: Safe stop's own hooks (`safe_stop.rs`, `safe_stop/settings.rs`) don't look yet whether the program is there, nor whether the word before is Grace's program.
 
 ## The six pieces (2027-01-02)
 
