@@ -157,5 +157,6 @@ You don't have to try these. `crates/grace-core/tests/safe_stop_files.rs` and `c
 - a worktree on another drive, and a network share;
 - a checkpoint that takes longer than 2 seconds: the command goes ahead on time, no `git.exe` stays behind, and the note is there;
 - the hooks as Grace writes them, started by Git Bash, PowerShell and Command Prompt, with a space and an accent in the user's name;
-- going back from PowerShell, Command Prompt and Git Bash;
-- turning it off in one of two projects, and taking out the hooks of both.
+- going back from PowerShell, Command Prompt and Git Bash, also in its own window;
+- turning it off in one of two projects, and taking out the hooks of both;
+- a project whose folder the AI names with Windows' short names, such as `RUNNER~1`.
