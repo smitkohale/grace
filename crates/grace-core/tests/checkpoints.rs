@@ -40,6 +40,8 @@ impl Repo {
         fs::create_dir(&dir).unwrap();
         let repo = Repo { _temp: temp, dir };
         repo.git(&["init", "-q", "-b", "main"]);
+        // Claude Code adds its settings file to what a person's git ignores.
+        repo.git(&["config", "core.excludesFile", ""]);
         repo
     }
 
@@ -776,11 +778,12 @@ fn there_and_back(repo: &Repo, id: &str) {
     nothing_left_behind(repo);
 }
 
-/// Grace's work folder and temporary index are gone. Her lock stays.
+/// Grace's work folder and temporary index are gone. Her lock stays, and the
+/// list of files she knows.
 fn nothing_left_behind(repo: &Repo) {
     let left = fs::read_dir(repo.dir.join(".git/grace")).unwrap();
     let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
-    left.retain(|name| name != "going-back.lock");
+    left.retain(|name| name != "going-back.lock" && !name.to_string_lossy().starts_with("known-"));
     assert!(left.is_empty(), "{left:?}");
 }
 

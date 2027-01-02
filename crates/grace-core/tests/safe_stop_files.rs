@@ -100,12 +100,14 @@ impl Repo {
         assert_eq!(self.left_behind(), Vec::<String>::new());
     }
 
-    /// What's in Grace's folder besides her lock.
+    /// What's in Grace's folder besides her lock and the files she knows.
     fn left_behind(&self) -> Vec<String> {
         let git_dir = self.git(&["rev-parse", "--absolute-git-dir"]);
         let entries = fs::read_dir(Path::new(git_dir.trim()).join("grace")).unwrap();
         let names = entries.map(|one| one.unwrap().file_name().to_string_lossy().into_owned());
-        names.filter(|name| name != "going-back.lock").collect()
+        names
+            .filter(|name| name != "going-back.lock" && !name.starts_with("known-"))
+            .collect()
     }
 }
 

@@ -70,7 +70,7 @@ If a step fails, everything is moved back. If even that fails, the message names
 - **A program that keeps writing to a file it has open** while Grace goes back, such as a log. What it writes after Grace checked the file is lost.
 - **After 30 days,** the undo checkpoint goes, if `prune` runs. Deleting the repository's `.git` folder takes all of them.
 - **A power cut while going back** leaves some files missing from the project. They're in the undo checkpoint and in `.git/grace/going-back`. Safe stop's state names both, and `grace safe-stop` shows them. The app shows it once there are screens.
-- **A command that doesn't wait.** After 2 seconds without a checkpoint, a risky command runs anyway, and Grace writes down that there's none. In a big project that can be every time.
+- **A command that doesn't wait.** After 2 seconds without a checkpoint, a risky command runs anyway, and Grace writes down that there's none. With tens of thousands of changed files that can still happen ("How fast it is").
 - **The first second of a session.** That checkpoint is made in the background, so a very quick AI can change a file before it's in.
 - **`git stash drop` and `git stash clear`** lose the stashes. A checkpoint holds files, not stashes.
 - **A worktree that was removed.** Its checkpoints stay for a while, but only git can show them.
@@ -97,7 +97,7 @@ Each has a test in `checkpoints.rs` or `safe_stop.rs`, except the syncing, which
 - Files that hold a secret under an ordinary name are in checkpoints, in the project's own `.git` folder. `.env.example` is left out too, because of its name.
 - If a `.env` was committed, it's in that commit, which is the checkpoint's parent. The checkpoint itself doesn't have it.
 - `git push` doesn't send checkpoints. `git push --mirror` does, and Grace says so where Safe stop is turned on, and `git log --all` and some git apps show them.
-- Measured on Linux with 10,000 small text files with Windows line endings: 1.3 s for the first checkpoint, 0.5 s when nothing changed, 1.1 s to go back with 1,000 files changed. That's far over the hook's 30 ms.
+- How long a checkpoint takes is under "How fast it is".
 
 ## How it's connected
 
@@ -127,6 +127,40 @@ Every one of them exits with 0 and never refuses anything.
 
 Measured on Linux, start to exit: 3.7 ms at p95 where there's nothing to do, with Safe stop on or off. The other hook is at 6.5 ms. The limit is 30 ms.
 
+## How fast it is
+
+*Added 2027-01-02. On the maintainer's Windows laptop, with the virus scanner on and 20,000 small files, every risky command went ahead without its checkpoint, also when nothing had changed.*
+
+**What Grace does now:**
+
+- **She remembers the files.** `.git/grace/known-<which folder>` has each file's size, times and hash from her last look. Before a command, she reads only the files that differ. Everywhere else she reads every file: when a session starts, when someone asks for a checkpoint, for a preview, and when going back.
+- **When the list isn't trusted:** it's missing or damaged, the clock is behind the time of the last look, or `refs/grace/known/<which folder>` isn't the commit that the list names. That commit holds every file in the list, so git can't clean one of them up.
+- **A file that changed less than 2 seconds before a look** isn't remembered. It could change again and keep its time. This is stricter than git.
+- **Only what git doesn't have gets stored.** More than 100 new files go in as one pack, through `git fast-import`, with the bytes unchanged. Files over 1 MB go in one by one.
+- **Time that ran out isn't lost.** Git finishes the pack with what it has, and the next checkpoint goes on from there.
+- **After a miss,** the app gets to know the files in the background. It makes no checkpoint, since the command was running. Without the app, the next session's first checkpoint does it. The hook starts no program for this: on Windows, the AI could then wait for that program to end.
+- **When a session starts,** git is asked for every file, so one that a power cut left empty is named then. Before a command, only the new ones are checked.
+
+**What can still be missed before a command,** until the next session starts or someone makes a checkpoint. Going back isn't touched by this, since it reads every file:
+
+- On Windows, a change that keeps both the size and the time of a file, as some tools for copying and unpacking can. Linux and macOS also keep a time that nobody can set, so it's seen there.
+- On Windows, in a project with more than 2,000 files, what a program wrote to a file that it still has open, such as a log or a database. Windows shows the new size and time in a folder's listing only once the file is closed. Asking for each file would show it, but takes 1.7 s for 20,000.
+- What a program changed through memory (`mmap`), until the system writes down the time.
+- A project on a network drive with its repository elsewhere, when the two clocks differ and a file changes twice within a moment.
+- An object that gets damaged in `.git` after the session started.
+
+**Measured on Linux** (4 cores, 20,000 files of 2 KB, release build, `checkpoint_speed.rs`):
+
+| | Before | Now |
+|---|---|---|
+| First checkpoint | 4.7 s | 3.7 s |
+| When a session starts | 2.0 s | 1.0 s |
+| Before a command, nothing changed | 1.8 s | 0.2 s |
+| Before a command, one file changed | 2.0 s | 0.4 s |
+| Before a command, 1,000 new files | 2.2 s | 0.6 s |
+
+On Windows it isn't measured yet. CI checks there that one changed file takes less than a second. Before the change, the laptop took 82 s for the first checkpoint.
+
 ## What the screens need
 
 | Part | What it must do |
@@ -149,6 +183,7 @@ Measured on Linux, start to exit: 3.7 ms at p95 where there's nothing to do, wit
 - **Spec §8.8:** the hook makes checkpoints; only the person goes back, after a preview. The branch never moves. A risky command waits 2 seconds at most. Name what a checkpoint leaves out, and the limits.
 - **Spec §7.5:** no `checkpoints` table. **§7.2:** `grace safe-stop [on|off|back ID]` and `grace checkpoints`.
 - **Spec, MCP tools:** `safe_stop` takes `what_happened`, and never goes back.
+- **ARCHITECTURE, added 2027-01-02:** `checkpoints/known.rs` is the list of known files, trusted only before a command. The app calls `safe_stop::catch_up` after a miss. CI checks the speed on Windows (`checkpoint_speed.rs`).
 - **ARCHITECTURE:** `checkpoints.rs` holds the engine: one commit for each checkpoint under `refs/grace/checkpoints`, git's filters and hooks off, files moved and never overwritten. `safe_stop.rs` connects it. Its hooks run as `grace safe-stop-for AI EVENT`, apart from `grace hook`.
 - **DESIGN:** words for the preview and for each `Stop`. Their text in `checkpoints.rs` is a first draft.
 - **CHANGELOG:** "Safe stop: keep a project's files as they are before risky commands, and go back", once there are screens.

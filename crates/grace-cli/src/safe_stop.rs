@@ -226,6 +226,9 @@ fn switch(project: &ProjectRow, on: bool, yes: bool) -> Result<()> {
         println!("Nothing was changed. Run again with --yes to do it; you can undo it later.");
         return Ok(());
     }
+    if on {
+        println!("Making the first checkpoint. In a big project that can take a minute.");
+    }
     let (mut store, _) = rules::open_store()?;
     let done = safe_stop::apply(&mut store, &hooks, project, on, &[], timefmt::now_ms())?;
     println!("Safe stop is {word} in {name}.");

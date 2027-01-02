@@ -7,20 +7,23 @@
 //! staged, their stash or their files. Git's filters stay off, so every byte
 //! comes back as it was and no program named in a repository's settings runs.
 
+mod known;
+
 use crate::checks::COMMAND_TOOLS;
 use crate::fingerprint::{fnv1a64, sha256};
 use crate::keep::{self, Keep};
 use crate::resume::{self, Card};
-use crate::{paths, process, timefmt};
+use crate::{files, paths, process, timefmt};
 use anyhow::{Context as _, Result, anyhow, bail};
+use known::{Known, Listing, Stamp};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::fs::{self, File, TryLockError};
-use std::io::{BufRead as _, BufReader, ErrorKind, Read, Write as _};
+use std::io::{BufRead as _, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +32,9 @@ use std::time::Duration;
 
 /// Where Grace's refs are. She never touches any other.
 const REFS: &str = "refs/grace/checkpoints/";
+/// For each folder, the commit with the files that its list of known files
+/// names. It keeps them in git for as long as Grace relies on the list.
+const KNOWN: &str = "refs/grace/known/";
 /// How many checkpoints each folder keeps, whatever their age.
 pub const KEEP: usize = 50;
 /// How long the others stay at least. A busy AI makes [`KEEP`] in an hour,
@@ -39,6 +45,16 @@ pub const KEEP_DAYS: i64 = 7;
 pub const KEEP_UNDO_DAYS: i64 = 30;
 /// Bigger files aren't kept, so that checkpoints don't fill the disk.
 pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// More new files than this go into git as one pack. Git's usual way, a file
+/// for each, takes a minute for 20,000 of them on Windows.
+const FEW: usize = 100;
+/// Bigger files go in one by one, so that a pack is soon finished when Grace
+/// is told to stop.
+const BIG: u64 = 1024 * 1024;
+/// With more files than this on Windows, Grace asks for a folder at a time
+/// before a command. That's quick, but doesn't show what a program wrote to a
+/// file that it still has open.
+const MANY: usize = 2000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// The modes git has for a file, a program, a link and another repository.
 const FILE: &str = "100644";
@@ -225,14 +241,33 @@ pub struct Checkpoint {
 /// Makes a checkpoint of `folder`. When nothing changed since the newest one,
 /// that one is returned. While Grace goes back, half of the files are
 /// somewhere else, so she makes none.
+///
+/// Before a command, someone waits. Only then are files that look as they did
+/// the last time not read again.
 pub fn make(folder: &Path, reason: Reason, now_ms: i64) -> Result<Checkpoint> {
     let place = Place::open(folder)?;
-    let mut seen = place.look(true, &BTreeSet::new())?;
-    if Work::in_use(&place) {
-        bail!(Stop::Busy);
-    }
-    place.name_missing(&mut seen)?;
-    place.save(&seen, reason, now_ms)
+    let known = match reason {
+        Reason::RiskyCommand => place.known(),
+        _ => None,
+    };
+    let (seen, looked) = place.look_to_keep(known.as_ref())?;
+    let tree = place.tree(&seen, &looked)?;
+    let made = place.save(&seen, &tree, reason, now_ms)?;
+    // Without the list, the next one only takes longer.
+    let _ = place.remember(&seen, &looked, known.as_ref(), &made.commit, &tree);
+    Ok(made)
+}
+
+/// Gets to know `folder`'s files without making a checkpoint, so that the next
+/// one before a command is quick. For after one that took too long.
+pub fn learn(folder: &Path) -> Result<()> {
+    let place = Place::open(folder)?;
+    let known = place.known();
+    let (seen, looked) = place.look_to_keep(known.as_ref())?;
+    let tree = place.tree(&seen, &looked)?;
+    let commit = place.git(&["commit-tree", &tree], b"The files Grace knows\n")?;
+    let commit = String::from_utf8(commit)?;
+    place.remember(&seen, &looked, known.as_ref(), commit.trim(), &tree)
 }
 
 /// The folder's checkpoints, newest first.
@@ -283,6 +318,7 @@ pub fn prune(folder: &Path, now_ms: i64) -> Result<usize> {
     if removed > 0 {
         place.git(&["update-ref", "--stdin", "-z"], &commands)?;
     }
+    place.forget_damaged()?;
     TempIndex::clean_up(&place.git_dir);
     Ok(removed)
 }
@@ -347,7 +383,7 @@ pub struct Restored {
 pub fn preview(folder: &Path, id: &str) -> Result<Preview> {
     let place = Place::open(folder)?;
     let target = place.target(id)?;
-    let now = place.look(false, &target.paths())?;
+    let (now, _) = place.look(false, None, &target.paths())?;
     place.compare(&target, &now)
 }
 
@@ -358,7 +394,7 @@ pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> R
     let mut place = Place::open(folder)?;
     place.durable = true;
     let target = place.target(id)?;
-    let now = place.look(true, &target.paths())?;
+    let (now, looked) = place.look(true, None, &target.paths())?;
     let did = place.compare(&target, &now)?;
     if did.seen != seen {
         bail!(Stop::Changed);
@@ -374,7 +410,8 @@ pub fn restore(folder: &Path, id: &str, seen: &str, yes: bool, now_ms: i64) -> R
         bail!(Stop::NeedsYes);
     }
     let mut work = Work::start(&place, now_ms)?;
-    let undo = match place.save(&now, Reason::BeforeRestore, now_ms) {
+    let tree = place.tree(&now, &looked);
+    let undo = match tree.and_then(|tree| place.save(&now, &tree, Reason::BeforeRestore, now_ms)) {
         Ok(undo) => undo,
         Err(err) => {
             work.finish(now_ms);
@@ -607,6 +644,24 @@ struct Seen {
     ignored: Vec<String>,
 }
 
+/// What else there is to say about one look at the folder.
+struct Looked {
+    /// When it began, by the clock of the disk with the repository.
+    at_ns: i64,
+    /// How the files looked from outside, just before they were read.
+    stamps: BTreeMap<String, Stamp>,
+    /// Whether every file was known already, so that none was read.
+    read_none: bool,
+    /// The hashes of what git was given and said that it stored.
+    stored: HashSet<String>,
+    /// Stands for all that goes into the checkpoint's tree.
+    holds: String,
+    /// That tree, when the last one was the same.
+    tree: Option<String>,
+    /// An index that's ready for it, when git took everything.
+    index: Option<TempIndex>,
+}
+
 /// A checkpoint to go back to.
 struct Target {
     checkpoint: Checkpoint,
@@ -704,7 +759,7 @@ impl Place {
             git.args(["-c", "core.ignorecase=false"]);
         }
         if self.durable {
-            git.args(["-c", "core.fsync=loose-object,reference"]);
+            git.args(["-c", "core.fsync=loose-object,pack,pack-metadata,reference"]);
         }
         Ok(git)
     }
@@ -738,12 +793,106 @@ impl Place {
         on_disk(&self.root, path)
     }
 
+    /// The files that the last look knew, if git still has them for sure.
+    fn known(&self) -> Option<Known> {
+        let known = Known::from_bytes(&fs::read(self.known_path()).ok()?)?;
+        let name = format!("{KNOWN}{}", self.key);
+        let held = self.ask(&["rev-parse", "-q", "--verify", &name]).ok()??;
+        (held == known.commit).then_some(known)
+    }
+
+    fn known_path(&self) -> PathBuf {
+        self.git_dir
+            .join("grace")
+            .join(format!("known-{}", self.key))
+    }
+
+    /// Writes down what this look knew, when it learned anything. `commit`
+    /// holds the files that it saw.
+    fn remember(
+        &self,
+        seen: &Seen,
+        looked: &Looked,
+        before: Option<&Known>,
+        commit: &str,
+        tree: &str,
+    ) -> Result<()> {
+        let same = before.is_some_and(|before| before.commit == commit);
+        if same && looked.read_none {
+            return Ok(());
+        }
+        let files = looked.stamps.iter().filter_map(|(path, stamp)| {
+            let entry = seen.files.get(path)?;
+            Some((path.as_str(), *stamp, entry.hash.as_str()))
+        });
+        let mut known = Known::new(looked.at_ns, commit, files);
+        known.tree = tree.to_string();
+        known.holds.clone_from(&looked.holds);
+        // Git first: a list with another commit than git's isn't used.
+        if !same {
+            self.git(
+                &["update-ref", &format!("{KNOWN}{}", self.key), commit],
+                b"",
+            )?;
+        }
+        Ok(files::save(&self.known_path(), &known.to_bytes())?)
+    }
+
+    /// Lets go of a list's commit that can't be read. It helps nobody, and can
+    /// make the person's own `git gc` fail.
+    fn forget_damaged(&self) -> Result<()> {
+        let args = ["for-each-ref", "--format=%(objectname) %(refname)", KNOWN];
+        let output = String::from_utf8(self.git(&args, b"")?)?;
+        let held: Vec<(&str, &str)> = output
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .collect();
+        if held.is_empty() {
+            return Ok(());
+        }
+        let there = self.has("commit", held.iter().map(|(commit, _)| *commit))?;
+        for ((commit, name), there) in held.iter().zip(there) {
+            if !there {
+                self.git(&["update-ref", "-d", name, commit], b"")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Now, as the disk with the repository counts it: the time of a file that
+    /// was just written there.
+    fn disk_time(&self) -> Result<i64> {
+        let file = TempIndex::new(&self.git_dir)?;
+        fs::write(&file.0, "now")?;
+        let written = fs::metadata(&file.0)?.modified()?;
+        known::ns(written).context("the clock is before 1970")
+    }
+
+    /// Looks at the folder for a checkpoint, and puts what's new in git.
+    fn look_to_keep(&self, known: Option<&Known>) -> Result<(Seen, Looked)> {
+        let (mut seen, mut looked) = self.look(true, known, &BTreeSet::new())?;
+        if Work::in_use(self) {
+            bail!(Stop::Busy);
+        }
+        if self.name_missing(&mut seen, &looked.stored)? {
+            (looked.tree, looked.index) = (None, None);
+            looked.holds.clear();
+        }
+        Ok((seen, looked))
+    }
+
     /// Looks at the folder, and with `store` also puts its files in git.
-    /// `also` are files to look at even if git ignores them.
-    fn look(&self, store: bool, also: &BTreeSet<String>) -> Result<Seen> {
+    /// A file that looks as it does in `known` isn't read. `also` are files to
+    /// look at even if git ignores them.
+    fn look(
+        &self,
+        store: bool,
+        known: Option<&Known>,
+        also: &BTreeSet<String>,
+    ) -> Result<(Seen, Looked)> {
         let mut tries = 0;
         loop {
-            match self.look_once(store, also) {
+            match self.look_once(store, known, also) {
                 // A file can go while Grace reads the others.
                 Err(err) if tries < 2 && !err.is::<Stop>() => tries += 1,
                 seen => return seen,
@@ -751,7 +900,24 @@ impl Place {
         }
     }
 
-    fn look_once(&self, store: bool, also: &BTreeSet<String>) -> Result<Seen> {
+    fn look_once(
+        &self,
+        store: bool,
+        known: Option<&Known>,
+        also: &BTreeSet<String>,
+    ) -> Result<(Seen, Looked)> {
+        // Before anything else, so that whatever changes from here on is newer.
+        let mut looked = Looked {
+            at_ns: self.disk_time()?,
+            stamps: BTreeMap::new(),
+            read_none: true,
+            stored: HashSet::new(),
+            holds: String::new(),
+            tree: None,
+            index: None,
+        };
+        // After the clock went back, a new change can look like an old one.
+        let known = known.filter(|known| known.looked_ns <= looked.at_ns);
         let head = self.ask(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?;
         let (under_way, rebasing) = self.under_way();
         let branch = match rebasing {
@@ -838,8 +1004,13 @@ impl Place {
 
         let mut folders = Folders::new(&self.root);
         let mut files = Vec::new();
+        let many = cfg!(windows) && known.is_some() && paths.len() > MANY;
+        let mut listing = many.then(Listing::default);
         for path in paths {
-            let found = fs::symlink_metadata(self.on_disk(&path));
+            let found = match &mut listing {
+                Some(listing) => listing.find(&self.on_disk(&path)),
+                None => fs::symlink_metadata(self.on_disk(&path)),
+            };
             // A folder that shows its names, but lets nobody in.
             if found.as_ref().is_err_and(|err| !is_absent(err)) {
                 skip(&path, Why::Unreadable);
@@ -858,42 +1029,69 @@ impl Place {
                     continue;
                 }
                 let hash = self.hash_link(&self.on_disk(&path), store)?;
+                looked.stored.insert(hash.clone());
                 let mode = LINK.to_string();
                 seen.files.insert(path, Entry { mode, hash });
             } else if !found.is_file() {
                 // A pipe or a device, which has nothing to keep.
             } else if found.len() > MAX_FILE_BYTES {
                 skip(&path, Why::TooBig);
+            } else if let Some((stamp, hash)) = Stamp::of(&found)
+                .and_then(|stamp| Some((stamp, known?.hash(&path, &stamp)?.to_string())))
+            {
+                let mode = mode_of(&found).to_string();
+                looked.stamps.insert(path.clone(), stamp);
+                seen.files.insert(path, Entry { mode, hash });
             } else if let Err(err) = File::open(self.on_disk(&path)) {
                 match err.kind() {
                     ErrorKind::NotFound => bail!("{path} went away"),
                     _ => skip(&path, Why::Unreadable),
                 }
             } else {
-                files.push((path, mode_of(&found)));
+                if let Some(stamp) = Stamp::of(&found) {
+                    looked.stamps.insert(path.clone(), stamp);
+                }
+                files.push((path, mode_of(&found), found.len()));
             }
         }
-        let on_disk: Vec<PathBuf> = files.iter().map(|(path, _)| self.on_disk(path)).collect();
-        let hashes = self.hash(&on_disk, store)?;
-        for ((path, mode), hash) in files.into_iter().zip(hashes) {
+        looked.read_none = files.is_empty();
+        let on_disk: Vec<PathBuf> = files.iter().map(|file| self.on_disk(&file.0)).collect();
+        let hashes = match store {
+            true => {
+                let is_big = |n: usize| files[n].2 > BIG;
+                self.store(&on_disk, is_big, &mut looked.stored)?
+            }
+            false => self.hash(&on_disk, false)?,
+        };
+        for ((path, mode, _), hash) in files.into_iter().zip(hashes) {
             let mode = mode.to_string();
             seen.files.insert(path, Entry { mode, hash });
         }
-        self.name_refused(&mut seen)?;
-        Ok(seen)
+        let ignored = seen.ignored.join("\0");
+        let holds = [ignored.as_bytes(), b"\0\0", &tree_lines(&seen)].concat();
+        looked.holds = sha256(&holds);
+        let same = known.filter(|known| known.holds == looked.holds);
+        looked.tree = same.map(|known| known.tree.clone());
+        if looked.tree.is_none() {
+            looked.index = self.name_refused(&mut seen, store)?;
+            // Next time, what git refuses has to be named again.
+            if looked.index.is_none() {
+                looked.holds.clear();
+            }
+        }
+        Ok((seen, looked))
     }
 
     /// Takes out what git doesn't take into a tree. It only warns about that,
-    /// so the file would be missing from the checkpoint without a word.
-    fn name_refused(&self, seen: &mut Seen) -> Result<()> {
-        let index = TempIndex::new(&self.git_dir)?;
-        let lines = tree_lines(seen);
-        self.git_with(&index, &["update-index", "-z", "--index-info"], &lines)?;
+    /// so the file would be missing from the checkpoint without a word. When
+    /// git took all of it, the index is good for the tree, if it was to `store`.
+    fn name_refused(&self, seen: &mut Seen, store: bool) -> Result<Option<TempIndex>> {
+        let index = self.index(seen, store)?;
         let args = ["ls-files", "-z", "--full-name", "--", ":/"];
         let taken = self.git_with(&index, &args, b"")?;
         let taken: BTreeSet<&[u8]> = split(&taken).collect();
-        if taken.len() == seen.files.len() + seen.index.len() {
-            return Ok(());
+        if taken.len() == seen.files.len() + seen.index.len() + usize::from(store) {
+            return Ok(store.then_some(index));
         }
         let mut refused = BTreeSet::new();
         for (part, entries) in [("files", &mut seen.files), ("index", &mut seen.index)] {
@@ -912,7 +1110,7 @@ impl Place {
             let why = Why::Name;
             seen.skipped.insert(Skipped { path, why });
         }
-        Ok(())
+        Ok(None)
     }
 
     /// What isn't finished, and the branch that a rebase works on.
@@ -936,6 +1134,94 @@ impl Place {
             .iter()
             .find(|(sign, _)| self.git_dir.join(sign).exists());
         (found.map(|(_, name)| name.to_string()), None)
+    }
+
+    /// Puts files in git, byte for byte, and gives their hashes. `stored` gets
+    /// those of the ones that git didn't have before.
+    fn store(
+        &self,
+        files: &[PathBuf],
+        is_big: impl Fn(usize) -> bool,
+        stored: &mut HashSet<String>,
+    ) -> Result<Vec<String>> {
+        if files.len() <= FEW {
+            let hashes = self.hash(files, true)?;
+            stored.extend(hashes.iter().cloned());
+            return Ok(hashes);
+        }
+        // Telling git to store what it has takes longer than asking first.
+        let mut hashes = self.hash(files, false)?;
+        let there = self.has("blob", hashes.iter().map(String::as_str))?;
+        let new = (0..files.len()).filter(|n| !there[*n]);
+        let (mut single, mut small): (Vec<usize>, Vec<usize>) = new.partition(|n| is_big(*n));
+        if small.len() <= FEW {
+            single.append(&mut small);
+        }
+        let on_disk =
+            |which: &[usize]| -> Vec<PathBuf> { which.iter().map(|n| files[*n].clone()).collect() };
+        let mut now = match small.is_empty() {
+            true => Vec::new(),
+            false => self.pack(&on_disk(&small))?,
+        };
+        now.extend(self.hash(&on_disk(&single), true)?);
+        // A file can have changed since. What git stored is what counts.
+        for (n, hash) in small.into_iter().chain(single).zip(now) {
+            stored.insert(hash.clone());
+            hashes[n] = hash;
+        }
+        Ok(hashes)
+    }
+
+    /// Puts files in git as one pack. When Grace is told to stop, git still
+    /// finishes the pack with the files it has, and next time they're there.
+    fn pack(&self, files: &[PathBuf]) -> Result<Vec<String>> {
+        let mut git = self.command()?;
+        // One pack always, and as little work on it as on single files.
+        git.args(["-c", "fastimport.unpackLimit=1"])
+            .args(["-c", "pack.compression=1"]);
+        let work = CUT_SHORT.with_borrow(Clone::clone);
+        let feed = |git: &mut dyn Write| {
+            for (n, file) in files.iter().enumerate() {
+                if work.is_stopped() {
+                    break;
+                }
+                let bytes = fs::read(file)?;
+                let n = n + 1;
+                let head = format!("blob\nmark :{n}\ndata {}\n", bytes.len());
+                let end = format!("\nget-mark :{n}\n");
+                git.write_all(&[head.as_bytes(), &bytes, end.as_bytes()].concat())?;
+            }
+            Ok(())
+        };
+        let args = ["fast-import", "--quiet", "--depth=0"];
+        let output = run_fed(git, &args, feed, AtStop::LetItFinish)?;
+        if !output.status.success() {
+            return Err(failed(args[0], &output));
+        }
+        let hashes = String::from_utf8(output.stdout)?;
+        let hashes: Vec<String> = hashes.lines().map(String::from).collect();
+        if hashes.len() != files.len() {
+            bail!("git stored {} files of {}", hashes.len(), files.len());
+        }
+        Ok(hashes)
+    }
+
+    /// Whether git has each of these, as the `kind` it should be. One that a
+    /// power cut left empty doesn't count.
+    fn has<'a>(&self, kind: &str, hashes: impl Iterator<Item = &'a str>) -> Result<Vec<bool>> {
+        let mut asked = String::new();
+        for hash in hashes {
+            asked += hash;
+            asked.push('\n');
+        }
+        let args = ["cat-file", "--batch-check=%(objecttype)"];
+        let found = self.git(&args, asked.as_bytes())?;
+        let found = String::from_utf8_lossy(&found);
+        let found: Vec<bool> = found.lines().map(|found| found == kind).collect();
+        if found.len() != asked.lines().count() {
+            bail!("git looked for fewer files than Grace asked about");
+        }
+        Ok(found)
     }
 
     /// The hash git gives each file, byte for byte.
@@ -973,36 +1259,32 @@ impl Place {
     }
 
     /// Takes out the files that git can't give back, although it said that it
-    /// stored them. It doesn't store one again that it has, even when a power
-    /// cut left that one empty.
-    fn name_missing(&self, seen: &mut Seen) -> Result<()> {
-        let hashes: String = seen
-            .files
-            .values()
-            .map(|entry| entry.hash.clone() + "\n")
+    /// `stored` them. It doesn't store one again that it has, even when a power
+    /// cut left that one empty. The others were found in git before, in this
+    /// look or in an earlier one. Whether there were any.
+    fn name_missing(&self, seen: &mut Seen, stored: &HashSet<String>) -> Result<bool> {
+        let new = seen.files.iter();
+        let new: Vec<(&String, &str)> = new
+            .filter(|(_, entry)| stored.contains(&entry.hash))
+            .map(|(path, entry)| (path, entry.hash.as_str()))
             .collect();
-        let found = self.git(
-            &["cat-file", "--batch-check=%(objecttype)"],
-            hashes.as_bytes(),
-        )?;
-        let found = String::from_utf8_lossy(&found);
-        if found.lines().count() != seen.files.len() {
-            bail!("git looked for fewer files than Grace asked about");
+        if new.is_empty() {
+            return Ok(false);
         }
-        let missing = seen.files.keys().zip(found.lines());
-        let missing = missing.filter(|(_, found)| *found != "blob");
-        let missing: Vec<String> = missing.map(|(path, _)| path.clone()).collect();
+        let there = self.has("blob", new.iter().map(|(_, hash)| *hash))?;
+        let missing = new.iter().zip(there).filter(|(_, there)| !there);
+        let missing: Vec<String> = missing.map(|((path, _), _)| path.to_string()).collect();
+        let any = !missing.is_empty();
         for path in missing {
             seen.files.remove(&path);
             let why = Why::Unreadable;
             seen.skipped.insert(Skipped { path, why });
         }
-        Ok(())
+        Ok(any)
     }
 
     /// Writes the checkpoint of what [`Place::look`] stored.
-    fn save(&self, seen: &Seen, reason: Reason, now_ms: i64) -> Result<Checkpoint> {
-        let tree = self.tree(seen)?;
+    fn save(&self, seen: &Seen, tree: &str, reason: Reason, now_ms: i64) -> Result<Checkpoint> {
         let newest = self.kept()?.into_iter().next();
         let mut checkpoint = Checkpoint {
             id: String::new(),
@@ -1040,7 +1322,7 @@ impl Place {
             "Grace checkpoint\n\n{}\n",
             serde_json::to_string(&checkpoint)?
         );
-        let mut args = vec!["commit-tree", &tree];
+        let mut args = vec!["commit-tree", tree];
         if let Some(head) = &checkpoint.head {
             args.extend(["-p", head]);
         }
@@ -1056,15 +1338,33 @@ impl Place {
     }
 
     /// One git tree with the files, what's staged, and what's ignored.
-    fn tree(&self, seen: &Seen) -> Result<String> {
-        let ignored = self.hash_bytes(seen.ignored.join("\0").as_bytes(), true)?;
-        let mut lines = format!("{FILE} {ignored}\tignored\0").into_bytes();
+    fn tree(&self, seen: &Seen, looked: &Looked) -> Result<String> {
+        if let Some(tree) = &looked.tree {
+            return Ok(tree.clone());
+        }
+        let new = match looked.index {
+            Some(_) => None,
+            None => Some(self.index(seen, true)?),
+        };
+        let index = looked.index.as_ref().or(new.as_ref());
+        let index = index.context("there's no index")?;
+        // In a partial clone, git hasn't downloaded all that's staged.
+        let tree = self.git_with(index, &["write-tree", "--missing-ok"], b"")?;
+        Ok(String::from_utf8(tree)?.trim().to_string())
+    }
+
+    /// The same as an index, and without the ignored names if it's not to
+    /// `store` anything.
+    fn index(&self, seen: &Seen, store: bool) -> Result<TempIndex> {
+        let mut lines = Vec::new();
+        if store {
+            let ignored = self.hash_bytes(seen.ignored.join("\0").as_bytes(), true)?;
+            lines = format!("{FILE} {ignored}\tignored\0").into_bytes();
+        }
         lines.extend(tree_lines(seen));
         let index = TempIndex::new(&self.git_dir)?;
         self.git_with(&index, &["update-index", "-z", "--index-info"], &lines)?;
-        // In a partial clone, git hasn't downloaded all that's staged.
-        let tree = self.git_with(&index, &["write-tree", "--missing-ok"], b"")?;
-        Ok(String::from_utf8(tree)?.trim().to_string())
+        Ok(index)
     }
 
     /// [`Place::git`] on an index of Grace's own.
@@ -2064,7 +2364,27 @@ fn quiet_git(folder: &Path) -> Result<Command> {
     Ok(git)
 }
 
-fn run(mut git: Command, args: &[&str], input: &[u8]) -> Result<Output> {
+fn run(git: Command, args: &[&str], input: &[u8]) -> Result<Output> {
+    run_fed(git, args, |git| git.write_all(input), AtStop::End)
+}
+
+/// What happens to a git that runs when Grace is told to stop.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum AtStop {
+    #[default]
+    End,
+    /// It gets no more input, and ends by itself soon.
+    LetItFinish,
+}
+
+/// The same, with `feed` writing what git reads. When that fails, git still
+/// finishes with what it got.
+fn run_fed(
+    mut git: Command,
+    args: &[&str],
+    feed: impl FnOnce(&mut dyn Write) -> std::io::Result<()> + Send,
+    at_stop: AtStop,
+) -> Result<Output> {
     let started = git
         .args(args)
         .stdin(Stdio::piped())
@@ -2079,7 +2399,7 @@ fn run(mut git: Command, args: &[&str], input: &[u8]) -> Result<Output> {
     let out = running.stdout.take().context("git says nothing")?;
     let err = running.stderr.take().context("git says nothing")?;
     let work = CUT_SHORT.with_borrow(Clone::clone);
-    work.at_work(running)?;
+    work.at_work(running, at_stop)?;
     let read = |mut pipe: Box<dyn Read + Send>| {
         let mut text = Vec::new();
         pipe.read_to_end(&mut text).map(|_| text)
@@ -2087,7 +2407,7 @@ fn run(mut git: Command, args: &[&str], input: &[u8]) -> Result<Output> {
     std::thread::scope(|scope| {
         // From threads of their own, or both would wait for each other. When
         // git stops reading, what it says at the end tells why.
-        scope.spawn(move || stdin.write_all(input));
+        scope.spawn(move || feed(&mut stdin));
         let err = scope.spawn(move || read(Box::new(err)));
         let stdout = read(Box::new(out));
         let stderr = err.join().unwrap_or_else(|_| Ok(Vec::new()));
@@ -2107,7 +2427,14 @@ thread_local! {
 /// Lets another thread stop the git that this one runs, and any after it. So
 /// a checkpoint that takes too long doesn't go on by itself.
 #[derive(Clone, Default)]
-pub(crate) struct CutShort(Arc<Mutex<(bool, Option<Child>)>>);
+pub(crate) struct CutShort(Arc<Mutex<AtWork>>);
+
+#[derive(Default)]
+struct AtWork {
+    stopped: bool,
+    git: Option<Child>,
+    at_stop: AtStop,
+}
 
 impl CutShort {
     /// For everything that this thread runs from now on.
@@ -2115,34 +2442,39 @@ impl CutShort {
         CUT_SHORT.set(self.clone());
     }
 
-    fn lock(&self) -> MutexGuard<'_, (bool, Option<Child>)> {
+    fn lock(&self) -> MutexGuard<'_, AtWork> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn stop(&self) {
-        let (stopped, git) = &mut *self.lock();
-        *stopped = true;
-        if let Some(git) = git {
+        let mut work = self.lock();
+        work.stopped = true;
+        let ends = work.at_stop == AtStop::End;
+        if let Some(git) = work.git.as_mut().filter(|_| ends) {
             let _ = git.kill();
         }
     }
 
-    fn at_work(&self, mut git: Child) -> Result<()> {
-        let (stopped, running) = &mut *self.lock();
-        if *stopped {
+    fn is_stopped(&self) -> bool {
+        self.lock().stopped
+    }
+
+    fn at_work(&self, mut git: Child, at_stop: AtStop) -> Result<()> {
+        let mut work = self.lock();
+        if work.stopped {
             let _ = git.kill();
             bail!("git was stopped");
         }
-        *running = Some(git);
+        (work.git, work.at_stop) = (Some(git), at_stop);
         Ok(())
     }
 
     /// How git ended, once it has closed what it writes to.
     fn finished(&self) -> Result<ExitStatus> {
-        let (stopped, running) = &mut *self.lock();
-        let mut git = running.take().context("git isn't running")?;
+        let mut work = self.lock();
+        let mut git = work.git.take().context("git isn't running")?;
         let status = git.wait().context("git didn't finish")?;
-        match stopped {
+        match work.stopped {
             true => bail!("git was stopped"),
             false => Ok(status),
         }
@@ -2331,7 +2663,7 @@ mod tests {
         meanwhile: impl Fn(),
     ) -> (Result<()>, Result<()>, Work) {
         let target = place.target(id).unwrap();
-        let now = place.look(true, &target.paths()).unwrap();
+        let (now, _) = place.look(true, None, &target.paths()).unwrap();
         let did = place.compare(&target, &now).unwrap();
         meanwhile();
         let work = Work::start(place, 2).unwrap();
@@ -2368,7 +2700,7 @@ mod tests {
     fn a_checkpoint_with_a_missing_file_changes_nothing() {
         let (_temp, place, id) = messy();
         let mut target = place.target(&id).unwrap();
-        let now = place.look(true, &target.paths()).unwrap();
+        let (now, _) = place.look(true, None, &target.paths()).unwrap();
         let did = place.compare(&target, &now).unwrap();
         target.files.get_mut("b.txt").unwrap().hash = "1".repeat(40);
         let work = Work::start(&place, 2).unwrap();
@@ -2384,7 +2716,7 @@ mod tests {
     fn putting_back_never_throws_away_an_edit() {
         let (_temp, place, id) = messy();
         let target = place.target(&id).unwrap();
-        let now = place.look(true, &target.paths()).unwrap();
+        let (now, _) = place.look(true, None, &target.paths()).unwrap();
         let did = place.compare(&target, &now).unwrap();
         let work = Work::start(&place, 2).unwrap();
         let mut moves = Moves::default();
@@ -2405,9 +2737,11 @@ mod tests {
     fn what_was_written_to_a_held_file_is_not_thrown_away() {
         let (_temp, place, id) = messy();
         let target = place.target(&id).unwrap();
-        let now = place.look(true, &target.paths()).unwrap();
+        let (now, looked) = place.look(true, None, &target.paths()).unwrap();
         let did = place.compare(&target, &now).unwrap();
-        let undo = place.save(&now, Reason::BeforeRestore, 2).unwrap().id;
+        let tree = place.tree(&now, &looked).unwrap();
+        let undo = place.save(&now, &tree, Reason::BeforeRestore, 2);
+        let undo = undo.unwrap().id;
         for late in [false, true] {
             let work = Work::start(&place, 2).unwrap();
             let mut moves = Moves::default();
@@ -2443,7 +2777,7 @@ mod tests {
         let (_temp, place, id) = messy();
         let mut target = place.target(&id).unwrap();
         target.files = Entries::from([("Readme.md".into(), entry())]);
-        let mut now = place.look(false, &BTreeSet::new()).unwrap();
+        let (mut now, _) = place.look(false, None, &BTreeSet::new()).unwrap();
         let both = ["README.md", "Readme.md"];
         now.files = both.map(|name| (name.to_string(), entry())).into();
         let (changes, _) = differences(&target, &now, true);
@@ -2491,5 +2825,117 @@ mod tests {
     fn windows_paths_are_given_to_git_in_its_own_form() {
         assert_eq!(plain(r"\\?\C:\Café\a.txt"), "C:/Café/a.txt");
         assert_eq!(plain(r"\\?\UNC\nas\work\a.txt"), "//nas/work/a.txt");
+    }
+
+    /// A repository where Grace knows a file, `menu.txt`, that's neither new
+    /// nor in a commit.
+    fn known_menu() -> (tempfile::TempDir, Place) {
+        let (temp, place, _) = messy();
+        fs::write(place.on_disk("menu.txt"), "tea\n").unwrap();
+        // What changed in the last 2 seconds isn't remembered.
+        std::thread::sleep(Duration::from_millis(2100));
+        make(temp.path(), Reason::Asked, 3).unwrap();
+        (temp, place)
+    }
+
+    /// Writes the list as if `menu.txt` held something else the last time, and
+    /// Grace had looked `later` than she did.
+    fn mislead(place: &Place, later: i64) {
+        let wrong = place.hash_bytes(b"not tea\n", true).unwrap();
+        let right = place.hash_bytes(b"tea\n", false).unwrap();
+        let mut known = place.known().unwrap();
+        known.looked_ns += later;
+        known.holds.clear();
+        let text = String::from_utf8(known.to_bytes()).unwrap();
+        assert!(text.contains(&format!("{right} menu.txt\0")), "{text}");
+        let text = text.replace(
+            &format!("{right} menu.txt\0"),
+            &format!("{wrong} menu.txt\0"),
+        );
+        let (text, _) = text.split_at(text.rfind('\0').unwrap() + 1);
+        let sum = crate::fingerprint::fnv1a64(text.as_bytes());
+        fs::write(place.known_path(), format!("{text}{sum}")).unwrap();
+        assert!(place.known().is_some());
+    }
+
+    fn held(place: &Place, made: &Checkpoint, name: &str) -> String {
+        let name = format!("{}:files/{name}", made.commit);
+        String::from_utf8(place.git(&["cat-file", "blob", &name], b"").unwrap()).unwrap()
+    }
+
+    /// A list that's wrong shows who believes it: nobody but the one before a
+    /// command.
+    #[test]
+    fn only_before_a_command_does_grace_go_by_her_list() {
+        let (temp, place) = known_menu();
+        for reason in [Reason::Asked, Reason::SessionStart] {
+            mislead(&place, 0);
+            let made = make(temp.path(), reason, 4).unwrap();
+            assert_eq!(held(&place, &made, "menu.txt"), "tea\n");
+        }
+        mislead(&place, 0);
+        let made = make(temp.path(), Reason::RiskyCommand, 4).unwrap();
+        assert_eq!(held(&place, &made, "menu.txt"), "not tea\n");
+
+        let shown = preview(temp.path(), &made.id).unwrap();
+        let change = FileChange {
+            path: "menu.txt".into(),
+            what: What::Changes,
+        };
+        assert_eq!(shown.files, [change]);
+        let back = restore(temp.path(), &made.id, &shown.seen, true, 5).unwrap();
+        assert_eq!(held(&place, &back.undo.unwrap(), "menu.txt"), "tea\n");
+    }
+
+    /// Git keeps only what the newest list names.
+    #[test]
+    fn a_list_that_is_older_than_gits_commit_is_not_used() {
+        let (temp, place) = known_menu();
+        let old = fs::read(place.known_path()).unwrap();
+        fs::write(place.on_disk("menu.txt"), "ale\n").unwrap();
+        make(temp.path(), Reason::RiskyCommand, 4).unwrap();
+        assert!(place.known().is_some());
+        fs::write(place.known_path(), old).unwrap();
+        assert!(place.known().is_none());
+    }
+
+    #[test]
+    fn after_the_clock_went_back_every_file_is_read() {
+        let (temp, place) = known_menu();
+        mislead(&place, 60_000_000_000);
+        let made = make(temp.path(), Reason::RiskyCommand, 4).unwrap();
+        assert_eq!(held(&place, &made, "menu.txt"), "tea\n");
+    }
+
+    #[test]
+    fn a_pack_that_is_cut_short_is_finished_with_what_it_has() {
+        let (temp, place, _) = messy();
+        for n in 0..3000 {
+            let text = format!("{n}\n").repeat(200);
+            fs::write(place.on_disk(&format!("{n}.txt")), text).unwrap();
+        }
+        let packs = || -> Vec<String> {
+            let found = fs::read_dir(temp.path().join(".git/objects/pack")).unwrap();
+            let names = found.map(|one| one.unwrap().file_name().to_string_lossy().into_owned());
+            names.collect()
+        };
+        let work = CutShort::default();
+        let same = work.clone();
+        std::thread::scope(|scope| {
+            let making = scope.spawn(|| {
+                same.applies_here();
+                make(temp.path(), Reason::RiskyCommand, 2)
+            });
+            while packs().is_empty() && !making.is_finished() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            work.stop();
+            let _ = making.join().unwrap();
+        });
+        let left = packs();
+        assert!(left.iter().any(|name| name.ends_with(".pack")), "{left:?}");
+        assert!(left.iter().all(|name| !name.starts_with("tmp")), "{left:?}");
+        let made = make(temp.path(), Reason::RiskyCommand, 3).unwrap();
+        assert_eq!(held(&place, &made, "2999.txt"), "2999\n".repeat(200));
     }
 }

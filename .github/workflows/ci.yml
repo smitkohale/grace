@@ -48,6 +48,10 @@ jobs:
         run: cargo test --release -p grace-core --test home_speed -- --ignored --nocapture --test-threads=1
       - name: Hook speed (Grace's own time within 30 ms at p95)
         run: cargo test --release -p grace-cli --test hook_speed -- --ignored --nocapture
+      # Windows is the slowest at it, and what most people use.
+      - name: Checkpoint speed (20,000 files, one changed, within a second)
+        if: matrix.os == 'windows-latest'
+        run: cargo test --release -p grace-core --test checkpoint_speed -- --ignored --nocapture
 
   ui:
     name: UI
