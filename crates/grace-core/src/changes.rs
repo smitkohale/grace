@@ -922,9 +922,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "before");
         busy.execute_batch("ROLLBACK").unwrap();
 
-        // There's no room in this name for the temporary file's ending.
-        let long = s.project.join("a".repeat(250));
-        assert!(write_file(&mut s.store, &s.grace_home, &long, "after", "Change").is_err());
+        // A folder that can't be made: its name is a link to nowhere.
+        #[cfg(unix)]
+        {
+            let folder = s.project.join("docs");
+            std::os::unix::fs::symlink("nowhere/at/all", &folder).unwrap();
+            let new = folder.join("new.md");
+            let made = write_file(&mut s.store, &s.grace_home, &new, "after", "Change");
+            let err = format!("{:#}", made.unwrap_err());
+            assert!(err.contains("couldn't create"), "{err}");
+        }
         assert_eq!(list(&s.store).unwrap(), []);
         let made = write_file(&mut s.store, &s.grace_home, &path, "after", "Change");
         assert_eq!(list(&s.store).unwrap(), [made.unwrap().unwrap()]);
