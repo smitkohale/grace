@@ -46,13 +46,13 @@ export function FindTools() {
 
   return (
     <OnboardingLayout step={2} total={t.onboarding.steps}>
-      <div className="flex items-center gap-6">
+      <div className="flex flex-wrap items-center gap-6">
         <GraceMascot
           state={doctor.isPending ? "thinking" : "idle"}
           size="card"
           className="shrink-0"
         />
-        <div>
+        <div className="min-w-0 flex-1 basis-56">
           <h1 className="font-display text-3xl font-semibold tracking-tight">{t.tools.title}</h1>
           <p className="mt-2 text-muted">{t.tools.subtitle}</p>
         </div>

@@ -108,7 +108,7 @@ export function Sessions() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t.sessions.searchPlaceholder}
-              className="h-9 w-full rounded-control border border-muted bg-surface pr-3 pl-9 text-ink placeholder:text-muted sm:w-72"
+              className="h-9 w-full rounded-control border border-muted bg-surface pr-3 pl-9 text-ink text-ellipsis placeholder:text-muted sm:w-72"
             />
           </div>
           <Button variant="secondary" onClick={() => void scan.rescan()} disabled={scan.scanning}>

@@ -75,7 +75,7 @@ export function PreviewSwitch({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex items-center gap-3">
         <Switch
           checked={want ?? on}
           onCheckedChange={(next) => {

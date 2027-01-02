@@ -133,6 +133,9 @@ describe("before", () => {
     show();
     await send();
     expect(screen.getByText("Going to Anthropic (cloud)")).toBeInTheDocument();
+    expect(
+      screen.getByText("(cloud): runs on the company's computers, not yours."),
+    ).toBeInTheDocument();
     expect(screen.getByText("About $1.20, paid by your own API account.")).toBeInTheDocument();
     expect(screen.getByLabelText("Stop before it can go over, in US dollars")).toHaveValue("2.90");
     const secrets = screen.getByText(/^2 parts of this chat look like a secret.* They are sent/);

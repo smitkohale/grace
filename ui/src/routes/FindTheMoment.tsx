@@ -338,6 +338,7 @@ function Takes({ plan }: { plan: MomentPlan }) {
       <p className="font-medium break-words">
         {plan.to ? t.moment.going(plan.to.name) : t.moment.notGoing}
       </p>
+      {plan.to && <p className="text-sm text-muted">{t.ais.cloudMeans}</p>}
       <ul className="list-disc space-y-1 pl-5 break-words">
         <li>{t.moment.asks(plan.models.join(", "))}</li>
         <li>{t.moment.upTo(last.turn, last.messages, size(last.bytes))}</li>

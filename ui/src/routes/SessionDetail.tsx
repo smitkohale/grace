@@ -231,8 +231,9 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
                         className="mt-0.5 size-4 shrink-0 text-teal-strong"
                         aria-hidden="true"
                       />
-                      <span className="min-w-0 flex-1 break-words">{event.summary}</span>
-                      <span className="shrink-0 font-mono text-xs text-muted">
+                      {/* On a narrow screen, where it happened goes below this. */}
+                      <span className="min-w-0 flex-1 basis-48 break-words">{event.summary}</span>
+                      <span className="ml-auto shrink-0 font-mono text-xs text-muted">
                         {event.turn !== null && `${t.detail.turn(event.turn)} · `}
                         {t.detail.line(event.line_no, session.tool)}
                       </span>

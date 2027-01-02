@@ -48,7 +48,11 @@ export function AiProviders() {
                 </Button>
               )}
               {(other || presets.length > 0) && (
-                <Button variant="secondary" onClick={() => setAdding("key")}>
+                <Button
+                  variant="secondary"
+                  className="h-auto min-h-9 py-1.5 whitespace-normal"
+                  onClick={() => setAdding("key")}
+                >
                   {t.ais.addKey}
                 </Button>
               )}
