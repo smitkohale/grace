@@ -76,7 +76,7 @@ test("the Tasks tab has the AI's tasks and mine", async ({ page }) => {
   await expect(page.getByText("Starting at line 9.")).toBeVisible();
 });
 
-test("new sessions can be told where I left off, and Undo takes it back", async ({
+test("new chats can be told where I left off, and Undo takes it back", async ({
   page,
   request,
 }) => {
@@ -95,7 +95,7 @@ test("new sessions can be told where I left off, and Undo takes it back", async 
   await expect(
     page.getByRole("link", { name: "Worked on “Wire up the build” in Claude Code" }),
   ).toBeVisible();
-  const brief = page.getByRole("switch", { name: "Tell new sessions where you left off" });
+  const brief = page.getByRole("switch", { name: "Tell new chats where you left off" });
   await expect(brief).not.toBeChecked();
   await page.getByText("What the note says now").click();
   await expect(page.getByText("Keep going", { exact: false }).last()).toBeVisible();
@@ -107,7 +107,7 @@ test("new sessions can be told where I left off, and Undo takes it back", async 
   await page.getByRole("button", { name: "Turn on" }).click();
   // Grace says this only once the note came back from her hook.
   await expect(
-    page.getByText("Done. The next session in this project starts with the note."),
+    page.getByText("Done. The next chat in this project starts with the note."),
   ).toBeVisible({ timeout: 20_000 });
   await expect(brief).toBeChecked();
   expect(readFileSync(settings, "utf8")).toContain("hook claude-code session-start");

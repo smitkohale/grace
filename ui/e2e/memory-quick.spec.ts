@@ -185,7 +185,7 @@ test("a Quick check says what's missing, then its cost, asks, and names what was
 }) => {
   await prepare(page);
   await open(page, `#/projects/${project.id}`);
-  await expect(page.getByText(/^Claude Code's chat was compacted /)).toBeVisible();
+  await expect(page.getByText(/^Claude Code's chat was summarised /)).toBeVisible();
   await page.getByRole("link", { name: "Quick check" }).click();
   await expect(page.getByRole("alert")).toContainText("couldn't find the `claude` command");
   await expect(page.getByRole("button", { name: "Ask now" })).toHaveCount(0);
@@ -221,7 +221,7 @@ test("a Quick check says what's missing, then its cost, asks, and names what was
 
   // It was checked since the compaction, so there's no offer any more.
   await open(page, `#/projects/${project.id}`);
-  await expect(page.getByText("See whether an AI still knows these rules.")).toBeVisible();
+  await expect(page.getByText("Ask an AI a few questions about these rules.")).toBeVisible();
 });
 
 test("a running check goes on when the page is left, and can be stopped", async ({ page }) => {

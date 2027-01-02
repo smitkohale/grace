@@ -174,7 +174,9 @@ fn print_details(state: &State) {
         }
     }
     if let Some(cut_off) = &state.cut_off {
-        println!("Going back was cut off. Some files may be missing from the project. They're in:");
+        println!(
+            "Going back stopped partway. Some files may be missing from the project. They're in:"
+        );
         for folder in &cut_off.folders {
             println!("  {}", folder.display());
         }

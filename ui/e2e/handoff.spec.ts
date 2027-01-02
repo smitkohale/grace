@@ -160,17 +160,17 @@ async function expectReadable(page: Page) {
   if (size) await page.setViewportSize(size);
 }
 
-test("Home offers to read Codex, and Connections has its switch", async ({ page }) => {
+test("Home offers to read Codex, and Settings has its switch", async ({ page }) => {
   await start(page);
-  const offer = page.getByText("I found Codex on this computer. Shall I read its sessions too?");
+  const offer = page.getByText("I found Codex on this computer. Shall I read its chats too?");
   await expect(offer).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(chats)).toBeVisible();
   await expectReadable(page);
-  await page.getByRole("button", { name: "Read its sessions" }).click();
+  await page.getByRole("button", { name: "Read its chats" }).click();
   await expect(offer).toBeHidden();
 
   await open(page, "#/connections");
-  await expect(page.getByRole("switch", { name: "Read Codex sessions" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Read Codex chats" })).toBeChecked();
   await expectReadable(page);
 });
 
@@ -208,7 +208,7 @@ test("the rules come along, and Grace shows what arrived", async ({ page, reques
   });
   await expect(page.getByText(/^R1 and R2 didn't make it to Codex\./)).toBeVisible();
   await expectReadable(page);
-  const lost = `R1 and R2 didn't make it to Codex after the hand-off in ${NAME}.`;
+  const lost = `R1 and R2 were lost in ${NAME} when you moved to Codex.`;
   await open(page, "#/home");
   await page.getByRole("link", { name: lost }).click({ timeout: 20_000 });
 
@@ -233,7 +233,7 @@ test("the rules come along, and Grace shows what arrived", async ({ page, reques
   // The project's page has the whole story, and nothing needs a look any more.
   await open(page, `#/projects/${project.id}/overview`);
   await expect(
-    page.getByRole("link", { name: "Handed off to Codex with 2 of 2 rules and your note" }),
+    page.getByRole("link", { name: "Moved to Codex with 2 of 2 rules and your note" }),
   ).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("link", { name: /in Codex$/ })).toHaveCount(2);
   await expectReadable(page);
@@ -295,9 +295,11 @@ test("a rule that got lost on the way is found, fixed and undone", async ({ page
   // Breaking R1 is one.
   await open(page, "#/problems");
   await page
-    .getByRole("link", { name: /^R1: Use pnpm, never npm\. Fern & Fig\. Lost in hand-off\./ })
+    .getByRole("link", {
+      name: /^R1: Use pnpm, never npm\. Fern & Fig\. Lost when you moved to Codex\./,
+    })
     .click({ timeout: 20_000 });
-  await expect(page.getByText("Lost in hand-off", { exact: true })).toBeVisible({
+  await expect(page.getByText("Lost when you moved to Codex", { exact: true })).toBeVisible({
     timeout: 20_000,
   });
   await page.getByText("Show evidence").click();
@@ -373,8 +375,8 @@ test("Codex can ask Grace once I let it, and what it saves can be undone", async
   expect(existsSync(settings)).toBe(false);
   await start(page);
   await open(page, "#/connections");
-  const asking = page.getByRole("region", { name: "Who can ask me" });
-  const codex = asking.getByRole("switch", { name: "Let Codex ask me" });
+  const asking = page.getByRole("region", { name: "AIs that can look things up in Grace" });
+  const codex = asking.getByRole("switch", { name: "Let Codex look things up in Grace" });
   await expect(codex).not.toBeChecked({ timeout: 20_000 });
   await codex.click();
   await asking.getByText("Show exact changes").click();
@@ -382,7 +384,9 @@ test("Codex can ask Grace once I let it, and what it saves can be undone", async
   expect(existsSync(settings), "nothing is written before the yes").toBe(false);
   await expectReadable(page);
   await asking.getByRole("button", { name: "Turn on" }).click();
-  await expect(asking.getByText("Codex can ask me from your next chat on.")).toBeVisible({
+  await expect(
+    asking.getByText("Codex can look things up in Grace from your next chat on."),
+  ).toBeVisible({
     timeout: 20_000,
   });
   await expect(codex).toBeChecked();
@@ -396,10 +400,12 @@ test("Codex can ask Grace once I let it, and what it saves can be undone", async
   await expect(saved.getByText("Undone")).toBeVisible({ timeout: 20_000 });
   expectSameFiles(before, snapshot(project.path));
 
-  const again = page.getByRole("region", { name: "Who can ask me" });
-  await again.getByRole("switch", { name: "Let Codex ask me" }).click();
+  const again = page.getByRole("region", { name: "AIs that can look things up in Grace" });
+  await again.getByRole("switch", { name: "Let Codex look things up in Grace" }).click();
   await again.getByRole("button", { name: "Turn off" }).click();
-  await expect(again.getByText(/^Codex won't ask me any more/)).toBeVisible({ timeout: 20_000 });
+  await expect(again.getByText(/^Codex can't look things up in Grace any more/)).toBeVisible({
+    timeout: 20_000,
+  });
   expect(readFileSync(settings, "utf8")).not.toContain("grace");
 });
 
@@ -411,17 +417,19 @@ test("a block waits for Trust in Codex, works there, and goes again", async ({ p
   await open(page, `#/projects/${project.id}`);
   const r1 = page.getByRole("listitem", { name: /^R1/ });
   await r1.getByText("Advanced").click({ timeout: 20_000 });
-  await r1.getByRole("switch", { name: "Refuse calls that break R1" }).click();
+  await r1.getByRole("switch", { name: "Block steps that break R1" }).click();
   await expect(r1.getByText(settings)).toBeVisible({ timeout: 20_000 });
   expect(existsSync(settings), "nothing is written before the yes").toBe(false);
   await r1.getByRole("button", { name: "Turn on" }).click();
 
   const left = page.getByRole("region", { name: "Left to do" });
-  await expect(left.getByText("Now press Trust in Codex")).toBeVisible({ timeout: 20_000 });
+  await expect(left.getByText("Press Trust in Codex, so it can ask me first")).toBeVisible({
+    timeout: 20_000,
+  });
   await expect(r1.getByText("It's on. One thing is left to do in Codex.")).toBeVisible();
   await r1.getByRole("button", { name: "See what's left to do" }).click();
   await expect(left).toBeFocused();
-  await left.getByRole("button", { name: "Open Hooks in Codex" }).click();
+  await left.getByRole("button", { name: "Open Codex's settings" }).click();
   await expect(left.getByText("I didn't find an app to open. Open Codex yourself.")).toBeVisible();
   await expectReadable(page);
 
@@ -431,7 +439,7 @@ test("a block waits for Trust in Codex, works there, and goes again", async ({ p
     "Codex runs your blocks now, in every new chat.",
     { timeout: 20_000 },
   );
-  await expect(left.getByText("Now press Trust in Codex")).toBeHidden();
+  await expect(left.getByText("Press Trust in Codex, so it can ask me first")).toBeHidden();
 
   await r1.getByRole("button", { name: "Undo" }).click();
   await expect(r1.getByText("Undone.")).toBeVisible({ timeout: 20_000 });

@@ -15,7 +15,7 @@ import { type APIRequestContext, expect, type Page, test } from "@playwright/tes
 import { contrastProblems } from "./contrast";
 import { open } from "./open";
 
-// Safe stop, end to end, in a throwaway repository: an AI's risky command
+// Save points, end to end, in a throwaway repository: an AI's risky command
 // through the real hook, going back and undoing it in the app, an AI's request
 // through the real MCP server, and a restore that was cut off. It has a server
 // of its own, since the others' has no git on its path.
@@ -169,20 +169,20 @@ test.afterAll(async () => {
 test("the switch shows its change first, works by keyboard, and has Undo", async ({ page }) => {
   await open(page, `#/projects/${id}`);
   const tabs = page.getByRole("navigation", { name: "Project" });
-  await tabs.getByRole("link", { name: "Safe stop" }).click();
-  await expect(page).toHaveTitle("Maple & Moss: Safe stop · Grace");
-  const on = page.getByRole("switch", { name: "Safe stop: keep a way back" });
+  await tabs.getByRole("link", { name: "Save points" }).click();
+  await expect(page).toHaveTitle("Maple & Moss: Save points · Grace");
+  const on = page.getByRole("switch", { name: "Keep a way back, with save points" });
   await expect(on).not.toBeChecked();
   await looksRight(page, "off");
   await on.focus();
   await page.keyboard.press("Space");
-  await expect(page.getByText(/^Add Safe stop's hooks to Claude Code/)).toBeVisible();
+  await expect(page.getByText(/^Let Grace make save points in Claude Code/)).toBeVisible();
   expect(has(".claude/settings.local.json")).toBe(false);
   await looksRight(page, "switch-preview");
 
   await page.getByRole("button", { name: "Turn on" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Done. I made the first checkpoint.")).toBeVisible();
+  await expect(page.getByText("Done. I made the first save point.")).toBeVisible();
   expect(read(".claude/settings.local.json")).toContain("safe-stop-for");
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(on).not.toBeChecked();
@@ -190,7 +190,7 @@ test("the switch shows its change first, works by keyboard, and has Undo", async
 
   await on.click();
   await page.getByRole("button", { name: "Turn on" }).click();
-  await expect(page.getByText("Done. I made the first checkpoint.")).toBeVisible();
+  await expect(page.getByText("Done. I made the first save point.")).toBeVisible();
 });
 
 test("going back brings the files back, and Undo takes that back", async ({ page }) => {
@@ -241,7 +241,7 @@ test("rules that going back took out of AGENTS.md can be written again", async (
   request,
 }) => {
   await open(page, tab());
-  await page.getByRole("button", { name: "Make a checkpoint now" }).click();
+  await page.getByRole("button", { name: "Make a save point now" }).click();
   await expect(page.getByText(/^(Done\. Your files are kept|Your files haven't)/)).toBeVisible();
   const rule = { id: "R1", text: "Use pnpm, never npm.", pinned: false };
   await post(request, "/rules/setup", { rules: [rule] });
@@ -254,7 +254,11 @@ test("rules that going back took out of AGENTS.md can be written again", async (
     .first()
     .click();
   await page.getByRole("button", { name: "Go back" }).click();
-  await expect(page.getByText("AGENTS.md doesn't have your latest rules any more")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Your AIs' instructions file (AGENTS.md) doesn't have your latest rules any more",
+    ),
+  ).toBeVisible();
   expect(read("AGENTS.md")).toBe("# Agents\n");
   await looksRight(page, "agents");
   await page.getByRole("button", { name: "Write them again" }).click();
@@ -266,18 +270,18 @@ test("an AI's request shows on Home until the person looks at it", async ({ page
   askForSafeStop("The tests fail since my change, and I can't find out why.");
   await open(page, "#/home");
   await page
-    .getByRole("link", { name: "Claude Code asks you for Safe stop in Maple & Moss." })
+    .getByRole("link", { name: "In Maple & Moss, Claude Code asks you to step in." })
     .click();
   await expect(page.getByText(/^Claude Code says: “The tests fail since my change/)).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "Look at the checkpoint from before" }),
+    page.getByRole("link", { name: "Look at the save point from before" }),
   ).toBeVisible();
   await looksRight(page, "asked");
   await page.getByRole("button", { name: "I don't need it" }).click();
   await expect(page.getByText("Claude Code asks you to step in")).toHaveCount(0);
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" }).click();
   await expect(page.getByText("Where you left off")).toBeVisible();
-  await expect(page.getByRole("link", { name: /asks you for Safe stop/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /asks you to step in/ })).toHaveCount(0);
 });
 
 test("files from a restore that was cut off come back", async ({ page }) => {
@@ -286,7 +290,7 @@ test("files from a restore that was cut off come back", async ({ page }) => {
   const refs = () =>
     git("for-each-ref", "--format=%(refname)", "refs/grace/checkpoints").trim().split("\n");
   await open(page, tab());
-  await page.getByRole("button", { name: "Make a checkpoint now" }).click();
+  await page.getByRole("button", { name: "Make a save point now" }).click();
   await expect(page.getByText(/^Done\. Your files are kept/)).toBeVisible();
   const newest = refs()
     .map((ref) => ref.split("/").pop() ?? "")
@@ -298,26 +302,26 @@ test("files from a restore that was cut off come back", async ({ page }) => {
   renameSync(join(project, "menu.txt"), join(work, "before", "0"));
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Going back was cut off" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Going back stopped partway" })).toBeVisible();
   await looksRight(page, "cut-off");
   await page.getByRole("link", { name: "Bring them back" }).click();
   await expect(page.getByText("1 file comes back")).toBeVisible();
   await page.getByRole("button", { name: "Go back" }).click();
   await expect(page.getByRole("heading", { name: /^Done\./ })).toBeVisible();
   expect(read("menu.txt")).toBe("mine\n");
-  await page.getByRole("link", { name: "To the checkpoints" }).click();
-  await expect(page.getByRole("heading", { name: "Checkpoints", exact: true })).toBeVisible();
-  await expect(page.getByText("Going back was cut off")).toHaveCount(0);
+  await page.getByRole("link", { name: "To your save points" }).click();
+  await expect(page.getByRole("heading", { name: "Your save points", exact: true })).toBeVisible();
+  await expect(page.getByText("Going back stopped partway")).toHaveCount(0);
 });
 
-test("a command that got no checkpoint is named, and a folder without git too", async ({
+test("a command that got no save point is named, and a folder without git too", async ({
   page,
 }) => {
   const hidden = join(root, "hidden git");
   renameSync(join(project, ".git"), hidden);
   beforeCommand("rm menu.txt");
   await open(page, tab());
-  await expect(page.getByText("Safe stop can't work in this folder")).toBeVisible();
+  await expect(page.getByText("I can't make save points in this folder")).toBeVisible();
   await looksRight(page, "no-git");
   renameSync(hidden, join(project, ".git"));
   await page.reload();

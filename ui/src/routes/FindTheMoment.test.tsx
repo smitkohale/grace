@@ -106,12 +106,16 @@ const ended = (outcome: Outcome, sentence: string, more: Partial<Moment> = {}): 
     },
   },
 });
-const found = ended({ type: "found", at: tally(5, 3), before: tally(4, 0) }, "Turn 5: from here.", {
-  changed: [
-    { what: "Your message", file: "s.jsonl", session_id: "s", line: 48, turn: 5 },
-    { what: "What the AI said", file: "s.jsonl", session_id: "s", line: 47, turn: 4 },
-  ],
-});
+const found = ended(
+  { type: "found", at: tally(5, 3), before: tally(4, 0) },
+  "Message 5: from here.",
+  {
+    changed: [
+      { what: "Your message", file: "s.jsonl", session_id: "s", line: 48, turn: 5 },
+      { what: "What the AI said", file: "s.jsonl", session_id: "s", line: 47, turn: 4 },
+    ],
+  },
+);
 
 const refusal = (status: number, error: string) => new ApiError(status, JSON.stringify({ error }));
 const show = () => renderAt("/problems/3/moment", <FindTheMoment id={3} />);
@@ -265,7 +269,7 @@ describe("after", () => {
   it("says what it found, with its evidence, and that it isn't proof", async () => {
     vi.mocked(momentApi.now).mockResolvedValue(found);
     show();
-    expect((await screen.findAllByText("Turn 5: from here.")).length).toBe(2);
+    expect((await screen.findAllByText("Message 5: from here.")).length).toBe(2);
     expect(screen.getByText(/not proof of what it did then/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Show: Your message, line 48" })).toHaveAttribute(
       "href",

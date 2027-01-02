@@ -16,7 +16,7 @@ test("first run: hello, find your tools, then where you left off", async ({ page
   await expect(page.getByRole("heading", { name: "Claude Code" })).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.getByRole("switch", { name: "Read Claude Code sessions" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Read Claude Code chats" })).toBeChecked();
   await expect(page.getByRole("heading", { name: "Ollama" })).toBeVisible();
 
   await page.getByRole("button", { name: "Continue" }).click();
@@ -31,13 +31,10 @@ test("first run: hello, find your tools, then where you left off", async ({ page
     timeout: 20_000,
   });
 
-  await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "Sessions" })
-    .click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Chats" }).click();
   await page.getByRole("link", { name: /Fix the sprite sheet/ }).click({ timeout: 20_000 });
-  await expect(page.getByRole("heading", { name: "Context changes" })).toBeVisible();
-  await expect(page.getByText("Session started", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "When the chat changed" })).toBeVisible();
+  await expect(page.getByText("Chat started", { exact: true })).toBeVisible();
   await expect(page.getByText("Loaded CLAUDE.md (Project)")).toBeVisible();
 });
 

@@ -123,7 +123,7 @@ test("what you say about yourself goes into the text for a web chat", async ({ p
 
 test("a cloud model waits for your yes, and no keeps it here", async ({ page, request }) => {
   await open(page, "#/connections");
-  const section = page.getByRole("region", { name: "Ollama through me" });
+  const section = page.getByRole("region", { name: "Your Ollama chats" });
   await section.getByRole("switch").press("Space");
   await expect(section.getByText(PROXY)).toBeVisible();
 

@@ -161,12 +161,12 @@ test("without a key, it says what's missing", async ({ page }) => {
   await looksRight(page, "why-before");
   await page.getByRole("link", { name: "Find the moment", exact: true }).click();
   await expect(page.getByText(/needs an API key from Anthropic/)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("link", { name: "Go to Connections" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to Settings" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send and look" })).toHaveCount(0);
   await looksRight(page, "no-key");
   // The place it names is there, by that name.
-  await expect(page.getByText(/on Connections, under “Who writes my answers”/)).toBeVisible();
-  await page.getByRole("link", { name: "Go to Connections" }).click();
+  await expect(page.getByText(/in Settings, under “Who writes my answers”/)).toBeVisible();
+  await page.getByRole("link", { name: "Go to Settings" }).click();
   await expect(page.getByRole("heading", { name: "Who writes my answers" })).toBeVisible();
 });
 
@@ -222,7 +222,7 @@ test("look again, and find the moment", async ({ page }) => {
   await open(page, screen());
   await page.getByRole("button", { name: "Look again" }).click({ timeout: 20_000 });
   await page.getByRole("button", { name: "Send and look" }).click({ timeout: 20_000 });
-  await expect(page.getByText(/^Turn 5: from here/).last()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Message 5: from here/).last()).toBeVisible({ timeout: 30_000 });
   // Everything the page promised: the chat as it was, its secret too.
   expect(sent.length).toBeGreaterThan(1);
   expect(sent.every((body) => body.includes(SECRET))).toBe(true);
@@ -238,6 +238,6 @@ test("look again, and find the moment", async ({ page }) => {
   await expect(page.getByText("From here, the AI was going to break R1")).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.getByText(/^Turn 5: from here/)).toBeVisible();
+  await expect(page.getByText(/^Message 5: from here/)).toBeVisible();
   await looksRight(page, "why-after");
 });

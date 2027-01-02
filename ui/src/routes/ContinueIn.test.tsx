@@ -200,7 +200,7 @@ describe("Before carrying on in Codex", () => {
   });
 
   it("says why when it can't carry on", async () => {
-    const why = "You left off in Codex already. Open your last session there to carry on.";
+    const why = "You left off in Codex already. Open your last chat there to carry on.";
     vi.mocked(api.handoffPlan).mockRejectedValue(new ApiError(400, JSON.stringify({ error: why })));
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent(why);

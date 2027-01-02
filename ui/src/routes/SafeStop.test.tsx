@@ -88,8 +88,15 @@ it("says plainly what a checkpoint leaves out", async () => {
 });
 
 it("says why it can't work, instead of a switch that wouldn't", async () => {
-  show({ on: false, unavailable: "This folder isn't in a git repository." });
-  expect(await screen.findByText("This folder isn't in a git repository.")).toBeInTheDocument();
+  show({
+    on: false,
+    unavailable: "This folder isn't in a git project, so Grace can't make save points in it.",
+  });
+  expect(
+    await screen.findByText(
+      "This folder isn't in a git project, so Grace can't make save points in it.",
+    ),
+  ).toBeInTheDocument();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.queryByRole("button", { name: "Make a save point now" })).toBeNull();
 });

@@ -73,7 +73,7 @@ test.beforeAll(async ({ request }) => {
   }
 });
 
-test("from Suggest an AI to the sessions behind a number, with the keyboard, and back", async ({
+test("from Suggest an AI to the chats behind a number, with the keyboard, and back", async ({
   page,
 }) => {
   await open(page, "#/suggest");
@@ -94,18 +94,18 @@ test("from Suggest an AI to the sessions behind a number, with the keyboard, and
   });
   const measured = (label: string) =>
     claude.locator("dl > div", { has: page.locator("dt", { hasText: label }) });
-  const broke = measured("Sessions with a broken rule");
+  const broke = measured("Chats with a broken rule");
   await expect(broke.getByText(/^\d+ of \d+$/)).toBeVisible({ timeout: 20_000 });
   await expect(
     broke.getByText(/^Where a check was watching, it caught one in \d+ of/),
   ).toBeVisible();
   const arrived = measured("Rules that arrived");
-  await expect(arrived.getByText(/^Every rule arrived in \d+ of \d+ sessions\.$/)).toBeVisible();
+  await expect(arrived.getByText(/^Every rule arrived in \d+ of \d+ chats\.$/)).toBeVisible();
 
   await broke.locator("summary").press("Enter");
   const places = broke.getByRole("listitem");
   await expect(places.first()).toContainText("R1 broke: a check caught it");
-  await expect(places.first()).toContainText(/Maple & Moss · [\w-]+\.jsonl · line 6 · turn 1/);
+  await expect(places.first()).toContainText(/Maple & Moss · [\w-]+\.jsonl · line 6 · message 1/);
   await places.first().getByRole("link").press("Enter");
   await expect(page).toHaveURL(/#\/sessions\/\d+\/line\/6$/);
   await expect(page.getByText("Starting at line 6.")).toBeVisible({ timeout: 20_000 });
@@ -231,24 +231,24 @@ test("each part has a name of its own, and no number is a bare percentage", asyn
   const order = main.getByRole("status").filter({ hasText: "AIs" });
   await expect(order).toHaveText("2 AIs, the one you used most first. This isn't a ranking.");
   const names = await main.locator("summary").allTextContents();
-  expect(names).toContain("See the 30 sessions: Rules that arrived, Codex");
+  expect(names).toContain("See the 30 chats: Rules that arrived, Codex");
   expect(names).toContain(
-    "See the 30 sessions: Rules that arrived, Claude Code, claude-opus-5-5, Version 2.1.330",
+    "See the 30 chats: Rules that arrived, Claude Code, claude-opus-5-5, Version 2.1.330",
   );
   expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([]);
   await expect(main.getByText("Every rule arrived more often with Claude Code.")).toBeVisible();
   // Each AI has itself, two models and two versions, and too little to say here.
-  await expect(main.getByText("It takes 5 sessions with a check watching. So far: 3.")).toHaveCount(
+  await expect(main.getByText("It takes 5 chats with a check watching. So far: 3.")).toHaveCount(
     10,
   );
 });
 
-test("a project without sessions in that time says so, and a missing one too", async ({ page }) => {
+test("a project without chats in that time says so, and a missing one too", async ({ page }) => {
   await page.route("**/api/scoreboard?*", (route) =>
     route.fulfill({ json: { ...full(), tools: [], comparisons: [], sessions: [] } }),
   );
   await open(page, "#/scoreboard");
-  await expect(page.getByText(/^No sessions in the last 90 days\./)).toBeVisible({
+  await expect(page.getByText(/^No chats in the last 90 days\./)).toBeVisible({
     timeout: 20_000,
   });
   await page.unroute("**/api/scoreboard?*");

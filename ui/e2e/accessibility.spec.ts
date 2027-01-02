@@ -7,8 +7,8 @@ import { open } from "./open";
 
 const auth = { Authorization: "Bearer e2e-token" };
 const spriteSheet = (page: Page) => page.getByRole("link", { name: /Fix the sprite sheet/ });
-// The Maple & Moss project's ID, found once the fixture sessions are scanned,
-// and a hand-off from it.
+// The Maple & Moss project's ID, found once the fixture chats are scanned,
+// and a move to Codex from it.
 let project = 0;
 let mark = "";
 
@@ -25,7 +25,7 @@ const screens: {
   {
     name: "Find your tools",
     go: (page) => open(page, "#/welcome/tools"),
-    ready: (page) => page.getByRole("switch", { name: "Read Claude Code sessions" }),
+    ready: (page) => page.getByRole("switch", { name: "Read Claude Code chats" }),
   },
   {
     // With a card, a task in progress and a lost rule to look at.
@@ -34,20 +34,20 @@ const screens: {
     ready: (page) => page.getByText("1 thing needs a look."),
   },
   {
-    name: "Sessions",
+    name: "Chats",
     go: (page) => open(page, "#/sessions"),
-    ready: (page) => page.getByText("1 compaction"),
+    ready: (page) => page.getByText("summarised once"),
   },
   {
-    name: "Session",
+    name: "Chat",
     go: async (page) => {
       await open(page, "#/sessions");
       await spriteSheet(page).click({ timeout: 20_000 });
     },
-    ready: (page) => page.getByRole("heading", { name: "Context changes" }),
+    ready: (page) => page.getByRole("heading", { name: "When the chat changed" }),
   },
   {
-    name: "Session at a line",
+    name: "Chat at a line",
     go: async (page) => {
       await open(page, "#/sessions");
       await spriteSheet(page).click({ timeout: 20_000 });
@@ -64,7 +64,7 @@ const screens: {
     ready: (page) => page.getByText("This project already has 2 rules."),
   },
   {
-    name: "Connect",
+    name: "Give your AIs your rules",
     go: (page) => open(page, `#/welcome/connect/${project}`),
     ready: (page) => page.getByText("Add a rules block with 2 rules to AGENTS.md"),
   },
@@ -81,7 +81,7 @@ const screens: {
   {
     name: "Overview",
     go: (page) => open(page, `#/projects/${project}/overview`),
-    ready: (page) => page.getByRole("link", { name: "Context compacted" }),
+    ready: (page) => page.getByRole("link", { name: "Chat summarised" }),
   },
   {
     name: "Tasks",
@@ -100,12 +100,12 @@ const screens: {
   },
   {
     // One that nobody has pasted yet.
-    name: "Hand-off",
+    name: "Moving to Codex",
     go: (page) => open(page, `#/handoffs/${mark}`),
     ready: (page) => page.getByRole("list", { name: "What to do now" }),
   },
   {
-    name: "Connections",
+    name: "Settings",
     go: (page) => open(page, "#/connections"),
     // The rules flow leaves one undone change here.
     ready: (page) => page.getByText("Undone", { exact: true }),
@@ -117,10 +117,10 @@ const screens: {
     ready: (page) => page.getByText(/^No problems found\./),
   },
   {
-    name: "Pick a brain",
+    name: "Choose who writes my answers",
     go: async (page) => {
       await open(page, "#/welcome/brain");
-      await page.getByRole("radio", { name: /Use an API key/ }).check();
+      await page.getByRole("radio", { name: /Use a key from an AI company/ }).check();
     },
     ready: (page) => page.getByRole("button", { name: "Check it" }),
   },
@@ -251,7 +251,7 @@ for (const width of [480, 320]) {
     const row = spriteSheet(page);
     await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await expect(row.getByText("Fix the sprite sheet", { exact: true })).toBeInViewport();
-    await expect(row.getByText("2 turns", { exact: true })).toBeInViewport();
+    await expect(row.getByText("2 messages", { exact: true })).toBeInViewport();
   });
 }
 
@@ -301,30 +301,30 @@ test("each screen has its own title", async ({ page }) => {
     Hello: "Hello · Grace",
     "Find your tools": "Find your tools · Grace",
     Home: "Home · Grace",
-    Sessions: "Sessions · Grace",
-    Session: "Fix the sprite sheet · Grace",
-    "Session at a line": "Fix the sprite sheet · Grace",
+    Chats: "Chats · Grace",
+    Chat: "Fix the sprite sheet · Grace",
+    "Chat at a line": "Fix the sprite sheet · Grace",
     "Your rules": "Your rules · Grace",
-    Connect: "Connect · Grace",
+    "Give your AIs your rules": "Give your AIs your rules · Grace",
     Projects: "Projects · Grace",
     Project: "Maple & Moss: Rules · Grace",
     Overview: "Maple & Moss: Overview · Grace",
     Tasks: "Maple & Moss: Tasks · Grace",
     "Continue in Codex": "Continue in Codex: Maple & Moss · Grace",
     "Continue in a web chat": "Continue in ChatGPT: Maple & Moss · Grace",
-    "Hand-off": "Hand-off to Codex: Maple & Moss · Grace",
-    Connections: "Connections · Grace",
+    "Moving to Codex": "Moving to Codex: Maple & Moss · Grace",
+    Settings: "Settings · Grace",
     Problems: "Problems · Grace",
-    "Pick a brain": "Pick a brain · Grace",
+    "Choose who writes my answers": "Choose who writes my answers · Grace",
     "Suggest an AI": "Suggest an AI · Grace",
     About: "About Grace · Grace",
   });
 });
 
-test("each session in the list reads clearly to screen readers", async ({ page }) => {
+test("each chat in the list reads clearly to screen readers", async ({ page }) => {
   await open(page, "#/sessions");
   await expect(spriteSheet(page)).toHaveAccessibleName(
-    /^Fix the sprite sheet\. Last prompt: Now add a test\. Project: Maple & Moss\. Claude Code\. Last active [^.]+\. 2 turns$/,
+    /^Fix the sprite sheet\. You last asked: Now add a test\. Project: Maple & Moss\. Claude Code\. Last active [^.]+\. 2 messages$/,
     { timeout: 20_000 },
   );
 });

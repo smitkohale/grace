@@ -61,9 +61,9 @@ test("a watched check finds a break, Fix it changes what it showed, and Undo put
   await open(page, `#/projects/${project.id}`);
   const r1 = page.getByRole("listitem", { name: /^R1/ });
   await r1.getByText("Advanced", { exact: true }).click({ timeout: 20_000 });
-  await expect(r1.getByText("Suggested: Commands that run “npm”")).toBeVisible();
+  await expect(r1.getByText("Suggested: The AI runs a command with “npm”")).toBeVisible();
   await r1.getByRole("button", { name: "Use this" }).click();
-  await expect(r1.getByText("Commands that run “npm”", { exact: true })).toBeVisible();
+  await expect(r1.getByText("The AI runs a command with “npm”", { exact: true })).toBeVisible();
 
   // A fresh session runs npm install. Checks judge only calls made after
   // them, so its lines are stamped now.
@@ -136,7 +136,9 @@ test("a watched check finds a break, Fix it changes what it showed, and Undo put
 test("flag a turn that broke a rule, and see why", async ({ page }) => {
   await open(page, "#/sessions");
   await page.getByRole("link", { name: /Fix the sprite sheet/ }).click({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Turn 1 broke a rule" }).click({ timeout: 20_000 });
+  await page
+    .getByRole("button", { name: "This broke a rule: message 1" })
+    .click({ timeout: 20_000 });
   await page.getByRole("combobox", { name: "Rule" }).selectOption("R2");
   await page
     .getByRole("textbox", { name: "What went wrong (optional)" })
@@ -144,36 +146,36 @@ test("flag a turn that broke a rule, and see why", async ({ page }) => {
   await page.getByRole("button", { name: "Show why" }).click();
   await expect(page).toHaveURL(/#\/problems\/\d+$/);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "You flagged turn 1 as breaking R2",
+    "You flagged message 1 as breaking R2",
     { timeout: 20_000 },
   );
   await expect(page.getByText("Your note: it edited a migration")).toBeVisible();
 });
 
-test("turn on a block from Advanced, then undo it from Connections", async ({ page }) => {
+test("turn on a block from Advanced, then undo it from Settings", async ({ page }) => {
   const settings = join(project.path, ".claude", "settings.local.json");
   const before = snapshot(project.path);
   await open(page, `#/projects/${project.id}`);
   const r1 = page.getByRole("listitem", { name: /^R1/ });
   await r1.getByText("Advanced", { exact: true }).click({ timeout: 20_000 });
-  await r1.getByRole("switch", { name: "Refuse calls that break R1" }).click();
+  await r1.getByRole("switch", { name: "Block steps that break R1" }).click();
   await expect(r1.getByText("Turn on R1's block in keep.toml", { exact: true })).toBeVisible();
   // Nothing is written before the yes.
   expect(existsSync(settings)).toBe(false);
   await r1.getByRole("button", { name: "Turn on" }).click();
-  await expect(r1.getByText("Done. I'll refuse calls that break R1.")).toBeVisible({
+  await expect(r1.getByText("Done. I'll block steps that break R1.")).toBeVisible({
     timeout: 20_000,
   });
   expect(readFileSync(settings, "utf8")).toContain("hook claude-code pre-tool-use");
-  await expect(r1.getByRole("switch", { name: "Refuse calls that break R1" })).toBeChecked();
+  await expect(r1.getByRole("switch", { name: "Block steps that break R1" })).toBeChecked();
 
-  // Connections shows the change as one entry, with one Undo.
+  // Settings shows the change as one entry, with one Undo.
   await open(page, "#/connections");
   const entry = page
     .getByRole("listitem")
-    .filter({ hasText: "Refuse calls that break R1 before Claude Code runs them." });
+    .filter({ hasText: "Block steps that break R1 before Claude Code does them." });
   await entry
-    .getByRole("button", { name: "Undo: Refuse calls that break R1 before Claude Code runs them." })
+    .getByRole("button", { name: "Undo: Block steps that break R1 before Claude Code does them." })
     .click({ timeout: 20_000 });
   await expect(entry.getByText("Undone", { exact: true })).toBeVisible({ timeout: 20_000 });
   expectSameFiles(before, snapshot(project.path));
