@@ -1701,6 +1701,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "grace-core",
+ "mac-notification-sys",
  "notify-rust",
  "serde",
  "tauri",

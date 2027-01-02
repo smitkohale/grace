@@ -33,6 +33,10 @@ windows = { version = "0.61", features = ["Data_Xml_Dom", "Foundation", "UI_Noti
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.11"
 
+# The same on macOS, where notify-rust drops the click too.
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-notification-sys = "0.6.15"
+
 # The workspace forbids unsafe code, which can't be lifted for one file. Here
 # it's denied instead, and only src/web_view.rs allows it, to call Windows.
 [lints.rust]

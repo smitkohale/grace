@@ -9,7 +9,8 @@
 //!
 //! What Ollama cuts: in a chat that's too long, whole messages go first, the
 //! oldest first, but never a system message or the last one. Only if those
-//! alone are too long does it cut the prompt itself, from the front.
+//! alone are too long does it cut the prompt itself, from the front, and then it
+//! keeps only half a window of it, which leaves room for the answer.
 
 use crate::providers::ollama::is_cloud;
 use crate::resume::estimate_tokens;
@@ -394,9 +395,16 @@ impl Cut {
         let last = parts.len().saturating_sub(1);
         let from = (0..last).find(|&from| stays(from) <= window);
         let from = from.unwrap_or(last);
+        let stays = stays(from);
+        // Ollama's `contextShiftPromptLimit`, as a real one showed: half the
+        // window goes to the answer once the prompt itself is cut.
+        let front = match stays > window {
+            true => stays - window.div_ceil(2),
+            false => 0,
+        };
         Cut {
             dropped: 0..from,
-            front: stays(from).saturating_sub(window),
+            front,
         }
     }
 
@@ -1499,6 +1507,15 @@ mod tests {
         let seen = chat(json!([{ "role": "user", "content": text }]), 1000);
         assert_eq!(seen.fit, Fit::TooLong);
         assert!(seen.rules_at_risk.iter().all(|rule| !rule.certain));
+    }
+
+    #[test]
+    fn a_prompt_cut_at_the_front_keeps_only_half_the_window() {
+        // A real Ollama keeps 1,026 tokens of a window of 2,048.
+        let text = format!("{}\n{RULE}\n{}", words(200), words(900));
+        let seen = chat(json!([{ "role": "user", "content": text }]), 1000);
+        assert_eq!(seen.fit, Fit::TooLong);
+        assert_eq!(at_risk(&seen), ["R1"]);
     }
 
     #[test]

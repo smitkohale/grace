@@ -153,20 +153,15 @@ Measured on Linux, start to exit: 3.7 ms at p95 where there's nothing to do, wit
 - **DESIGN:** words for the preview and for each `Stop`. Their text in `checkpoints.rs` is a first draft.
 - **CHANGELOG:** "Safe stop: keep a project's files as they are before risky commands, and go back", once there are screens.
 
-## To test on Windows
+## Windows
 
-The tests pass on Windows and macOS in GitHub's checks (2027-01-01). By hand:
+GitHub's Windows computer now runs most of what was to try by hand: `crates/grace-core/tests/safe_stop_files.rs` and `crates/grace-cli/tests/safe_stop_shells.rs`. What's left is in `docs/plans/m7-windows-by-hand.md`, in ten steps.
 
-- a file open in Word or Excel, or locked by a virus scanner, while going back: everything should be put back;
-- paths over 260 letters, a project on a network share, and one in OneDrive;
-- `core.autocrlf=true`, the usual setting there, with files of both kinds;
-- a file renamed from `readme.md` to `README.md`;
-- a worktree on another drive than the repository;
-- files marked read-only;
-- how long the first checkpoint of a big project takes, with the virus scanner on;
-- no console window flashing up, for the hooks too;
-- a big project where the checkpoint takes over 2 seconds: the command goes ahead on time, no `git.exe` stays behind, and the note is there;
-- the three hooks in Claude Code and in Codex, started for real, with a space in the user's name. Here they only ran with made-up input;
-- whether the installed Claude Code and Codex know `"async": true`. An older Claude Code may wait for the checkpoint at session start, and an older Codex may skip it;
-- `grace safe-stop back` in PowerShell, Command Prompt and Git Bash. Git Bash may not count as a terminal, so it would refuse;
-- Undo of the switch, and uninstalling, with Safe stop on in two projects.
+The tests found two problems in the terminal command, both fixed:
+
+- `grace safe-stop on` named only the first undo, which left the hooks in place. It names every one now.
+- When an AI had named the project's folder otherwise than the system does, through a link or with Windows' short names, commands without `--project` went to the project worked on last. So Safe stop was turned on in another project. This touched `grace tasks`, `grace handoff` and the others too.
+
+Known, and not changed: a file marked read-only comes back without that mark on Windows. A git that was stopped can leave `tmp_obj_*` files in `.git/objects` until git cleans up.
+
+**STATUS, Queue item 12** should say: "**Safe stop on Windows:** the ten steps in `docs/plans/m7-windows-by-hand.md` (about 40 minutes; yes)." It replaces the list there.
