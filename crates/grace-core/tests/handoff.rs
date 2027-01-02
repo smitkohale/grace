@@ -599,6 +599,20 @@ fn rules_codex_would_not_load_are_added_first() {
     assert_eq!(s.read("AGENTS.md"), None);
 }
 
+#[test]
+fn claude_code_needs_the_line_in_the_claude_folder_too() {
+    let mut s = Setup::new();
+    s.connect();
+    fs::create_dir_all(s.folder().join(".claude")).unwrap();
+    s.write(".claude/CLAUDE.md", "# Maple & Moss\n");
+    s.save_chat(1, &asks(ASKED));
+    let plan = s.plan(ToolId::ClaudeCode);
+    assert_eq!(planned(&plan), [vec![], vec!["R1", "R2", "D1"]]);
+    assert_eq!(files(&plan), [".claude/CLAUDE.md"]);
+    let started = s.start(ToolId::ClaudeCode, true);
+    assert_eq!(carried(&started.handoff), [vec!["R1", "R2", "D1"], vec![]]);
+}
+
 /// Claude Code skips AGENTS.md when there's a CLAUDE.md that doesn't name it.
 #[test]
 fn claude_code_needs_the_line_in_claude_md() {

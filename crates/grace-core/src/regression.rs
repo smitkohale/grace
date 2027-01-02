@@ -445,8 +445,11 @@ fn agents_has(project: &Path, rule: &Rule) -> bool {
 }
 
 fn claude_imports_agents(project: &Path) -> bool {
-    read_text(&project.join("CLAUDE.md"))
-        .is_some_and(|text| keep::with_agents_import(&text).is_none())
+    keep::claude_is_agents(project)
+        || keep::CLAUDE_FILES.iter().any(|(file, import)| {
+            read_text(&project.join(file))
+                .is_some_and(|text| keep::with_import(&text, import).is_none())
+        })
 }
 
 /// Clauses as one sentence: "R1 still blocks `npm install` in Bash."

@@ -17,7 +17,7 @@ use crate::files;
 use crate::hook::SelfTestResult;
 use crate::hooks::Hooks;
 use crate::incidents::{self, BreakRow, IncidentDetail, IncidentState};
-use crate::keep::{self, Keep, Rule};
+use crate::keep::{self, CLAUDE_FILES, Keep, Rule};
 use crate::manifest;
 use crate::regression::{self, BlockedCall, Expect};
 use crate::report;
@@ -592,19 +592,28 @@ impl Fixer<'_> {
             change.optional = false;
         }
         let agents = changes.iter().any(|change| change.file == "AGENTS.md");
-        let claude = changes.iter().any(|change| change.file == "CLAUDE.md");
+        let claude = CLAUDE_FILES
+            .iter()
+            .find(|(file, _)| changes.iter().any(|change| change.file == *file));
+        // What the chat showed says more than what the files look like.
+        let not_loaded = ["shadowing", "file_not_loaded"].map(Some);
+        if changes.is_empty() && not_loaded.contains(&self.first.verdict.reason.as_deref()) {
+            return Ok(advice(format!(
+                "Claude Code didn't load AGENTS.md in that chat, so {id} didn't reach it. AGENTS.md has {id} now. Start a new chat, and look there whether your rules arrived. If not, a CLAUDE.md in a folder above this project, or a CLAUDE.local.md, can keep AGENTS.md out. Then add a line with `@AGENTS.md` to a CLAUDE.md in this project."
+            )));
+        }
         let summary = match (agents, claude) {
-            (true, true) => format!(
-                "Add {id} to Grace's block in AGENTS.md, and @AGENTS.md to CLAUDE.md, so Claude Code loads it."
+            (true, Some((file, import))) => format!(
+                "Add {id} to Grace's block in AGENTS.md, and {import} to {file}, so Claude Code loads it."
             ),
-            (true, false) => {
+            (true, None) => {
                 format!("Add {id} to Grace's block in AGENTS.md, so Claude Code loads it.")
             }
-            (false, true) => format!(
-                "Add @AGENTS.md to CLAUDE.md, so Claude Code loads AGENTS.md, where {id} is kept."
+            (false, Some((file, import))) => format!(
+                "Add {import} to {file}, so Claude Code loads AGENTS.md, where {id} is kept."
             ),
-            (false, false) => format!(
-                "AGENTS.md and CLAUDE.md carry {id} now, so Grace will only save the report and a test."
+            (false, None) => format!(
+                "AGENTS.md carries {id} now, so Grace will only save the report and a test."
             ),
         };
         Ok(FixPlan {
@@ -615,7 +624,9 @@ impl Fixer<'_> {
             decision_text: None,
             expect: Expect {
                 agents_has_rule: true,
-                claude_imports_agents: self.project.join("CLAUDE.md").is_file(),
+                claude_imports_agents: CLAUDE_FILES
+                    .iter()
+                    .any(|(file, _)| self.project.join(file).is_file()),
                 ..Expect::default()
             },
         })

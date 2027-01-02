@@ -249,7 +249,7 @@ Verify each on a real machine before coding its adapter: formats change between 
 - Hooks are recorded as `system`/`stop_hook_summary` entries and `hook_*` attachments (`hookEvent`, `hookName`). A PreToolUse refusal shows only in the call's `tool_result` (`is_error: true`, `PreToolUse:<tool> hook error: <reason>`). The rest of what M2's hook spike found is in §9.
 - Bookkeeping entries (`custom-title`, `last-prompt`, `cost-state`, `queue-operation`, `file-history-*`, …) carry session metadata such as the title.
 - Transcripts include the user's email (`session_context` attachment) and org IDs: redact them on ingest.
-- AGENTS.md is loaded only when no CLAUDE.md applies (2.1.277+). `@AGENTS.md` inside CLAUDE.md imports it.
+- AGENTS.md is loaded only when no CLAUDE.md applies (2.1.277+). `@AGENTS.md` inside CLAUDE.md imports it. `.claude/CLAUDE.md` counts as the project's file too (memory guide, read 2027-01-02); an import starts from its file's folder, so there it's `@../AGENTS.md`.
 - Hooks to use: SessionStart (matchers startup/resume/clear/compact; can add context), PreCompact, PostCompact, UserPromptSubmit, PreToolUse (can deny), PostToolUse, Stop. InstructionsLoaded exists but can't block and has known bugs, so treat it as a hint only.
 - On Windows, hook commands run through Git Bash, in the desktop app too (2.1.334). Write the program's path in double quotes with forward slashes (§9).
 
@@ -343,7 +343,7 @@ Grace renders the rules into a managed block in `AGENTS.md`, so every agent that
 <!-- grace:end -->
 ```
 
-- If a `CLAUDE.md` exists, offer to add `@AGENTS.md` to it so Claude Code also loads the block. Then confirm with the delivery check rather than assuming.
+- If a `CLAUDE.md` exists, offer to add `@AGENTS.md` to it (`@../AGENTS.md` in `.claude/CLAUDE.md`) so Claude Code also loads the block. Not when one of the two files is a link to the other. Then confirm with the delivery check rather than assuming.
 - On first use, Grace imports bullet rules from existing AGENTS.md/CLAUDE.md files, gives them IDs, and shows them for confirmation.
 - **User sees:** the Rules tab. Rules are cards in plain words; "Advanced" reveals the automatic check.
 - CLI: `grace init`, `grace keep add "text" [--pin] [--check ...]`, `grace keep list`, `grace keep sync`, `grace decide "text"`.

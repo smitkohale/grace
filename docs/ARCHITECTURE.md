@@ -98,7 +98,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 **Rules**
 - `keep.rs`: `.grace/keep.toml` holds the rules, their pins and checks, and decisions. It imports bullet rules from AGENTS.md and CLAUDE.md, and writes Grace's block into AGENTS.md between `<!-- grace:begin … -->` and `<!-- grace:end -->`. Hand edits keep their comments and layout (`toml_edit`).
 - `checks.rs`: the four kinds of check (a command, an edit in a folder, text written into a file, a command that must run first), the plain words for each pattern, and Grace's suggestion from a rule's words. `ui/src/lib/checks.ts` mirrors the plain words.
-- `connect.rs`: Connect plans Grace's block in AGENTS.md and the `@AGENTS.md` line in CLAUDE.md.
+- `connect.rs`: Connect plans Grace's block in AGENTS.md and the `@AGENTS.md` line in CLAUDE.md, which can also lie in `.claude/`. When one of the files is a link to the other, the block is enough.
 
 **Proving delivery (M1)**
 - `manifest.rs`: the delivery check (4.2).

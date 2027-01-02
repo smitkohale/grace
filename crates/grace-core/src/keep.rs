@@ -494,7 +494,8 @@ pub fn import_rules(markdown: &str) -> Vec<ImportedRule> {
 /// earlier rule is cleared, so it gets the next free one when saved.
 pub fn suggested_rules(project: &Path) -> Vec<ImportedRule> {
     let mut found: Vec<ImportedRule> = Vec::new();
-    for file in ["AGENTS.md", "CLAUDE.md"] {
+    let claude = CLAUDE_FILES.iter().map(|(file, _)| *file);
+    for file in std::iter::once("AGENTS.md").chain(claude) {
         // Connecting the project says why it can't read one.
         let Ok(Some(text)) = files::instructions(project, file) else {
             continue;
@@ -541,14 +542,26 @@ pub fn create_with(
     Ok(keep)
 }
 
-/// CLAUDE.md with an `@AGENTS.md` import added at the end, so Claude Code also
-/// loads AGENTS.md (it skips AGENTS.md when a CLAUDE.md applies). `None` when
+/// Where Claude Code reads a project's CLAUDE.md, and the line there that
+/// imports AGENTS.md. An import starts from its own file's folder.
+pub(crate) const CLAUDE_FILES: [(&str, &str); 2] = [
+    ("CLAUDE.md", "@AGENTS.md"),
+    (".claude/CLAUDE.md", "@../AGENTS.md"),
+];
+
+/// A CLAUDE.md with the `import` of AGENTS.md added at the end, so Claude Code
+/// also loads that (it skips AGENTS.md when a CLAUDE.md applies). `None` when
 /// the file already imports it.
-pub fn with_agents_import(claude_md: &str) -> Option<String> {
-    if claude_md.contains("@AGENTS.md") {
-        return None;
-    }
-    Some(append_line(claude_md, "@AGENTS.md"))
+pub(crate) fn with_import(claude_md: &str, import: &str) -> Option<String> {
+    (!claude_md.contains(import)).then(|| append_line(claude_md, import))
+}
+
+/// Whether a CLAUDE.md of the project is AGENTS.md itself, one being a link to
+/// the other. Then Claude Code loads it under that name.
+pub(crate) fn claude_is_agents(project: &Path) -> bool {
+    let real = |file: &str| std::fs::canonicalize(project.join(file)).ok();
+    let agents = real("AGENTS.md");
+    agents.is_some() && CLAUDE_FILES.iter().any(|(file, _)| real(file) == agents)
 }
 
 /// `text` with `line` added at the end after a blank line, in the file's own
@@ -995,11 +1008,14 @@ mod tests {
 
     #[test]
     fn adds_the_agents_import_to_claude_md_once() {
-        let plain = with_agents_import("# Notes\n- Small commits.").unwrap();
+        let plain = with_import("# Notes\n- Small commits.", "@AGENTS.md").unwrap();
         assert_eq!(plain, "# Notes\n- Small commits.\n\n@AGENTS.md\n");
-        let windows = with_agents_import("Notes\r\n").unwrap();
+        let windows = with_import("Notes\r\n", "@AGENTS.md").unwrap();
         assert_eq!(windows, "Notes\r\n\r\n@AGENTS.md\r\n");
-        assert_eq!(with_agents_import("See @AGENTS.md for rules.\n"), None);
+        assert_eq!(
+            with_import("See @AGENTS.md for rules.\n", "@AGENTS.md"),
+            None
+        );
     }
 
     #[test]

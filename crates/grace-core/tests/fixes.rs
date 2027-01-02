@@ -212,6 +212,30 @@ fn never_loaded_gets_connected() {
 }
 
 #[test]
+fn never_loaded_is_fixed_in_the_claude_folder_too() {
+    let (mut s, id) = incident_from(
+        "verdict_never_loaded.jsonl",
+        &[("R1", R1, Some(npm(false)))],
+    );
+    for change in grace_core::connect::planned(&s.project).unwrap() {
+        fs::write(&change.path, &change.after).unwrap();
+    }
+    // AGENTS.md has it, and that chat didn't load AGENTS.md.
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
+    assert_eq!(plan.kind, FixKind::Advice);
+    let advice = plan.advice.unwrap();
+    assert!(advice.contains("didn't load AGENTS.md"), "{advice}");
+
+    fs::create_dir_all(s.project.join(".claude")).unwrap();
+    fs::write(s.project.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
+    let plan = fixes::plan(&s.store, &s.hooks, id).unwrap();
+    assert_eq!(plan.kind, FixKind::Connect);
+    assert!(planned_files(&plan).contains(&".claude/CLAUDE.md".into()));
+    assert!(plan.expect.claude_imports_agents);
+    apply_then_undo(&mut s, id);
+}
+
+#[test]
 fn lost_at_a_context_change_gets_pinned_and_resent() {
     let (mut s, id) = incident_from(
         "verdict_lost_compaction.jsonl",
