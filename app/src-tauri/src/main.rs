@@ -461,13 +461,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![api_info, page_theme])
         .build(tauri::generate_context!())
         .expect("Grace couldn't start")
-        .run(|_app, event| {
+        .run(|app, event| {
             // Closing the last window keeps Grace in the tray; Quit really quits.
             if let RunEvent::ExitRequested {
                 code: None, api, ..
-            } = event
+            } = &event
             {
                 api.prevent_exit();
+            }
+            // Windows asked her to end, because it shuts down or an installer
+            // updates or removes her. Tauri then leaves ending the process to
+            // Windows, which gives it half a minute while the installer waits.
+            if cfg!(windows) && matches!(event, RunEvent::Exit) {
+                app.cleanup_before_exit();
+                std::process::exit(0);
             }
         });
 }

@@ -22,6 +22,7 @@ $cli = "$installed\grace.exe"
 $graceHome = "$HOME\.grace"
 $uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Grace'
 $wrong = 0
+$closing = $null
 
 Add-Type @'
 using System;
@@ -146,6 +147,12 @@ function TakeWhatItOffers([int] $seconds = 180) {
             $pages += $page
             $pressed = $page
             $dialog.Press($button.Id)
+            if ($page -match 'Grace is running') {
+                $asked = Get-Date
+                $null = Soon 60 { -not (Graces) }
+                $script:closing = [int]((Get-Date) - $asked).TotalSeconds
+                Write-Host "      She ended after $closing seconds."
+            }
         }
         Start-Sleep -Milliseconds 300
     }
@@ -193,12 +200,16 @@ MadeUp refuses
 Say "Uninstalling her, as Windows' settings do"
 MadeUp more $cli
 MadeUp refuses
+(GracesWindow).Close()
+$null = Soon 10 { -not (GracesWindow) }
 $uninstall = (Get-ItemProperty "HKCU:\$uninstallKey").UninstallString
 Write-Host "      $uninstall"
 Start-Process ($uninstall -replace '"')
 $null = Soon 20 { Setups }
 $pages = TakeWhatItOffers
 Check 'it offers to close her' ($pages -match 'Grace is running')
+# Windows stops a program by force after 30 seconds.
+Check 'she ends when Windows asks her to' ($closing -lt 15)
 $left = @(Get-Process | Where-Object { $_.ProcessName -like 'grace*' })
 Check 'nothing of her still runs' (-not $left) "$($left.ProcessName)"
 Check 'her program is gone' (-not (Test-Path $installed)) "$(Get-ChildItem $installed -ErrorAction Ignore)"
