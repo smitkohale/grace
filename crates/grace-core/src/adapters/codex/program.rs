@@ -303,7 +303,9 @@ fn letter(code: u32) -> char {
 fn hex(kind: char, after: &str) -> (u32, &str) {
     let digits = |text: &str| u32::from_str_radix(text, 16).unwrap_or(u32::MAX);
     if let Some(braced) = after.strip_prefix('{').filter(|_| kind == 'u') {
-        let end = braced.find('}').unwrap_or(0);
+        // Six digits are enough for any letter; a few zeros can come before.
+        let end = braced.bytes().take(16).position(|byte| byte == b'}');
+        let end = end.unwrap_or(0);
         let rest = braced[end..].strip_prefix('}').unwrap_or(braced);
         return (digits(&braced[..end]), rest);
     }
@@ -711,6 +713,15 @@ mod tests {
     fn command(argument: &str) -> Option<String> {
         let input = input(&format!("await tools.exec_command({{cmd: {argument}}});"));
         Some(input?["cmd"].as_str()?.to_string())
+    }
+
+    #[test]
+    fn a_long_line_of_unfinished_letters_takes_no_time() {
+        let started = std::time::Instant::now();
+        let code = "\\u{".repeat(300_000);
+        input(&format!("await tools.exec_command({{cmd: \"{code}\"}});"));
+        assert!(started.elapsed().as_secs() < 3, "{:?}", started.elapsed());
+        assert_eq!(command(r#""\u{6c}\u{000073}""#).as_deref(), Some("ls"));
     }
 
     #[test]
