@@ -7,11 +7,11 @@ use grace_core::claude_settings::{self, HookPlan};
 use grace_core::codex_settings::{self, CodexHooks, HookStates};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
-use grace_core::hook::{self, HookInput, SelfTestResult, codex};
+use grace_core::hook::{self, HookInput, Reply, SelfTestResult, antigravity, codex};
 use grace_core::hooks::Hooks;
 use grace_core::keep::Keep;
 use grace_core::store::Store;
-use grace_core::{ToolId, ask, briefs, changes, listed, paths, safe_stop};
+use grace_core::{ToolId, antigravity_settings, ask, briefs, changes, listed, paths, safe_stop};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,7 @@ pub fn ai(name: &OsStr) -> Option<ToolId> {
     match name.to_str()? {
         "claude-code" => Some(ToolId::ClaudeCode),
         "codex" => Some(ToolId::Codex),
+        "antigravity" => Some(ToolId::Antigravity),
         _ => None,
     }
 }
@@ -29,6 +30,9 @@ pub fn ai(name: &OsStr) -> Option<ToolId> {
 /// Whatever goes wrong, it says nothing, so the call goes ahead; the reason
 /// goes to Grace's hook log.
 pub fn answer(ai: ToolId, event: &OsStr) {
+    if ai == ToolId::Antigravity {
+        return answer_antigravity(event);
+    }
     // Read everything first, so the AI never writes into a closed pipe.
     let mut input = Vec::new();
     let read = io::stdin().read_to_end(&mut input);
@@ -57,6 +61,56 @@ pub fn answer(ai: ToolId, event: &OsStr) {
     }
 }
 
+/// The same for Antigravity, which asks in words of its own: `pre-tool-use` or
+/// `pre-invocation`.
+fn answer_antigravity(event: &OsStr) {
+    let mut input = Vec::new();
+    let read = io::stdin().read_to_end(&mut input);
+    let grace_home = paths::grace_home();
+    let parsed = read
+        .map_err(anyhow::Error::from)
+        .and_then(|_| Ok(serde_json::from_slice(&input)?))
+        .context("Grace couldn't read what Antigravity sent");
+    let reply = match (event.to_str(), parsed) {
+        (Some("pre-tool-use"), Ok(input)) => antigravity::pre_tool_use(&input, &grace_home),
+        (Some("pre-invocation"), Ok(input)) => antigravity::pre_invocation(&input, &grace_home),
+        (_, Err(err)) => {
+            hook::unreadable(ToolId::Antigravity, "PreToolUse", err, &grace_home);
+            Reply::Allow
+        }
+        _ => Reply::Allow,
+    };
+    let _ = writeln!(io::stdout().lock(), "{}", antigravity::reply_json(&reply));
+}
+
+/// Shows Grace's hooks for Antigravity, and with `yes` adds them.
+pub fn add_to_antigravity(yes: bool) -> Result<()> {
+    let env = DiscoveryEnv::from_system();
+    let cli = std::env::current_exe().ok();
+    let hooks = Hooks::new(&env, &Config::load(&env.grace_home)?, cli);
+    let plan = antigravity_settings::plan(&env, &hooks, true)?;
+    let Some(change) = plan.changes.first() else {
+        println!("Grace's hooks are in Antigravity's settings already.");
+        return Ok(());
+    };
+    if !yes {
+        println!("{}\n\nGrace would change {}:\n", plan.summary, change.path);
+        println!("{}", crate::handoff::changed(change));
+        println!("Nothing was changed. Run again with --yes to add them; you can undo it later.");
+        return Ok(());
+    }
+    let (mut store, _) = rules::open_store()?;
+    let made = antigravity_settings::apply(&mut store, &env, &hooks, true)?;
+    for change in &made.changes {
+        let (path, id) = (&change.path, change.id);
+        println!(
+            "{}\nAdded to {path}. Undo with `grace undo {id}`.",
+            plan.summary
+        );
+    }
+    Ok(())
+}
+
 /// Tests Grace's hooks in the AIs that she reads: that each rule with Block on
 /// refuses a sample call, and that a new session gets the project's brief when
 /// it's on. With a `command` it tests only that one, as a hook. `Ok(false)`
@@ -83,11 +137,26 @@ pub fn self_test(project: Option<PathBuf>, command: Vec<String>) -> Result<bool>
                 unsent: states.and_then(HookStates::note_problem),
             });
         }
+        // Hers are in Antigravity's settings only if the person put them there.
+        if let (Some(project), true) = (
+            &with_rules,
+            antigravity_settings::is_on(&env.gemini_home).unwrap_or(false),
+        ) {
+            let home = &env.grace_home;
+            tests.push(Tested {
+                ai: ToolId::Antigravity,
+                blocks: antigravity_settings::self_test(&env.gemini_home, project, home)?,
+                unasked: None,
+                note: None,
+                unsent: None,
+            });
+        }
     } else if let Some(project) = &with_rules {
-        let codex = command.iter().any(|word| word == "codex");
-        let ai = match codex {
-            true => ToolId::Codex,
-            false => ToolId::ClaudeCode,
+        let names = |ai: &str| command.iter().any(|word| word == ai);
+        let ai = match (names("codex"), names("antigravity")) {
+            (true, _) => ToolId::Codex,
+            (_, true) => ToolId::Antigravity,
+            _ => ToolId::ClaudeCode,
         };
         tests.push(Tested {
             ai,
@@ -217,11 +286,13 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
         // would create it, and the uninstaller runs this for people who never
         // opened Grace too.
         let mut files = match env.grace_home.join("grace.db").is_file() {
-            true => settings_files(&rules::open_store()?.0)?,
+            true => settings_files(&rules::open_store()?.0, &env)?,
             false => Vec::new(),
         };
-        if !files.contains(&codex) {
-            files.push(codex);
+        for file in [codex, antigravity_settings::hooks_path(&env.gemini_home)] {
+            if !files.contains(&file) {
+                files.push(file);
+            }
         }
         files
     } else {
@@ -241,8 +312,12 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
                 continue;
             }
         };
-        let ai = its_ai(&path);
-        match safe_stop::settings::without_grace(ai, &current) {
+        let ai = its_ai(&path, &env);
+        let without = match ai {
+            ToolId::Antigravity => antigravity_settings::without_grace_hooks(&current),
+            _ => safe_stop::settings::without_grace(ai, &current),
+        };
+        match without {
             Ok(Some(after)) => planned.push((path, after, ai)),
             Ok(None) => {}
             Err(err) => {
@@ -252,7 +327,7 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
         }
     }
     let mut asking = Vec::new();
-    for ai in [ToolId::ClaudeCode, ToolId::Codex] {
+    for ai in [ToolId::ClaudeCode, ToolId::Codex, ToolId::Antigravity] {
         match ask::is_there(&env, ai) {
             _ if !all => {}
             Ok(true) => asking.push(ai),
@@ -269,7 +344,7 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
     if planned.is_empty() && asking.is_empty() && failed == 0 {
         match all {
             true => println!(
-                "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's, and no AI can ask her."
+                "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's or Antigravity's, and no AI can ask her."
             ),
             false => println!("Grace's hooks aren't in this project's Claude Code settings."),
         }
@@ -345,7 +420,16 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
 }
 
 /// Whose settings a file is.
-fn its_ai(settings: &Path) -> ToolId {
+fn its_ai(settings: &Path, env: &DiscoveryEnv) -> ToolId {
+    // Where they are now is sure. Codex's folder can have any name, also the
+    // one that Antigravity's has.
+    if settings == codex_settings::hooks_path(&env.codex_home) {
+        return ToolId::Codex;
+    }
+    // For where they were once, there's only the name, and it's the same file's.
+    if settings.ends_with(antigravity_settings::hooks_path(Path::new(""))) {
+        return ToolId::Antigravity;
+    }
     match settings.ends_with(codex_settings::hooks_path(Path::new(""))) {
         true => ToolId::Codex,
         false => ToolId::ClaudeCode,
@@ -354,12 +438,12 @@ fn its_ai(settings: &Path) -> ToolId {
 
 /// The settings files with Grace's hooks that she has written to, from her
 /// change history, oldest first. Codex's folder can have been another one.
-fn settings_files(store: &Store) -> Result<Vec<PathBuf>> {
+fn settings_files(store: &Store, env: &DiscoveryEnv) -> Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = Vec::new();
     for change in changes::list(store)?.into_iter().rev() {
         let path = PathBuf::from(&change.path);
-        let is_settings =
-            its_ai(&path) == ToolId::Codex || path.ends_with(".claude/settings.local.json");
+        let is_settings = its_ai(&path, env) != ToolId::ClaudeCode
+            || path.ends_with(".claude/settings.local.json");
         if is_settings && !files.contains(&path) {
             files.push(path);
         }

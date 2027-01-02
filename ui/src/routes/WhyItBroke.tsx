@@ -19,6 +19,7 @@ import {
   type FixPlan,
   type Incident,
   type TimelineItem,
+  type ToolId,
 } from "../lib/api";
 import { relativeTime } from "../lib/time";
 import { isUpToCodex, useHooks } from "../lib/useHooks";
@@ -112,7 +113,7 @@ function Report({ incident }: { incident: Incident }) {
               {incident.breaks.map((item) => (
                 <li key={item.id} className="flex flex-wrap items-baseline gap-x-3">
                   <span className="font-mono text-xs text-muted">
-                    {t.why.breakAt(item.line_no, item.turn)}
+                    {t.why.breakAt(item.line_no, item.turn, row.tool)}
                   </span>
                   {item.matched && <code className="font-mono text-sm">{item.matched}</code>}
                   {item.note && <span className="break-words">{noteOf(item)}</span>}
@@ -138,7 +139,12 @@ function Report({ incident }: { incident: Incident }) {
         <p className="text-muted">{t.why.timelineHelp(row.rule_id, t.toolNames[row.tool])}</p>
         <ol className="mt-3 space-y-2" aria-labelledby={timelineId}>
           {incident.timeline.map((item) => (
-            <TimelineRow key={`${item.kind}-${item.line_no}`} item={item} ruleId={row.rule_id} />
+            <TimelineRow
+              key={`${item.kind}-${item.line_no}`}
+              item={item}
+              ruleId={row.rule_id}
+              tool={row.tool}
+            />
           ))}
         </ol>
       </section>
@@ -155,10 +161,10 @@ function Report({ incident }: { incident: Incident }) {
   );
 }
 
-function TimelineRow({ item, ruleId }: { item: TimelineItem; ruleId: string }) {
+function TimelineRow({ item, ruleId, tool }: { item: TimelineItem; ruleId: string; tool: ToolId }) {
   const at = (
     <span className="ml-auto font-mono text-xs text-muted">
-      {t.why.at(item.line_no, item.turn)}
+      {t.why.at(item.line_no, item.turn, tool)}
     </span>
   );
   if (item.kind === "break") {

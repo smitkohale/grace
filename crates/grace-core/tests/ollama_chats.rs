@@ -281,6 +281,7 @@ fn a_cut_rule_is_told_once_a_chat() {
     let told = keep(3, &chat, &[risk("R1", true), risk("R2", true)]);
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].title, "R2 doesn't reach small:2b");
+    assert!(told[0].page.starts_with("/sessions/"), "{told:?}");
     assert_eq!(keep(4, &chat, &[risk("R1", true), risk("R2", true)]), []);
     // Another chat.
     assert_eq!(keep(5, &["user: z"], &[risk("R1", true)]).len(), 1);
@@ -295,6 +296,7 @@ fn a_cloud_model_waits_until_the_person_answers() {
     assert_eq!(told.len(), 1, "asked once while it waits: {told:?}");
     assert!(told[0].title.contains("big:cloud"), "{told:?}");
     assert!(told[0].body.contains("leave this computer"), "{told:?}");
+    assert_eq!(told[0].page, "/connections");
     assert_eq!(grace.keeper.waiting(), ["big:cloud"]);
 
     let answer = |model: &str, answer: Option<bool>| {

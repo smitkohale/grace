@@ -43,7 +43,7 @@ export const outside: Outside = {
   forget: () => memory.clear(),
   async openTab() {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    // The browser only tells the address of the sites Grace may read.
+    // The press that opened the popup lets it see this one tab. On other sites it stops here.
     if (tab?.id === undefined || !tab.url) return null;
     const { protocol, hostname } = new URL(tab.url);
     const site = protocol === "https:" ? HOSTS[hostname] : undefined;

@@ -168,6 +168,24 @@ describe("Home", () => {
     ]);
   });
 
+  it("names the AIs whose memory goes against your rules", async () => {
+    const maple = { project_id: 7, project: "Maple & Moss" };
+    home({
+      needs_a_look: [
+        { kind: "memory", source: "claude_code", rules: ["R1", "D2"], ...maple },
+        { kind: "memory", source: "claude_mem", rules: ["R1", "R2", "R3", "R4"], ...maple },
+      ],
+    });
+    renderWithQuery(<Home />);
+    const first = await screen.findByRole("link", {
+      name: "Claude Code's memory goes against R1 and D2 in Maple & Moss.",
+    });
+    expect(first).toHaveAttribute("href", "/projects/7");
+    expect(
+      screen.getByText("claude-mem's memory goes against 4 rules in Maple & Moss."),
+    ).toBeInTheDocument();
+  });
+
   it("leaves out the turns when you typed nothing in the last session", async () => {
     const last_session = { ...maple.last_session, turns: 0 };
     home({ cards: [{ ...maple, last_session, last_asked: null }] });

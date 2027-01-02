@@ -58,6 +58,7 @@ header img {
 
 h1,
 h2,
+h3,
 p {
   margin: 0;
 }
@@ -70,8 +71,13 @@ h2 {
   font-size: 1rem;
 }
 
+h3 {
+  font-size: 0.875rem;
+}
+
 main,
 form,
+.about,
 [role="status"],
 [role="alert"] {
   display: flex;
@@ -143,6 +149,12 @@ button {
   background: var(--surface);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.about {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
 
 .bad {

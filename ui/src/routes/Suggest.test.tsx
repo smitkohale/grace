@@ -94,8 +94,18 @@ it("shows both parts on every suggestion, with where the facts are from", async 
   expect(within(first).getByText("no hand-offs yet")).toBeInTheDocument();
   expect(within(first).getByText(/more than 60 days ago/)).toBeInTheDocument();
   expect(within(second).getByText("Not enough yet")).toBeInTheDocument();
+  // From the numbers to the sessions behind them.
+  const behind = within(first).getByRole("link", { name: "See the sessions behind this" });
+  expect(behind).toHaveAttribute("href", "/scoreboard");
+  expect(within(second).queryByRole("link")).toBeNull();
   expect(within(second).getByText("5 GB of memory (my estimate)")).toBeInTheDocument();
   expect(screen.getByText(/3 AIs need more memory than the 8 GB/)).toBeInTheDocument();
+});
+
+it("leads to the Scoreboard before anything is asked", () => {
+  renderWithQuery(<Suggest />);
+  const link = screen.getByRole("link", { name: "See how your AIs have kept your rules" });
+  expect(link).toHaveAttribute("href", "/scoreboard");
 });
 
 it("asks again when a switch changes", async () => {

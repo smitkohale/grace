@@ -8,6 +8,7 @@ mod hook;
 mod left_off;
 mod mcp;
 mod memory;
+mod moment;
 mod output;
 mod pack;
 mod problems;
@@ -15,6 +16,7 @@ mod proxy;
 mod quick_check;
 mod rules;
 mod safe_stop;
+mod scoreboard;
 mod suggest;
 
 use anyhow::{Context, Result};
@@ -142,9 +144,12 @@ enum Command {
     /// What an AI can ask Grace while it works. Claude Code and Codex start
     /// this themselves, once you let them on Connections in the app.
     Mcp {
-        /// claude-code or codex.
+        /// claude-code, codex or antigravity.
         ai: String,
     },
+    /// Find the moment an AI was going to break a rule, by asking the same
+    /// model again. Shows what it would send and cost, then asks you.
+    Moment(moment::Options),
     /// Why a rule broke in a session: the sentence, the verdict, its
     /// confidence and the transcript lines it rests on.
     Why {
@@ -241,6 +246,8 @@ enum Command {
         #[arg(long)]
         no_scan: bool,
     },
+    /// How well each AI kept your rules, counted from your own sessions.
+    Scoreboard(scoreboard::Options),
     /// A project's tasks: each AI session's task list, and yours.
     Tasks {
         #[command(subcommand)]
@@ -289,6 +296,20 @@ enum HookAction {
     /// What Codex runs: pre-tool-use or session-start. Reads Codex's input,
     /// answers on stdout, and always exits 0.
     Codex { event: String },
+    /// What Antigravity runs: pre-tool-use or pre-invocation. Reads
+    /// Antigravity's input, answers on stdout, and always exits 0.
+    Antigravity { event: String },
+    /// Put Grace's hooks into Antigravity's settings, for all your projects.
+    /// Not tried in the real app yet. Shows what would change; --yes changes
+    /// it, and you can undo it later.
+    Add {
+        /// antigravity. The other AIs get theirs with the Block switch.
+        #[arg(value_parser = ["antigravity"])]
+        ai: String,
+        /// Make the change.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Send a sample call for each rule with Block on through the hook, and
     /// check that it's refused; and check that a new session gets where you
     /// left off, when that's on. Exits with 1 when one doesn't work.
@@ -303,7 +324,8 @@ enum HookAction {
     /// Take Grace's hooks out of the project's Claude Code settings. Shows
     /// what would change; --yes changes it, and you can undo it later.
     Remove {
-        /// Every project Grace added its hooks to, and Codex's settings.
+        /// Every project Grace added its hooks to, and Codex's and
+        /// Antigravity's settings.
         #[arg(long, conflicts_with = "project")]
         all: bool,
         /// The project folder (default: this folder).
@@ -448,6 +470,11 @@ fn main() -> ExitCode {
                 hook::answer(ToolId::Codex, event.as_ref());
                 Ok(())
             }
+            HookAction::Antigravity { event } => {
+                hook::answer(ToolId::Antigravity, event.as_ref());
+                Ok(())
+            }
+            HookAction::Add { ai: _, yes } => hook::add_to_antigravity(yes),
             HookAction::SelfTest { .. } => unreachable!("handled above"),
             HookAction::Remove { all, project, yes } => hook::remove(all, project, yes),
         },
@@ -481,6 +508,7 @@ fn main() -> ExitCode {
         } => suggest::run(&job, free, local, json, no_scan),
         Command::Pack(options) => pack::run(options),
         Command::Proxy { action } => proxy::run(action),
+        Command::Scoreboard(options) => scoreboard::run(options),
         Command::Serve {
             port,
             open,
@@ -503,6 +531,7 @@ fn main() -> ExitCode {
                 rules::project_dir(project).and_then(|dir| rules::sync(&dir, yes))
             }
         },
+        Command::Moment(options) => return finished(moment::run(options)),
         Command::Why {
             rule,
             last: _,

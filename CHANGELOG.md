@@ -2,6 +2,35 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
+## Not released yet: Everywhere, Safety, the Scoreboard and Antigravity
+
+Carry your rules to web chats and Ollama, go back when an AI breaks your files, see which AIs kept your rules, and use Antigravity too.
+
+### Added
+
+- **Continue in ChatGPT, Claude or Gemini:** see the text and what was left out, then copy it. **About you,** on Connections, adds a few lines about you to it.
+- **The browser extension** puts that text into the chat box, and saves a chat when you ask. Pair each browser on Connections. It isn't in the Chrome Web Store yet.
+- **Ollama through Grace:** she keeps those chats, names the rules a model doesn't get, and asks before a model on Ollama's own computers is used. Off until you turn it on.
+- **Delete a chat** that Grace keeps.
+- **Memory check:** Grace tells you when an AI's own notes go against your rules, and takes them out with Undo.
+- **Quick check** asks an AI whether it still knows your rules, with the questions and the cost shown first.
+- **Safe stop:** keep a way back in a project. Grace keeps a copy of your files when an AI session starts and before a risky command, shows what would change, and brings them back with Undo. Off until you turn it on. An AI can ask you for it, but only you can go back.
+- **The Scoreboard,** under Suggest an AI: how well each AI kept your rules, with the sessions behind every number.
+- **Antigravity:** Grace can read its chats, from its app, CLI and IDE. She's off for it until you say yes. She checks whether your rules reached it, but it keeps only its last request, so for earlier turns she says "Couldn't check". You can carry on from Antigravity in another AI, and the other way round.
+- **Experimental, not tried in the real app:** blocks in Antigravity, and letting it ask Grace.
+- **Notifications open the page they're about,** on Windows and Linux when you click them, and on every system when you open Grace within five minutes.
+- **CLI:** `grace pack`, `grace proxy ollama`, `grace memory`, `grace quick-check`, `grace safe-stop`, `grace checkpoints` and `grace scoreboard`.
+
+### Changed
+
+- After this update, an older Grace can't open her data any more.
+
+### Fixed
+
+- "From your projects" counted hand-offs that nobody had answered, counted some for the wrong AI, and counted context changes twice in some older Codex chats.
+- A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
+- Passwords in quotes inside a tool call weren't always hidden.
+
 ## Not released yet: Ask Grace and Suggest an AI
 
 Ask Grace about your work on any screen, and see which AI suits a job. It works with no AI at all.

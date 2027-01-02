@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
+import { AboutYou } from "../components/AboutYou";
 import { AiProviders } from "../components/AiProviders";
+import { BrowserPairing } from "../components/BrowserPairing";
+import { OllamaProxy } from "../components/OllamaProxy";
 import { PreviewSwitch } from "../components/PreviewSwitch";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -38,6 +41,9 @@ export function Connections() {
       <Readers />
       <Askers />
       <AiProviders />
+      <AboutYou />
+      <OllamaProxy />
+      <BrowserPairing />
       <Changes />
     </div>
   );

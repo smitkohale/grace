@@ -16,12 +16,24 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 const PLENTY: Duration = Duration::from_secs(30);
 
+/// Hooks have 2 seconds for real. Tests that run one have the computer to
+/// themselves, or they'd measure the git of all the others.
+static COMPUTER: RwLock<()> = RwLock::new(());
+
+#[allow(dead_code)] // Only held.
+enum Turn {
+    Shared(RwLockReadGuard<'static, ()>),
+    Alone(RwLockWriteGuard<'static, ()>),
+}
+
 struct Setup {
+    _turn: Turn,
     f: Fixture,
     folder: PathBuf,
     hooks: Hooks,
@@ -64,6 +76,17 @@ fn project(f: &mut Fixture, name: &str) -> PathBuf {
 }
 
 fn setup() -> Setup {
+    let turn = COMPUTER.read().unwrap_or_else(PoisonError::into_inner);
+    setup_in(Turn::Shared(turn))
+}
+
+/// For a test that runs a hook.
+fn setup_alone() -> Setup {
+    let turn = COMPUTER.write().unwrap_or_else(PoisonError::into_inner);
+    setup_in(Turn::Alone(turn))
+}
+
+fn setup_in(turn: Turn) -> Setup {
     let mut f = Fixture::new();
     let folder = project(&mut f, "Maple & Moss");
     let cli = f.dir.path().join("grace-cli");
@@ -76,7 +99,12 @@ fn setup() -> Setup {
         ais: vec![ToolId::ClaudeCode, ToolId::Codex],
         codex_home,
     };
-    Setup { f, folder, hooks }
+    Setup {
+        _turn: turn,
+        f,
+        folder,
+        hooks,
+    }
 }
 
 impl Setup {
@@ -378,7 +406,7 @@ fn the_uninstaller_takes_these_hooks_out_too() {
 
 #[test]
 fn a_session_that_starts_gets_a_checkpoint_and_old_ones_go() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     s.write("menu.txt", "tea\ncoffee\n");
     s.starts("compact");
@@ -401,7 +429,7 @@ fn a_session_that_starts_gets_a_checkpoint_and_old_ones_go() {
 
 #[test]
 fn a_risky_command_waits_for_its_checkpoint() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     s.write("menu.txt", "only copy\n");
     s.runs("ls");
@@ -415,7 +443,7 @@ fn a_risky_command_waits_for_its_checkpoint() {
 
 #[test]
 fn a_command_goes_ahead_when_the_checkpoint_takes_too_long_and_it_is_noted() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     s.write("menu.txt", "only copy\n");
     let started = Instant::now();
@@ -436,7 +464,7 @@ fn a_command_goes_ahead_when_the_checkpoint_takes_too_long_and_it_is_noted() {
 
 #[test]
 fn a_checkpoint_that_fails_lets_the_command_go_and_is_noted() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     fs::remove_dir_all(s.folder.join(".git")).unwrap();
     s.runs("rm -rf .");
@@ -448,7 +476,7 @@ fn a_checkpoint_that_fails_lets_the_command_go_and_is_noted() {
 
 #[test]
 fn a_project_where_it_is_off_gets_nothing() {
-    let mut s = setup();
+    let mut s = setup_alone();
     let fern = project(&mut s.f, "Fern");
     s.switch(true);
     s.runs_in(&fern, "rm -rf .", PLENTY);
@@ -473,7 +501,7 @@ fn a_project_where_it_is_off_gets_nothing() {
 /// Claude Code works in worktrees inside the project.
 #[test]
 fn a_worktree_inside_the_project_gets_its_own_checkpoints() {
-    let mut s = setup();
+    let mut s = setup_alone();
     s.switch(true);
     let side = s.folder.join(".claude").join("worktrees").join("side");
     git(
@@ -652,6 +680,52 @@ fn an_ai_can_only_ask() {
 }
 
 #[test]
+fn a_request_from_a_worktree_stays_until_something_is_done_there() {
+    let mut s = setup();
+    let on = s.switch(true);
+    let side = s.folder.join(".claude").join("worktrees").join("side");
+    fs::create_dir_all(side.parent().unwrap()).unwrap();
+    git(
+        &s.folder,
+        &["worktree", "add", "-q", "--detach", &side.to_string_lossy()],
+    );
+    ask(&s, &side, "I deleted the menu.");
+    let state = s.state();
+    assert!(state.asked.is_some());
+    let asked_in = state.asked_in.unwrap();
+    assert!(asked_in.ends_with("side"), "{asked_in}");
+
+    // Going back in the project's own folder doesn't mend the worktree.
+    s.write("menu.txt", "mine\n");
+    s.back(&on.checkpoint.unwrap().id);
+    assert!(s.state().asked.is_some());
+    safe_stop::dismiss(s.home(), &s.folder, ms(NOW) + 1).unwrap();
+    assert_eq!((s.state().asked, s.state().asked_in), (None, None));
+}
+
+#[test]
+fn a_project_inside_another_keeps_its_requests_to_itself() {
+    let mut s = setup();
+    s.switch(true);
+    let inner = s.folder.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    let list = s.home().join("safe-stop-projects.txt");
+    let listed = fs::read_to_string(&list).unwrap();
+    fs::write(&list, format!("{listed}{}\n", inner.display())).unwrap();
+
+    ask(&s, &inner, "Stuck in the inner one.");
+    assert_eq!(s.state().asked, None);
+    let waiting = safe_stop::waiting(s.home()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(Path::new(&waiting[0].project), inner);
+
+    ask(&s, &s.folder, "Stuck in the outer one.");
+    safe_stop::dismiss(s.home(), &inner, ms(NOW) + 1).unwrap();
+    assert!(s.state().asked.is_some());
+}
+
+#[test]
 fn an_ai_that_asks_where_it_is_off_is_told_to_stop_all_the_same() {
     let s = setup();
     let said = ask(&s, &s.folder, "Stuck.");
@@ -707,6 +781,44 @@ fn no_database_is_needed() {
         !s.home().join("safe-stop").exists(),
         "nothing until it's on"
     );
+}
+
+// ---- Telling the person ----
+
+#[test]
+fn the_person_hears_about_each_request_once() {
+    let mut s = setup();
+    s.switch(true);
+    assert_eq!(safe_stop::untold(s.home(), &[]).unwrap(), []);
+    ask(&s, &s.folder, "The migration deleted rows.");
+    ask(&s, &s.folder, "Nothing works now.");
+    // Two in a row are one thing to look at, and the newest says it.
+    let row = s.row(&s.folder);
+    let told = safe_stop::untold(s.home(), std::slice::from_ref(&row)).unwrap();
+    assert_eq!(told[0].page, format!("/projects/{}/safe-stop", row.id));
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].title, "Codex asks you for Safe stop");
+    assert_eq!(
+        told[0].body,
+        "Maple & Moss: Codex says “Nothing works now.” Open Grace to look."
+    );
+    assert_eq!(safe_stop::untold(s.home(), &[]).unwrap(), []);
+    // It still waits for them in the app.
+    let waiting = safe_stop::waiting(s.home()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].project, s.folder.to_string_lossy());
+
+    safe_stop::dismiss(s.home(), &s.folder, ms(NOW) + 1).unwrap();
+    assert_eq!(safe_stop::waiting(s.home()).unwrap(), []);
+}
+
+#[test]
+fn a_request_that_was_dealt_with_notifies_nobody() {
+    let mut s = setup();
+    s.switch(true);
+    ask(&s, &s.folder, "Stuck.");
+    safe_stop::dismiss(s.home(), &s.folder, ms(NOW) + 1).unwrap();
+    assert_eq!(safe_stop::untold(s.home(), &[]).unwrap(), []);
 }
 
 /// Its files are still missing after going back to something else.

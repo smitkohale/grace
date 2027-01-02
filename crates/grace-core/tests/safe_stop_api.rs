@@ -92,17 +92,21 @@ fn start(repository: bool) -> Server {
 
 impl Server {
     fn send(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        self.send_to(token, method, &format!("{}{path}", self.at), body)
+    }
+
+    fn send_to(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
         let body = body.to_string();
-        let (at, port, length) = (&self.at, self.port, body.len());
-        write!(
-            stream,
-            "{method} {at}{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}",
-        )
-        .unwrap();
+        let (port, length) = (self.port, body.len());
+        // In one piece: Grace can refuse it and hang up before the rest of it came.
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}",
+        );
+        stream.write_all(request.as_bytes()).unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         let status = response[9..12].parse().unwrap();
@@ -188,6 +192,29 @@ fn a_project_goes_from_off_to_back_and_undone() {
     for path in ["/safe-stop/dismiss", "/safe-stop/settle"] {
         assert_eq!(server.done(path, Value::Null)["on"], true);
     }
+}
+
+/// The way from the notification to the checkpoints goes over Home.
+#[test]
+fn home_names_an_ais_request_until_someone_looks() {
+    let server = start(true);
+    server.done("/safe-stop", json!({ "on": true }));
+    let home = || {
+        let (status, home) = server.send_to("test-token", "GET", "/api/home", &Value::Null);
+        assert_eq!(status, 200, "{home}");
+        home["needs_a_look"].clone()
+    };
+    assert_eq!(home(), json!([]));
+    let (ai, now) = (grace_core::ToolId::Codex, grace_core::timefmt::now_ms());
+    let grace_home = server._f.dir.path().join("grace home");
+    grace_core::safe_stop::ask(&grace_home, ai, &server.folder, None, None, "Stuck.", now);
+    let id: i64 = server.at.rsplit('/').next().unwrap().parse().unwrap();
+    let asked = json!([{
+        "kind": "safe_stop", "project_id": id, "project": "Maple & Moss", "tool": "codex"
+    }]);
+    assert_eq!(home(), asked);
+    server.done("/safe-stop/dismiss", Value::Null);
+    assert_eq!(home(), json!([]));
 }
 
 #[test]

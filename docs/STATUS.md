@@ -1,7 +1,7 @@
 # Status
 
-**Current milestone:** the engine parts of M6 (Everywhere), M7 (Safety) and M8 (Find the moment) are built and joined on `claude/join-m6-m7-m8`, in one pull request to `main` that waits for the maintainer's yes. They have no screens yet ("M6, M7 and M8 progress"). M9's scoreboard engine is being built on a branch of its own, `claude/m9-scoreboard`. Next: that yes, the tries on a real computer (Queue item 12), and the screens. Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2027-01-01. The five branches with M6, M7 and M8's engine parts were joined and reviewed ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Current milestone:** M6 (Everywhere), M7 (Safety) and M9 (the Scoreboard, and Antigravity) have their screens, and M8 (Find the moment) works through the API and `grace moment`. All of it is joined on `claude/join-screens-m8-m9`, in one pull request to `main` that waits for the maintainer's yes ("The second join"). Next: that yes, M8's screen (`docs/plans/m8-screen.md`), clicks on the Mac's notifications, the security review's fixes, and the tries on a real computer (Queue item 12). The engine parts of M6 to M8 are on `main` since 2027-01-01 (pull request 14), and the browser extension's store package since 2027-01-02 (pull request 16). Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
+**Last session:** 2027-01-02. Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -38,6 +38,8 @@
 - **Medium effort for Grace's sessions** (maintainer, 2027-01-01), from now on.
 - **M5's plan approved** (maintainer, 2027-01-01), with every recommended answer (`docs/plans/m5.md`).
 - **M6, M7, M8 and M9's engine parts started side by side** (maintainer, 2027-01-01), each in its own session, ahead of rule R2's usual plan and OK for each milestone. Their plans were written as they were built. The maintainer also approved joining the five branches for M6 to M8 into one pull request. Merging that into `main` needs their own yes.
+- **The finished screens, M8, the Scoreboard and Antigravity joined into one pull request** (maintainer, 2027-01-01, passed on by the planning session). Merging that into `main` needs their own yes. They also confirmed the four choices in `docs/plans/m7-screens.md`. The other plans' choices are still theirs to change.
+- **Linux notifications through `notify-rust`** (maintainer, 2027-01-01): named as a dependency. Tauri's plugin already brings it, so no package is new.
 - **Rust 1.89 is the oldest version that builds Grace** (2027-01-01), up from 1.88, for Safe stop's file locks.
 
 ## Discovery findings (2026-11-27)
@@ -416,10 +418,11 @@ Built test-first on `m5-ask-grace`, a commit or more per task; `docs/plans/m5.md
 - **Not tried for real:** a cloud AI (that needs someone's API key; tests use a stand-in), the Mac and Linux apps by hand, and the release step that makes the Mac installer smaller, which first runs with the next release. It worked in a trial on GitHub.
 - **Found at the end, and fixed:** the installers' own CLI was built before Grace's pages, so `grace serve` from an installed Grace, 0.3.0 included, only says that they aren't built yet. The window was never affected. The pages are built first now, and `scripts/prepare-sidecar.mjs` stops a release without them. Each installer grows by up to 0.8 MB, and the Mac's, which holds two CLIs, by up to 1.6 MB: about 19 MB by my estimate, still within 20.
 - **The model catalog ages:** its facts are from 2027-01-01, and Suggest an AI says so when one is older than 60 days. Read them again before a release.
+- **Rules on narrow windows, fixed after M5:** a rule's text on the Rules tab shrank to a few letters a line at 320 px. It now wraps below the status cubes, and `ui/e2e/accessibility.spec.ts` checks its width with one AI and with several.
 
 ## M6, M7 and M8 progress (2027-01-01)
 
-Built in five sessions side by side, then joined on `claude/join-m6-m7-m8`. Everything works through the API and mostly on the command line. **There are no screens**, so nothing is in the changelog yet.
+Built in five sessions side by side, then joined on `claude/join-m6-m7-m8`, and on `main` since 2027-01-01 (pull request 14). Everything worked through the API and mostly on the command line. The screens came with "The second join" below.
 
 | Part | What works | Plan |
 |---|---|---|
@@ -442,7 +445,36 @@ Built in five sessions side by side, then joined on `claude/join-m6-m7-m8`. Ever
 - **GitHub's first runs on Windows and the Mac** found two more problems in Safe stop, both fixed: undoing going back didn't bring back a name's capitals, and the lock could stay held for a moment, so Grace said that she was busy.
 - **The CLI was too large:** 15.67 MB on Linux, over the limit of 15. Releases are now built for size (`opt-level = "s"`): 11.50 MB. Reading takes about an eighth longer, far from any limit: 100 MB from Claude Code in 0.8 s and from Codex in 1.5 s (limit 10), a hook's own time 6.3 ms at p95 (limit 30), search 16 ms at most (limit 100). With Safe stop on or off, its hook takes 4.3 ms when there's nothing to do. A checkpoint of 10,000 files takes 0.9 s, and going back with 1,000 changed files 1.2 s, syncing included.
 - **Found while checking dependencies:** three new advisories for zbus, Linux only, which `main` has too (the security checklist). None of these branches added a Rust dependency.
-- **The app doesn't notify** about memories yet, and a notification about Ollama opens the app but not the right page.
+
+## The second join (2027-01-02)
+
+Seven finished branches, on `claude/join-screens-m8-m9`. The maintainer said yes to joining them, not to merging them into `main`.
+
+| Part | What people can do now | Plan |
+|---|---|---|
+| Rules tab at 320 px | Read a rule's text in a narrow window | |
+| M7 Memory check, Quick check | See what an AI noted against a rule and take it out; ask an AI whether it still knows the rules | `m7-screens.md` |
+| M7 Safe stop | Switch it on for a project, look at checkpoints, go back, undo | `m7-safe-stop-screens.md` |
+| M6 | Continue in ChatGPT, Claude or Gemini; About you; Ollama through Grace; pair a browser; notifications that open the right page | `m6-screens.md` |
+| M8 Find the moment | `grace moment`, from a problem to its answer. No screen yet, so it isn't in the changelog | `m8-core.md`, `m8-screen.md` |
+| M9 Scoreboard | How well each AI kept the rules, under Suggest an AI | `m9-scoreboard.md`, `m9-scoreboard-screen.md` |
+| M9 Antigravity | Read its chats, check its rules, carry on in it | `m9-antigravity.md` |
+
+- **Database:** Find the moment takes migration 13. Antigravity needs none. A test goes up from 10, from 12 and from nothing, and compares.
+- **Parts that each worked, but not together,** fixed with tests: notifications about memories and Safe stop open their own page; saved web chats and Ollama aren't on the Scoreboard, since Grace doesn't judge them; and where something doesn't work with Antigravity (Safe stop's hooks, memories, Quick check, Find the moment), the page says so.
+- **The pages were looked at** in light, dark and at 320 px, with an Antigravity chat, a memory finding and Safe stop on. They stay calm: one thing that needs a look, and one main button. One problem showed up: when a project's rules couldn't be read, Quick check and the Scoreboard said there were none.
+- **Two fresh reviews** found these, all fixed with tests:
+  - Find the moment would have sent a request nobody had seen, if another program wrote the chat's file again with matching fingerprints between the preview and the search. It now sends only the exact request that was previewed.
+  - Its preview left some secrets readable: in a field called `password`, `data` or `signature`, and in names. They're hidden and counted now.
+  - Recorded cache marks would have cost more than the limit counts. They aren't sent any more.
+  - The Scoreboard could call Antigravity better only because it keeps less on record. A chat with something not on record no longer counts as "every rule arrived". So Antigravity will often say "Not enough yet".
+  - When an AI in a worktree asked for Safe stop, the page led to a checkpoint of the project's own folder. And a project inside another could hide the outer one's request.
+  - Words from a project's rules or from an AI could be a link in a Linux notification.
+  - A double-click on one question about a cloud model could answer the next one.
+  - `grace hook remove --all` missed Codex's hooks in a folder named `config`.
+- **Still open from the reviews:** when an AI worked in a worktree, the page can't go back there yet, and says so. Its checkpoints are kept. Whether `grace safe-stop back` does it there wasn't tried.
+- **The security review of `main`** (`claude/charming-babbage-w7n7we`) has findings of its own. They're fixed in another session, not here.
+- **Checked on Linux:** 1,226 Rust tests, 320 UI tests, 63 end-to-end tests, the extension's own tests and 12 end to end, lint, licenses, and the desktop app's lint. One Rust test, `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, fails for root, which the cloud container runs as. The release CLI is 12.4 MB of 15. Nothing was sent to a real AI provider.
 
 ## Queue
 
@@ -472,33 +504,41 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 10. A model as judge for rules without checks (spec §8.3), left out of M5 with the plan. It would send whole sessions to a model, so it needs its own design first.
 11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 13.9 MB on Linux.
 
-12. Maintainer, together with an agent: try the parts of M6, M7 and M8 on a real computer. Use throwaway projects and chats. Items marked "yes" spend tokens or send something, so they need your yes first.
-    - **Context packs:** paste one into ChatGPT, Claude and Gemini, and look whether its size suits them.
-    - **Ollama proxy,** with a real Ollama:
-      - a long chat with rules in the first message, and one with rules in the system message. Compare Grace's report with `ollama ps`;
-      - a cloud model (yes): nothing may leave before the yes;
-      - whether Ollama searches the web for a local model when a request has a `web_search` tool, which Grace holds from memory of how it works.
-    - **Browser extension,** on the real chatgpt.com, claude.ai and gemini.google.com, signed in, in Chrome or Edge: the 15 minutes of steps in `extension/README.md`. Does it find every message, does a long pack go in whole, and does Ctrl+Z take out only the pack?
-    - **Memory check,** on that computer only (R9):
-      - the name of Claude Code's memory folder for a project with spaces, accents, a worktree and a Windows drive letter;
-      - which of Codex's two folders is there, whether `applies_to` has the whole path, and whether an entry that was taken out comes back;
-      - what claude-mem's `project` holds, and reading its database while it runs;
-      - how many of the findings are right.
-    - **Quick check** (yes), with Claude Code and with Codex:
-      - the original chat's file stays byte for byte the same, no new chat shows up, and the real tokens are close to the estimate;
-      - the copy has what the chat had, and doesn't load the rules again;
-      - on Windows, `claude.cmd` and `codex.cmd` start with the empty argument and the JSON setting intact, and stopping stops what they started;
-      - on a Mac, the app finds `claude` and `codex` although it was opened from the Dock.
-    - **Safe stop,** above all on Windows. GitHub's checks ran its tests there and on a Mac, with made-up input:
-      - going back while a file is open in Word or Excel, or locked by the virus scanner: everything is put back;
-      - paths over 260 letters, a network share, OneDrive, a worktree on another drive, read-only files, and `readme.md` renamed to `README.md`;
-      - `core.autocrlf=true` with files of both kinds;
-      - the first checkpoint of a big project with the virus scanner on. When one takes over 2 seconds, the command goes ahead on time, no `git.exe` stays behind, and the note is there;
-      - the three hooks started by Claude Code and by Codex for real, with a space in the user's name, and no console window flashing up;
-      - whether both know `"async": true`;
-      - `grace safe-stop back` in PowerShell, Command Prompt and Git Bash, which may not count as a terminal;
-      - Undo of the switch, and uninstalling, with Safe stop on in two projects.
-    - **Find the moment** (yes): whether a provider accepts a rebuilt request as it is.
+12. Try everything from M6 to M9 on Windows, easiest first. Use throwaway projects and chats. **(M)** marks what only the maintainer can do: it needs their accounts, their own chats, or a yes because it costs money or sends something. An agent can do the rest on that computer.
+
+    **Look and click**
+    1. Every new page with a screen reader (Narrator), and in the desktop window itself: Quick check, Safe stop, the Scoreboard, Connections, and the text for web chats.
+    2. A notification, clicked with the window open and then closed: does it open the page it's about? Also one about a memory, and one when an AI asks for Safe stop.
+    3. The text for ChatGPT, Claude and Gemini: copy it and paste it there. Does its size suit them? **(M)**
+    4. Pair the browser extension in Chrome or Edge, then the 15 minutes of steps in `extension/README.md` on the real three sites, signed in. Does it find every message, does a long text go in whole, and does Ctrl+Z take out only that? **(M)**
+    5. The Scoreboard with your own chats: do the numbers look right, and does each lead to the right line? **(M)**
+
+    **Memory check** (M, on that computer only, R9)
+    6. Claude Code's memory folder for a project with spaces, accents, a worktree and a Windows drive letter. Which of Codex's two folders is there, whether `applies_to` has the whole path, and whether an entry that was taken out comes back. What claude-mem's `project` holds, and reading its database while it runs. How many findings are right.
+
+    **Safe stop**
+    7. Turn it on, let Claude Code delete a file, go back, then Undo, with the project open in an editor.
+    8. Going back while a file is open in Word or Excel, or locked by the virus scanner: everything is put back.
+    9. The three hooks started by Claude Code and by Codex for real, with a space in the user's name, and no console window flashing up. Whether both know `"async": true`.
+    10. Paths over 260 letters, a network share, OneDrive, a worktree on another drive, read-only files, `readme.md` renamed to `README.md`, and `core.autocrlf=true` with files of both kinds.
+    11. The first checkpoint of a big project with the virus scanner on. When one takes over 2 seconds, the command goes ahead on time, no `git.exe` stays behind, and the note is there.
+    12. `grace safe-stop back` in PowerShell, Command Prompt and Git Bash, which may not count as a terminal. Undo of the switch, and uninstalling, with Safe stop on in two projects.
+
+    **Antigravity**
+    13. Turn it on in Connections. Do the chats, projects, times and first requests look right? Are helper chats missing, as they should be? Keep a chat busy while Grace scans: nothing should go wrong in either. **(M)**
+    14. A small made-up project with an `AGENTS.md` and two rules, and one chat: the Rules tab should say that both arrived. Look at how the rules stand in the request. Then ask for something a rule forbids: does Why it broke name the right step? **(M)**
+    15. Turn on the hook with Fix it or `grace hook add antigravity`, in the app and in `agy`. Does it refuse a blocked command? Does the note show up in a new chat, once? Is `{}` accepted as an answer? **(M)**
+    16. Let Antigravity ask Grace: does `grace mcp antigravity` start in the project's folder? And **Continue in Antigravity**, with the note pasted by hand: does the page say what arrived? **(M)**
+
+    **Ollama through Grace,** with a real Ollama
+    17. A long chat with rules in the first message, and one with rules in the system message. Compare Grace's report with `ollama ps`.
+    18. A cloud model: nothing may leave before the yes. Does Ollama search the web for a local model when a request has a `web_search` tool? **(M, yes)**
+
+    **These cost something**
+    19. A Quick check with Claude Code and one with Codex. The first chat's file stays byte for byte the same, no new chat shows up, and the real tokens are close to the estimate. The copy has what the chat had, and doesn't load the rules again. `claude.cmd` and `codex.cmd` start with the empty argument and the JSON setting intact, and Stop ends what they started. **(M, yes)**
+    20. Find the moment, once, as `docs/plans/m8-core.md` says under "Trying it once for real": does Anthropic take a rebuilt request at all? It sends a whole chat, unredacted. **(M, yes)**
+
+    On a Mac, later: does the app find `claude` and `codex` although it was opened from the Dock, and is `~/.gemini` right for Antigravity?
 
 **Before the public beta (after M9)**
 - Website (Astro on GitHub Pages): an OS-detecting download button, the unsigned-installer steps, a privacy page.
@@ -552,15 +592,18 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 - M3 Where you left off: built (`docs/plans/m3.md`).
 - M4 Hand-off (Codex, "Continue in…"): built (`docs/plans/m4.md`); closes with Queue item 9.
 - M5 Ask Grace and Suggest an AI: built (`docs/plans/m5.md`), on `main` since 2027-01-01.
-- M6 Everywhere, M7 Safety, M8 Find the moment: the engine parts are built and joined, in a pull request. Left: their screens, Find the moment's connection to the AIs, and Queue item 12.
-- M9 Scoreboard: its engine is being built on `claude/m9-scoreboard`. Support for more AI tools is still to come.
+- M6 Everywhere and M7 Safety: built with their screens ("The second join"); they close with Queue item 12.
+- M8 Find the moment: works as `grace moment`. Left: its screen, and one real request.
+- M9 Scoreboard and Antigravity: built; they close with Queue item 12. Cursor is still to come.
 - Then the public beta and the launch.
 
 To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`.
 
 ## Open questions
 
-- M7's screens: the four questions in `docs/plans/m7-screens.md`.
+- M8's screen: the four questions in `docs/plans/m8-screen.md`.
+- The Scoreboard: should it have a place of its own in the sidebar, and should "Side by side" name a difference at all? And should Grace store an AI's version on each event the next time the parser's version goes up?
+- Antigravity: how rules look when they arrive, and what a compaction in an ordinary long chat looks like.
 - Safe stop's limits: are 2 seconds, 50 checkpoints, 7 and 30 days, and 100 MB right?
 - Should Grace supply a free AI key of her own, with a limit, for certain users? Not decided on 2027-01-01, so nothing is built for it. In M5 each person connects their own key.
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)

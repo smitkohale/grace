@@ -27,6 +27,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       addRule: vi.fn(),
       overview: vi.fn(),
       tasks: vi.fn(),
+      memory: vi.fn(async () => ({ findings: [], unread: [] })),
+      quickNow: vi.fn(async () => ({ now: null, offer: null })),
       startScan: vi.fn(async () => ({ started: true })),
       scanStatus: vi.fn(async () => ({
         running: false,
@@ -382,6 +384,7 @@ describe("Project page, tabs", () => {
       { name: "Overview", href: "/projects/1/overview", current: null },
       { name: "Rules", href: "/projects/1", current: "page" },
       { name: "Tasks", href: "/projects/1/tasks", current: null },
+      { name: "Safe stop", href: "/projects/1/safe-stop", current: null },
     ]);
     await waitFor(() => expect(document.title).toBe("Maple & Moss: Rules · Grace"));
   });

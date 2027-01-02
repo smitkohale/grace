@@ -7,7 +7,7 @@ use grace_core::store::SessionRow;
 use grace_core::tasks::TaskList;
 use grace_core::timefmt::{self, relative_time};
 use grace_core::verdict::{Citation, Confidence};
-use grace_core::{TaskStatus, truncate_chars};
+use grace_core::{TaskStatus, evidence, truncate_chars};
 
 fn count(n: u32, noun: &str) -> String {
     if n == 1 {
@@ -138,6 +138,14 @@ pub fn why(detail: &IncidentDetail) -> String {
     out
 }
 
+pub(crate) fn confidence(confidence: Confidence) -> &'static str {
+    match confidence {
+        Confidence::High => "High",
+        Confidence::Medium => "Medium",
+        Confidence::Low => "Low",
+    }
+}
+
 fn break_report(one: &BreakRow) -> String {
     let verdict = &one.verdict;
     let mut out = format!("{}\n\n", verdict.sentence);
@@ -149,11 +157,7 @@ fn break_report(one: &BreakRow) -> String {
         verdict.label(),
         verdict.full_explanation()
     );
-    let confidence = match verdict.confidence {
-        Confidence::High => "High",
-        Confidence::Medium => "Medium",
-        Confidence::Low => "Low",
-    };
+    let confidence = confidence(verdict.confidence);
     out += &format!(
         "Confidence: {confidence}. {}\n",
         verdict.confidence_reasons.join(" ")
@@ -166,10 +170,14 @@ fn break_report(one: &BreakRow) -> String {
 }
 
 /// `What: file, session ID, line N, turn T`.
-fn cite(citation: &Citation) -> String {
+pub(crate) fn cite(citation: &Citation) -> String {
     let place = format!(
-        "{}: {}, session {}, line {}",
-        citation.what, citation.file, citation.session_id, citation.line
+        "{}: {}, session {}, {} {}",
+        citation.what,
+        citation.file,
+        citation.session_id,
+        evidence::place_in(&citation.file),
+        citation.line
     );
     match citation.turn {
         Some(turn) => format!("{place}, turn {turn}"),
@@ -196,13 +204,13 @@ pub fn resume(card: &Card, now_ms: i64) -> String {
     // Where an item came from: its line, and its session when that isn't
     // the last one.
     let place = |at: &Cite| {
-        let session = match at.session_ref == session.session_ref {
-            true => String::new(),
-            false => "another session, ".into(),
+        let (session, place) = match at.session_ref == session.session_ref {
+            true => ("", session.tool.place()),
+            false => ("another session, ", "line"),
         };
         match at.turn {
-            Some(turn) => format!("{session}line {}, turn {turn}", at.line_no),
-            None => format!("{session}line {}", at.line_no),
+            Some(turn) => format!("{session}{place} {}, turn {turn}", at.line_no),
+            None => format!("{session}{place} {}", at.line_no),
         }
     };
     let more = |shown: usize, total: usize| match total.saturating_sub(shown) {
@@ -332,9 +340,10 @@ pub fn tasks(project: &str, list: &TaskList, now_ms: i64) -> String {
             session.session_id
         );
         for task in &session.tasks {
+            let place = format!("{} {}", session.tool.place(), task.at.line_no);
             let place = match task.at.turn {
-                Some(turn) => format!("line {}, turn {turn}", task.at.line_no),
-                None => format!("line {}", task.at.line_no),
+                Some(turn) => format!("{place}, turn {turn}"),
+                None => place,
             };
             out += &match task.status {
                 TaskStatus::InProgress => format!("    [>] {} (in progress, {place})\n", task.text),

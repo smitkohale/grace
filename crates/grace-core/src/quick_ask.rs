@@ -24,6 +24,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -58,6 +59,20 @@ pub struct Chat {
     pub title: Option<String>,
 }
 
+/// Stops a check that's being asked, from another thread.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// A check that waits for a yes.
 #[derive(Debug, Clone, Serialize)]
 pub struct Ready {
@@ -69,6 +84,21 @@ pub struct Ready {
     pub token: String,
     #[serde(skip)]
     program: Program,
+}
+
+impl Ready {
+    /// Stops it once it's asked.
+    pub fn stop(&self) -> Stop {
+        self.program.stop.clone()
+    }
+}
+
+/// A chat that was compacted, and not checked since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Offer {
+    pub ai: ToolId,
+    pub session: Chat,
+    pub compacted_at: String,
 }
 
 /// A check that was asked.
@@ -364,6 +394,40 @@ pub fn recent(store: &Store, project: &ProjectRow) -> Result<Vec<Earlier>> {
     Ok(checks)
 }
 
+/// Whether the project's latest chat was compacted and not checked since:
+/// the moment a check is worth its cost. Starts nothing.
+pub fn offer(store: &Store, config: &Config, project: &ProjectRow) -> Result<Option<Offer>> {
+    let Some(chat) = chat(store, config, project, &Wanted::default())? else {
+        return Ok(None);
+    };
+    let compacted_at: Option<String> = store.conn().query_row(
+        "SELECT max(ts) FROM boundaries WHERE session_ref = ?1 AND kind = 'compaction'",
+        [chat.id],
+        |row| row.get(0),
+    )?;
+    let Some(compacted_at) = compacted_at else {
+        return Ok(None);
+    };
+    let checked_at: Option<String> = store.conn().query_row(
+        "SELECT max(asked_at) FROM quick_checks WHERE project_path = ?1 AND session_id = ?2",
+        params![project.path, chat.session_id],
+        |row| row.get(0),
+    )?;
+    let at = |ts: &String| timefmt::parse_rfc3339_ms(ts);
+    if checked_at.as_ref().and_then(at) >= at(&compacted_at) {
+        return Ok(None);
+    }
+    Ok(Some(Offer {
+        ai: chat.tool,
+        session: Chat {
+            id: chat.id,
+            session_id: chat.session_id,
+            title: chat.title,
+        },
+        compacted_at,
+    }))
+}
+
 // The AIs' own commands.
 
 /// An AI's command, which asks in a session of its own.
@@ -375,6 +439,7 @@ pub struct Program {
     folder: PathBuf,
     /// How long it gets to answer. Then it's stopped.
     pub limit: Duration,
+    pub stop: Stop,
 }
 
 /// The command that asks `ai` in `folder`: in a copy of the chat `session`,
@@ -425,6 +490,7 @@ pub fn program(
         args: args.into_iter().map(String::from).collect(),
         folder: folder.to_path_buf(),
         limit: LIMIT,
+        stop: Stop::default(),
     })
 }
 
@@ -444,7 +510,10 @@ impl Asker for Program {
             // One that stopped already says why itself.
             let _ = stdin.write_all(prompt.as_bytes());
         }
-        let Some(status) = wait(&mut child, self.limit)? else {
+        let Some(status) = wait(&mut child, self.limit, &self.stop)? else {
+            if self.stop.stopped() {
+                bail!("you stopped it");
+            }
             bail!(
                 "it took too long, so Grace stopped it after {} seconds",
                 self.limit.as_secs()
@@ -494,14 +563,14 @@ impl Listener {
     }
 }
 
-/// Waits until the program is done. `None` when it took longer than `limit`,
-/// and was stopped.
-fn wait(child: &mut Child, limit: Duration) -> Result<Option<ExitStatus>> {
+/// Waits until the program is done. `None` when it was stopped: by the person,
+/// or because it took longer than `limit`.
+fn wait(child: &mut Child, limit: Duration, stopped: &Stop) -> Result<Option<ExitStatus>> {
     let deadline = Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(Some(status)),
-            Ok(None) if Instant::now() < deadline => {
+            Ok(None) if Instant::now() < deadline && !stopped.stopped() => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             late => {

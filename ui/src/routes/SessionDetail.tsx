@@ -20,6 +20,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { BOUNDARY_ICON } from "../components/boundaryIcons";
 import { FlagTurn } from "../components/FlagTurn";
+import { KeptChat } from "../components/KeptChat";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
@@ -151,6 +152,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
               <p className="mt-1 font-mono text-xs break-all">{session.source_file}</p>
             </details>
           </header>
+          <KeptChat session={session} />
 
           <section className="mt-8" aria-labelledby="context-changes">
             <h2 id="context-changes" className="font-display text-lg font-semibold">
@@ -181,7 +183,8 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
                         </Link>
                       )}
                       <span className="ml-auto font-mono text-xs text-muted">
-                        {dateTime(boundary.timestamp)} · {t.detail.line(boundary.line_no)}
+                        {dateTime(boundary.timestamp)} ·{" "}
+                        {t.detail.line(boundary.line_no, session.tool)}
                       </span>
                     </Card>
                   </li>
@@ -196,7 +199,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
             </h2>
             {line !== undefined && (
               <p className="flex flex-wrap gap-x-3">
-                <span className="text-muted">{t.detail.fromLine(line)}</span>
+                <span className="text-muted">{t.detail.fromLine(line, session.tool)}</span>
                 <Link href={`/sessions/${id}`} className="text-teal-strong underline">
                   {t.detail.fromStart}
                 </Link>
@@ -226,7 +229,7 @@ export function SessionDetail({ id, line }: { id: number; line?: number }) {
                       <span className="min-w-0 flex-1 break-words">{event.summary}</span>
                       <span className="shrink-0 font-mono text-xs text-muted">
                         {event.turn !== null && `${t.detail.turn(event.turn)} · `}
-                        {t.detail.line(event.line_no)}
+                        {t.detail.line(event.line_no, session.tool)}
                       </span>
                       {event.turn !== null &&
                         turnStarts.get(event.turn) === event.seq &&

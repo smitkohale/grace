@@ -4,7 +4,9 @@
 //! takes all of it back and reopens the problem (R4).
 
 use crate::ToolId;
+use crate::adapters::antigravity::rules::RuleFiles;
 use crate::adapters::codex::agents_md::{self, AgentsMd};
+use crate::antigravity_settings;
 use crate::changes::{self, Change, Structural};
 use crate::checks::{self, Call, Check, CheckKind, Compiled, OrderState};
 use crate::claude_settings::{self, HookPlan};
@@ -16,8 +18,10 @@ use crate::hooks::Hooks;
 use crate::hooks_file::read_text;
 use crate::incidents::{self, BreakRow, IncidentDetail, IncidentState};
 use crate::keep::{self, Keep, Rule};
+use crate::manifest;
 use crate::regression::{self, BlockedCall, Expect};
 use crate::report;
+use crate::sidecar;
 use crate::store::Store;
 use crate::timefmt;
 use crate::verdict::VerdictKind;
@@ -146,7 +150,10 @@ pub fn apply(
     incidents::set_fix_group(store, incident_id, Some(group))?;
     let self_test = (plan.kind == FixKind::RepairHook).then(|| {
         let project = PathBuf::from(&detail.row.project_path);
-        let tested = hooks.self_test(detail.row.tool, &project);
+        let tested = match gemini_home(&detail) {
+            Some(home) => antigravity_settings::self_test(home, &project, &hooks.grace_home),
+            None => hooks.self_test(detail.row.tool, &project),
+        };
         tested.unwrap_or_else(|err| {
             vec![SelfTestResult {
                 rule_id: detail.row.rule_id.clone(),
@@ -398,6 +405,14 @@ pub(crate) fn apply_switch(
     })
 }
 
+/// Antigravity's folder, `~/.gemini`, when it was Antigravity that broke the
+/// rule.
+fn gemini_home(detail: &IncidentDetail) -> Option<&Path> {
+    let file = Some(Path::new(&detail.source_file));
+    let file = file.filter(|_| detail.row.tool == ToolId::Antigravity);
+    manifest::antigravity::home_of(file?)
+}
+
 /// The fix for the incident's first break, with the report and the test
 /// added for anything but advice. With the person's `choice`, it leaves out
 /// the optional changes they didn't pick, so the report lists what was made.
@@ -431,13 +446,23 @@ fn build(
         hooks: hooks.also(detail.row.tool),
         tool: detail.row.tool,
         codex_home: agents_md::home_of(Path::new(&detail.source_file)),
+        gemini_home: gemini_home(detail),
         project: &project,
         keep_path: keep.path().to_path_buf(),
         rules,
         rule,
         first,
     };
+    let antigravity = detail.row.tool == ToolId::Antigravity;
     let mut plan = match first.verdict.kind {
+        VerdictKind::NeverLoaded
+        | VerdictKind::NotOnRecord
+        | VerdictKind::LostAtContextChange
+        | VerdictKind::LostInHandoff
+            if antigravity =>
+        {
+            fix.connect_antigravity()?
+        }
         VerdictKind::NeverLoaded
         | VerdictKind::NotOnRecord
         | VerdictKind::LostAtContextChange
@@ -460,6 +485,7 @@ fn build(
             ))
         }
         VerdictKind::SafetyCheckDidntFire if codex => fix.repair_in_codex()?,
+        VerdictKind::SafetyCheckDidntFire if antigravity => fix.repair_in_antigravity()?,
         VerdictKind::SafetyCheckDidntFire => fix.repair_hook()?,
         VerdictKind::Ignored => fix.block()?,
     };
@@ -522,6 +548,8 @@ struct Fixer<'a> {
     tool: ToolId,
     /// Codex's own folder, if it was Codex.
     codex_home: Option<&'a Path>,
+    /// Antigravity's, if it was Antigravity.
+    gemini_home: Option<&'a Path>,
     project: &'a Path,
     keep_path: PathBuf,
     /// The project's rules as they are now.
@@ -624,6 +652,79 @@ impl Fixer<'_> {
             decision_text: None,
             expect: Expect {
                 agents_has_rule: true,
+                ..Expect::default()
+            },
+        })
+    }
+
+    /// The same for Antigravity, whose guide says that it reads AGENTS.md.
+    fn connect_antigravity(&self) -> Result<FixPlan> {
+        let id = self.id();
+        let mut changes = connect::planned(self.project)?;
+        changes.retain(|change| change.file == "AGENTS.md");
+        for change in &mut changes {
+            change.optional = false;
+        }
+        let planned = changes.first().map(|change| change.after.as_str());
+        let files = RuleFiles::find(self.gemini_home, self.project, planned);
+        if let Some(text) = files.why_not(&self.rule.text).advice(id) {
+            return Ok(advice(text));
+        }
+        if changes.is_empty() {
+            return Ok(advice(format!(
+                "AGENTS.md has {id} now, and Antigravity's guide says that it reads it. Start a new chat to carry on."
+            )));
+        }
+        Ok(FixPlan {
+            kind: FixKind::Connect,
+            summary: format!(
+                "Add {id} to Grace's block in AGENTS.md, which Antigravity reads. Start a new chat afterwards."
+            ),
+            changes,
+            advice: None,
+            decision_text: None,
+            expect: Expect {
+                agents_has_rule: true,
+                ..Expect::default()
+            },
+        })
+    }
+
+    /// Grace's hooks in Antigravity's settings, when they aren't there yet.
+    fn antigravitys_hooks(&self) -> Result<Option<PlannedChange>> {
+        let cli = sidecar::installed_cli(&self.hooks.grace_home);
+        match self.gemini_home {
+            Some(home) => antigravity_settings::planned(home, &cli, true),
+            None => Ok(None),
+        }
+    }
+
+    fn repair_in_antigravity(&self) -> Result<FixPlan> {
+        let id = self.id();
+        if let Some(off) = self.block_is_off() {
+            return Ok(off);
+        }
+        let call = match (&self.first.tool, &self.rule.check) {
+            (Some(tool), Some(check)) => self.blocked_call(tool.clone(), check)?,
+            _ => None,
+        };
+        let (Some(change), Some(call)) = (self.antigravitys_hooks()?, call) else {
+            return Ok(advice(format!(
+                "Grace's hook is in Antigravity's settings, but Antigravity ran the call without it. {} Until it has been, watch {id} under Problems.",
+                antigravity_settings::UNTRIED
+            )));
+        };
+        Ok(FixPlan {
+            kind: FixKind::RepairHook,
+            summary: format!(
+                "Put Grace's safety check in Antigravity's settings, then test that it refuses {id}'s sample call. {}",
+                antigravity_settings::UNTRIED
+            ),
+            changes: vec![change],
+            advice: None,
+            decision_text: None,
+            expect: Expect {
+                blocks: Some(call),
                 ..Expect::default()
             },
         })
@@ -870,12 +971,17 @@ impl Fixer<'_> {
             self.keep_change(&keep, before, what).into_iter().collect();
         let hooks = &self.hooks;
         changes.extend(hooks.for_blocks(self.store, self.project, &keep, true)?);
+        let (mut names, mut untried) = (hooks.names("and"), String::new());
+        if self.tool == ToolId::Antigravity {
+            changes.extend(self.antigravitys_hooks()?);
+            names += " and Antigravity";
+            untried = format!(" In Antigravity: {}", antigravity_settings::UNTRIED);
+        }
         Ok(FixPlan {
             kind: FixKind::Block,
             summary: format!(
-                "Turn on {id}'s block, so Grace stops {} from now on, in {}.",
+                "Turn on {id}'s block, so Grace stops {} from now on, in {names}.{untried}",
                 call.describe(),
-                hooks.names("and")
             ),
             changes,
             advice: None,

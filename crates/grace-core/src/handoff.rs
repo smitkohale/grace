@@ -4,6 +4,7 @@
 //! off. Its last line is a mark, and that's how Grace knows the chat when she
 //! reads it.
 
+use crate::adapters::antigravity::rules::RuleFiles;
 use crate::adapters::codex::agents_md::{self, AgentsMd};
 use crate::adapters::codex::context;
 use crate::connect::{self, PlannedChange};
@@ -191,9 +192,9 @@ fn prepare(
     to: ToolId,
     from: Option<ToolId>,
 ) -> Result<(Card, Plan)> {
-    if !matches!(to, ToolId::ClaudeCode | ToolId::Codex) {
+    if !matches!(to, ToolId::ClaudeCode | ToolId::Codex | ToolId::Antigravity) {
         bail!(
-            "Grace can't carry on in {} yet, only in Claude Code or Codex.",
+            "Grace can't carry on in {} yet, only in Claude Code, Codex or Antigravity.",
             to.display_name()
         );
     }
@@ -250,8 +251,8 @@ fn bring_along(
         Ok(changes) => changes,
         Err(err) => return (Vec::new(), Some(err.to_string())),
     };
-    // CLAUDE.md is no use to Codex.
-    changes.retain(|change| to != ToolId::Codex || change.file == "AGENTS.md");
+    // CLAUDE.md is no use to the others.
+    changes.retain(|change| to == ToolId::ClaudeCode || change.file == "AGENTS.md");
     for change in &mut changes {
         change.optional = false;
     }
@@ -291,6 +292,7 @@ fn carried(folder: &Path, loaded: &Loaded) -> Result<(Vec<Carried>, Vec<Carried>
 enum Loaded {
     ClaudeCode(Vec<String>),
     Codex(AgentsMd),
+    Antigravity(RuleFiles),
 }
 
 impl Loaded {
@@ -304,6 +306,11 @@ impl Loaded {
             let agents = planned("AGENTS.md");
             let files = AgentsMd::find(Some(&env.codex_home), folder, agents.as_deref());
             return Loaded::Codex(files);
+        }
+        if to == ToolId::Antigravity {
+            let agents = planned("AGENTS.md");
+            let files = RuleFiles::find(Some(&env.gemini_home), folder, agents.as_deref());
+            return Loaded::Antigravity(files);
         }
         let file =
             |name: &str| planned(name).or_else(|| fs::read_to_string(folder.join(name)).ok());
@@ -321,13 +328,19 @@ impl Loaded {
                 .iter()
                 .any(|file| manifest::holds_rule(&one.text, file)),
             Loaded::Codex(files) => files.loads(&one.text),
+            Loaded::Antigravity(files) => files.loads(&one.text),
         }
     }
 
     /// What keeps these out, and what the person can do about it.
     fn advice(&self, kept_out: &[&Carried]) -> Option<String> {
-        let Loaded::Codex(files) = self else {
-            return None;
+        let files = match self {
+            Loaded::ClaudeCode(_) => return None,
+            Loaded::Codex(files) => files,
+            Loaded::Antigravity(files) => {
+                let mut kept_out = kept_out.iter();
+                return kept_out.find_map(|one| files.why_not(&one.text).advice(&one.id));
+            }
         };
         let why = |one: &Carried| files.why_not(&one.text, false);
         let (first, rest) = kept_out.split_first()?;
@@ -558,6 +571,8 @@ struct Absence {
     /// What Codex loads in the folder, by its files as they are now, and
     /// whether it did load some.
     codex: Option<(AgentsMd, bool)>,
+    /// What Antigravity loads there.
+    antigravity: Option<RuleFiles>,
     absent: Absent,
     /// Why part of what the model received isn't on record.
     missing: Option<String>,
@@ -579,6 +594,12 @@ impl Absence {
             let files = AgentsMd::find(agents_md::home_of(&file), folder, None);
             codex = Some((files, loaded));
         }
+        let mut antigravity = None;
+        if tool == ToolId::Antigravity {
+            let file = evidence::source_file(store, session_ref)?;
+            let home = manifest::antigravity::home_of(&file);
+            antigravity = Some(RuleFiles::find(home, folder, None));
+        }
         let loaded = |name: &str| match &codex {
             Some((_, loaded)) => *loaded && name == "AGENTS.md",
             None => check.files_loaded.iter().any(|file| file == name),
@@ -586,6 +607,7 @@ impl Absence {
         Ok(Absence {
             absent: Absent::of(loaded, folder),
             codex,
+            antigravity,
             missing: check.missing.clone(),
         })
     }
@@ -593,7 +615,9 @@ impl Absence {
     fn why(&self, one: &Carried, status: Status) -> Option<String> {
         let codex = self.codex.as_ref();
         let codex = codex.and_then(|(files, loaded)| files.why_not(&one.text, *loaded));
+        let antigravity = self.antigravity.as_ref().filter(|_| status == Status::Lost);
         let mut because = match (status, codex) {
+            _ if antigravity.is_some() => antigravity?.why_not(&one.text).because(&one.id),
             (Status::Reached | Status::Changed, _) | (Status::CutShort, None) => return None,
             (Status::NotOnRecord, _) => return self.missing.clone(),
             (_, Some(why)) => why.because(&one.id),
