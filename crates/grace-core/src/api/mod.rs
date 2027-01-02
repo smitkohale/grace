@@ -149,7 +149,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         scan: Mutex::new(ScanJob::default()),
         answers: chat::Answers::default(),
         checks: quick_check::Checks::default(),
-        searches: moment::Searches::default(),
+        searches: moment::Searches::new(&beside),
     });
     beside::start(&state);
     Router::new()

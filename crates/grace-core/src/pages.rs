@@ -22,6 +22,10 @@ pub fn session(id: i64) -> String {
     format!("/sessions/{id}")
 }
 
+pub fn moment(problem: i64) -> String {
+    format!("/problems/{problem}/moment")
+}
+
 /// Where the one notification for these leads: to the problem when there's
 /// one, or else to the list of them.
 pub fn problems(new: &[NewIncident]) -> String {
@@ -63,6 +67,8 @@ mod tests {
             assert_eq!(page.replace('1', route.rsplit('/').next().unwrap()), route);
         }
         assert!(app.contains("path=\"/problems/:id\""));
+        assert_eq!(moment(1), "/problems/1/moment");
+        assert!(app.contains("path=\"/problems/:id/moment\""));
         assert_eq!(safe_stop(1), "/projects/1/safe-stop");
         assert!(app.contains("path=\"/projects/:id/safe-stop\""));
     }

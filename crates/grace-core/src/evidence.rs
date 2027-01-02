@@ -551,8 +551,20 @@ fn read_line_at(path: &std::path::Path, offset: u64) -> Result<String> {
 /// the end are left out.
 pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMap<u64, String>> {
     let mut found = HashMap::new();
+    each_line(path, wanted, |line_no, text| {
+        found.insert(line_no, text.to_string());
+    })?;
+    Ok(found)
+}
+
+/// Hands over the transcript's lines with these numbers, one after the other.
+pub(crate) fn each_line(
+    path: &std::path::Path,
+    wanted: &BTreeSet<u64>,
+    mut each: impl FnMut(u64, &str),
+) -> Result<()> {
     let Some(&last) = wanted.last() else {
-        return Ok(found);
+        return Ok(());
     };
     if is_antigravitys(path) {
         let chat = chat::shared(path)?;
@@ -563,10 +575,10 @@ pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMa
             let sent = request.as_ref().filter(|sent| sent.steps.contains(&step));
             if let Some(read) = chat.step(step) {
                 let entry = json!({ "antigravity": read, "sent": sent.map(|sent| sent.text()) });
-                found.insert(step, entry.to_string());
+                each(step, &entry.to_string());
             }
         }
-        return Ok(found);
+        return Ok(());
     }
     let mut reader = BufReader::with_capacity(
         256 * 1024,
@@ -579,10 +591,10 @@ pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMa
             break;
         }
         if wanted.contains(&line_no) {
-            found.insert(line_no, String::from_utf8_lossy(&buf).trim().to_string());
+            each(line_no, String::from_utf8_lossy(&buf).trim());
         }
     }
-    Ok(found)
+    Ok(())
 }
 
 /// What a transcript line says, as plain text for the evidence view: a

@@ -38,6 +38,7 @@ fn start_with(settings: &str) -> Grace {
         proxy,
         extension: served::free(),
         tell: Arc::new(move |notice| tells.lock().unwrap().push(notice)),
+        ..Beside::default()
     };
     let port = served::serve(move || api::router_with(options, beside));
     let server = Server {

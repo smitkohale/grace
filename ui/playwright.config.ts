@@ -19,7 +19,7 @@ export default defineConfig({
   // before it, then the hand-off, because Codex is on this computer from then on, and
   // Ask Grace late, because it starts a stand-in Ollama, as do the web chats,
   // Ollama and the browser extension after it. The Scoreboard adds sessions of
-  // its own, so it comes last.
+  // its own, so it comes after those, and Find the moment last.
   projects: [
     { name: "rules flow", testMatch: /rules\.spec\.ts/ },
     {
@@ -34,6 +34,7 @@ export default defineConfig({
         /safe-stop\.spec\.ts/,
         /outside\.spec\.ts/,
         /scoreboard\.spec\.ts/,
+        /moment\.spec\.ts/,
       ],
       dependencies: ["rules flow"],
     },
@@ -59,6 +60,8 @@ export default defineConfig({
       testMatch: /scoreboard\.spec\.ts/,
       dependencies: ["memory and quick check", "outside"],
     },
+    // Adds a session and a problem that the others don't expect.
+    { name: "find the moment", testMatch: /moment\.spec\.ts/, dependencies: ["scoreboard"] },
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

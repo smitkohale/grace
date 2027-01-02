@@ -2,9 +2,9 @@
 
 What changed in each version of Grace, newest first. Versions before 0.2.0 were draft releases for testing, and were never published.
 
-## Not released yet: Everywhere, Safety, the Scoreboard and Antigravity
+## Not released yet: Everywhere, Safety, Find the moment, the Scoreboard and Antigravity
 
-Carry your rules to web chats and Ollama, go back when an AI breaks your files, see which AIs kept your rules, and use Antigravity too.
+Carry your rules to web chats and Ollama, go back when an AI breaks your files, find the point where an AI went wrong, see which AIs kept your rules, and use Antigravity too.
 
 ### Added
 
@@ -15,11 +15,12 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - **Memory check:** Grace tells you when an AI's own notes go against your rules, and takes them out with Undo.
 - **Quick check** asks an AI whether it still knows your rules, with the questions and the cost shown first.
 - **Safe stop:** keep a way back in a project. Grace keeps a copy of your files when an AI session starts and before a risky command, shows what would change, and brings them back with Undo. Off until you turn it on. An AI can ask you for it, but only you can go back.
+- **Find the moment:** when an AI broke a rule in Claude Code, see from which point in the chat it was going to. Grace asks the same AI again from earlier points, with your own Anthropic API key. You see what's sent, passwords included, what it costs and the limit, and say yes first. Stop whenever you like. While she looks, the tray says how far she is, and a notification tells you when she's done.
 - **The Scoreboard,** under Suggest an AI: how well each AI kept your rules, with the sessions behind every number.
 - **Antigravity:** Grace can read its chats, from its app, CLI and IDE. She's off for it until you say yes. She checks whether your rules reached it, but it keeps only its last request, so for earlier turns she says "Couldn't check". You can carry on from Antigravity in another AI, and the other way round.
 - **Experimental, not tried in the real app:** blocks in Antigravity, and letting it ask Grace.
 - **Notifications open the page they're about,** on Windows and Linux when you click them, and on every system when you open Grace within five minutes.
-- **CLI:** `grace pack`, `grace proxy ollama`, `grace memory`, `grace quick-check`, `grace safe-stop`, `grace checkpoints` and `grace scoreboard`.
+- **CLI:** `grace pack`, `grace proxy ollama`, `grace memory`, `grace quick-check`, `grace safe-stop`, `grace checkpoints`, `grace moment` and `grace scoreboard`.
 
 ### Changed
 

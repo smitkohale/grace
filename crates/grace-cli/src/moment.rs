@@ -180,6 +180,12 @@ fn plan(ready: &Ready) -> String {
         dollars(estimate.likely),
         dollars(ready.cap)
     );
+    let secrets = match ready.secrets {
+        0 => "I found nothing in it that looks like a password or key, but look yourself.".to_string(),
+        1 => "1 part of it looks like a secret. It's sent too, since the newest models refuse an edited chat.".to_string(),
+        some => format!("{some} parts of it look like a secret. They're sent too, since the newest models refuse an edited chat."),
+    };
+    out += &format!("- The chat goes as it was. {secrets}\n");
     for note in &ready.notes {
         out += &format!("- {note}\n");
     }

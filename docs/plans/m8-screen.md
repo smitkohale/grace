@@ -1,6 +1,6 @@
 # Grace M8: the screen for Find the moment
 
-> Plan only, written 2027-01-01. Nothing here is built. Building starts after the maintainer's OK (R2), and best after one real request has worked ("Trying it once for real" in `m8-core.md`). The engine, the API and `grace moment` are done: `docs/plans/m8-core.md`.
+> Built 2027-01-01, on `claude/m8-screen`. The maintainer **confirmed** the four choices below on 2027-01-02, passed on by the planning session. One real request hasn't been tried yet ("Trying it once for real" in `m8-core.md`). The engine and `grace moment`: `docs/plans/m8-core.md`.
 
 **Goal:** from a broken rule, you see from which point in the chat the AI was going to break it, and what came in just before. You know first what's sent, to whom, and what it costs at most.
 
@@ -18,6 +18,15 @@
    - **Recommended: yes.** The page says what it would cost and what's missing, and leads to Connections. Without that, nobody learns it exists.
 4. **Should a finished search notify, when the app's window isn't in front?**
    - **Recommended: yes.** The person waits for it and paid for it.
+
+### Confirmed, and how to change it later
+
+| Question | Chosen | To change it |
+|---|---|---|
+| 1. Where | A page of its own | `FindTheMoment` takes only the problem's number, so Why it broke can show it in place of `MomentOffer` |
+| 2. The limit | One field | Take `<Limit>` out of `Plan` in `FindTheMoment.tsx`, and show the amount as text |
+| 3. No key | The button shows | `canLook` in `MomentOffer.tsx` says when it does |
+| 4. Notification | Yes, unless Grace's window is in front, or the person stopped it | `ended` in the app's `main.rs` |
 
 ## The page
 
@@ -58,7 +67,7 @@ The numbers are examples.
 
 - It asks how far it is every second, like other long jobs. A screen reader hears the start, the end and every fifth answer, not each one.
 - The tray says "Looking for the moment: 7 of at most 27" (DESIGN §7).
-- **Stop** shows "Stopping." until the answer under way has ended.
+- **Stop** cuts off the answer under way. It isn't counted and isn't kept, and the provider may still charge for it, so the page says so.
 
 ### The answer
 
@@ -92,27 +101,51 @@ The numbers are examples.
 | The AI didn't answer | The provider's words, and what's known so far | Try again |
 | No replay broke the rule, or it comes and goes | The engine's sentence, as a result, not an error | Back to why it broke |
 
-## What the engine still needs
+## What the engine got
 
-- `GET /api/moments/running`: every search under way, for the tray and the notification. Today each problem has to be asked by itself.
+- `secrets` in the plan: how many parts of everything that can be sent look like a secret, each counted once. It stands above Send, always in view. `grace moment` says it too.
+- `GET /api/moments/running`: every search under way.
+- `Beside::looking`, the tray's line, after every answer. `Beside::ended`, the notification. Both are tested in `api_moment.rs`.
 - The text of one request is made again for each look. If a long chat makes that slow, keep the plan in memory until the page closes.
-- After a restart of Grace in the middle of a search, the page shows the plan again. The answers that came are kept, so that costs nothing twice. No change needed.
+- After a restart of Grace in the middle of a search, the page shows the plan again. The answers that came are kept, so they cost nothing twice.
 
 ## Tasks
 
-Each is test-first, and pushed when it's done.
+- [x] 0. Merge `main`
+- [x] 1. Engine: the searches under way, and the count of what looks like a secret
+- [x] 2. The plan: cost, limit, which break, what's missing, and See what's sent
+- [x] 3. Looking: progress, Stop, leaving and coming back
+- [x] 4. The answer, and every row of the table above
+- [x] 5. The button and the answer on Why it broke
+- [x] 6. The tray and the notification in the app. It compiles and passes clippy, but nobody has seen it run
+- [x] 7. End-to-end tests with the stand-in AI, contrast, reflow and all checks
+- [x] 8. The text for the shared documents, below
 
-- [ ] 0. Merge `main`, and take the shared files as they are then
-- [ ] 1. Engine: the searches under way
-- [ ] 2. The plan: cost, limit, which break, what's missing, and See what's sent
-- [ ] 3. Looking: progress, Stop, leaving and coming back
-- [ ] 4. The answer, and every row of the table above
-- [ ] 5. The button and the answer on Why it broke
-- [ ] 6. The tray and the notification in the app
-- [ ] 7. End-to-end tests with the stand-in AI; contrast, reflow, titles and labels in both themes; all checks
-- [ ] 8. Screenshots for the maintainer, and the text for the shared documents
+**Files:** `ui/src/routes/FindTheMoment.tsx`, `ui/src/components/MomentOffer.tsx`, `ui/src/lib/moment.ts`, their tests, `ui/e2e/moment.spec.ts` and `ui/e2e/bisect-chat.ts`. `GRACE_SHOTS=<folder>` makes the end-to-end test save screenshots of every state.
 
-**New files:** `ui/src/routes/FindTheMoment.tsx` with its test, and `ui/e2e/moment.spec.ts`. **Shared files, by a few lines:** `App.tsx`, `WhyItBroke.tsx`, `lib/api.ts`, `strings/en.ts`, `e2e/serve.mjs`, `accessibility.spec.ts`, and the app's `main.rs`.
+## Joined with the other screens
+
+On 2027-01-02 `claude/join-screens-m8-m9` (`a110e2b`, then `304a96c`) was merged in here, so this branch goes in right after it. What was settled:
+
+- The clashes in the app's `main.rs`, `api/mod.rs`, `playwright.config.ts` and `WhyItBroke.tsx` keep both sides.
+- Clicking the notification opens this problem's page (`pages::moment`).
+- `evidence::each_line` reads Antigravity's chats too. Git had joined two changes there into code that didn't compile.
+- Antigravity keeps only its last request, so its problems don't offer Find the moment, like Codex's.
+- `moment.spec.ts` runs last, and its stand-in AI is on port 4335, because Safe stop's tests use 4331.
+
+## Text for the shared documents
+
+All of it is in them since 2027-01-02.
+
+- **STATUS, done:** "M8's screen: Find the moment, from Why it broke. What's sent, the cost and the limit first, then progress with Stop, then the answer with its evidence. Tried only with a stand-in AI."
+- **STATUS, decisions:** "**Find the moment's screen** (maintainer, 2027-01-02, passed on by the planning session): it has a page of its own, the limit can be changed, the button shows without a key, and a notification tells when a search ends."
+- **STATUS, open:** "One real request for Find the moment. The tray line and the notification on a real computer."
+- **Changelog:** the entry in `m8-core.md` stands. Add: "While she looks, the tray says how far she is, and a notification tells you when she's done."
+- **DESIGN, Why it broke:** "Under the timeline, a quiet button, Find the moment. Once it's found, its sentence stands there and the moment is marked in the timeline."
+- **DESIGN, a part of its own, in place of the line under Still to be drawn:** "Find the moment: what goes where, what it costs and the limit, then how many parts look like a secret and that they're sent as well, right above Send and look. One main button in each state. The answer says it's how the AI acts when asked again, not proof."
+- **DESIGN, tray:** "While she looks for a moment: 'Looking for the moment: 7 of at most 27'. It comes before every other line, also while paused, because it costs money."
+- **DESIGN, notifications:** "From M8, one when looking for a moment ends, unless her window is in front or the person stopped it."
+- **ARCHITECTURE:** "`api/moment.rs` keeps the searches under way and tells the app through `Beside`. The page asks every second while one runs."
 
 ## Only on a real computer
 

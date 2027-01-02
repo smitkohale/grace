@@ -16,7 +16,15 @@ pub struct Beside {
     pub extension: SocketAddr,
     /// How the person gets a notification.
     pub tell: Tell,
+    /// What the tray says while Grace looks for a moment (§8.9), and `None`
+    /// once she's done.
+    pub looking: Looking,
+    /// The same as `tell`, for what the person can see in Grace's window
+    /// already: how looking for a moment ended.
+    pub ended: Tell,
 }
+
+pub type Looking = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
 impl Default for Beside {
     fn default() -> Beside {
@@ -24,6 +32,8 @@ impl Default for Beside {
             proxy: ollama_proxy::LISTEN,
             extension: SocketAddr::from(([127, 0, 0, 1], 24723)),
             tell: Arc::new(|notice| eprintln!("{}: {}", notice.title, notice.body)),
+            looking: Arc::new(|_| {}),
+            ended: Arc::new(|notice| eprintln!("{}: {}", notice.title, notice.body)),
         }
     }
 }
