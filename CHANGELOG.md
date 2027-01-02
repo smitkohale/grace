@@ -8,29 +8,30 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 
 ### Added
 
-- **Continue in ChatGPT, Claude or Gemini:** see the text and what was left out, then copy it. **About you,** on Connections, adds a few lines about you to it.
-- **The browser extension** puts that text into the chat box, and saves a chat when you ask. Pair each browser on Connections. It isn't in the Chrome Web Store yet.
-- **Ollama through Grace:** she keeps those chats, names the rules a model doesn't get, and asks before a model on Ollama's own computers is used. Off until you turn it on.
+- **Continue in ChatGPT, Claude or Gemini:** see the text and what was left out, then copy it. **About you,** in Settings, adds a few lines about you to it.
+- **The browser extension** puts that text into the chat box, and saves a chat when you ask. Pair each browser in Settings. It isn't in the Chrome Web Store yet.
+- **Your Ollama chats:** Grace keeps them, names the rules a model doesn't get, and asks before a model on Ollama's own computers is used. Off until you turn it on.
 - **Delete a chat** that Grace keeps.
 - **Memory check:** Grace tells you when an AI's own notes go against your rules, and takes them out with Undo.
 - **Quick check** asks an AI whether it still knows your rules, with the questions and the cost shown first.
-- **Safe stop:** keep a way back in a project. Grace keeps a copy of your files when an AI session starts and before a risky command, shows what would change, and brings them back with Undo. Off until you turn it on. An AI can ask you for it, but only you can go back.
-- **Find the moment:** when an AI broke a rule in Claude Code, see from which point in the chat it was going to. Grace asks the same AI again from earlier points, with your own Anthropic API key. You see what's sent, passwords included, what it costs and the limit, and say yes first. Stop whenever you like. While she looks, the tray says how far she is, and a notification tells you when she's done.
-- **The Scoreboard,** under Suggest an AI: how well each AI kept your rules, with the sessions behind every number.
-- **Antigravity:** Grace can read its chats, from its app, CLI and IDE. She's off for it until you say yes. She checks whether your rules reached it, but it keeps only its last request, so for earlier turns she says "Couldn't check". You can carry on from Antigravity in another AI, and the other way round.
-- **Experimental, not tried in the real app:** blocks in Antigravity, and letting it ask Grace.
+- **Save points:** keep a way back in a project. Grace makes a copy of your files when a chat starts and before a risky command, shows what would change, and brings them back with Undo. Off until you turn it on. An AI can ask you to step in, but only you can go back.
+- **Find the moment:** when an AI broke a rule in Claude Code, see from which point in the chat it was going to. Grace asks the same AI again from earlier points, with your own key from Anthropic (API key). You see what's sent, passwords included, what it costs and the limit, and say yes first. Stop whenever you like. While she looks, the tray says how far she is, and a notification tells you when she's done.
+- **The Scoreboard,** under Suggest an AI: how well each AI kept your rules, with the chats behind every number.
+- **Antigravity:** Grace can read its chats, from its app, CLI and IDE. She's off for it until you say yes. She checks whether your rules reached it, but it keeps only its last request, so for your earlier messages she says "Couldn't tell". You can carry on from Antigravity in another AI, and the other way round.
+- **Experimental, not tried in the real app:** blocks in Antigravity, and letting it look things up in Grace.
 - **Notifications open the page they're about** when you click them, or when you open Grace within five minutes.
 - **A user guide** in everyday words, in [`docs/guide/`](docs/guide/README.md).
 - **CLI:** `grace pack`, `grace proxy ollama`, `grace memory`, `grace quick-check`, `grace safe-stop`, `grace checkpoints`, `grace moment` and `grace scoreboard`.
 
 ### Changed
 
+- **Plainer words, the same ones everywhere.** A session is now a **chat**, a turn is a **message**, and Connections is now **Settings**. What was a compaction is now **Chat summarised**, and a pinned rule is now marked **Important**. Home names a rule by its own words first. Problems she found before this update keep their old sentences, and the commands in the terminal keep their names.
 - After this update, an older Grace can't open her data any more. Nothing is lost, and updating again brings it back.
 - **More care with what a project brings:** Grace checks its files, links and AI settings first. She adds your rules only when AGENTS.md and CLAUDE.md are plain text inside the project, and the Quick check asks nothing in a project with unusual AI settings.
 
 ### Fixed
 
-- "From your projects" counted hand-offs that nobody had answered, counted some for the wrong AI, and counted context changes twice in some older Codex chats.
+- "From your projects" counted moves to another AI that nobody had answered, counted some for the wrong AI, and counted a chat's changes twice in some older Codex chats.
 - A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
 - Passwords in quotes inside a tool call weren't always hidden.
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
@@ -41,8 +42,8 @@ Ask Grace about your work on any screen, and see which AI suits a job. It works 
 
 ### Added
 
-- **Ask Grace,** on every screen (Ctrl or Cmd and K). She looks in your own sessions, tasks, rules, decisions and problems, and links to where she found it. Without an AI you get what she finds. With one, it puts that into words, marked "Model opinion".
-- **Your choice of AI:** none, one on your computer through Ollama, or one with your own API key: Gemini, Groq, OpenRouter, Anthropic, OpenAI, or any address that works the OpenAI way. Setup asks once, with "No AI" picked, and you can change it on Connections.
+- **Ask Grace,** on every screen (Ctrl or Cmd and K). She looks in your own chats, tasks, rules, decisions and problems, and links to where she found it. Without an AI you get what she finds. With one, it puts that into words, marked "Model opinion".
+- **Your choice of AI:** none, one on your computer through Ollama, or one you use with a key from an AI company (API key): Gemini, Groq, OpenRouter, Anthropic, OpenAI, or any address that works like OpenAI's. Setup asks once, with "No AI" picked, and you can change it in Settings.
 - **You see what leaves your computer first.** Before a question goes to an AI elsewhere, Grace shows exactly what goes out, with secrets hidden. It goes when you press Send.
 - **Keys stay in your computer's own keychain,** never in a file, and go only to the AI they belong to.
 - **Tasks from the chat.** Ask Grace to add, finish or reword a task. When an AI proposes one, nothing changes until you press it, and there's an Undo.
@@ -51,40 +52,40 @@ Ask Grace about your work on any screen, and see which AI suits a job. It works 
 
 ### Changed
 
-- Grace reads your sessions again once after this update, so she can search them.
+- Grace reads your chats again once after this update, so she can search them.
 - After this update, an older Grace can't open her data any more.
 
 ### Fixed
 
 - `grace serve` from an installed Grace opened a page that said her web UI isn't built yet. It now opens Grace.
 
-## Not released yet: Hand-off
+## Not released yet: Continue in another AI
 
 Start in Claude Code, carry on in Codex, and see that your rules came along. Grace now reads Codex too, and shows where a rule got lost between the two. None of this uses AI.
 
 ### Added
 
-- **Codex.** Grace reads the sessions Codex keeps on your computer, and does for them what she does for Claude Code: which rules arrived, why one broke, your tasks and where you left off. If you already use Grace, it's off until you say yes: Home offers it in one line, and it names the folder she'd read.
+- **Codex.** Grace reads the chats Codex keeps on your computer, and does for them what she does for Claude Code: which rules arrived, why one broke, your tasks and where you left off. If you already use Grace, it's off until you say yes: Home offers it in one line, and it names the folder she'd read.
 - **Continue in Codex, or in Claude Code,** on Home and on a project's page. Grace opens the other app with a short note about where you left off, and you press Enter there. She copies the note too, in case it isn't filled in. If your rules wouldn't arrive, she offers to add them first and shows the change.
-- **What arrived.** Once the new chat has started, Grace says so: "Codex received 5 of 5 rules, and your note". The Overview shows both sessions with the hand-off between them.
-- **Lost in hand-off.** When a rule reached the first AI but not the second, and the second one broke it, Grace shows the line in each chat. Fix it adds the rule to AGENTS.md, and you can undo it.
+- **What arrived.** Once the new chat has started, Grace says so: "Codex received 5 of 5 rules, and your note". The Overview shows both chats, with the move between them.
+- **Lost when you moved to Codex.** When a rule reached the first AI but not the second, and the second one broke it, Grace shows the line in each chat. Fix it adds the rule to AGENTS.md, and you can undo it.
 - **Why a rule never reached Codex:** it's only in CLAUDE.md, an AGENTS.override.md hides it, AGENTS.md is too long, or Codex doesn't trust the folder.
-- **Blocks, pinned rules and the note at the start** work in Codex too. Grace shows you her entry in Codex's settings first. Then you press Trust in Codex once.
-- **Who can ask me,** on Connections: let Claude Code or Codex look up your rules and where you left off, save a decision or a task, and report a broken rule. It's off until you turn it on, and you can undo it.
-- **"Not on record":** when a chat's file doesn't say whether a rule arrived, Grace tells you so and doesn't guess.
+- **Blocks, Important rules and the note at the start** work in Codex too. Grace shows you her entry in Codex's settings first. Then you press Trust in Codex once.
+- **AIs that can look things up in Grace,** in Settings: let Claude Code or Codex look up your rules and where you left off, save a decision or a task, and report a broken rule. It's off until you turn it on, and you can undo it.
+- **"Couldn't tell":** when a chat's file doesn't say whether a rule arrived, Grace tells you so and doesn't guess.
 - **About Grace**, at the bottom of the sidebar: which version you have, and the license of every font, library and other part Grace is built with. Earlier versions didn't carry these texts.
-- **CLI:** `grace handoff --to codex` hands off from the terminal, and `grace mcp` is what the AIs ask through.
+- **CLI:** `grace handoff --to codex` does it from the terminal, and `grace mcp` is what the AIs ask through.
 
 ### Changed
 
-- Grace reads every Claude Code session again once after this update.
+- Grace reads every Claude Code chat again once after this update.
 - After this update, an older Grace can't open her data any more.
 - **Crash reports stay on your computer (Windows).** If the part of Windows that draws Grace's window crashed, its report could go to Microsoft with some of what was open, when Windows was allowed to send optional diagnostic data. Grace now turns that off. The README's Privacy section says where the reports are.
 
 ### Fixed
 
-- When two checks ran at the same moment, a session could be saved twice, and its problems counted double. The first check after this update puts that right.
-- When Claude Code's sessions folder, or part of it, couldn't be read for a while, those sessions left Grace's list and nothing said so. Now they stay, and Grace names the folder.
+- When two checks ran at the same moment, a chat could be saved twice, and its problems counted double. The first check after this update puts that right.
+- When the folder with Claude Code's chats, or part of it, couldn't be read for a while, those chats left Grace's list and nothing said so. Now they stay, and Grace names the folder.
 - With two blocks on in one project, undoing the first one could switch the second one off too.
 - Pressing Skip setup right after Continue could still take you to the next setup step. Now you stay on Home.
 

@@ -31,7 +31,7 @@
     "targets": ["nsis", "dmg", "deb"],
     "category": "DeveloperTool",
     "shortDescription": "Write your rules once. Grace carries them to every AI.",
-    "longDescription": "Grace is a local-first companion for people who work with many AIs. It finds your AI sessions, proves your rules reached each AI, and shows where any rule got lost. Free, no account, no telemetry.",
+    "longDescription": "Grace is a local-first companion for people who work with many AIs. It finds your AI chats, proves your rules reached each AI, and shows where any rule got lost. Free, no account, no telemetry.",
     "license": "Apache-2.0",
     "externalBin": ["binaries/grace"],
     "icon": [

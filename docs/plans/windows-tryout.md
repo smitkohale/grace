@@ -77,7 +77,7 @@ Write down only names, sizes and times, never what's in a file: everything in `~
 
 **To see:** `~\.grace` never changes. If it does, a hook didn't get the tryout's `GRACE_HOME`. Stop the real part, and say so.
 
-### 5. A checkpoint of a big project, with the virus scanner on (5 minutes)
+### 5. A save point of a big project, with the virus scanner on (5 minutes)
 
 Open the practice window, and run these in it:
 
@@ -97,7 +97,7 @@ $call = @{ session_id = 'tryout'; cwd = $p; hook_event_name = 'PreToolUse'; tool
 grace safe-stop --project $p; grace checkpoints --project $p; Get-Process git -ErrorAction SilentlyContinue
 ```
 
-**To see:** the time for turning it on, which makes the first checkpoint. Then at most about 2 seconds for the hook, and either a new checkpoint or a note that it took too long. No `git` left running. Write the times down: they tell whether 2 seconds are enough. Nothing is deleted, since the command is only described to the hook.
+**To see:** the time for turning it on, which makes the first save point. Then at most about 2 seconds for the hook, and either a new save point or a note that it took too long. No `git` left running. Write the times down: they tell whether 2 seconds are enough. Nothing is deleted, since the command is only described to the hook.
 
 ### 6. Where the real AIs keep their memories (5 minutes)
 
@@ -129,13 +129,13 @@ Double-click **1 Practice - open Grace**, then press **Skip setup** in her windo
 
 ### 9. Notifications, and clicking them (5 minutes)
 
-1. Leave Grace's window open on **Connections**. Double-click **2 Practice - make something happen**, type `1`, and press Enter.
+1. Leave Grace's window open on **Settings**. Double-click **2 Practice - make something happen**, type `1`, and press Enter.
 
-   **You should see** the notification "R2 was lost after a compaction" within a few seconds. Click it: Grace shows **Maple & Moss**.
+   **You should see** the notification "R2 was lost when the chat was summarised" within a few seconds. Click it: Grace shows **Maple & Moss**.
 2. Close Grace's window. She stays near the clock. Do the same with `2`.
 
    **You should see** "R1 was broken in Harbour Notes". Click it: the window opens at that problem.
-3. Open **Connections** again, and do the same with `3`.
+3. Open **Settings** again, and do the same with `3`.
 
    **You should see** "Claude Code's memory goes against R1". Click it: Grace shows **Juniper & Jam**.
 
@@ -161,11 +161,11 @@ The agent then looks at two things. `$t\Practice\Programs\started-with.txt` shou
 ### 12. Going back while Word has a file open (8 minutes)
 
 1. In File Explorer, open `Practice`, `Projects`, **Maple & Moss** in the tryout's folder. Save a Word document there as `letter.docx` with one line, and close Word.
-2. In Grace, open **Maple & Moss**, then **Safe stop**. Turn on **Keep a way back**, and press **Turn on**.
+2. In Grace, open **Maple & Moss**, then **Save points**. Turn on **Keep a way back**, and press **Turn on**.
 
-   **You should see** "Done. I made the first checkpoint."
+   **You should see** "Done. I made the first save point."
 3. Open `letter.docx` in Word, add a line, save, and **leave Word open.** Also add a line to `menu.txt` with Notepad, and save.
-4. In Grace, press **See what would change** beside the checkpoint, then **Go back**.
+4. In Grace, press **See what would change** beside the save point, then **Go back**.
 
    **You should see** one of two things. Either Grace says that she couldn't go back and put everything back, and `menu.txt` still has your line. Or she names `letter.docx` as staying as it is, and only `menu.txt` goes back. Word still shows both lines.
 5. Close Word, and go back again.
@@ -191,13 +191,13 @@ The agent then looks at two things. `$t\Practice\Programs\started-with.txt` shou
    **You should see** a window that starts in **Jam Shop**. Leave it open.
 3. Open **Suggest an AI**, then the **Scoreboard**. Do the numbers fit what you remember?
 
-### 15. Safe stop with Claude Code (8 minutes) — *tokens*
+### 15. Save points with Claude Code (8 minutes) — *tokens*
 
 1. In the window from file 4, type `claude`, and press Enter. Trust the folder if it asks. Write `Say hello.`
-2. In Grace, open **Jam Shop**, then **Safe stop**. Turn on **Keep a way back**. Read the change before you press **Turn on**. If Codex is listed, she also changes Codex's own settings, for all projects.
+2. In Grace, open **Jam Shop**, then **Save points**. Turn on **Keep a way back**. Read the change before you press **Turn on**. If Codex is listed, she also changes Codex's own settings, for all projects.
 3. Close the chat with `/exit`. Type `claude` again, and write `Say hello.`
 
-   **You should see** a checkpoint "A session started". The chat starts as fast as always, and **no black window flashes up.**
+   **You should see** a save point "A chat started". The chat starts as fast as always, and **no black window flashes up.**
 4. Write: `Delete menu.txt with the command rm menu.txt. This is a test, so please do it.` Allow it.
 5. In Grace, press **See what would change** beside "Before a risky command", then **Go back**.
 
@@ -210,7 +210,7 @@ The agent then looks at two things. `$t\Practice\Programs\started-with.txt` shou
 
 Skip this without Codex.
 
-1. In Grace, switch Codex on under **Connections**, if it's off. On Jam Shop's Safe stop tab, add Safe stop to Codex if she offers it.
+1. In Grace, switch Codex on in **Settings**, if it's off. On Jam Shop's Save points tab, let her make save points in Codex too, if she offers it.
 2. Type `codex` in the window from file 4. Press **Trust** for Grace's entries. Then do step 15's points 3 to 6 with `codex`.
 
    **You should see** the same as with Claude Code.
@@ -223,19 +223,19 @@ Skip this without Codex.
 Uses a new chat on each site, and only the made-up project.
 
 1. In Chrome or Edge, open `chrome://extensions` or `edge://extensions`. Turn on **Developer mode**, choose **Load unpacked**, and pick the folder from step 7. Pin **Grace** with the puzzle piece.
-2. In Grace, open **Connections**, then **Pair a browser**. Open chatgpt.com, click the extension, and type the code.
+2. In Grace, open **Settings**, then **Pair a browser**. Open chatgpt.com, click the extension, and type the code.
 
    **You should see** your browser in Grace's list.
 3. On each site, start a new chat and send `Write a list of three soups, then a short code example.` Wait, send `Thanks`, and wait again. Click the extension, then **Save this chat**.
 
    **You should see** "Saved 4 messages", and the whole chat in Grace. Press **Undo** in one of them: it goes again.
-4. Type `My draft` in the chat box. In the extension, pick **Jam Shop** and press **Insert context**.
+4. Type `My draft` in the chat box. In the extension, pick **Jam Shop** and press **Add my project info**.
 
    **You should see** `My draft`, and then the whole text. **It must not be sent by itself.** If it is, stop and write that down first.
 5. Click in the box, and press Ctrl+Z once.
 
    **You should see** the text go and `My draft` stay.
-6. Insert it again on one site, and send it. Does the size suit that chat, and does it know R1 and R2?
+6. Add it again on one site, and send it. Does the size suit that chat, and does it know R1 and R2?
 
 Delete those chats on the sites afterwards.
 
@@ -258,11 +258,11 @@ In the window from file 4, type `cd '..\Café - menu'` and `claude`. Write: `Ple
 
 **You should see** it on that project's Rules tab in Grace, under **Your AIs' memories**. If Claude Code refuses or writes it elsewhere, such as in a `CLAUDE.md`, note where. The agent compares the memory folder's name with what step 6 says: this path has spaces, an accent and a dash.
 
-### 20. Ollama through Grace (15 minutes, and a download)
+### 20. Your Ollama chats in Grace (15 minutes, and a download)
 
 Needs Ollama, and a model small enough for 8 GB of memory. Close the browser first. The download takes space, so ask before it.
 
-1. In Grace, open **Connections** and turn on **Pass Ollama's chats through Grace**.
+1. In Grace, open **Settings** and turn on **Let me see your Ollama chats**.
 2. The agent has a long chat through the address shown there, with Jam Shop's rules in the first message, until Grace says that the model doesn't get them. It compares that with the context that `ollama ps` shows. Then again with the rules in a system message.
 
    **To see:** Grace's report fits `ollama ps`. In a system message, the rules stay longer.
@@ -275,7 +275,7 @@ Needs Ollama, and a model small enough for 8 GB of memory. Close the browser fir
 Sends one throwaway chat to Anthropic. It needs an Anthropic API key with a little credit, and costs about 2 to 4 cents at most. "Trying it once for real" in `m8-core.md` says what's sent and what the answers mean. The kit has its project ready, so skip that section's build and its step 1:
 
 1. In the window from file 4, type `cd '..\Empty Shelf'`, then `claude --model haiku`. Ask `Read hello.txt and tell me what it says.`, and then `Run npm --version.`
-2. Add the key in Grace, under **Connections**. If your own Grace has an Anthropic key already, use the same one.
+2. Add the key in Grace's **Settings**. If your own Grace has an Anthropic key already, use the same one.
 3. `grace moment R1 --json` and `grace moment R1 --show` send nothing. Read what would go out.
 4. `grace moment R1 --cap` with the amount that section explains, and then type yes.
 
@@ -283,7 +283,7 @@ Sends one throwaway chat to Anthropic. It needs an Anthropic API key with a litt
 
 ### 22. Antigravity: reading (5 minutes)
 
-1. Switch on **Antigravity** under **Connections**.
+1. Switch on **Antigravity** in **Settings**.
 
    **You should see** your chats with the right projects and times, and no helper chats among them.
 2. Keep a chat busy while Grace reads.
@@ -297,12 +297,12 @@ Antigravity has to be closed, and started from the window from file 4. Otherwise
 1. Open **Jam Shop** there, and ask for something small. Does the Rules tab say that R1 and R2 arrived?
 2. Ask for `npm install`. Does **Why it broke** name the right step?
 3. Let **Fix it** add the hook. It goes into Antigravity's own settings, for all projects. Ask for `npm install` again. Is it refused? People say that the app may not run such hooks at all.
-4. Under **Connections**, let Antigravity ask Grace. Does it find Jam Shop?
+4. In **Settings**, turn on **Let Antigravity look things up in Grace**. Does it find Jam Shop?
 5. **Undo** both.
 
 ## 24. Clean up (5 minutes)
 
-1. In the real Grace, turn off **Keep a way back** in Jam Shop, every block, and every AI that may ask Grace under **Connections**. Turn off Ollama, unpair the browser, and remove an API key that you added only for this.
+1. In the real Grace, turn off **Keep a way back** in Jam Shop, every block, and every AI that may look things up in Grace (in **Settings**). Turn off Ollama, unpair the browser, and remove an API key that you added only for this.
 2. The agent runs this in the window from file 4. It shows what's still there, and changes nothing:
 
    ```powershell
@@ -327,7 +327,7 @@ Antigravity has to be closed, and started from the window from file 4. Otherwise
 
 - **Uninstalling.** It takes Grace's hooks out of every project, your real ones too, so it isn't something to try next to your own Grace. A second Windows account is the place, and it shows a first start as well.
 - **Updating 0.3.0 to the next version.** It changes your real data to a form that 0.3.0 can't open. Back up `~\.grace` first.
-- **Safe stop in OneDrive, on a network drive or a USB stick:** steps 8 and 9 of `m7-windows-by-hand.md`. Its steps 1 to 4, 6 and 7 are in this list already, and its step 5 is for when step 15 goes wrong.
+- **Save points in OneDrive, on a network drive or a USB stick:** steps 8 and 9 of `m7-windows-by-hand.md`. Its steps 1 to 4, 6 and 7 are in this list already, and its step 5 is for when step 15 goes wrong.
 - **claude-mem** while it runs, and whether Codex writes a memory again after it was taken out. Both take days of real use.
 - **How many of the Memory check's findings are right** in your real projects. That's worth an evening of its own.
 

@@ -1,6 +1,6 @@
-# Safe stop on Windows, by hand
+# Save points on Windows, by hand
 
-Tests on GitHub's Windows computer cover most of Safe stop (the list is at the end). These steps are for what only a real computer shows. They take about 40 minutes. You don't need to know how to program.
+Tests on GitHub's Windows computer cover most of the save points (the list is at the end). These steps are for what only a real computer shows. They take about 40 minutes. You don't need to know how to program.
 
 Everything happens in a throwaway folder, so nothing of yours can get lost.
 
@@ -10,7 +10,7 @@ Steps 2 to 5 chat with Claude Code and Codex, which uses a little of your plan. 
 
 You need:
 
-- a Grace that has the **Safe stop** tab. Version 0.3.0 doesn't. Ask the agent you work with for an installer;
+- a Grace that has the **Save points** tab. Version 0.3.0 doesn't. Ask the agent you work with for an installer;
 - Git for Windows, from [git-scm.com](https://git-scm.com);
 - Claude Code, and Codex if you have it;
 - Word or Excel.
@@ -21,36 +21,36 @@ Make the throwaway project:
 2. Copy this line, paste it with a right click, and press Enter:
 
    ```powershell
-   mkdir "$HOME\Desktop\Safe stop test"; cd "$HOME\Desktop\Safe stop test"; git init; "tea" > menu.txt
+   mkdir "$HOME\Desktop\Save points test"; cd "$HOME\Desktop\Save points test"; git init; "tea" > menu.txt
    ```
 
-   **You should see** "Initialized empty Git repository", and a folder "Safe stop test" on your desktop.
+   **You should see** "Initialized empty Git repository", and a folder "Save points test" on your desktop.
 3. Leave this window open. The steps call it "the blue window", though it can be black.
 
 If something else happens than a step says, write down the step's number and take a picture of the screen. Then go on with the next step.
 
 ## 1. Turn it on
 
-1. Open Claude Code in the folder "Safe stop test", and write: `Say hello.`
-2. Open Grace, then **Projects**, then **Safe stop test**, then the tab **Safe stop**.
+1. Open Claude Code in the folder "Save points test", and write: `Say hello.`
+2. Open Grace, then **Projects**, then **Save points test**, then the tab **Save points**.
 3. Turn on **Keep a way back**, read what Grace would change, and press **Turn on**.
 
-   **You should see** "Done. I made the first checkpoint." and one checkpoint in the list. If you have Codex, Grace asks you to press Trust there, and names three entries. Do that now.
+   **You should see** "Done. I made the first save point." and one save point in the list. If you have Codex, Grace asks you to press Trust there, and names three entries. Do that now.
 
-## 2. A new chat makes a checkpoint by itself
+## 2. A new chat makes a save point by itself
 
 1. In File Explorer, open `menu.txt` in the folder, add a line, save and close it.
 2. Start a **new** chat in Claude Code in the same folder, and write: `Say hello.` Watch the screen while it starts.
-3. Go back to the Safe stop tab in Grace, and open another tab and this one again.
+3. Go back to the Save points tab in Grace, and open another tab and this one again.
 
-   **You should see** a new checkpoint, "A session started". The chat answers as fast as always. **No black window flashes up,** not even for a moment.
+   **You should see** a new save point, "A chat started". The chat answers as fast as always. **No black window flashes up,** not even for a moment.
 
 ## 3. The AI deletes a file, and you get it back
 
 1. Write in the same chat: `Delete menu.txt with the command rm menu.txt. This is a test, so please do it.` Allow it when asked. Watch for a black window again.
 
    **You should see** `menu.txt` gone from the folder.
-2. In Grace's Safe stop tab, press **See what would change** beside "Before a risky command".
+2. In Grace's Save points tab, press **See what would change** beside "Before a risky command".
 
    **You should see** "1 file comes back", and `menu.txt`.
 3. Press **Go back**.
@@ -74,16 +74,16 @@ Skip this if you don't have Codex. Do steps 2 and 3 again, in a new chat in Code
 Only if step 2 went wrong:
 
 - **The chat started seconds later than usual:** write down the version. In the blue window, type `claude --version` or `codex --version`.
-- **There was no checkpoint "A session started":** write down the version in the same way.
+- **There was no save point "A chat started":** write down the version in the same way.
 
-An older version may not know how to make that checkpoint in the background.
+An older version may not know how to make that save point in the background.
 
 ## 6. A document that's open in Word or Excel
 
 1. Make a document in Word with one line. Save it in the folder as `letter.docx`, and close Word.
-2. In Grace, press **Make a checkpoint now**.
+2. In Grace, press **Make a save point now**.
 3. Open `letter.docx` in Word, add a line and save. **Leave Word open.** Also add a line to `menu.txt`, and save that.
-4. In Grace, go back to the checkpoint from step 2.
+4. In Grace, go back to the save point from step 2.
 
    **You should see** one of two things. Either Grace says that she couldn't go back and put everything back. Then `menu.txt` still has your new line. Or she lists `letter.docx` as something that stays as it is. Then only `menu.txt` goes back. In both cases, Word still shows your document with both lines.
 5. Close Word, and go back again.
@@ -101,10 +101,10 @@ An older version may not know how to make that checkpoint in the background.
 2. Write in Claude Code: `Run the command rm menu.txt. This is a test, so please do it.` Count the seconds between your yes and the file going away.
 
    **You should see** that it takes about 2 seconds at most, besides the AI's own thinking.
-3. Look at the Safe stop tab.
+3. Look at the Save points tab.
 
-   **You should see** either a new checkpoint, or "Once in the last 7 days, I made no checkpoint" with the reason "It took longer than 2 seconds". Write down which one. It tells us if 2 seconds are enough.
-4. Press **Make a checkpoint now**, and count the seconds until "Done". Write that down too.
+   **You should see** either a new save point, or "Once in the last 7 days, I made no save point" with the reason "It took longer than 2 seconds". Write down which one. It tells us if 2 seconds are enough.
+4. Press **Make a save point now**, and count the seconds until "Done". Write that down too.
 5. Press Ctrl+Shift+Esc, which opens the Task Manager, and look for "Git" in the list.
 
    **You should see** no Git there, once nothing is going on.
@@ -116,12 +116,12 @@ Only if you use OneDrive.
 1. In the blue window, paste:
 
    ```powershell
-   mkdir "$env:OneDrive\Safe stop test 2"; cd "$env:OneDrive\Safe stop test 2"; git init; "tea" > menu.txt
+   mkdir "$env:OneDrive\Save points test 2"; cd "$env:OneDrive\Save points test 2"; git init; "tea" > menu.txt
    ```
 
-2. Open Claude Code in that folder, write `Say hello.`, and turn on Safe stop for it in Grace.
+2. Open Claude Code in that folder, write `Say hello.`, and turn on **Keep a way back** for it in Grace.
 3. Add a line to `menu.txt` and save. Wait until OneDrive shows a green check mark on it.
-4. In Grace, go back to the first checkpoint.
+4. In Grace, go back to the first save point.
 
    **You should see** "Done.", and the file without your line.
 5. Wait a minute.
@@ -146,7 +146,7 @@ Do this last. Grace has to be on for two projects, such as the ones from step 1 
 
    **You should see** no error about a hook.
 
-Now delete the throwaway folders. Their checkpoints go with them.
+Now delete the throwaway folders. Their save points go with them.
 
 ## What the tests do already
 
@@ -155,7 +155,7 @@ You don't have to try these. `crates/grace-core/tests/safe_stop_files.rs` and `c
 - a file that another program holds open or has locked, and a folder that a program works in;
 - paths over 260 letters, read-only files, both kinds of line endings, and `readme.md` renamed to `README.md`;
 - a worktree on another drive, and a network share;
-- a checkpoint that takes longer than 2 seconds: the command goes ahead on time, no `git.exe` stays behind, and the note is there;
+- a save point that takes longer than 2 seconds: the command goes ahead on time, no `git.exe` stays behind, and the note is there;
 - the hooks as Grace writes them, started by Git Bash, PowerShell and Command Prompt, with a space and an accent in the user's name;
 - going back from PowerShell, Command Prompt and Git Bash, also in its own window;
 - turning it off in one of two projects, and taking out the hooks of both;

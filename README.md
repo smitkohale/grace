@@ -51,7 +51,7 @@ Grace doesn't update itself yet. To get a new version, download it again here.
 ## Remove Grace
 
 - **Windows:** in **Settings**, open **Apps**, then **Installed apps**. Find Grace and choose **Uninstall**. This also takes Grace's entries out of your projects' Claude Code settings.
-- **Mac and Linux:** first open **Connections** in Grace and choose **Undo** next to each change, because deleting the app doesn't do that. Then quit Grace and delete the app.
+- **Mac and Linux:** first open **Settings** in Grace (called **Connections** up to 0.3.0) and choose **Undo** next to each change, because deleting the app doesn't do that. Then quit Grace and delete the app.
 
 Grace's data stays in the `.grace` folder in your home folder. What you wrote with her stays in your projects: their `.grace` folder, and the rules block in AGENTS.md. Once Grace is gone, delete any of these you don't want.
 

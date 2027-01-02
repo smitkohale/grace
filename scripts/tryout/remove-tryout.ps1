@@ -99,7 +99,7 @@ if ($uses) {
     Write-Host ''
     Write-Host 'These settings still name the tryout, so an AI would look for a Grace that is gone:' -ForegroundColor Yellow
     foreach ($path in $uses) { Write-Host "  $path" }
-    Write-Host 'In the tryout''s Real Grace, turn off Safe stop, blocks, and asking Grace under Connections. Then run this again.'
+    Write-Host 'In the tryout''s Real Grace, turn off "Keep a way back", the blocks, and in Settings the AIs that look things up in Grace. Then run this again.'
 }
 if ($Look) { return }
 if ($uses) { throw 'Nothing was removed.' }
