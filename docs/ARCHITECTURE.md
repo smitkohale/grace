@@ -68,14 +68,14 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 |---|---|
 | `crates/grace-core/` | The engine, with integration tests in `tests/`. The local API is behind its `server` feature. |
 | `crates/grace-cli/` | The `grace` program: `main.rs` (commands), `rules.rs`, `problems.rs`, `left_off.rs`, `hook.rs`, `mcp.rs`, `chat.rs`, `suggest.rs`, `pack.rs`, `proxy.rs`, `memory.rs`, `quick_check.rs`, `safe_stop.rs`, `moment.rs`, `scoreboard.rs`, `output.rs` (terminal tables) and `assets.rs` (the UI, embedded for `grace serve`). |
-| `app/src-tauri/` | The desktop app: `src/main.rs`, `src/notices.rs`, which shows notifications and remembers the last one's page, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. |
+| `app/src-tauri/` | The desktop app: `src/main.rs`, `src/notices.rs`, which shows notifications and remembers the last one's page, and `src/web_view.rs`, which keeps the Windows web view's crash reports on the computer. With `tauri.conf.json` and `windows/hooks.nsh` for the Windows uninstaller. `tauri.linux.conf.json` and `linux/` only change the Linux package: it's called `grace-app`, because Ubuntu and Debian have a program called `grace`, and their updates would replace ours with it. |
 | `ui/` | The React UI: `src/routes/` (one file per screen), `src/components/`, `src/lib/api.ts` (every endpoint and its types), `src/lib/outside.ts` (the same for web chats, Ollama and the extension), `src/strings/en.ts` (every word on screen), `src/mascot/` (live 3D Grace, three.js) and `e2e/` (Playwright). |
 | `extension/` | The browser extension (WXT, React): `lib/sites/` (one file for each site, with only its selectors), `lib/page.ts` (reading and inserting), `lib/grace.ts` (the requests), `lib/contract.ts`, and `stand-in/`, a made-up Grace and made-up pages for its tests. |
 | `tests/fixtures/` | Tiny synthetic transcripts, a folder per tool. |
 | `catalog/` | `models.toml`: what's known about the AIs that Suggest an AI picks from, each with its source and the day it was read. Built into the engine. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
 | `scripts/` | `check-licenses.mjs`, `check-sizes.mjs`, `prepare-sidecar.mjs`, and `licenses.mjs`, which collects the license text of everything that ships for the About page. Texts missing from a package are in `assets/licenses/`. |
-| `.github/workflows/` | `ci.yml`; `release.yml`, which also builds the installers without a release when it's started by hand; and `ollama-real.yml`, a try with a real Ollama. |
+| `.github/workflows/` | `ci.yml`; `release.yml`, which also builds the installers without a release, when a pull request changes them or it's started by hand, and then tries them (`scripts/try-app/`); and `ollama-real.yml`, a try with a real Ollama. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
 Planned in the spec but not built yet: an adapter for Cursor, the Claude Code and Codex plugins (`plugins/`) and the website (`site/`).
@@ -235,18 +235,18 @@ Undo puts back the exact bytes when the file is as Grace left it. If someone edi
 At start, the desktop app (`app/src-tauri/src/main.rs`):
 
 1. binds a random port on 127.0.0.1, makes a fresh token, and runs the local API in-process;
-2. opens the window, unless another Grace is running;
+2. opens the window, unless another Grace is running. If it can't be made, a notification says why (`notices::no_window`);
 3. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
-4. watches the session folders of the tools that are switched on, and follows a switch within a minute; 2 s after changes settle it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
+4. watches the session folders of the tools that are switched on, and follows a switch within a minute; 2 s after changes settle, or 30 s after the first if they never do, it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
 5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.
 
 The CLI carries the UI gzipped (`ui/dist-packed`, made by `ui/scripts/pack.mjs`), to stay within its size limit. The window loads the built UI (`ui/dist`, or Vite on port 5173 in development) and gets the API's address and token from the `api_info` command. Under `grace serve`, the same API also serves the UI from inside the program. The token comes after `#` in the address, which browsers never send to a server, and the UI moves it into session storage. The UI keeps server data in TanStack Query, and polls a running scan every 400 ms (`useScan`). After a scan that failed, each page that starts one shows `ScanProblem`, and doesn't call an empty list empty.
 
-The tray's status line names the latest open problem, else the latest lost pinned rule, else where you last worked (`Status` in `main.rs`). It's written again every minute, so "2 hours ago" stays true. After a check that failed, it says that instead, and the app checks again every minute until one works.
+The tray's status line names the latest open problem, else the latest lost pinned rule, else where you last worked (`Status` in `main.rs`). It's written again every minute, so "2 hours ago" stays true. After a check that failed, it says that instead, and the app checks again every minute until one works. A folder that can't be watched counts as one: `live::Watcher` goes on without it, and tries it again every minute.
 
 Closing the window destroys the web view, which is most of Grace's memory, and Grace keeps watching from the tray. Quit really quits.
 
-Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). That counts every copy on the computer, `tauri dev` and copies with their own `GRACE_HOME` included. The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
+Only one Grace runs. A second start hands over to the running one, which shows her window, and exits (`tauri-plugin-single-instance`). That counts every copy on the computer, `tauri dev` and copies with their own `GRACE_HOME` included. A Mac doesn't start a second one: it tells the one that runs (`RunEvent::Reopen`). The page tells the window its theme with the `page_theme` command, and Grace keeps it in `~/.grace/window-theme`, so the next window starts in the right colour before the web view is ready.
 
 ### 4.8 Where you left off
 
@@ -330,6 +330,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **UI:** Vitest and Testing Library, next to each screen (`*.test.tsx`), and Biome for lint.
 - **End to end:** Playwright, in `ui/e2e/`. `serve.mjs` runs the built `grace serve` with a temporary home and a real project folder. The specs walk the rules flow (M1), the Why it broke flow (M2), where you left off (M3), the hand-off (M4), Ask Grace (M5), web chats, Ollama and pairing (M6), Memory check, Quick check and Safe stop (M7), the Scoreboard (M9), onboarding and a check that fails, and check accessibility in light and dark (contrast, 200% zoom, titles, reduced motion). They keep what a page copies inside the page, so they never touch the clipboard of the person at the computer.
 - **The browser extension:** Vitest, and Playwright with the built extension in Chromium, against the stand-in and made-up pages.
+- **The real app:** `scripts/try-app/` installs, starts, updates and removes Grace on GitHub's own computers, which are thrown away afterwards. `windows.ps1`, `mac.sh` and `linux.sh` first use the public version with a made-up person's projects, chats and blocks (`made-up.mjs`), and then put the new one over it. On Windows that goes through the installer's own pages, with what each of them offers. `release.yml` runs them after building the installers, unless a tag was pushed. Never run them on a computer you keep.
 - **Budgets in CI** (spec §11): 100 MB parsed in under 10 s, the hook's own time within 30 ms at p95, Home's data for a month of 20 projects within 250 ms, a 72 MB session's delivery check, the CLI within 15 MB, and the installers' sizes at release.
 
 ## 8. Building and releasing

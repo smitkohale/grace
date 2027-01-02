@@ -13,11 +13,11 @@ use crate::{
     scan, timefmt,
 };
 use anyhow::{Context, Result, bail};
-use notify::{RecursiveMode, Watcher as _};
+use notify::RecursiveMode;
 use rusqlite::params;
 use std::path::PathBuf;
-use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
 
 /// A pinned rule lost after a context change, or all that a hand-off lost:
 /// worth one notification.
@@ -183,68 +183,81 @@ fn lost_in_handoffs(store: &Store) -> Result<Vec<Alert>> {
     Ok(alerts)
 }
 
-/// Keeps a watcher alive while held; dropping it stops watching.
+type Notifier = Box<dyn notify::Watcher + Send>;
+
+/// Watches folders; dropping it stops that.
 pub struct Watcher {
-    inner: notify::RecommendedWatcher,
+    start: Box<dyn Fn() -> notify::Result<Notifier> + Send>,
+    /// None until the computer lets Grace have one.
+    inner: Option<Notifier>,
     watched: Vec<PathBuf>,
+    /// What went wrong since, such as a new folder that was one too many.
+    missed: Receiver<notify::Error>,
 }
 
 impl Watcher {
     /// Watches these folders from here on, and no others. Folders that don't
-    /// exist yet are skipped, so call this again now and then.
+    /// exist yet are skipped. A computer only has room for so many, for all its
+    /// programs together: this goes on without one that doesn't fit, and then
+    /// fails. So call it again now and then.
     pub fn follow(&mut self, folders: &[PathBuf]) -> Result<()> {
+        let inner = match &mut self.inner {
+            Some(inner) => inner,
+            none => none.insert((self.start)().context("couldn't start watching")?),
+        };
+        let mut failed: Vec<String> = self.missed.try_iter().map(|err| err.to_string()).collect();
+        // Nothing says in which of them, so begin again.
+        let again = !failed.is_empty();
         let there: Vec<&PathBuf> = folders.iter().filter(|folder| folder.is_dir()).collect();
         let (still, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.watched)
             .into_iter()
-            .partition(|folder| there.contains(&folder));
+            .partition(|folder| !again && there.contains(&folder));
         self.watched = still;
         for folder in gone {
             // One that was deleted isn't watched any more anyway.
-            let _ = self.inner.unwatch(&folder);
+            let _ = inner.unwatch(&folder);
         }
         for folder in there {
-            if !self.watched.contains(folder) {
-                self.inner
-                    .watch(folder, RecursiveMode::Recursive)
-                    .with_context(|| format!("couldn't watch {}", folder.display()))?;
-                self.watched.push(folder.clone());
+            if self.watched.contains(folder) {
+                continue;
             }
+            match inner.watch(folder, RecursiveMode::Recursive) {
+                Ok(()) => self.watched.push(folder.clone()),
+                Err(err) => {
+                    failed.push(format!("{}: {err}", folder.display()));
+                    // The part that did fit takes room from the others.
+                    let _ = inner.unwatch(folder);
+                }
+            }
+        }
+        if !failed.is_empty() {
+            bail!("couldn't watch everything: {}", failed.join("; "));
         }
         Ok(())
     }
 }
 
-/// Watches folders (recursively) and calls `on_change` once things have been
-/// quiet for `quiet`, so a burst of writes is reported once. Folders that
-/// don't exist yet are skipped.
+/// Calls `on_change` when something changed in the folders that the watcher
+/// follows: once they've been quiet for `quiet`, so a burst of writes is
+/// reported once, but no later than `longest` after the first change.
 pub fn watch(
-    folders: &[PathBuf],
     quiet: Duration,
+    longest: Duration,
     mut on_change: impl FnMut() + Send + 'static,
 ) -> Result<Watcher> {
-    let (sender, receiver) = channel::<()>();
-    let inner = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event
-            && !event.kind.is_access()
-        {
-            let _ = sender.send(());
-        }
-    })
-    .context("couldn't start watching for new sessions")?;
-    let mut watcher = Watcher {
-        inner,
-        watched: Vec::new(),
-    };
-    watcher.follow(folders)?;
+    let (change, changes) = channel::<()>();
+    let (miss, missed) = channel();
     std::thread::Builder::new()
         .name("grace-watch".into())
         .spawn(move || {
             // Each burst: wait for the first change, then for a quiet moment.
-            while receiver.recv().is_ok() {
+            while changes.recv().is_ok() {
+                let latest = Instant::now() + longest;
                 loop {
-                    match receiver.recv_timeout(quiet) {
-                        Ok(()) => continue,
-                        Err(RecvTimeoutError::Timeout) => break,
+                    let left = latest.saturating_duration_since(Instant::now());
+                    match changes.recv_timeout(quiet.min(left)) {
+                        Ok(()) if !left.is_zero() => continue,
+                        Ok(()) | Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
@@ -254,5 +267,146 @@ pub fn watch(
             }
         })
         .context("couldn't start the watcher thread")?;
-    Ok(watcher)
+    let start = move || {
+        let (change, miss) = (change.clone(), miss.clone());
+        let inner = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            match event {
+                Ok(event) if event.kind.is_access() => {}
+                // Sending only fails once the watcher is dropped.
+                Ok(_) => drop(change.send(())),
+                Err(err) => drop(miss.send(err)),
+            }
+        })?;
+        Ok(Box::new(inner) as Notifier)
+    };
+    Ok(Watcher {
+        start: Box::new(start),
+        inner: None,
+        watched: Vec::new(),
+        missed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::mpsc::Sender;
+    use std::sync::{Arc, Mutex};
+
+    /// Stands in for a computer, as Linux does it: each folder takes a place,
+    /// and so does each one in it.
+    #[derive(Clone, Default)]
+    struct Computer(Arc<Mutex<Places>>);
+
+    #[derive(Default)]
+    struct Places {
+        most: usize,
+        taken: BTreeMap<PathBuf, usize>,
+    }
+
+    impl Computer {
+        fn has_room_for(&self, most: usize) {
+            self.0.lock().unwrap().most = most;
+        }
+
+        fn watches(&self) -> Vec<PathBuf> {
+            self.0.lock().unwrap().taken.keys().cloned().collect()
+        }
+
+        fn watcher(&self) -> (Watcher, Sender<notify::Error>) {
+            let (miss, missed) = channel();
+            let computer = self.clone();
+            let start = move || match computer.0.lock().unwrap().most {
+                0 => Err(notify::Error::generic("no room for a watcher")),
+                _ => Ok(Box::new(computer.clone()) as Notifier),
+            };
+            let watcher = Watcher {
+                start: Box::new(start),
+                inner: None,
+                watched: Vec::new(),
+                missed,
+            };
+            (watcher, miss)
+        }
+    }
+
+    impl notify::Watcher for Computer {
+        fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
+            Ok(Computer::default())
+        }
+
+        fn watch(&mut self, path: &Path, _: RecursiveMode) -> notify::Result<()> {
+            let mut places = self.0.lock().unwrap();
+            let needed = 1 + fs::read_dir(path)?.count();
+            let free = places.most.saturating_sub(places.taken.values().sum());
+            if free > 0 {
+                places.taken.insert(path.to_path_buf(), needed.min(free));
+            }
+            match needed > free {
+                true => Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch)),
+                false => Ok(()),
+            }
+        }
+
+        fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+            let taken = self.0.lock().unwrap().taken.remove(path);
+            taken.map(drop).ok_or_else(notify::Error::watch_not_found)
+        }
+
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    /// Claude Code's sessions take four places, and Codex's take one.
+    fn two_tools(dir: &Path) -> [PathBuf; 2] {
+        for folder in ["claude/maple", "claude/moss", "claude/tea", "codex"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        ["claude", "codex"].map(|name| dir.join(name))
+    }
+
+    #[test]
+    fn a_folder_that_does_not_fit_leaves_the_others_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let both = two_tools(dir.path());
+        let [claude, codex] = both.each_ref().map(|folder| folder.display().to_string());
+        let computer = Computer::default();
+        let (mut watcher, _miss) = computer.watcher();
+        assert!(watcher.follow(&both).is_err(), "no watcher at all");
+
+        computer.has_room_for(2);
+        let err = format!("{:#}", watcher.follow(&both).unwrap_err());
+        assert!(err.contains(&claude) && !err.contains(&codex), "{err}");
+        assert_eq!(computer.watches(), both[1..]);
+
+        // Another program ended, so there's room.
+        computer.has_room_for(5);
+        watcher.follow(&both).unwrap();
+        assert_eq!(computer.watches(), both);
+    }
+
+    #[test]
+    fn a_new_folder_that_did_not_fit_is_not_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let both = two_tools(dir.path());
+        let computer = Computer::default();
+        computer.has_room_for(5);
+        let (mut watcher, miss) = computer.watcher();
+        watcher.follow(&both).unwrap();
+
+        // Claude Code makes a folder, and nothing in it is watched.
+        fs::create_dir(both[0].join("cake")).unwrap();
+        miss.send(notify::Error::new(notify::ErrorKind::MaxFilesWatch))
+            .unwrap();
+        assert!(watcher.follow(&both).is_err());
+        assert!(watcher.follow(&both).is_err(), "still no room for it");
+
+        computer.has_room_for(6);
+        watcher.follow(&both).unwrap();
+        assert_eq!(computer.watches(), both);
+    }
 }

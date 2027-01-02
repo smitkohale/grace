@@ -36,6 +36,12 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - Passwords in quotes inside a tool call weren't always hidden.
 - Grace's test of her own safety check is stricter about what it starts.
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
+- On Ubuntu and Debian, a system update could put another program in Grace's place: a tool for drawing charts that's also called `grace`, with a higher version number. Grace's package is called `grace-app` now. Installing it over 0.3.0 replaces the old one and keeps your data.
+- On Windows, updating or uninstalling Grace while she was in the tray took half a minute longer than it should, because she didn't end when Windows asked her to. Updating from 0.3.0 still takes that long, as it's the old version that has to end.
+- On a Mac, opening Grace again from the Dock, Launchpad or Finder did nothing once her window was closed. It brings her window back now.
+- On Linux, when other programs had used up the number of folders a computer can watch, Grace checked your sessions once and never again, and didn't say so. Now her tray says so, she looks once a minute, and she watches again as soon as there's room.
+- While several AIs wrote without a pause, Grace checked nothing. She now does after 30 seconds at the latest.
+- When Grace's window couldn't open, for example on Windows without WebView2, a click on her did nothing. She now tells you why, and what to do.
 
 ## Not released yet: Ask Grace and Suggest an AI
 

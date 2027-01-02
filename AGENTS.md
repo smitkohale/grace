@@ -44,6 +44,7 @@ Confirmed in M0 (CI runs the same; see `.github/workflows/ci.yml`).
 - **Web UI without the desktop app:** `pnpm -C ui build`, then `cargo run -p grace-cli -- serve --open`
 - **Mascot model:** `blender -b --factory-startup -P assets/brand/mascot/build_grace.py -- --out assets/brand/mascot/grace.glb`. Add `--compare FILE` for a front view aligned to the master render.
 - **Mascot stills and app icon:** `pnpm -C ui build && node ui/scripts/render-stills.mjs`, then `pnpm -C app tauri icon ../assets/brand/mascot/renders/grace-icon-1024.png --output src-tauri/icons`
+- **Try the real installers:** GitHub does it when a pull request changes them, or by hand: Actions, Release, Run workflow. The steps are in `scripts/try-app/`. Never run them on a computer you keep.
 - **Licenses (R16):** `node scripts/check-licenses.mjs`. CI also runs `cargo deny check licenses`.
 - **License texts for the About page:** `node --test scripts/licenses.test.mjs && node scripts/licenses.mjs`. The second fails when something that ships has no license text; add it to `assets/licenses/kept.json`. Building the app runs it first.
 

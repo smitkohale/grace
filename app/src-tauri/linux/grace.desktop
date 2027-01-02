@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Grace
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass={{exec}}
+Categories={{categories}}
+Terminal=false
