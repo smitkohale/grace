@@ -1,6 +1,8 @@
 # A pushed tag builds the installers and puts them in a draft release. Started by
-# hand, or when a pull request changes this file, it builds and checks the same
-# installers and publishes nothing.
+# hand, or when a pull request changes how they're made or tried, it builds and
+# checks the same installers and publishes nothing. Then it also tries them: it
+# installs, starts, updates and removes Grace on GitHub's computers
+# (scripts/try-app).
 name: Release
 
 on:
@@ -8,10 +10,20 @@ on:
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/try-app/**"
+      - "tests/fixtures/grace-0.3.0/**"
+      - "app/src-tauri/tauri*.conf.json"
+      - "app/src-tauri/linux/**"
+      - "app/src-tauri/windows/**"
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   installers:
@@ -51,6 +63,9 @@ jobs:
         if: startsWith(matrix.os, 'ubuntu')
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libayatana-appindicator3-dev
       - run: pnpm install --frozen-lockfile
+      - name: A higher version number than the public one's, to try the update
+        if: github.event_name != 'push'
+        run: node scripts/try-app/released.mjs pass
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -91,6 +106,20 @@ jobs:
           for arch in arm64 x86_64; do
             codesign --verify --deep --strict --architecture "$arch" "$RUNNER_TEMP/dmg/Grace.app"
           done
+      # These change the computer they run on, which is thrown away afterwards.
+      - name: Try it (Windows)
+        if: runner.os == 'Windows' && github.event_name != 'push'
+        timeout-minutes: 15
+        shell: pwsh
+        run: scripts/try-app/windows.ps1 (Get-Item target/release/bundle/nsis/*-setup.exe)
+      - name: Try it (Mac)
+        if: runner.os == 'macOS' && github.event_name != 'push'
+        timeout-minutes: 15
+        run: scripts/try-app/mac.sh target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      - name: Try it (Linux)
+        if: runner.os == 'Linux' && github.event_name != 'push'
+        timeout-minutes: 15
+        run: scripts/try-app/linux.sh target/release/bundle/deb/*.deb
       # In place of Tauri's own, in the draft release.
       - name: Put the smaller Mac installer in the release
         if: runner.os == 'macOS' && github.event_name == 'push'
