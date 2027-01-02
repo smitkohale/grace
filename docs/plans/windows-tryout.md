@@ -36,13 +36,13 @@ Four things to know:
 
 ### 1. Build Grace (not timed; start it well before)
 
-Use `main` if the screens are merged there, and else `claude/join-screens-m8-m9`. In PowerShell 5.1 or later, in the repository, with other programs closed:
+Use `main`. In PowerShell 5.1 or later, in the repository, with other programs closed:
 
 ```powershell
 git fetch origin
 ```
 ```powershell
-git worktree add --detach ../grace-tryout-build origin/claude/join-screens-m8-m9
+git worktree add --detach ../grace-tryout-build origin/main
 ```
 ```powershell
 cd ../grace-tryout-build; pnpm install --frozen-lockfile
@@ -52,8 +52,6 @@ $env:CARGO_BUILD_JOBS = 2; pnpm -C app tauri build --no-bundle
 ```
 
 **To see:** `grace-app.exe` and `grace.exe` in `target\release`. Two jobs at a time keep the memory down.
-
-What a branch may lack is named in its step: Find the moment's screen is on `claude/sharp-darwin-ofhfab`, and the extension's newest texts on `claude/amazing-thompson-pj2edd`.
 
 ### 2. Test the scripts (2 minutes)
 
@@ -329,7 +327,7 @@ Antigravity has to be closed, and started from the window from file 4. Otherwise
 
 - **Uninstalling.** It takes Grace's hooks out of every project, your real ones too, so it isn't something to try next to your own Grace. A second Windows account is the place, and it shows a first start as well.
 - **Updating 0.3.0 to the next version.** It changes your real data to a form that 0.3.0 can't open. Back up `~\.grace` first.
-- **Safe stop in OneDrive, on a network drive or a USB stick:** steps 8 and 9 of `m7-windows-by-hand.md` (branch `claude/safe-stop-windows-tests`). Its steps 1 to 4, 6 and 7 are in this list already, and its step 5 is for when step 15 goes wrong.
+- **Safe stop in OneDrive, on a network drive or a USB stick:** steps 8 and 9 of `m7-windows-by-hand.md`. Its steps 1 to 4, 6 and 7 are in this list already, and its step 5 is for when step 15 goes wrong.
 - **claude-mem** while it runs, and whether Codex writes a memory again after it was taken out. Both take days of real use.
 - **How many of the Memory check's findings are right** in your real projects. That's worth an evening of its own.
 
