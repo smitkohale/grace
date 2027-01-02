@@ -69,7 +69,10 @@ jobs:
           for _ in $(seq 30); do curl -fs 127.0.0.1:11434/api/version && break; sleep 1; done
           cargo test --offline -p grace-core --test ollama_real -- --ignored --nocapture --test-threads=1
           SH
-          sudo --preserve-env env "PATH=$PATH" "HOME=$HOME" unshare --net bash "$RUNNER_TEMP/try.sh"
+          # sudo drops the settings there, so each one is named.
+          sudo env "PATH=$PATH" "HOME=$HOME" "RUNNER_TEMP=$RUNNER_TEMP" \
+            "OLLAMA_MODELS=$OLLAMA_MODELS" "GRACE_REAL_MODEL=$GRACE_REAL_MODEL" \
+            unshare --net bash "$RUNNER_TEMP/try.sh"
       - name: Give the build's files back to this user
         if: always()
         run: sudo chown -R "$USER" target "$HOME/.cargo"
