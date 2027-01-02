@@ -1,9 +1,9 @@
 //! Redaction: removes secrets and personal data before anything is stored or
 //! shown (spec §12, R8). Replacements read `[redacted:<kind>]`.
 
-use regex::{Captures, Regex, RegexSet};
+use regex::{Captures, Regex};
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 const API_KEY: &str = "[redacted:api-key]";
 const TOKEN: &str = "[redacted:token]";
@@ -11,14 +11,70 @@ const TOKEN: &str = "[redacted:token]";
 /// One pattern plus a check that decides whether a match is really a secret
 /// (`None` keeps the original text).
 struct Rule {
-    re: Regex,
-    /// What the text has to contain for a match, when that's quicker to look
-    /// for. Otherwise empty, and [`ANY_RULE`] looks for the whole pattern.
-    needs: &'static [&'static str],
+    re: Pattern,
+    /// What a text has to contain for a match, in the cases that `needs` has.
+    needs: Needs,
     /// The same as a pattern: every match has one of its own in it, after
     /// nothing but [`is_in_name`]. Looking for it is much quicker.
-    hint: Option<Regex>,
+    hint: Option<Pattern>,
     replace: Replace,
+}
+
+/// A pattern that's built the first time a text needs it. Each call that
+/// Grace's hook checks is a process of its own, and building them all takes
+/// longer than everything else it does.
+struct Pattern {
+    text: String,
+    built: OnceLock<Regex>,
+}
+
+impl Pattern {
+    fn new(text: impl Into<String>) -> Pattern {
+        Pattern {
+            text: text.into(),
+            built: OnceLock::new(),
+        }
+    }
+
+    fn get(&self) -> &Regex {
+        self.built
+            .get_or_init(|| Regex::new(&self.text).expect("redaction pattern is valid"))
+    }
+}
+
+/// The words that say whether a rule has to look at a text.
+#[derive(Clone, Copy)]
+enum Needs {
+    /// One of these is enough.
+    Word(&'static [&'static str]),
+    /// One of these, and a word of a secret's name.
+    Named(&'static [&'static str]),
+    /// One of these, and then the pattern has to be in the text as it came,
+    /// before other rules changed it.
+    Match(&'static [&'static str]),
+    /// The same, in upper or lower case. These are in lower case.
+    AnyCase(&'static [&'static str]),
+}
+
+/// Whether `text` has one of the lower-case `words` in it, as `(?i)` reads
+/// them: `ſ` is an `s` there too, and the Kelvin sign a `k`.
+fn has_in_any_case(text: &str, words: &[&str]) -> bool {
+    let bytes = text.as_bytes();
+    let starts = |at: usize, word: &str| {
+        let part = bytes.get(at..at + word.len());
+        part.is_some_and(|part| part.eq_ignore_ascii_case(word.as_bytes()))
+    };
+    let mut first = [false; 256];
+    for word in words {
+        let letter = word.as_bytes()[0];
+        first[usize::from(letter)] = true;
+        first[usize::from(letter.to_ascii_uppercase())] = true;
+    }
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| first[usize::from(*byte)] && words.iter().any(|word| starts(at, word)))
+        || text.contains(['\u{17f}', '\u{212a}'])
 }
 
 /// The characters of a name in front of a `=`.
@@ -34,14 +90,13 @@ enum Replace {
     Longer(fn(&Captures, &str) -> Option<(String, usize)>),
 }
 
-fn rule(pattern: &str, replace: fn(&Captures) -> Option<String>) -> Rule {
-    rule_for(&[], pattern, Replace::Match(replace))
+fn rule(needs: Needs, pattern: &str, replace: fn(&Captures) -> Option<String>) -> Rule {
+    rule_for(needs, pattern, Replace::Match(replace))
 }
 
-/// A rule for texts that contain one of `needs`, or for any without them.
-fn rule_for(needs: &'static [&'static str], pattern: &str, replace: Replace) -> Rule {
+fn rule_for(needs: Needs, pattern: impl Into<String>, replace: Replace) -> Rule {
     Rule {
-        re: Regex::new(pattern).expect("redaction pattern is valid"),
+        re: Pattern::new(pattern),
         needs,
         hint: None,
         replace,
@@ -54,6 +109,9 @@ fn has_digit_and_letter(text: &str) -> bool {
 
 /// The names of secrets, as part of a longer name or not.
 const SECRET: &str = r"(?:passwd|password|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|(?:private|encryption|account|signing|master)[_-]?key)";
+
+/// What's in every such name, and in those with a `pass`, in lower case.
+const IN_NAMES: &[&str] = &["pass", "pwd", "secret", "token", "key", "auth"];
 
 /// A whole name that suggests a secret, of the characters in `class`. A short
 /// `pass` has to be its last word: `DB_PASS` and `dbPass`, not `bypass`.
@@ -361,69 +419,95 @@ fn is_port(value: &str) -> bool {
 }
 
 /// Ordered from most to least specific; later rules never undo earlier ones.
-static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
+static RULES: LazyLock<Vec<Rule>> = LazyLock::new(rules);
+
+fn rules() -> Vec<Rule> {
     vec![
         // PEM private keys, complete or cut off.
         rule(
+            Needs::Match(&["PRIVATE KEY-----"]),
             r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
             |_| Some("[redacted:private-key]".into()),
         ),
         rule(
+            Needs::Match(&["eyJ"]),
             r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
             |_| Some("[redacted:jwt]".into()),
         ),
-        rule(r"\bsk-ant-[A-Za-z0-9_-]{20,}", |_| Some(API_KEY.into())),
-        rule(r"\bsk-[A-Za-z0-9_-]{32,}", |c| {
+        rule(
+            Needs::Match(&["sk-ant-"]),
+            r"\bsk-ant-[A-Za-z0-9_-]{20,}",
+            |_| Some(API_KEY.into()),
+        ),
+        rule(Needs::Match(&["sk-"]), r"\bsk-[A-Za-z0-9_-]{32,}", |c| {
             has_digit_and_letter(&c[0][3..]).then(|| API_KEY.into())
         }),
         rule(
+            Needs::Match(&["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]),
             r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})",
             |_| Some(TOKEN.into()),
         ),
-        rule(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", |_| Some(API_KEY.into())),
-        rule(r"\bAIza[0-9A-Za-z_-]{35}", |_| Some(API_KEY.into())),
-        rule(r"\bxox[abprs]-[A-Za-z0-9-]{10,}", |_| Some(TOKEN.into())),
-        rule(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}", |_| {
+        rule(
+            Needs::Match(&["AKIA", "ASIA"]),
+            r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+            |_| Some(API_KEY.into()),
+        ),
+        rule(Needs::Match(&["AIza"]), r"\bAIza[0-9A-Za-z_-]{35}", |_| {
             Some(API_KEY.into())
         }),
+        rule(
+            Needs::Match(&["xox"]),
+            r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
+            |_| Some(TOKEN.into()),
+        ),
+        rule(
+            Needs::Match(&["sk_", "rk_"]),
+            r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+            |_| Some(API_KEY.into()),
+        ),
         // Groq, Hugging Face, xAI, Perplexity, Replicate and Tavily.
         rule(
+            Needs::Match(&["gsk_", "hf_", "xai-", "pplx-", "r8_", "tvly-"]),
             r"\b(?:gsk_|hf_|xai-|pplx-|r8_|tvly-)[A-Za-z0-9_-]{24,}",
             |c| has_digit_and_letter(&c[0][5..]).then(|| API_KEY.into()),
         ),
         // GitLab, npm, PyPI, SendGrid, DigitalOcean and Shopify.
         rule(
+            Needs::Match(&["gl", "npm_", "pypi-", "SG.", "_v1_", "shp"]),
             r"\b(?:gl(?:pat|ptt|rt|dt|cbt|soat)-[A-Za-z0-9_.-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|do[opr]_v1_[a-f0-9]{64}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32})",
             |_| Some(TOKEN.into()),
         ),
-        rule(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}", |c| {
-            Some(format!("{} {TOKEN}", &c[1]))
-        }),
-        rule(r"(?i)\b(basic)\s+([A-Za-z0-9+/]{12,}={0,2})", |c| {
-            let value = &c[2];
-            (has_digit_and_letter(value) || value.contains(['+', '/', '=']))
-                .then(|| format!("{} [redacted:credentials]", &c[1]))
-        }),
+        rule(
+            Needs::AnyCase(&["bearer"]),
+            r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}",
+            |c| Some(format!("{} {TOKEN}", &c[1])),
+        ),
+        rule(
+            Needs::AnyCase(&["basic"]),
+            r"(?i)\b(basic)\s+([A-Za-z0-9+/]{12,}={0,2})",
+            |c| {
+                let value = &c[2];
+                (has_digit_and_letter(value) || value.contains(['+', '/', '=']))
+                    .then(|| format!("{} [redacted:credentials]", &c[1]))
+            },
+        ),
         rule_for(
-            &["uthorization", "UTHORIZATION"],
+            Needs::Word(&["uthorization", "UTHORIZATION"]),
             r#"(?i)\b(authorization\\*["']?\s*[:=]\s*\\*["']?(?:token|api-?key)\s+)([A-Za-z0-9._~+/=-]{16,})"#,
             Replace::Match(|c| has_digit_and_letter(&c[2]).then(|| format!("{}{TOKEN}", &c[1]))),
         ),
         rule_for(
-            &["://"],
+            Needs::Word(&["://"]),
             r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s:/@]*):",
             Replace::Longer(address),
         ),
         Rule {
-            hint: Some(
-                Regex::new(&format!(
-                    r#"(?i)(?:{SECRET}[A-Za-z0-9_.-]*|pass)\\*["']?\s*[:=]"#
-                ))
-                .expect("redaction pattern is valid"),
-            ),
+            hint: Some(Pattern::new(format!(
+                r#"(?i)(?:{SECRET}[A-Za-z0-9_.-]*|pass)\\*["']?\s*[:=]"#
+            ))),
             ..rule_for(
-                &[],
-                &format!(
+                Needs::AnyCase(IN_NAMES),
+                format!(
                     r#"(?i)\b({})(\\*["']?\s*(?:=>|:=|:\s*&?str(?:ing)?\s*=|[:=])\s*){VALUE}"#,
                     named("A-Za-z0-9_.-")
                 ),
@@ -433,21 +517,21 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // Cookies, as a request or a command has them. After the pairs above,
         // whose values can go on further.
         rule_for(
-            &["ookie", "OOKIE", "-b"],
+            Needs::Word(&["ookie", "OOKIE", "-b"]),
             r#"(?i)((?:\b(?:set-)?cookie\\*["']?(?:\s*:\s*|\s+|=)|\s-b\s+)\\*["']?)([^\s"'\\=:{(]+=[^\r\n"'\\]+)"#,
             Replace::Match(|c| Some(format!("{}[redacted:credentials]", &c[1]))),
         ),
         rule_for(
-            &[" -", "--", "\n-", "\t-", "'-", "\"-"],
-            &format!(
+            Needs::Named(&[" -", "--", "\n-", "\t-", "'-", "\"-"]),
+            format!(
                 r#"(?i)((?:^|[\s"'`(\[,])--?)({})(\s+|\\*["']\s*,\s*){VALUE}"#,
                 named(r"\w-")
             ),
             Replace::Longer(argument),
         ),
         rule_for(
-            &["setx", "SETX", "Setx", "set -"],
-            &format!(
+            Needs::Named(&["setx", "SETX", "Setx", "set -"]),
+            format!(
                 r"(?i)\b(setx(?:\.exe)?\s+|set\s+-\w+\s+)({})(\s+){VALUE}",
                 named(r"\w")
             ),
@@ -455,7 +539,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         // `curl -u name:password`.
         rule_for(
-            &["curl"],
+            Needs::Word(&["curl"]),
             r#"\b(curl\b(?:[^\r\n;|&]|&[^&]|\\\r?\n)*?[\s"'](?:-[A-Za-z]*[uU]|--user|--proxy-user)(?:\\*["']\s*,\s*|=|\s*))(?:(\\*"[^"\s:]*:)([^"\\\r\n]+)|(\\*'[^'\s:]*:)([^'\\\r\n]+)|([^"'\s:]+:)([^\s"'\\]+))"#,
             Replace::Match(|c| {
                 let (name, value) =
@@ -469,17 +553,15 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             }),
         ),
         rule_for(
-            &["net user", "NET USER", "net.exe", "net1"],
-            &format!(
+            Needs::Word(&["net user", "NET USER", "net.exe", "net1"]),
+            format!(
                 r#"(?i)((?:^|[^\w.])net1?(?:\.exe)?\s+user\s+(?:\\*"[^"\r\n\\]+\\*"|[^\s"'/]+)\s+){VALUE}"#
             ),
             Replace::Longer(net_user),
         ),
         rule_for(
-            &["SecureString", "securestring"],
-            &format!(
-                r"(?i)(ConvertTo-SecureString\s+(?:-(?:AsPlainText|Force|String)\s+)*){VALUE}"
-            ),
+            Needs::Word(&["SecureString", "securestring"]),
+            format!(r"(?i)(ConvertTo-SecureString\s+(?:-(?:AsPlainText|Force|String)\s+)*){VALUE}"),
             Replace::Longer(|c, after| {
                 let found = value(c, 2).1;
                 (is_given(found) && !found.starts_with('('))
@@ -490,15 +572,15 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // `mysql -ppassword`, `sshpass -p password`, `docker login -p password`
         // and `redis-cli -a password`.
         rule_for(
-            &["mysql", "mariadb", "sshpass", "login", "redis-cli"],
-            &format!(
+            Needs::Word(&["mysql", "mariadb", "sshpass", "login", "redis-cli"]),
+            format!(
                 r#"\b((?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b(?:[^\r\n;|&]|\\\r?\n)*?\s-p|(?:sshpass|(?:docker|podman|helm)\b[^\r\n;|&]*?\slogin\b(?:[^\r\n;|&]|\\\r?\n)*?)(?:\s+|\\*["']\s*,\s*\\*["'])-p(?:\\*["']\s*,\s*|\s*)|redis-cli\b(?:[^\r\n;|&]|\\\r?\n)*?(?:\s+|\\*["']\s*,\s*\\*["'])-a(?:\\*["']\s*,\s*|\s+)){VALUE}"#
             ),
             Replace::Longer(short_argument),
         ),
         // SQL. A quote that ends in the middle of a word is an apostrophe.
         rule_for(
-            &["assword", "ASSWORD", "dentified", "DENTIFIED"],
+            Needs::Word(&["assword", "ASSWORD", "dentified", "DENTIFIED"]),
             r#"(?i)\b(password\s+|identified\s+(?:with\s+\S+\s+)?by\s+(?:password\s+)?)(?:(')((?:\\.|''|[^'\\\r\n])+)'|(\\*")([^"\\\r\n]+)\\*")"#,
             Replace::Longer(|c, after| {
                 let (quote, found) = match (c.get(3), c.get(5)) {
@@ -515,8 +597,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             }),
         ),
         rule_for(
-            &["value", "Value", "VALUE"],
-            &format!(
+            Needs::Named(&["value", "Value", "VALUE"]),
+            format!(
                 r#"(?i)(\b(?:key|name|id)\s*=\s*\\*["']({})\\*["'](?:\s[^<>]*?)?\svalue\s*=\s*){VALUE}"#,
                 named(r"\w.:-")
             ),
@@ -524,8 +606,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         // `<password>…</password>`.
         rule_for(
-            &["</"],
-            &format!(r"(?i)(<({})(?:\s[^<>]*)?>)([^<\r\n]+)(</)", named(r"\w:.-")),
+            Needs::Named(&["</"]),
+            format!(r"(?i)(<({})(?:\s[^<>]*)?>)([^<\r\n]+)(</)", named(r"\w:.-")),
             Replace::Match(|c| {
                 if is_short_pass(&c[2]) && is_result(c[3].trim()) {
                     return None;
@@ -535,20 +617,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             }),
         ),
     ]
-});
-
-/// Fast path: one pass to see whether any rule could match at all.
-static ANY_RULE: LazyLock<RegexSet> = LazyLock::new(|| {
-    // One with needs of its own never matches here.
-    let pattern = |rule: &'static Rule| match rule.needs {
-        [] if rule.hint.is_none() => rule.re.as_str(),
-        _ => r"[^\s\S]",
-    };
-    RegexSet::new(RULES.iter().map(pattern)).expect("redaction patterns are valid")
-});
+}
 
 static EMAIL: LazyLock<Rule> = LazyLock::new(|| {
     rule(
+        Needs::Word(&["@"]),
         r"\b([A-Za-z0-9._%+-]+)@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b",
         // `git@host:org/repo` is an SSH address, not a person.
         |c| (&c[1] != "git").then(|| "[redacted:email]".into()),
@@ -561,7 +634,7 @@ fn apply<'a>(rule: &Rule, text: Cow<'a, str>) -> Cow<'a, str> {
     let (mut copied, mut at) = (0, 0);
     loop {
         if let Some(hint) = &rule.hint {
-            let Some(hint) = hint.find_at(&text, at) else {
+            let Some(hint) = hint.get().find_at(&text, at) else {
                 break;
             };
             let before = &text.as_bytes()[at..hint.start()];
@@ -572,7 +645,7 @@ fn apply<'a>(rule: &Rule, text: Cow<'a, str>) -> Cow<'a, str> {
                     .take_while(|byte| is_in_name(byte))
                     .count();
         }
-        let Some(c) = rule.re.captures_at(&text, at) else {
+        let Some(c) = rule.re.get().captures_at(&text, at) else {
             break;
         };
         let Some(found) = c.get(0) else { break };
@@ -603,6 +676,26 @@ fn apply<'a>(rule: &Rule, text: Cow<'a, str>) -> Cow<'a, str> {
     }
 }
 
+/// `text` with what `rules` find in it replaced.
+fn redact_by<'a>(rules: &[Rule], text: &'a str) -> Cow<'a, str> {
+    let mut out = Cow::Borrowed(text);
+    let has = |words: &[&str]| words.iter().any(|one| text.contains(one));
+    for rule in rules {
+        let needed = match rule.needs {
+            Needs::Word(words) => has(words),
+            Needs::Named(words) => has(words) && has_in_any_case(&out, IN_NAMES),
+            Needs::Match(words) => has(words) && rule.re.get().is_match(text),
+            // A hint looks for itself, in the text as it is by now.
+            Needs::AnyCase(words) if rule.hint.is_some() => has_in_any_case(&out, words),
+            Needs::AnyCase(words) => has_in_any_case(text, words) && rule.re.get().is_match(text),
+        };
+        if needed {
+            out = apply(rule, out);
+        }
+    }
+    out
+}
+
 /// Removes secrets (and, by default, email addresses) from text.
 #[derive(Debug, Clone)]
 pub struct Redactor {
@@ -618,15 +711,7 @@ impl Redactor {
 
     /// Returns `text` with every secret replaced. Borrowed when nothing changed.
     pub fn redact<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        let mut out = Cow::Borrowed(text);
-        let hits = ANY_RULE.matches(text);
-        for (index, rule) in RULES.iter().enumerate() {
-            let hinted = rule.hint.is_some();
-            let needed = rule.needs.iter().any(|one| text.contains(one));
-            if hinted || needed || hits.matched(index) {
-                out = apply(rule, out);
-            }
-        }
+        let mut out = redact_by(&RULES, text);
         if self.emails && out.contains('@') {
             out = apply(&EMAIL, out);
         }
@@ -695,6 +780,51 @@ mod tests {
 
     fn r(text: &str) -> String {
         Redactor::new(true).redact(text).into_owned()
+    }
+
+    fn built(rules: &[Rule]) -> usize {
+        let hints = rules.iter().filter_map(|rule| rule.hint.as_ref());
+        let patterns = rules.iter().map(|rule| &rule.re).chain(hints);
+        patterns.filter(|one| one.built.get().is_some()).count()
+    }
+
+    /// The hook starts anew for each call, so it has to be quick from the
+    /// first text on.
+    #[test]
+    fn builds_only_the_patterns_that_a_text_needs() {
+        let rules = rules();
+        for text in ["npm install left-pad", "git push --force origin main"] {
+            assert_eq!(redact_by(&rules, text), text);
+        }
+        assert_eq!(built(&rules), 0);
+        assert_eq!(
+            redact_by(&rules, "PASSWORD=hunter2"),
+            "PASSWORD=[redacted:password]"
+        );
+        // The pairs' hint and pattern, and SQL's `password '…'`.
+        assert_eq!(built(&rules), 3);
+    }
+
+    #[test]
+    fn every_pattern_is_valid() {
+        for rule in rules() {
+            rule.re.get();
+            rule.hint.iter().for_each(|hint| {
+                hint.get();
+            });
+        }
+    }
+
+    /// `(?i)` takes two more letters for an `s` and a `k`.
+    #[test]
+    fn finds_words_in_any_case_as_the_patterns_do() {
+        let key = "QWxhZGRpbjpvcGVuIHNlc2FtZQ==";
+        for name in ["Basic", "BASIC", "ba\u{17f}ic"] {
+            assert_eq!(
+                r(&format!("{name} {key}")),
+                format!("{name} [redacted:credentials]")
+            );
+        }
     }
 
     #[test]
