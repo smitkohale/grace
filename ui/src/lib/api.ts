@@ -295,6 +295,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(choice),
     }),
+  testIsFine: (id: number) =>
+    request<Incident>(`/api/incidents/${id}/test/fine`, { method: "POST" }),
   saveReport: (id: number) => request<Change>(`/api/incidents/${id}/report`, { method: "POST" }),
   flag: (session: number, flag: { turn: number; rule_id: string; note?: string | null }) =>
     request<Incident>(`/api/sessions/${session}/flags`, {
@@ -738,6 +740,8 @@ export interface Incident {
   confidence: Confidence;
   confidence_reasons: string[];
   citations: Citation[];
+  /** The check saved with its fix, when that no longer holds. */
+  failed_test: { file: string; message: string } | null;
 }
 
 export interface EvidenceLine {
@@ -924,6 +928,15 @@ export type NeedsALook =
       kind: "memory";
       source: MemorySource;
       rules: string[];
+      project_id: number;
+      project: string;
+    }
+  | {
+      /** A check saved with a fix that no longer holds. */
+      kind: "saved_test";
+      incident_id: number;
+      rule_id: string;
+      file: string;
       project_id: number;
       project: string;
     }

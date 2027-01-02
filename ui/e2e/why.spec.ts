@@ -117,7 +117,9 @@ test("a watched check finds a break, Fix it changes what it showed, and Undo put
   await expect(page.getByText("Turn on R1's block in keep.toml", { exact: true })).toBeVisible();
   const before = snapshot(project.path);
   await page.getByRole("button", { name: "Fix it" }).click();
-  await expect(page.getByText("I saved a test so this can't come back silently.")).toBeVisible({
+  await expect(
+    page.getByText("I saved a check, and I'll tell you if this happens again."),
+  ).toBeVisible({
     timeout: 20_000,
   });
   expect(readFileSync(join(project.path, ".claude", "settings.local.json"), "utf8")).toContain(
@@ -126,6 +128,31 @@ test("a watched check finds a break, Fix it changes what it showed, and Undo put
   expect(readFileSync(join(project.path, ".grace", "keep.toml"), "utf8")).toContain("block = true");
   expect(readdirSync(join(project.path, ".grace", "tests"))).toHaveLength(1);
   expect(readdirSync(join(project.path, ".grace", "incidents"))).toHaveLength(1);
+
+  // Someone turns the block off in the file: Home says so, and leads back to
+  // the fix. Once the check passes, it's gone.
+  const keep = join(project.path, ".grace", "keep.toml");
+  const fixed = readFileSync(keep, "utf8");
+  writeFileSync(keep, fixed.replace("block = true", "block = false"));
+  const problem = page.url();
+  await request.post("/api/scan", { headers: auth });
+  const scanning = async () =>
+    (await (await request.get("/api/scan", { headers: auth })).json()).running;
+  await expect.poll(scanning, { timeout: 20_000 }).toBe(false);
+  await open(page, "#/home");
+  const alert = page.getByRole("link", { name: /^R1 could be broken again in Maple & Moss\./ });
+  await alert.click({ timeout: 20_000 });
+  await expect(page).toHaveURL(problem);
+  await expect(page.getByText(/^R1 no longer blocks/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Fix it" })).toBeVisible();
+  writeFileSync(keep, fixed);
+  await page.reload();
+  await expect(page.getByText("Fixed.", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await open(page, "#/home");
+  await expect(page.getByText("Where you left off")).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await open(page, problem.slice(problem.indexOf("#")));
+
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Undone. The problem is open again.")).toBeVisible({
     timeout: 20_000,

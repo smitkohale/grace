@@ -306,7 +306,9 @@ test("a rule that got lost on the way is found, fixed and undone", async ({ page
 
   const before = snapshot(project.path);
   await page.getByRole("button", { name: "Fix it" }).click();
-  await expect(page.getByText("I saved a test so this can't come back silently.")).toBeVisible({
+  await expect(
+    page.getByText("I saved a check, and I'll tell you if this happens again."),
+  ).toBeVisible({
     timeout: 20_000,
   });
   expect(agents()).toContain(`- [R1] ${R1}`);
