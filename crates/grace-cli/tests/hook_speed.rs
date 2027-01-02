@@ -12,9 +12,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-/// Spec §11.
-const BUDGET_MS: f64 = 30.0;
-
 const KEEP: &str = r#"version = 1
 [[rules]]
 id = "R1"
@@ -67,8 +64,8 @@ fn call(grace_home: &Path, event: &str, input: &Value) -> (f64, Vec<u8>) {
     (started.elapsed().as_secs_f64() * 1000.0, output.stdout)
 }
 
-/// Prints how long `what` took, and gives Grace's own time at p95.
-fn own_time(what: &str, entries: &[&Entry], mut wall: Vec<f64>) -> f64 {
+/// Prints how long `what` took, and fails when it's over the budget.
+fn within_budget(what: &str, entries: &[&Entry], mut wall: Vec<f64>) {
     let mut own: Vec<f64> = entries.iter().map(|e| e.ms).collect();
     let (own_50, own_95) = (percentile(&mut own, 0.5), percentile(&mut own, 0.95));
     let (wall_50, wall_95) = (percentile(&mut wall, 0.5), percentile(&mut wall, 0.95));
@@ -76,11 +73,12 @@ fn own_time(what: &str, entries: &[&Entry], mut wall: Vec<f64>) -> f64 {
         "hook, {what}: Grace's own time p50 {own_50:.2} ms, p95 {own_95:.2} ms; \
          start to exit p50 {wall_50:.1} ms, p95 {wall_95:.1} ms"
     );
-    own_95
+    assert!(
+        own_95 <= 30.0,
+        "{what}: Grace's own time is {own_95:.2} ms at p95, over the 30 ms budget"
+    );
 }
 
-/// The best of three rounds counts, since a shared computer can be busy for
-/// one. A hook that's too slow is too slow in each.
 #[test]
 #[ignore = "speed check: run in release with --ignored"]
 fn the_hook_answers_within_budget() {
@@ -92,21 +90,7 @@ fn the_hook_answers_within_budget() {
         .join("Maple & Moss");
     fs::create_dir_all(project.join(".grace")).unwrap();
     fs::write(project.join(".grace/keep.toml"), KEEP).unwrap();
-    let mut best = [f64::INFINITY; 2];
-    for n in 1..=3 {
-        // A home of its own, so that its log has this round alone.
-        let round = round(&project, &dir.path().join(format!("grace home {n}")));
-        best = [best[0].min(round[0]), best[1].min(round[1])];
-        if best.iter().all(|p95| *p95 <= BUDGET_MS) {
-            return;
-        }
-    }
-    panic!("Grace's own time at p95 is over the {BUDGET_MS} ms budget in all rounds: {best:.2?}");
-}
-
-/// 100 calls against the blocks, and 100 new sessions: Grace's own time at p95
-/// for each.
-fn round(project: &Path, grace_home: &Path) -> [f64; 2] {
+    let grace_home = dir.path().join("grace home");
     let migration = project.join("migrations").join("001.sql");
     let script = project.join("src").join("app.js");
     let calls: [(&str, Value); 6] = [
@@ -144,12 +128,12 @@ fn round(project: &Path, grace_home: &Path) -> [f64; 2] {
             "hook_event_name": "PreToolUse", "permission_mode": "default",
             "tool_name": tool, "tool_input": tool_input, "tool_use_id": format!("toolu_{n}")
         });
-        wall.push(call(grace_home, "pre-tool-use", &input).0);
+        wall.push(call(&grace_home, "pre-tool-use", &input).0);
     }
 
     // A session starting three folders below the project.
     let note = "Where you left off in Maple & Moss. ".repeat(32);
-    briefs::write(grace_home, project, &note).unwrap();
+    briefs::write(&grace_home, &project, &note).unwrap();
     let below = project.join("src").join("menu").join("tea");
     let mut start_wall = Vec::new();
     for n in 0..100 {
@@ -157,12 +141,12 @@ fn round(project: &Path, grace_home: &Path) -> [f64; 2] {
             "session_id": format!("start-{n}"), "transcript_path": "", "cwd": below,
             "hook_event_name": "SessionStart", "source": "startup",
         });
-        let (ms, printed) = call(grace_home, "session-start", &input);
+        let (ms, printed) = call(&grace_home, "session-start", &input);
         assert!(!printed.is_empty(), "a new session gets the brief");
         start_wall.push(ms);
     }
 
-    let log = hooklog::read_since(grace_home, 0).unwrap();
+    let log = hooklog::read_since(&grace_home, 0).unwrap();
     let (starts, calls): (Vec<&Entry>, Vec<&Entry>) =
         log.entries.iter().partition(|e| e.tool == "SessionStart");
     assert_eq!((calls.len(), starts.len()), (100, 100));
@@ -171,8 +155,6 @@ fn round(project: &Path, grace_home: &Path) -> [f64; 2] {
         .filter(|e| e.decision == Decision::Deny)
         .count();
     assert!(denied >= 80, "only {denied} of 100 calls were refused");
-    [
-        own_time("100 calls against 5 blocks", &calls, wall),
-        own_time("100 new sessions with the brief", &starts, start_wall),
-    ]
+    within_budget("100 calls against 5 blocks", &calls, wall);
+    within_budget("100 new sessions with the brief", &starts, start_wall);
 }
