@@ -5,6 +5,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use grace_core::changes;
 use grace_core::checks::{Check, CheckKind, Compiled};
+use grace_core::files;
 use grace_core::keep::{self, Keep};
 use grace_core::store::Store;
 use std::path::{Path, PathBuf};
@@ -40,13 +41,14 @@ pub fn init(project: &Path) -> Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "project".to_string());
-    let sources: Vec<&str> = ["AGENTS.md", "CLAUDE.md"]
-        .into_iter()
-        .filter(|file| {
-            std::fs::read_to_string(project.join(file))
-                .is_ok_and(|text| !keep::import_rules(&text).is_empty())
-        })
-        .collect();
+    let mut sources = Vec::new();
+    for file in ["AGENTS.md", "CLAUDE.md"] {
+        // One that can't be read isn't one without rules.
+        let text = files::instructions(project, file)?;
+        if text.is_some_and(|text| !keep::import_rules(&text).is_empty()) {
+            sources.push(file);
+        }
+    }
     let suggested: Vec<(Option<String>, String, bool)> = keep::suggested_rules(project)
         .into_iter()
         .map(|rule| (rule.id, rule.text, false))
@@ -164,7 +166,7 @@ pub fn sync(project: &Path, yes: bool) -> Result<()> {
     let rules = keep.rules()?;
     let decisions = keep.decisions()?;
     let path = project.join("AGENTS.md");
-    let current = std::fs::read_to_string(&path).ok();
+    let current = files::instructions(project, "AGENTS.md")?;
     let updated = keep::apply_block(current.as_deref(), &rules, &decisions)?;
     if current.as_deref() == Some(updated.as_str()) {
         println!("AGENTS.md already has these rules.");

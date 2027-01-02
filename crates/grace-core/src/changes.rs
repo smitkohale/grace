@@ -15,6 +15,7 @@ use crate::ask::{self, Entry};
 use crate::checks::Check;
 use crate::claude_settings::{self, HookPlan};
 use crate::codex_settings::{self, CodexHooks};
+use crate::files;
 use crate::fingerprint::fnv1a64;
 use crate::hooks_file::read_text;
 use crate::keep::{self, Keep};
@@ -147,6 +148,8 @@ pub fn write_file(
 
 /// Like [`write_file`], with a group and a way to undo just Grace's part.
 pub fn write(store: &mut Store, grace_home: &Path, w: &Write) -> Result<Option<Change>> {
+    // A link in a project can lead anywhere.
+    files::check_place(w.path)?;
     let before = read_if_present(w.path)?;
     if before.as_deref() == Some(w.contents.as_bytes()) {
         return Ok(None);
@@ -867,19 +870,7 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("couldn't create {}", dir.display()))?;
     }
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = path.with_file_name(format!(".{name}.grace-tmp"));
-    let saved = std::fs::write(&temp, b"")
-        .and_then(|()| as_private(path, &temp))
-        .and_then(|()| std::fs::write(&temp, bytes))
-        .and_then(|()| std::fs::rename(&temp, path));
-    if saved.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    saved.with_context(|| format!("couldn't save {}", path.display()))
+    files::save(path, bytes).with_context(|| format!("couldn't save {}", path.display()))
 }
 
 #[cfg(test)]

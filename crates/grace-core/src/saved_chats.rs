@@ -7,7 +7,7 @@
 
 use crate::adapters::{ParseOutcome, ParseState, ParseStats, Parsed, SessionRef};
 use crate::store::Store;
-use crate::{Event, EventKind, Redactor, ToolId, search};
+use crate::{Event, EventKind, Redactor, ToolId, files, search};
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -81,9 +81,7 @@ fn write_whole(file: &Path, text: &str) -> Result<()> {
     let parent = file.parent().context("a chat's file is in a folder")?;
     std::fs::create_dir_all(parent)
         .with_context(|| format!("couldn't create {}", parent.display()))?;
-    let temp = file.with_extension("tmp");
-    std::fs::write(&temp, text).with_context(|| format!("couldn't write {}", temp.display()))?;
-    std::fs::rename(&temp, file).with_context(|| format!("couldn't save {}", file.display()))
+    files::save(file, text.as_bytes()).with_context(|| format!("couldn't save {}", file.display()))
 }
 
 /// The lines Grace's own reader of evidence knows (`evidence::line_text`),

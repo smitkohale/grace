@@ -11,7 +11,7 @@ use crate::fixes::{self, AppliedSwitch, SwitchPlan};
 use crate::hooks::{Hooks, Read};
 use crate::hooks_file::read_text;
 use crate::store::{ProjectRow, Store};
-use crate::{keep, paths, resume, timefmt};
+use crate::{files, keep, paths, resume, timefmt};
 use anyhow::{Context, Result};
 use std::collections::HashSet;
 use std::fs;
@@ -203,9 +203,7 @@ pub fn write(grace_home: &Path, folder: &Path, text: &str) -> Result<PathBuf> {
     let path = file(grace_home, folder);
     let dir = dir(grace_home);
     fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, text)
-        .and_then(|()| fs::rename(&temp, &path))
+    files::save(&path, text.as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))?;
     Ok(path)
 }

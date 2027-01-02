@@ -3,7 +3,7 @@
 //! it load them yet, so this only explains what a chat shows, and says what a
 //! new one should get.
 
-use crate::{manifest, resume};
+use crate::{files, manifest, resume};
 use std::fs;
 use std::path::Path;
 
@@ -57,7 +57,7 @@ impl RuleFiles {
         let mut add = |folder: &Path, name: &str| {
             let text = match agents.filter(|_| folder == project && name == NAMES[0]) {
                 Some(planned) => Some(planned.to_string()),
-                None => fs::read_to_string(folder.join(name)).ok(),
+                None => files::readable(&folder.join(name)),
             };
             files.extend(text.map(|text| File {
                 name: name.to_string(),
@@ -81,7 +81,7 @@ impl RuleFiles {
         }
         RuleFiles {
             files,
-            claude_md: fs::read_to_string(project.join("CLAUDE.md")).ok(),
+            claude_md: files::readable(&project.join("CLAUDE.md")),
         }
     }
 
@@ -126,7 +126,7 @@ fn in_rules_folder(folder: &Path) -> Vec<File> {
     paths.retain(|path| path.extension() == Some("md".as_ref()));
     paths.sort();
     let file = |path: &std::path::PathBuf| {
-        let text = fs::read_to_string(path).ok()?;
+        let text = files::readable(path)?;
         let name = path.file_name()?.to_string_lossy();
         Some(File {
             name: format!(".agents/rules/{name}"),

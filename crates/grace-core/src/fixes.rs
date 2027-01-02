@@ -13,9 +13,9 @@ use crate::claude_settings::{self, HookPlan};
 use crate::codex_settings::{self, CodexHooks};
 use crate::connect::{self, PlannedChange};
 use crate::evidence;
+use crate::files;
 use crate::hook::SelfTestResult;
 use crate::hooks::Hooks;
-use crate::hooks_file::read_text;
 use crate::incidents::{self, BreakRow, IncidentDetail, IncidentState};
 use crate::keep::{self, Keep, Rule};
 use crate::manifest;
@@ -771,9 +771,8 @@ impl Fixer<'_> {
             .find_map(|citation| citation.what.strip_suffix(", cut short"));
         match name {
             Some(name) => {
-                let lines = fs::read_to_string(self.project.join(name))
-                    .ok()
-                    .map(|text| text.lines().count());
+                let lines =
+                    files::readable(&self.project.join(name)).map(|text| text.lines().count());
                 let size = lines
                     .map(|n| format!(" It's {n} lines long now."))
                     .unwrap_or_default();
@@ -811,7 +810,7 @@ impl Fixer<'_> {
             structural: Some(Structural::RemoveDecision(decision.clone())),
         }];
         let agents = self.project.join("AGENTS.md");
-        let current = read_text(&agents)?;
+        let current = files::instructions(self.project, "AGENTS.md")?;
         let after = keep::apply_block(current.as_deref(), &self.rules, &decisions)?;
         if current.as_deref() != Some(after.as_str()) {
             let structural = connect::agents_undo(current.as_deref());

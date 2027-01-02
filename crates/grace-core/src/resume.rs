@@ -14,7 +14,6 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use std::process::Command;
 
 /// Home shows the projects worked on in the last 30 days.
 pub const ACTIVE_DAYS: i64 = 30;
@@ -720,7 +719,7 @@ fn display_path(project: &str, path: &str) -> String {
 /// and runs no program the repository's settings name: not `core.fsmonitor`,
 /// not its filters, and nothing in its submodules.
 pub fn uncommitted(folder: &Path) -> Option<Uncommitted> {
-    let mut status = git(folder)?;
+    let mut status = process::git(folder)?;
     status.args(["-c", "core.fsmonitor=false"]);
     for filter in own_filters(folder)? {
         for off in ["clean=", "process=", "required=false"] {
@@ -745,18 +744,11 @@ pub fn uncommitted(folder: &Path) -> Option<Uncommitted> {
     })
 }
 
-fn git(folder: &Path) -> Option<Command> {
-    let mut git = process::git(folder)?;
-    git.env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_LAZY_FETCH", "1");
-    Some(git)
-}
-
 /// The filters the repository's own settings define, by name. The person's
 /// own, such as Git LFS, aren't among them. `None` when git can't say, or one
 /// has a name that can't be turned off on the command line.
 fn own_filters(folder: &Path) -> Option<BTreeSet<String>> {
-    let output = git(folder)?
+    let output = process::git(folder)?
         .args(["config", "--show-scope", "--name-only", "-z"])
         .args(["--get-regexp", r"^filter\."])
         .output()

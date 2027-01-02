@@ -11,7 +11,9 @@ use crate::hook;
 use crate::hooks_file::read_text;
 use crate::keep::{self, Decision, Keep};
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
-use crate::{Redactor, ToolId, fixes, incidents, paths, resume, safe_stop, scan, tasks, timefmt};
+use crate::{
+    Redactor, ToolId, files, fixes, incidents, paths, resume, safe_stop, scan, tasks, timefmt,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
@@ -183,7 +185,8 @@ impl Server {
         }];
         // Every AI reads it there, if the person had Grace write her block.
         let agents = folder.join("AGENTS.md");
-        let current = read_text(&agents)?.filter(|text| text.contains(keep::BEGIN_PREFIX));
+        let current = files::instructions(&folder, "AGENTS.md")?;
+        let current = current.filter(|text| text.contains(keep::BEGIN_PREFIX));
         if let Some(current) = current {
             changes.push(PlannedChange {
                 file: "AGENTS.md".into(),

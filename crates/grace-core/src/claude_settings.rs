@@ -9,6 +9,7 @@ use crate::ToolId;
 use crate::changes::Structural;
 use crate::checks::{COMMAND_TOOLS, CheckKind, EDIT_TOOLS};
 use crate::connect::PlannedChange;
+use crate::files;
 use crate::hook::{self, SelfTestResult};
 use crate::hooks_file::{self, Style, command, group_hooks, read_text, runs_grace, split_command};
 use crate::keep::{self, Rule};
@@ -272,7 +273,7 @@ pub fn gitignore_change(project: &Path) -> Option<PlannedChange> {
         return None;
     }
     let path = project.join(".gitignore");
-    let before = read_text(&path).ok()?;
+    let before = files::instructions(project, ".gitignore").ok()?;
     let after = keep::append_line(before.as_deref().unwrap_or_default(), IGNORE_LINE);
     Some(PlannedChange {
         file: ".gitignore".into(),

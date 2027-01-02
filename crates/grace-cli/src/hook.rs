@@ -7,13 +7,14 @@ use grace_core::claude_settings::{self, HookPlan};
 use grace_core::codex_settings::{self, CodexHooks, HookStates};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
+use grace_core::files;
 use grace_core::hook::{self, HookInput, Reply, SelfTestResult, antigravity, codex};
 use grace_core::hooks::Hooks;
 use grace_core::keep::Keep;
 use grace_core::store::Store;
 use grace_core::{ToolId, antigravity_settings, ask, briefs, changes, listed, paths, safe_stop};
 use std::ffi::OsStr;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The AI in `grace hook AI EVENT`.
@@ -303,11 +304,11 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
     let mut planned = Vec::new();
     let mut failed = 0;
     for path in files {
-        let current = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+        let current = match files::text(&path) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
             Err(err) => {
-                eprintln!("Couldn't read {}: {err}", path.display());
+                eprintln!("{err:#}");
                 failed += 1;
                 continue;
             }
