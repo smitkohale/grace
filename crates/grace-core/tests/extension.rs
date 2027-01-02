@@ -711,6 +711,22 @@ fn a_saved_chat_doesnt_make_the_open_tasks_disappear() {
     assert_eq!(open(&fixture.store), (1, 1));
 }
 
+/// "No broken rule" would be praise that nothing on record supports.
+#[test]
+fn a_saved_chat_is_not_on_the_scoreboard() {
+    use grace_core::scoreboard::{Scope, scoreboard};
+    let (mut fixture, _) = served::shop();
+    let folder = fixture.store.list_projects().unwrap().remove(0).path;
+    save_web_chat(&mut fixture.store, std::path::Path::new(&folder));
+    let scope = Scope {
+        days: 3650,
+        project: None,
+    };
+    let board = scoreboard(&fixture.store, &scope, grace_core::timefmt::now_ms()).unwrap();
+    let tools: Vec<ToolId> = board.tools.iter().map(|tool| tool.ai.tool).collect();
+    assert_eq!(tools, [ToolId::ClaudeCode]);
+}
+
 /// Nobody can see what ChatGPT received, so Grace has no reason to give.
 #[test]
 fn a_saved_chat_cant_be_said_to_break_a_rule() {

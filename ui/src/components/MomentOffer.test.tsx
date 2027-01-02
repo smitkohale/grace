@@ -34,6 +34,7 @@ it("shows while it looks", async () => {
 
 it.each([
   ["codex", 9],
+  ["antigravity", 9],
   ["claude_code", null],
 ])("isn't there for a chat that can't be replayed: %s, %s", async (tool, session) => {
   renderAt("/", <MomentOffer incident={problem(tool, session)} />);

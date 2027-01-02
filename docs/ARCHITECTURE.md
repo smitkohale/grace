@@ -80,15 +80,16 @@ DESIGN.md's last name, Retention Index, belongs to M9.
 | `.github/workflows/` | `ci.yml` and `release.yml`. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
-Planned in the spec but not built yet: adapters for tools other than Claude Code and Codex, the Claude Code and Codex plugins (`plugins/`) and the website (`site/`).
+Planned in the spec but not built yet: an adapter for Cursor, the Claude Code and Codex plugins (`plugins/`) and the website (`site/`).
 
 ## 3. The engine, module by module
 
 All paths are under `crates/grace-core/src/`. Each module starts with a comment saying what it does and why.
 
 **Reading sessions**
-- `adapters/`: the `Adapter` trait (spec §7.3), `claude_code.rs` and `codex/`. An adapter reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising its `PARSER_VERSION` makes Grace read that tool's sessions again once. Entry types it doesn't know are counted in the `drift` table, never fatal. What both adapters share is in `parser.rs`.
+- `adapters/`: the `Adapter` trait (spec §7.3), `claude_code.rs`, `codex/` and `antigravity/`. An adapter reads a transcript once, line by line, and turns it into events, context changes (`event.rs`), the session's task list as the agent last left it, and the files its edits changed. It returns a `ParseState`, so a growing transcript is read on from where it stopped. Raising its `PARSER_VERSION` makes Grace read that tool's sessions again once. Entry types it doesn't know are counted in the `drift` table, never fatal. What both adapters share is in `parser.rs`.
 - `adapters/codex/`: Codex has written commands and edits in several ways, and `mod.rs` turns them all into the same events. `calls.rs` knows each shape, `program.rs` reads the calls out of Codex's small JavaScript programs, `patch.rs` reads its patches, and `messages.rs` tells the person's words from the text Codex adds. `context.rs` rebuilds what the model had been given at any line, following a forked chat into the one it continues. `agents_md.rs` works out which rules Codex would load for a folder, and what keeps the others out.
+- `adapters/antigravity/`: Antigravity keeps each chat in a SQLite database whose blobs are protobuf without a schema. `db.rs` copies it with its `-wal` into a private temporary folder and reads that, `proto.rs` reads fields by number and trusts nothing, `log.rs` reads the JSON log beside it, and `chat.rs` puts both together step by step. `index.rs` tells helper chats, `tools.rs` gives calls the names the checks know, and `rules.rs` says which rules files it loads. Antigravity changes steps it has written, so a chat that changed is read from the start (`Adapter::rereads`), and an event's `seq` comes from its step. Where the others have a line, it has a step number (`ToolId::place`).
 - `redact.rs`: removes secrets and personal data before anything is stored or shown. Replacements read `[redacted:<kind>]`.
 - `scan.rs`: finds the sessions of every tool that's switched on, reads only what changed, and stores it. A session whose file moved, as when Codex archives a chat, stays the same session. One bad session never stops a scan, even one that crashes a reader. Nor does a tool whose sessions can't be listed: the report names it in `unread`, and what was read before stays.
 - `store/`: one SQLite file in WAL mode, shared by the desktop app, `grace serve` and the CLI. Only redacted text is written. Each write transaction takes the write lock as it begins, so a second writer waits instead of failing. The schema is in `migrations.rs`.
@@ -107,7 +108,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 
 **Investigating breaks (M2)**
 - `incidents.rs`: finds breaks and records flags (4.3).
-- `verdict.rs`: decides why a rule broke. How the evidence is found differs by tool: Claude Code's part is in the file itself, Codex's in `verdict/codex.rs`.
+- `verdict.rs`: decides why a rule broke. How the evidence is found differs by tool: Claude Code's part is in the file itself, Codex's in `verdict/codex.rs`, and Antigravity's in `verdict/antigravity.rs`.
 - `fixes.rs`: one Fix it for each verdict (4.4).
 - `report.rs` and `regression.rs`: the report in `.grace/incidents/` and the test in `.grace/tests/` that each fix saves, and `grace test`.
 
@@ -128,10 +129,11 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `keys.rs`: API keys, in the system's keychain. Each is kept with its address and never sent to another.
 - `catalog.rs`, `computer.rs`, `suggest.rs`: Suggest an AI. The facts, this computer's memory and graphics, and the ranking with the counts from the person's own projects.
 - `mcp.rs`: the server behind `grace mcp`, one line of JSON-RPC per message. It works out which chat asks and in which folder, reads what's new in the sessions, and answers from the modules above. An AI can add a decision, a task or a report, and never changes or removes anything.
-- `ask.rs`: Grace's entry in each AI's own settings, `~/.claude.json` or Codex's `config.toml`. It holds Claude Code's own lock while it writes, shows only Grace's part, and keeps the copy of a private file out of Grace's folder.
+- `ask.rs`: Grace's entry in each AI's own settings, `~/.claude.json` or Codex's `config.toml`. It holds Claude Code's own lock while it writes, shows only Grace's part, and keeps the copy of a private file out of Grace's folder. Of Antigravity's `mcp_config.json`, which can hold other servers' keys, it keeps no copy: `json_text.rs` changes Grace's entry in the text and leaves every other byte.
 
 **Blocking (M2)**
 - `hook.rs`: what Claude Code runs (4.5): the check before a tool call, and what a new session is told. `hook/sample.rs` makes the self-test's sample calls.
+- `hook/antigravity.rs` and `antigravity_settings.rs`: the same for Antigravity, from its guide and not tried in the real app. A switch of their own, apart from the Block switch.
 - `hooklog.rs`: one JSON line per hook decision.
 - `claude_settings.rs`: Grace's entries in `.claude/settings.local.json`, leaving everything else in the file as it was.
 - `sidecar.rs`: the CLI copy in `~/.grace/bin` that those entries run.
@@ -183,6 +185,8 @@ A session that moved into a git worktree can leave an older copy of its transcri
 For each context change (a session's start, each compaction, a resume, a model switch), `manifest.rs` takes the first request sent afterwards, plus the instruction files loaded since. `evidence.rs` rebuilds that request's messages from the transcript. Each active rule is then **reached**, **cut short**, **changed** or **lost**, ignoring whitespace and markdown. The check also lists which instruction files loaded, and notices when CLAUDE.md shadows AGENTS.md.
 
 Codex doesn't write its requests down, but it writes everything it gives the model. So there the check takes the model's first answer after each change, and `adapters/codex/context.rs` rebuilds what it had by then. New AGENTS.md text in a chat is a context change too. In both tools a hand-off's note is a context change that takes nothing away (`ContextChange::starts_over`): what the AI loaded before it still counts. When a part isn't on record and a rule isn't in the rest, the rule is **not on record** ("Couldn't check"): Grace says why and raises no alert.
+
+Antigravity keeps only the last request it sent, whole. `manifest/antigravity.rs` checks the rules in that one, for the context change before it. Anything earlier is **not on record**.
 
 Results go to `rule_deliveries`. The Rules tab checks the project's latest session (`GET /api/projects/{id}/manifest`), and one session can be checked on its own (`GET /api/sessions/{id}/manifest`). Each project's latest session is re-checked after every scan (`check_latest`), so Home can say what needs a look, and live mode notifies once per lost pinned rule (`alerts` remembers which), and once per hand-off that lost rules (4.9). What was found at a context change is kept once it can't change any more, for the words the rule had then (`rule_deliveries.rule_text`), so checking a long session again takes well under a second. `grace manifest` exits 1 when a pinned rule was lost, so it works in CI.
 
@@ -278,7 +282,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 
 **Each project's `.git`**, where Safe stop is on: the checkpoints, under `refs/grace/checkpoints`, and `.git/grace/` while she works.
 
-**Files Grace changes**, each shown first, backed up and undoable: Grace's block in `AGENTS.md`, the `@AGENTS.md` line in `CLAUDE.md`, Grace's entries in `.claude/settings.local.json` and in Codex's `hooks.json`, an entry she takes out of an AI's own memory, and her entry in `~/.claude.json` and Codex's `config.toml`, which lets that AI ask her.
+**Files Grace changes**, each shown first, backed up and undoable: Grace's block in `AGENTS.md`, the `@AGENTS.md` line in `CLAUDE.md`, Grace's entries in `.claude/settings.local.json` and in Codex's `hooks.json`, an entry she takes out of an AI's own memory, and her entry in `~/.claude.json` and Codex's `config.toml`, which lets that AI ask her. For Antigravity, her group in `~/.gemini/config/hooks.json` and her entry in `mcp_config.json` there.
 
 **The database** (`store/migrations.rs`). Never edit a released migration; add a new one.
 

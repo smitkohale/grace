@@ -15,9 +15,10 @@ use crate::fixes::{self, AppliedSwitch, SwitchPlan};
 use crate::hook::{HookInput, codex};
 use crate::hooks::{Hooks, Read, Runs};
 use crate::hooks_file::read_text;
+use crate::ollama_chats::Notice;
 use crate::resume::Card;
-use crate::store::{ProjectRow, Store};
-use crate::{Redactor, ToolId, claude_settings, keep, one_line, paths, sidecar, timefmt};
+use crate::store::{ProjectRow, Store, project_name};
+use crate::{Redactor, ToolId, claude_settings, keep, one_line, pages, paths, sidecar, timefmt};
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -610,6 +611,70 @@ pub fn dismiss(grace_home: &Path, folder: &Path, now_ms: i64) -> Result<()> {
     write_note(grace_home, &Note::new(Kind::Dismissed, folder, now_ms))
 }
 
+/// An AI's request that nobody did anything about yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// The project's folder.
+    pub project: String,
+    pub asked: Note,
+}
+
+/// The requests that wait for the person, in every project where it's on.
+pub fn waiting(grace_home: &Path) -> Result<Vec<Waiting>> {
+    let mut waiting = Vec::new();
+    for project in projects(grace_home) {
+        let notes = notes(grace_home, Path::new(&project))?;
+        if let Some(asked) = open_request(&notes) {
+            let asked = asked.clone();
+            waiting.push(Waiting { project, asked });
+        }
+    }
+    Ok(waiting)
+}
+
+/// The latest request since the person last did something about one.
+fn open_request(notes: &[Note]) -> Option<&Note> {
+    let handled = |note: &&Note| matches!(note.kind, Kind::Dismissed | Kind::WentBack);
+    let mut since = notes.iter().take_while(|note| !handled(note));
+    since.find(|note| note.kind == Kind::Asked)
+}
+
+/// One notification for each project where an AI asked since the last time
+/// this was called. It remembers that before anything is shown, so a request
+/// never comes up twice. Each leads to its project in `projects`, or to Home.
+pub fn untold(grace_home: &Path, projects: &[ProjectRow]) -> Result<Vec<Notice>> {
+    let waiting = waiting(grace_home)?;
+    let path = dir(grace_home).join("told");
+    let told = read_text(&path)?.unwrap_or_default();
+    let is_new = |one: &&Waiting| one.asked.at.as_str() > told.trim();
+    let new: Vec<&Waiting> = waiting.iter().filter(is_new).collect();
+    let Some(latest) = new.iter().map(|one| &one.asked.at).max() else {
+        return Ok(Vec::new());
+    };
+    fs::write(&path, latest).with_context(|| format!("couldn't write {}", path.display()))?;
+    Ok(new.into_iter().map(|one| one.notice(projects)).collect())
+}
+
+impl Waiting {
+    fn notice(&self, projects: &[ProjectRow]) -> Notice {
+        let key = paths::folder_key(&self.project);
+        let mut projects = projects.iter();
+        let project = projects.find(|project| paths::folder_key(&project.path) == key);
+        let who = self.asked.ai.map_or("An AI", |ai| ai.display_name());
+        // The AI's own words, and nobody else's.
+        let says = match &self.asked.text {
+            Some(text) => format!(" {who} says “{text}”"),
+            None => String::new(),
+        };
+        Notice {
+            title: format!("{who} asks you for Safe stop"),
+            body: format!("{}:{says} Open Grace to look.", project_name(&self.project)),
+            page: project.map_or(pages::HOME.into(), |project| pages::safe_stop(project.id)),
+            cloud_model: None,
+        }
+    }
+}
+
 // ---- When a project opens ----
 
 /// What is left of going back that was cut off.
@@ -651,9 +716,7 @@ pub fn state(hooks: &Hooks, project: &Path, now_ms: i64) -> Result<State> {
         Err(err) => unavailable = Some(format!("{err:#}")),
     }
     let notes = notes(home, project)?;
-    let handled = |note: &&Note| matches!(note.kind, Kind::Dismissed | Kind::WentBack);
-    let asked = notes.iter().take_while(|note| !handled(note));
-    let asked = asked.clone().find(|note| note.kind == Kind::Asked).cloned();
+    let asked = open_request(&notes).cloned();
     let since = timefmt::format_rfc3339_ms(now_ms - SHOW_MISSED_MS);
     let missed = notes
         .into_iter()

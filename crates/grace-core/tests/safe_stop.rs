@@ -709,6 +709,44 @@ fn no_database_is_needed() {
     );
 }
 
+// ---- Telling the person ----
+
+#[test]
+fn the_person_hears_about_each_request_once() {
+    let mut s = setup();
+    s.switch(true);
+    assert_eq!(safe_stop::untold(s.home(), &[]).unwrap(), []);
+    ask(&s, &s.folder, "The migration deleted rows.");
+    ask(&s, &s.folder, "Nothing works now.");
+    // Two in a row are one thing to look at, and the newest says it.
+    let row = s.row(&s.folder);
+    let told = safe_stop::untold(s.home(), std::slice::from_ref(&row)).unwrap();
+    assert_eq!(told[0].page, format!("/projects/{}/safe-stop", row.id));
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].title, "Codex asks you for Safe stop");
+    assert_eq!(
+        told[0].body,
+        "Maple & Moss: Codex says “Nothing works now.” Open Grace to look."
+    );
+    assert_eq!(safe_stop::untold(s.home(), &[]).unwrap(), []);
+    // It still waits for them in the app.
+    let waiting = safe_stop::waiting(s.home()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].project, s.folder.to_string_lossy());
+
+    safe_stop::dismiss(s.home(), &s.folder, ms(NOW) + 1).unwrap();
+    assert_eq!(safe_stop::waiting(s.home()).unwrap(), []);
+}
+
+#[test]
+fn a_request_that_was_dealt_with_notifies_nobody() {
+    let mut s = setup();
+    s.switch(true);
+    ask(&s, &s.folder, "Stuck.");
+    safe_stop::dismiss(s.home(), &s.folder, ms(NOW) + 1).unwrap();
+    assert_eq!(safe_stop::untold(s.home(), &[]).unwrap(), []);
+}
+
 /// Its files are still missing after going back to something else.
 #[test]
 fn going_back_elsewhere_does_not_hide_a_restore_that_was_cut_off() {

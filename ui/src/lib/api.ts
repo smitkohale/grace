@@ -1,6 +1,8 @@
 // Client for Grace's local API. In the desktop app the address and token come
 // from the app itself; under `grace serve` the token arrives in the URL fragment.
 
+import type { ScoreboardData } from "./scoreboard";
+
 export type ToolId =
   | "claude_code"
   | "codex"
@@ -214,6 +216,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw new ApiError(response.status, await response.text());
   }
+  // "No content" has nothing to read.
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
@@ -361,6 +365,10 @@ export const api = {
   clearChat: () => request<{ messages: ChatMessage[] }>("/api/chat", { method: "DELETE" }),
   suggest: (wanted: { job: string; free: boolean; local: boolean }) =>
     request<Suggestions>("/api/suggest", { method: "POST", body: JSON.stringify(wanted) }),
+  scoreboard: (days: number, project: number | null) =>
+    request<ScoreboardData>(
+      `/api/scoreboard?days=${days}${project === null ? "" : `&project=${project}`}`,
+    ),
   ais: () => request<Ais>("/api/ai"),
   pickAi: (id: string | null) =>
     request<Ais>("/api/ai/use", { method: "PUT", body: JSON.stringify({ id }) }),
@@ -377,12 +385,147 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ on, files }),
     }),
+  memory: (project: number) => request<MemoryLook>(`/api/projects/${project}/memory`),
+  memoryRemoval: (project: number, key: string) =>
+    request<MemoryRemoval>(`/api/projects/${project}/memory/${encodeURIComponent(key)}/removal`),
+  takeOutMemory: (project: number, key: string, token: string) =>
+    request<{ group_id: number }>(
+      `/api/projects/${project}/memory/${encodeURIComponent(key)}/removal`,
+      { method: "POST", body: JSON.stringify({ token }) },
+    ),
+  dismissMemory: (project: number, key: string, rule_id: string, dismissed: boolean) =>
+    request<MemoryLook>(`/api/projects/${project}/memory/${encodeURIComponent(key)}/dismissed`, {
+      method: "PUT",
+      body: JSON.stringify({ rule_id, dismissed }),
+    }),
+  quickPlan: (project: number, wanted: QuickWanted) =>
+    request<QuickPlan>(`/api/projects/${project}/quick-check/plan`, {
+      method: "POST",
+      body: JSON.stringify(wanted),
+    }),
+  quickAsk: (project: number, wanted: QuickWanted, token: string) =>
+    request<QuickNow>(`/api/projects/${project}/quick-check`, {
+      method: "POST",
+      body: JSON.stringify({ ...wanted, token }),
+    }),
+  quickNow: (project: number) => request<QuickGoing>(`/api/projects/${project}/quick-check/now`),
+  quickStop: (project: number) =>
+    request<QuickNow | null>(`/api/projects/${project}/quick-check/stop`, { method: "POST" }),
+  quickEarlier: (project: number) =>
+    request<QuickEarlier[]>(`/api/projects/${project}/quick-check`),
   setBlock: (project: number, ruleId: string, on: boolean, files: string[]) =>
     request<AppliedSwitch>(`/api/projects/${project}/rules/${ruleId}/block`, {
       method: "POST",
       body: JSON.stringify({ on, files }),
     }),
 };
+
+// Memory check and Quick check (M7).
+
+export type MemorySource = "claude_code" | "codex" | "claude_mem";
+
+/** Where something is written. claude-mem's memories have a row, not a line. */
+export interface MemoryCite {
+  path: string;
+  line: number | null;
+  row: number | null;
+}
+
+/** Something an AI wrote down that goes against a rule or a decision. */
+export interface MemoryFinding {
+  key: string;
+  source: MemorySource;
+  rule_id: string;
+  sureness: "sure" | "likely";
+  /** The memory's own words, and the rule's. */
+  says: string;
+  rule_says: string;
+  because: string;
+  memory: MemoryCite;
+  rule: MemoryCite;
+  can_take_out: boolean;
+  dismissed: boolean;
+  /** Grace took it out, and the AI wrote it down again. */
+  came_back: boolean;
+}
+
+export interface MemoryLook {
+  findings: MemoryFinding[];
+  unread: { path: string; why: string }[];
+}
+
+/** What taking a memory out would change. */
+export interface MemoryRemoval {
+  token: string;
+  parts: { file: string; path: string; lines: [number, number]; text: string }[];
+  note: string | null;
+}
+
+export interface QuickWanted {
+  ai?: ToolId;
+  new_chat?: boolean;
+}
+
+export interface QuickChat {
+  id: number;
+  session_id: string;
+  title: string | null;
+}
+
+/** What a check would ask and cost. */
+export interface QuickPlan {
+  ai: ToolId;
+  /** `null` for a new chat. */
+  session: QuickChat | null;
+  prompt: string;
+  cost: { sentence: string };
+  token: string;
+}
+
+export type QuickMark = "right" | "wrong" | "didnt_know" | "no_answer";
+
+export interface QuickResult {
+  ai: ToolId;
+  answers: {
+    question: { rule_id: string; text: string };
+    mark: QuickMark;
+    said: string | null;
+  }[];
+  right: number;
+  missed: string[];
+  counts: boolean;
+  tokens: number | null;
+}
+
+/** How a project's latest check is going, or went. */
+export type QuickNow = {
+  ai: ToolId;
+  session: QuickChat | null;
+  started_at: string;
+  ended_at: string | null;
+} & (
+  | { state: "asking"; stopping: boolean }
+  | { state: "done"; result: QuickResult }
+  | { state: "stopped" }
+  | { state: "failed"; why: string }
+);
+
+export interface QuickGoing {
+  now: QuickNow | null;
+  /** The latest chat was compacted, and not checked since. */
+  offer: { ai: ToolId; session: QuickChat; compacted_at: string } | null;
+}
+
+export interface QuickEarlier {
+  id: number;
+  ai: ToolId;
+  session_id: string | null;
+  asked_at: string;
+  asked: number;
+  knew: number;
+  missed: string[];
+  counts: boolean;
+}
 
 export interface ProjectSummary {
   id: number;
@@ -775,7 +918,16 @@ export type NeedsALook =
       rules: { rule_id: string; rule_text: string }[];
       project_id: number;
       project: string;
-    };
+    }
+  | {
+      /** An AI's memory that goes against these rules. */
+      kind: "memory";
+      source: MemorySource;
+      rules: string[];
+      project_id: number;
+      project: string;
+    }
+  | { kind: "safe_stop"; project_id: number; project: string; tool: ToolId | null };
 
 export interface HomeData {
   needs_a_look: NeedsALook[];

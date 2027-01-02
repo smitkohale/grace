@@ -3,6 +3,7 @@ import { CircleDot } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { Link } from "wouter";
 import { ContinueButton } from "../components/ContinueButton";
+import { PackLink } from "../components/PackLink";
 import { ReaderOffer } from "../components/ReaderOffer";
 import { ScanProblem } from "../components/ScanProblem";
 import { Card } from "../components/ui/card";
@@ -210,8 +211,9 @@ function ProjectCard({ card }: { card: ResumeCard }) {
         )}
         {changed > 0 && <p className="mt-3 text-muted">{t.home.uncommitted(changed)}</p>}
         <NextStepBox step={stepWith(card.next_step, uncommitted.data)} />
-        <div className="mt-4 empty:hidden">
+        <div className="mt-4 space-y-2">
           <ContinueButton project={card.project.id} name={card.project.name} last={session.tool} />
+          <PackLink project={card.project.id} name={card.project.name} />
         </div>
       </section>
     </Card>
@@ -246,6 +248,18 @@ function look(item: NeedsALook): { key: string; href: string; text: string } {
           t.toolNames[item.tool],
           item.project,
         ),
+      };
+    case "memory":
+      return {
+        key: `memory-${item.project_id}-${item.source}`,
+        href: `/projects/${item.project_id}`,
+        text: t.memory.look(t.memory.sources[item.source], item.rules, item.project),
+      };
+    case "safe_stop":
+      return {
+        key: `safe-stop-${item.project_id}`,
+        href: `/projects/${item.project_id}/safe-stop`,
+        text: t.safeStop.look(item.tool && t.toolNames[item.tool], item.project),
       };
   }
 }

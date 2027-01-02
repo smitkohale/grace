@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::discover;
 use crate::fixes::{AppliedSwitch, SwitchPlan};
 use crate::store::Store;
-use crate::{ToolId, ask};
+use crate::{ToolId, antigravity_settings, ask};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Serialize;
@@ -38,7 +38,10 @@ pub(super) async fn list(State(state): State<Shared>) -> ApiResult<Vec<Asker>> {
 }
 
 fn can_ask(tool: ToolId) -> bool {
-    matches!(tool, ToolId::ClaudeCode | ToolId::Codex)
+    matches!(
+        tool,
+        ToolId::ClaudeCode | ToolId::Codex | ToolId::Antigravity
+    )
 }
 
 fn asker(tool: ToolId) -> Result<ToolId, ApiError> {
@@ -72,6 +75,33 @@ pub(super) async fn apply(
         let mut store = Store::open(&state.db_path())?;
         let (env, hooks) = (&state.opts.discovery, state.hooks()?);
         let applied = ask::apply(&mut store, env, &hooks, tool, request.on);
+        applied.map(Json).map_err(bad_input)
+    })
+    .await
+}
+
+/// Grace's hooks in Antigravity's settings: what turning them on or off would
+/// change. Nothing to change means that they're so already.
+pub(super) async fn preview_antigravity_hooks(
+    State(state): State<Shared>,
+    Query(query): Query<SwitchQuery>,
+) -> ApiResult<SwitchPlan> {
+    blocking_api(move || {
+        let env = &state.opts.discovery;
+        let plan = antigravity_settings::plan(env, &state.hooks()?, query.on);
+        plan.map(Json).map_err(bad_input)
+    })
+    .await
+}
+
+pub(super) async fn apply_antigravity_hooks(
+    State(state): State<Shared>,
+    Json(request): Json<SwitchRequest>,
+) -> ApiResult<AppliedSwitch> {
+    blocking_api(move || {
+        let mut store = Store::open(&state.db_path())?;
+        let (env, hooks) = (&state.opts.discovery, state.hooks()?);
+        let applied = antigravity_settings::apply(&mut store, env, &hooks, request.on);
         applied.map(Json).map_err(bad_input)
     })
     .await

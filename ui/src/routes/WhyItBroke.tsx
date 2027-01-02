@@ -20,6 +20,7 @@ import {
   type FixPlan,
   type Incident,
   type TimelineItem,
+  type ToolId,
 } from "../lib/api";
 import { relativeTime } from "../lib/time";
 import { isUpToCodex, useHooks } from "../lib/useHooks";
@@ -115,7 +116,7 @@ function Report({ incident }: { incident: Incident }) {
               {incident.breaks.map((item) => (
                 <li key={item.id} className="flex flex-wrap items-baseline gap-x-3">
                   <span className="font-mono text-xs text-muted">
-                    {t.why.breakAt(item.line_no, item.turn)}
+                    {t.why.breakAt(item.line_no, item.turn, row.tool)}
                   </span>
                   {item.matched && <code className="font-mono text-sm">{item.matched}</code>}
                   {item.note && <span className="break-words">{noteOf(item)}</span>}
@@ -143,9 +144,12 @@ function Report({ incident }: { incident: Incident }) {
           {incident.timeline.map((item) => (
             <Fragment key={`${item.kind}-${item.line_no}`}>
               {moment && item === later && (
-                <MomentRow ruleId={row.rule_id} at={t.why.at(moment.line_no, moment.turn)} />
+                <MomentRow
+                  ruleId={row.rule_id}
+                  at={t.why.at(moment.line_no, moment.turn, row.tool)}
+                />
               )}
-              <TimelineRow item={item} ruleId={row.rule_id} />
+              <TimelineRow item={item} ruleId={row.rule_id} tool={row.tool} />
             </Fragment>
           ))}
         </ol>
@@ -164,10 +168,10 @@ function Report({ incident }: { incident: Incident }) {
   );
 }
 
-function TimelineRow({ item, ruleId }: { item: TimelineItem; ruleId: string }) {
+function TimelineRow({ item, ruleId, tool }: { item: TimelineItem; ruleId: string; tool: ToolId }) {
   const at = (
     <span className="ml-auto font-mono text-xs text-muted">
-      {t.why.at(item.line_no, item.turn)}
+      {t.why.at(item.line_no, item.turn, tool)}
     </span>
   );
   if (item.kind === "break") {

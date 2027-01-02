@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -178,10 +179,19 @@ pub fn ollama() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
     (addr, asked)
 }
 
-/// A port of this computer that's free right now.
+/// A port of this computer that's free right now, and that a test can go back
+/// to. The system gives the ones it picks itself to outgoing connections too,
+/// and a test makes hundreds of those.
 pub fn free() -> SocketAddr {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    listener.local_addr().unwrap()
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let own = (std::process::id() % 200) as u16 * 20;
+    loop {
+        let port = 20_000 + (own + NEXT.fetch_add(1, Ordering::Relaxed)) % 4_000;
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if std::net::TcpListener::bind(addr).is_ok() {
+            return addr;
+        }
+    }
 }
 
 /// Looks again until `found` has something.

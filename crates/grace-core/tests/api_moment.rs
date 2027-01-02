@@ -171,6 +171,7 @@ fn the_tray_follows_a_search_and_a_notice_ends_it() {
     go_on.wait();
     let notice = soon(|| notices.lock().unwrap().first().cloned());
     assert_eq!(notice.title, "I found the moment for R1");
+    assert_eq!(notice.page, format!("/problems/{}/moment", s.incident));
     assert!(
         notice.body.starts_with("Turn 5: from here"),
         "{}",

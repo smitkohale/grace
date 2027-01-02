@@ -1392,7 +1392,7 @@ fn mcp_answers_line_by_line_until_the_ai_is_done() {
 
     let (ok, out, err) = ask_grace(&home, &project, "gemini", "");
     assert!(!ok && out.is_empty(), "{out}");
-    assert!(err.contains("claude-code or codex"), "{err}");
+    assert!(err.contains("claude-code, codex or antigravity"), "{err}");
 }
 
 #[test]
@@ -1527,7 +1527,7 @@ fn hook_remove_all_without_grace_data_creates_nothing() {
     assert!(ok, "{out}{err}");
     assert_eq!(
         out.trim(),
-        "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's, and no AI can ask her."
+        "Grace's hooks aren't in any project's Claude Code settings, nor in Codex's or Antigravity's, and no AI can ask her."
     );
     assert!(!home.grace_home.exists(), "{out}");
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "not JSON");
@@ -2313,3 +2313,186 @@ fn moment_sends_after_a_typed_yes() {
     );
     assert_eq!(ai.asked().len(), asked);
 }
+
+#[test]
+fn scoreboard_counts_with_totals_and_cites_the_lines() {
+    let home = fake_home();
+    let project = project_with_a_session(
+        &home,
+        r#"version = 1
+[[rules]]
+id = "R1"
+text = "Use pnpm, never npm."
+check = { type = "bash_forbid", pattern = '\bnpm install\b' }
+"#,
+    );
+    // The sessions are from 2026, and this test isn't.
+    let board = |more: &[&str]| {
+        let mut command = home.grace();
+        command.args(["scoreboard", "--days", "3650", "--project"]);
+        let (ok, out, err) = run(command.arg(&project).args(more));
+        assert!(ok, "{out}{err}");
+        out
+    };
+    let out = board(&[]);
+    assert!(
+        out.starts_with("How your AIs kept your rules in Maple & Moss, the last 3650 days\n"),
+        "{out}"
+    );
+    assert!(out.contains("Claude Code (1 session)"), "{out}");
+    assert!(
+        out.contains(
+            "Sessions with a broken rule: Not enough yet (it takes 5 sessions with a check watching, and there's 1)"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("Not enough yet to compare any two."), "{out}");
+
+    let folder = home.home.join(".claude/projects/maple");
+    let first = folder.join(format!("{IGNORED_SESSION}.jsonl"));
+    let text = fs::read_to_string(first).unwrap();
+    for n in 1..5 {
+        let id = format!("77777777-7777-4777-8777-77777777777{n}");
+        let copy = text.replace(IGNORED_SESSION, &id);
+        fs::write(folder.join(format!("{id}.jsonl")), copy).unwrap();
+    }
+    let out = board(&[]);
+    assert!(
+        out.contains(
+            "Sessions with a broken rule: 5 of 5; checks caught one in 5 of 5 they watched"
+        ),
+        "{out}"
+    );
+    assert!(out.contains(", line 6, turn 1\n"), "{out}");
+    assert!(out.contains("and 2 more"), "{out}");
+
+    let json: Value = serde_json::from_str(&board(&["--json"])).unwrap();
+    let claude = &json["tools"][0];
+    assert_eq!(claude["tool"], "claude_code");
+    assert_eq!(claude["broke"]["fair"], json!({ "count": 5, "total": 5 }));
+    assert_eq!(claude["broke"]["evidence"].as_array().unwrap().len(), 5);
+    assert_eq!(claude["parts"][0]["model"], "claude-opus-5-5");
+    assert_eq!(claude["parts"][0]["parts"][0]["version"], "2.1.330");
+    assert_eq!(json["sessions"].as_array().unwrap().len(), 5);
+
+    let (ok, out, err) = run(home.grace().args(["scoreboard", "--project", "Nowhere"]));
+    assert!(!ok, "{out}");
+    assert!(err.contains("Nowhere"), "{err}");
+}
+
+/// A made-up Antigravity chat that only its log is left of, in `project`.
+fn antigravity_chat(home: &FakeHome, project: &Path) -> String {
+    let id = "5b1c0000-0000-4000-8000-000000000001";
+    let product = home.home.join(".gemini/antigravity");
+    let logs = product
+        .join("brain")
+        .join(id)
+        .join(".system_generated/logs");
+    fs::create_dir_all(&logs).unwrap();
+    let file = project.join("migrations/1.sql");
+    let lines = [
+        serde_json::json!({ "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "created_at": "2026-01-02T03:04:05Z",
+            "content": "<USER_REQUEST>\nAdd a price to every item\n</USER_REQUEST>" }),
+        serde_json::json!({ "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+            "status": "DONE", "created_at": "2026-01-02T03:04:06Z", "content": "On it.",
+            "tool_calls": [{ "name": "write_file", "args": { "Path": file, "Content": "x" } }] }),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    fs::write(logs.join("transcript_full.jsonl"), text).unwrap();
+    fs::create_dir_all(&home.grace_home).unwrap();
+    let config = "[tools.antigravity]\nenabled = true\n";
+    fs::write(home.grace_home.join("config.toml"), config).unwrap();
+    id.to_string()
+}
+
+#[test]
+fn reads_and_checks_an_antigravity_chat() {
+    let home = fake_home();
+    let project = project_with_agents(&home);
+    let (ok, _, err) = run(home.grace().args(["init", "--project"]).arg(&project));
+    assert!(ok, "{err}");
+    let id = antigravity_chat(&home, &project);
+    let (ok, out, err) = run(home.grace().arg("sessions"));
+    assert!(ok && out.contains("2 sessions"), "{out}{err}");
+    assert!(out.contains("Add a price to every item"), "{out}");
+
+    let (_, out, err) = run(home
+        .grace()
+        .args(["manifest", "--session", &id, "--project"])
+        .arg(&project));
+    assert!(
+        out.contains("Session started (step 0): first answer at step 1"),
+        "{out}{err}"
+    );
+    assert!(out.contains("keeps only the last request"), "{out}");
+    assert!(out.contains("R1  couldn't check"), "{out}");
+}
+
+#[test]
+fn adds_and_removes_antigravitys_hooks_after_a_yes() {
+    let home = fake_home();
+    let file = home.home.join(".gemini/config/hooks.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let theirs = "{\n  \"mine\": { \"Stop\": [] }\n}\n";
+    fs::write(&file, theirs).unwrap();
+
+    let (ok, out, err) = run(home.grace().args(["hook", "add", "antigravity"]));
+    assert!(ok, "{err}");
+    for part in [
+        "Not tried in the real app",
+        "hooks.json",
+        "Nothing was changed",
+        "--yes",
+    ] {
+        assert!(out.contains(part), "{part}: {out}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+    let (ok, out, err) = run(home.grace().args(["hook", "add", "antigravity", "--yes"]));
+    assert!(ok && out.contains("grace undo"), "{out}{err}");
+    let with = fs::read_to_string(&file).unwrap();
+    assert!(with.contains("hook antigravity pre-tool-use"), "{with}");
+
+    // The program is there, and it refuses a block's sample call.
+    let project = home.home.join("Projects/Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    fs::write(project.join(".grace/keep.toml"), R1_BLOCKS).unwrap();
+    let (_, out, err) = run(home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project));
+    let about = out.split_once("Antigravity").map(|(_, about)| about);
+    let about = about.unwrap_or_else(|| panic!("{out}{err}"));
+    assert!(about.contains("R1  refused"), "{out}");
+
+    let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
+    assert!(ok && out.contains("hooks.json"), "{out}{err}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+}
+
+#[test]
+fn hook_answers_antigravity_in_its_own_form() {
+    let home = fake_home();
+    let project = home.home.join("Projects/Maple & Moss");
+    fs::create_dir_all(project.join(".grace")).unwrap();
+    fs::write(project.join(".grace/keep.toml"), R1_BLOCKS).unwrap();
+    let input = serde_json::json!({
+        "conversationId": "5b1c0000-0000-4000-8000-000000000001",
+        "workspacePaths": [project],
+        "toolCall": { "name": "run_command", "args": { "CommandLine": "npm install" } },
+    });
+    let ask = |event: &str, input: &str| hook_for(&home, "antigravity", event, input);
+    let (code, out) = ask("pre-tool-use", &input.to_string());
+    assert_eq!(code, Some(0));
+    let answer: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(answer["decision"], "deny", "{out}");
+    for (event, input) in [
+        ("pre-tool-use", "nonsense"),
+        ("pre-invocation", "{}"),
+        ("other", "{}"),
+    ] {
+        assert_eq!(ask(event, input), (Some(0), "{}\n".to_string()), "{event}");
+    }
+}
+
+const R1_BLOCKS: &str = "version = 1\nproject = \"Maple & Moss\"\n\n[[rules]]\nid = \"R1\"\ntext = \"Use pnpm, never npm.\"\ncheck = { type = \"bash_forbid\", pattern = '\\bnpm\\s+install\\b', block = true }\n";

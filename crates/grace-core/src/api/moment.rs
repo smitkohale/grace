@@ -8,6 +8,7 @@ use crate::bisect::{Moment, Outcome, Stop};
 use crate::config::Config;
 use crate::moment::{self, Last, Progress, Ready, Shown, Wanted, Watch};
 use crate::ollama_chats::{Notice, Tell};
+use crate::pages;
 use crate::panics;
 use crate::store::Store;
 use axum::extract::{Path, Query, State};
@@ -153,7 +154,7 @@ async fn running(State(state): State<Shared>) -> Json<Vec<Elsewhere>> {
 
 /// What a notification says when a search ended. `None` when the person ended
 /// it.
-fn notice(rule: &str, searched: &anyhow::Result<Moment>) -> Option<Notice> {
+fn notice(problem: i64, rule: &str, searched: &anyhow::Result<Moment>) -> Option<Notice> {
     let (title, said) = match searched {
         Ok(found) => match &found.outcome {
             Outcome::Stopped {
@@ -174,6 +175,7 @@ fn notice(rule: &str, searched: &anyhow::Result<Moment>) -> Option<Notice> {
     Some(Notice {
         title,
         body: format!("{said} Open Grace to see more."),
+        page: pages::moment(problem),
         cloud_model: None,
     })
 }
@@ -262,7 +264,7 @@ async fn start(
                 let store = Store::open(&state.db_path())?;
                 moment::search(&store, state.opts.keys, &ready, &agreed.token, &watch)
             });
-            let notice = notice(&ready.rule_id, &searched);
+            let notice = notice(id, &ready.rule_id, &searched);
             {
                 let mut all = state.searches.all();
                 match searched {

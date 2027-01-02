@@ -12,10 +12,14 @@ import { FindTheMoment } from "./routes/FindTheMoment";
 import { FindTools } from "./routes/FindTools";
 import { HandoffPage } from "./routes/HandoffPage";
 import { Home } from "./routes/Home";
+import { PackPage } from "./routes/PackPage";
 import { PickBrain } from "./routes/PickBrain";
 import { Problems } from "./routes/Problems";
 import { ProjectPage } from "./routes/ProjectPage";
 import { Projects } from "./routes/Projects";
+import { QuickCheck } from "./routes/QuickCheck";
+import { SafeStopBack } from "./routes/SafeStopBack";
+import { Scoreboard } from "./routes/Scoreboard";
 import { SessionDetail } from "./routes/SessionDetail";
 import { Sessions } from "./routes/Sessions";
 import { Suggest } from "./routes/Suggest";
@@ -110,6 +114,13 @@ export function App() {
               </AppShell>
             )}
           </Route>
+          <Route path="/projects/:id/pack">
+            {(params) => (
+              <AppShell>
+                <PackPage key={params.id} id={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
           <Route path="/handoffs/:mark">
             {(params) => (
               <AppShell>
@@ -117,10 +128,35 @@ export function App() {
               </AppShell>
             )}
           </Route>
+          <Route path="/projects/:id/quick-check">
+            {(params) => (
+              <AppShell>
+                <QuickCheck key={params.id} id={Number(params.id)} />
+              </AppShell>
+            )}
+          </Route>
           <Route path="/projects/:id/overview">
             {(params) => (
               <AppShell>
                 <ProjectPage id={Number(params.id)} tab="overview" />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/safe-stop/:checkpoint">
+            {(params) => (
+              <AppShell>
+                <SafeStopBack
+                  key={params.checkpoint}
+                  project={Number(params.id)}
+                  checkpoint={params.checkpoint}
+                />
+              </AppShell>
+            )}
+          </Route>
+          <Route path="/projects/:id/safe-stop">
+            {(params) => (
+              <AppShell>
+                <ProjectPage id={Number(params.id)} tab="safe-stop" />
               </AppShell>
             )}
           </Route>
@@ -161,6 +197,13 @@ export function App() {
             <AppShell>
               <Suggest />
             </AppShell>
+          </Route>
+          <Route path="/scoreboard/:days?/:project?">
+            {(params) => (
+              <AppShell>
+                <Scoreboard days={params.days} project={params.project} />
+              </AppShell>
+            )}
           </Route>
           <Route path="/connections">
             <AppShell>

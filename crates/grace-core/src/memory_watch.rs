@@ -7,9 +7,11 @@ use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::fingerprint::fnv1a64;
 use crate::keep::Keep;
-use crate::memory_check::{self as memory, Entry, Finding, Places, Removed, Source, Unread};
+use crate::memory_check::{
+    self as memory, Entry, Finding, Places, Removed, Source, Sureness, Unread,
+};
 use crate::store::{Store, project_name};
-use crate::{ToolId, panics, timefmt};
+use crate::{ToolId, listed, pages, panics, timefmt, verdict};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -19,6 +21,10 @@ use std::path::{Path, PathBuf};
 /// How Grace compares. Raise it when that changes, so she compares every
 /// entry again.
 const COMPARES: u32 = 1;
+
+/// Which findings Home names and a notification tells of. The others wait on
+/// the project's Rules tab.
+pub const WORTH_A_LOOK: &[Sureness] = &[Sureness::Sure];
 
 /// A finding, with what Grace remembers about it.
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +52,7 @@ pub struct Look {
 #[derive(Debug, Clone)]
 pub struct NewFinding {
     pub project: String,
+    pub project_id: i64,
     pub finding: Finding,
 }
 
@@ -99,6 +106,7 @@ pub fn check_all(store: &Store, config: &Config, env: &DiscoveryEnv) -> Checked 
                 let new = look.findings.into_iter().filter(|found| found.new);
                 checked.new.extend(new.map(|found| NewFinding {
                     project: project_name(&project.path),
+                    project_id: project.id,
                     finding: found.finding,
                 }));
             }
@@ -348,6 +356,96 @@ pub fn take_out(
             "UPDATE memory_findings SET group_id = ?2 WHERE key = ?1",
             params![gone, removed.group_id],
         )?;
+        store
+            .conn()
+            .execute("DELETE FROM memory_entries WHERE key = ?1", [gone])?;
     }
     Ok(removed)
+}
+
+/// The open findings of [`WORTH_A_LOOK`] in a project, as of the last check:
+/// whose memory it is, and the rules it goes against. Reads no memory.
+pub fn worth_a_look(store: &Store, project: &str) -> Result<Vec<(Source, Vec<String>)>> {
+    // A finding can outlive its entry, in case it comes back.
+    let mut statement = store.conn().prepare(
+        "SELECT DISTINCT entry.source, finding.rule_id, finding.sureness
+         FROM memory_findings finding
+         JOIN memory_entries entry USING (project_path, key)
+         WHERE project_path = ?1 AND finding.dismissed_at IS NULL
+         ORDER BY finding.rule_id",
+    )?;
+    let rows = statement.query_map([project], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let rows: Vec<(String, String, String)> = rows.collect::<rusqlite::Result<_>>()?;
+    let mut worth = Vec::new();
+    for source in Source::ALL {
+        let mut rules: Vec<String> = Vec::new();
+        for (whose, rule, sureness) in &rows {
+            let sure = WORTH_A_LOOK.iter().any(|one| *sureness == name(one));
+            if sure && *whose == name(&source) && !rules.contains(rule) {
+                rules.push(rule.clone());
+            }
+        }
+        if !rules.is_empty() {
+            worth.push((source, rules));
+        }
+    }
+    Ok(worth)
+}
+
+/// How the database writes it.
+fn name(one: &impl Serialize) -> String {
+    let name = serde_json::to_value(one).unwrap_or_default();
+    name.as_str().unwrap_or_default().to_string()
+}
+
+/// Where that notification leads: to the rules of the project, or to Home when
+/// it's about several.
+pub fn page(new: &[NewFinding]) -> String {
+    let worth = new
+        .iter()
+        .filter(|one| WORTH_A_LOOK.contains(&one.finding.sureness));
+    let projects: BTreeSet<i64> = worth.map(|one| one.project_id).collect();
+    match Vec::from_iter(projects)[..] {
+        [one] => pages::project(one),
+        _ => pages::HOME.into(),
+    }
+}
+
+/// One notification for what a check found: whose memory and which rule, or
+/// how many. `None` when nothing of [`WORTH_A_LOOK`] is new.
+pub fn notification(new: &[NewFinding]) -> Option<(String, String)> {
+    let worth = new
+        .iter()
+        .filter(|one| WORTH_A_LOOK.contains(&one.finding.sureness));
+    let worth: Vec<&NewFinding> = worth.collect();
+    let first = worth.first()?;
+    let (mut memories, mut projects) = (BTreeSet::new(), BTreeSet::new());
+    let mut rules: Vec<&str> = Vec::new();
+    for one in &worth {
+        memories.insert((&one.project, &one.finding.key));
+        projects.insert(one.project.as_str());
+        rules.push(&one.finding.rule_id);
+    }
+    if memories.len() == 1 {
+        return Some((
+            format!(
+                "{}'s memory goes against {}",
+                first.finding.source.display_name(),
+                listed(&rules)
+            ),
+            format!(
+                "{}: it says {} Open Grace to see what to do.",
+                first.project,
+                verdict::quoted(&first.finding.says)
+            ),
+        ));
+    }
+    let place = match projects.len() {
+        1 => first.project.clone(),
+        count => format!("{count} projects"),
+    };
+    Some((
+        format!("{} memories go against your rules", memories.len()),
+        format!("In {place}. Open Grace to see what to do."),
+    ))
 }

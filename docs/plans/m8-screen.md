@@ -123,13 +123,15 @@ The numbers are examples.
 
 **Files:** `ui/src/routes/FindTheMoment.tsx`, `ui/src/components/MomentOffer.tsx`, `ui/src/lib/moment.ts`, their tests, `ui/e2e/moment.spec.ts` and `ui/e2e/bisect-chat.ts`. `GRACE_SHOTS=<folder>` makes the end-to-end test save screenshots of every state.
 
-## Joining it with the other screens
+## Joined with the other screens
 
-Against `claude/join-screens-m8-m9` on 2027-01-01, three files clash, each where both added something:
+On 2027-01-02 `claude/join-screens-m8-m9` (`a110e2b`) was merged in here, so this branch goes in right after it. What was settled:
 
-- `app/src-tauri/src/main.rs` and `api/mod.rs`: keep both sides.
-- `ui/playwright.config.ts`: keep every project, and run this one last.
-- `Notice` has a `page` there. In `notice()` in `api/moment.rs`, give it this problem's page, `/problems/{id}/moment`, in the form the others use. Then a click opens the answer. Pass on `page` in `ended` too, as `tell` does.
+- The clashes in the app's `main.rs`, `api/mod.rs`, `playwright.config.ts` and `WhyItBroke.tsx` keep both sides.
+- Clicking the notification opens this problem's page (`pages::moment`).
+- `evidence::each_line` reads Antigravity's chats too. Git had joined two changes there into code that didn't compile.
+- Antigravity keeps only its last request, so its problems don't offer Find the moment, like Codex's.
+- `moment.spec.ts` runs last, and its stand-in AI is on port 4335, because Safe stop's tests use 4331.
 
 ## Text for the shared documents
 

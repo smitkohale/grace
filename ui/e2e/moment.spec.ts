@@ -14,7 +14,7 @@ import { open } from "./open";
 const auth = { Authorization: "Bearer e2e-token" };
 const SESSION = "44444444-4444-4444-8444-444444444444";
 const SECRET = "sk-ant-made-up-key-for-tests-0123456789";
-const ADDRESS = "127.0.0.1:4331";
+const ADDRESS = "127.0.0.1:4335";
 
 /** What was sent to the stand-in, in full. */
 const sent: string[] = [];
@@ -53,7 +53,7 @@ test.beforeAll(async ({ request }) => {
       answer(body, reply);
     });
   });
-  await new Promise<void>((ready) => anthropic.listen(4331, "127.0.0.1", ready));
+  await new Promise<void>((ready) => anthropic.listen(4335, "127.0.0.1", ready));
 
   await request.put("/api/config", { headers: auth, data: { onboarding_done: true } });
   await request.post("/api/scan", { headers: auth });

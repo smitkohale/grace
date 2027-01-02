@@ -22,7 +22,7 @@
 - [x] 8. Asking Claude Code and Codex through their own commands, tested with stand-ins
 - [x] 9. The API and the command line
 - [x] 10. Full checks, and this plan brought up to date
-- [ ] 11. The screens (planned in `m7-screens.md`, waiting for the maintainer)
+- [x] 11. The screens (`m7-screens.md`)
 
 Each step is test-first, and pushed when it's done.
 
@@ -150,7 +150,9 @@ Made while connecting:
 | `POST` to the same, with `{token}` | Takes it out. Gives `group_id` for `POST /api/change-groups/{id}/undo`. 409 when the memory changed since |
 | `PUT /api/projects/{id}/memory/{key}/dismissed`, with `{rule_id, dismissed}` | "It's fine", or not after all. Gives the findings again |
 | `POST /api/projects/{id}/quick-check/plan`, with `{ai?, session?, new_chat?}` | `ai`, `session`, `questions`, `prompt`, `cost` (with `sentence`), `token`. Asks nothing |
-| `POST /api/projects/{id}/quick-check`, with the same and `token` | Asks, and waits up to three minutes. `summary`, `answers` (with `mark` and `said`), `right`, `missed`, `counts`, `tokens`. 409 when the cost or the questions changed |
+| `POST /api/projects/{id}/quick-check`, with the same and `token` | Starts asking, and answers at once. 409 when the cost or the questions changed |
+| `GET /api/projects/{id}/quick-check/now` | `now`: `ai`, `session`, `started_at`, `ended_at` and `state` (`asking`, `done`, `stopped`, `failed`). Once done, `result` has `summary`, `answers` (with `mark` and `said`), `right`, `missed`, `counts`, `tokens`. `offer` is set after a compaction that wasn't checked since |
+| `POST /api/projects/{id}/quick-check/stop` | Stops it, and answers like `now` |
 | `GET /api/projects/{id}/quick-check` | The last 20 checks |
 
 **Command line**

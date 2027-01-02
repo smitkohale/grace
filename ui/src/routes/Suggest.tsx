@@ -1,11 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
 import { ExternalLink, Sparkles } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { Link } from "wouter";
 import { Address } from "../components/AiForm";
 import { BusyButton } from "../components/ui/busy-button";
 import { Card } from "../components/ui/card";
 import { Switch } from "../components/ui/switch";
 import { api, errorMessage, type Suggestion, type Suggestions } from "../lib/api";
+import { scoreboardHref } from "../lib/scoreboard";
 import { usePageTitle } from "../lib/usePageTitle";
 import { t } from "../strings/en";
 
@@ -31,6 +33,9 @@ export function Suggest() {
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="font-display text-3xl font-semibold tracking-tight">{t.suggest.title}</h1>
       <p className="mt-1 max-w-2xl text-muted">{t.suggest.subtitle}</p>
+      <p className="mt-2">
+        <ScoreboardLink>{t.scoreboard.fromSuggest}</ScoreboardLink>
+      </p>
       <form onSubmit={submit} className="mt-6 max-w-2xl">
         <label htmlFor={jobId} className="font-medium">
           {t.suggest.job}
@@ -63,6 +68,14 @@ export function Suggest() {
       </p>
       {suggest.data && <Picks found={suggest.data} switches={free || local} local={local} />}
     </div>
+  );
+}
+
+function ScoreboardLink({ children }: { children: ReactNode }) {
+  return (
+    <Link href={scoreboardHref()} className="text-teal-strong underline-offset-4 hover:underline">
+      {children}
+    </Link>
   );
 }
 
@@ -198,6 +211,9 @@ function Yours({ pick }: { pick: Suggestion }) {
           {yours.lost.total ? t.suggest.of(yours.lost) : t.suggest.noHandoffs}
         </Fact>
       </dl>
+      <p className="mt-3 text-sm">
+        <ScoreboardLink>{t.scoreboard.fromYours}</ScoreboardLink>
+      </p>
     </>
   );
 }

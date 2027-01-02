@@ -4,6 +4,10 @@ import { type FormEvent, useId, useState } from "react";
 import { Link } from "wouter";
 import { ContinueButton } from "../components/ContinueButton";
 import { HookHelp } from "../components/HookHelp";
+import { MemoryFindings } from "../components/MemoryFindings";
+import { NotInAntigravity } from "../components/NotInAntigravity";
+import { PackLink } from "../components/PackLink";
+import { QuickCheckOffer } from "../components/QuickCheckOffer";
 import { RuleAdvanced } from "../components/RuleAdvanced";
 import { RulesPicker } from "../components/RulesPicker";
 import { StatusCube } from "../components/StatusCube";
@@ -19,6 +23,7 @@ import { useReaders } from "../lib/useReaders";
 import { t } from "../strings/en";
 import { ProjectOverview } from "./ProjectOverview";
 import { ProjectTasks } from "./ProjectTasks";
+import { SafeStop } from "./SafeStop";
 
 /** An AI's last session here, and its last context change that could be checked. */
 interface Checked {
@@ -39,8 +44,8 @@ function latestChecked({ session, manifest }: SessionCheck): Checked {
   return { session };
 }
 
-export type ProjectTab = "overview" | "rules" | "tasks";
-const TABS: ProjectTab[] = ["overview", "rules", "tasks"];
+export type ProjectTab = "overview" | "rules" | "tasks" | "safe-stop";
+const TABS: ProjectTab[] = ["overview", "rules", "tasks", "safe-stop"];
 
 /** Rules keeps the project's own address: the rest of the app links to it. */
 function tabHref(id: number, tab: ProjectTab): string {
@@ -70,7 +75,10 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
           {project && <p className="mt-1 font-mono text-xs break-all text-muted">{project.path}</p>}
         </div>
         {project?.exists && (
-          <ContinueButton project={id} name={project.name} last={project.last_tool} />
+          <div className="space-y-2">
+            <ContinueButton project={id} name={project.name} last={project.last_tool} />
+            <PackLink project={id} name={project.name} />
+          </div>
         )}
       </header>
       <nav aria-label={t.project.tabs} className="mt-6 border-b border-line">
@@ -96,6 +104,7 @@ export function ProjectPage({ id, tab = "rules" }: { id: number; tab?: ProjectTa
       {tab === "overview" && <ProjectOverview id={id} />}
       {tab === "rules" && <ProjectRules id={id} />}
       {tab === "tasks" && <ProjectTasks id={id} />}
+      {tab === "safe-stop" && <SafeStop id={id} />}
     </div>
   );
 }
@@ -152,6 +161,9 @@ function ProjectRules({ id }: { id: number }) {
       {rules.data?.has_rules && (
         <>
           <p className="text-muted">{t.project.rulesHelp}</p>
+          <QuickCheckOffer projectId={id} />
+          <MemoryFindings projectId={id} />
+          <NotInAntigravity about="rules" />
           {manifest.data?.map(
             ({ session, manifest: { shadowing } }) =>
               shadowing && (
@@ -313,7 +325,7 @@ function RuleRow({
               className="w-32 shrink-0"
             />
           )}
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-56">
             {editing ? (
               <form onSubmit={save} className="flex flex-wrap gap-2">
                 <label htmlFor={editId} className="sr-only">

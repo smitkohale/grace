@@ -945,20 +945,27 @@ mod tests {
     }
 
     #[test]
-    fn a_database_from_m5_goes_up_to_the_newest_and_keeps_what_it_had() {
+    fn a_database_from_m5_or_m7_goes_up_to_the_newest_and_keeps_what_it_had() {
+        for from in [10, 12] {
+            goes_up(from);
+        }
+    }
+
+    fn goes_up(from: usize) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grace.db");
         let old = Connection::open(&path).unwrap();
-        for sql in &MIGRATIONS[..10] {
+        for sql in &MIGRATIONS[..from] {
             old.execute_batch(sql).unwrap();
         }
         old.execute_batch(
             "INSERT INTO projects (id, path, name) VALUES (7, '/home/test/shop', 'shop');
              INSERT INTO sessions (id, tool, session_id, source_file, project_id)
-                 VALUES (3, 'claude_code', 's1', '/home/test/s1.jsonl', 7);
-             PRAGMA user_version = 10;",
+                 VALUES (3, 'claude_code', 's1', '/home/test/s1.jsonl', 7);",
         )
         .unwrap();
+        old.pragma_update(None, "user_version", from as i64)
+            .unwrap();
         drop(old);
 
         let store = Store::open(&path).unwrap();
