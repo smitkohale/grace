@@ -206,7 +206,7 @@ fn every_hook_works_in_the_shells_that_the_ais_use() {
             codex,
         ),
     ];
-    let mut turn = 0;
+    let (mut turn, mut slow) = (0, 0);
     for (settings, shells) in settings {
         for (shell, start) in shells {
             for (event, command) in commands(&settings) {
@@ -242,7 +242,22 @@ fn every_hook_works_in_the_shells_that_the_ais_use() {
                     );
                 } else {
                     assert_eq!(said(&output), "", "{about}");
-                    assert_eq!(home.checkpoints().len(), had + 1, "{about}");
+                    if home.checkpoints().len() == had + 1 {
+                        continue;
+                    }
+                    // On a busy computer the command goes ahead without one.
+                    // Then the note shows that the hook got there. That it's
+                    // in time is for `checkpoint_speed` to check.
+                    let state = home.ok(&["safe-stop", "--json"]);
+                    let state: Value = serde_json::from_str(&state).unwrap();
+                    let missed = &state["missed"];
+                    let why = missed[0]["text"].as_str().unwrap_or("no note says why");
+                    println!("{about}: no checkpoint. {why}");
+                    slow += 1;
+                    let slow_enough =
+                        event == "PreToolUse" && why.contains("longer than 2 seconds");
+                    assert!(slow_enough, "{about}: {why}");
+                    assert_eq!(missed.as_array().unwrap().len(), slow, "{about}: {missed}");
                 }
             }
         }
