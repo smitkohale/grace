@@ -28,8 +28,8 @@ use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
 use grace_core::store::Store;
 use grace_core::{
-    incidents, live, memory_watch, pages, panics, paths, resume, safe_stop, scan, sidecar, timefmt,
-    window_theme,
+    incidents, live, memory_watch, pages, panics, paths, resume, safe_stop, saved_tests, scan,
+    sidecar, timefmt, window_theme,
 };
 use notices::notify;
 use serde::Serialize;
@@ -247,6 +247,9 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
     }
     if let Some((title, body)) = memory_watch::notification(&found.memories) {
         notify(app, title, body, memory_watch::page(&found.memories));
+    }
+    if let Some((title, body)) = saved_tests::notification(&found.tests) {
+        notify(app, title, body, saved_tests::page(&found.tests));
     }
     let projects = Store::open(&discovery.grace_home.join("grace.db"))
         .and_then(|store| store.list_projects())

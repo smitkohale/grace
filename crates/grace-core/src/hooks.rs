@@ -93,7 +93,7 @@ impl Hooks {
         Ok(())
     }
 
-    fn program_is_missing(&self) -> bool {
+    pub(crate) fn program_is_missing(&self) -> bool {
         !self.program().is_file()
     }
 

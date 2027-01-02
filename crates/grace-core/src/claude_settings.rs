@@ -341,9 +341,10 @@ pub fn planned(project: &Path, cli: &Path, plan: &HookPlan) -> Result<Vec<Planne
 pub fn self_test(project: &Path, grace_home: &Path) -> Result<Vec<SelfTestResult>> {
     let current = read_text(&settings_path(project))?;
     let found = current.as_deref().and_then(installed_hook);
-    let own = found
-        .as_ref()
-        .is_some_and(|hook| runs_grace(&hook.command, grace_home));
+    let own = found.as_ref().is_some_and(|hook| {
+        let asked = format!("{MARK} pre-tool-use");
+        runs_grace(&hook.command, grace_home, &asked)
+    });
     hook::self_test(ToolId::ClaudeCode, project, &|tool| match &found {
         None => Err("Grace's hook isn't in Claude Code's settings for this project.".into()),
         Some(_) if !own => Err(FOREIGN.into()),
@@ -368,9 +369,10 @@ fn try_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), Stri
     if !installed(&current).session_start_brief {
         return Ok(None);
     }
+    let asked = format!("{MARK} session-start");
     let entry = installed_entry(&current, "SessionStart", |matcher| matcher == BRIEF);
     Ok(Some(match entry {
-        Some(hook) if runs_grace(&hook.command, grace_home) => {
+        Some(hook) if runs_grace(&hook.command, grace_home, &asked) => {
             hook::test_brief(ToolId::ClaudeCode, project, &hook.command)?
         }
         _ => Err(FOREIGN.into()),

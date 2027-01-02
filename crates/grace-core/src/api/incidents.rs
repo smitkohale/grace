@@ -9,6 +9,7 @@ use crate::evidence;
 use crate::fixes::{self, AppliedFix, FixChoice, FixPlan};
 use crate::incidents::{self, IncidentDetail, IncidentRow};
 use crate::redact::truncate_chars;
+use crate::saved_tests::{self, Failed};
 use crate::store::Store;
 use crate::verdict::{Citation, Confidence};
 use axum::Json;
@@ -61,6 +62,8 @@ pub(super) struct IncidentView {
     confidence: Confidence,
     confidence_reasons: Vec<String>,
     citations: Vec<Citation>,
+    /// The test saved with its fix, when that no longer holds.
+    failed_test: Option<Failed>,
 }
 
 fn view(store: &Store, id: i64) -> Result<IncidentView, ApiError> {
@@ -71,7 +74,9 @@ fn view(store: &Store, id: i64) -> Result<IncidentView, ApiError> {
         .find(|project| project.path == detail.row.project_path)
         .map(|project| project.id);
     let first = detail.breaks.first().map(|first| &first.verdict);
+    let failed_test = saved_tests::of(store, &detail.row.project_path, id)?;
     Ok(IncidentView {
+        failed_test,
         project_id,
         label: first.map_or_else(
             || detail.row.verdict.label().to_string(),
@@ -92,8 +97,34 @@ pub(super) async fn detail(
     State(state): State<Shared>,
     Path(id): Path<i64>,
 ) -> ApiResult<IncidentView> {
-    let db = state.db_path();
-    blocking_api(move || view(&Store::open(&db)?, id).map(Json)).await
+    blocking_api(move || {
+        let store = Store::open(&state.db_path())?;
+        // As it is now, so the page is right after something was fixed.
+        if let Some(problem) = incidents::detail(&store, id)?
+            && let Err(err) = state
+                .hooks()
+                .and_then(|hooks| saved_tests::check(&store, &hooks, &problem.row.project_path))
+        {
+            eprintln!("Grace couldn't check a saved test: {err:#}");
+        }
+        view(&store, id).map(Json)
+    })
+    .await
+}
+
+/// The person is fine with what the saved test found.
+pub(super) async fn test_is_fine(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+) -> ApiResult<IncidentView> {
+    blocking_api(move || {
+        let store = Store::open(&state.db_path())?;
+        if !saved_tests::dismiss(&store, id)? {
+            return Err(ApiError::NotFound);
+        }
+        view(&store, id).map(Json)
+    })
+    .await
 }
 
 /// One transcript line a problem rests on, read now from the person's own

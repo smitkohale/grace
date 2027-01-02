@@ -21,6 +21,7 @@ use crate::keep::{self, CLAUDE_FILES, Keep, Rule};
 use crate::manifest;
 use crate::regression::{self, BlockedCall, Expect};
 use crate::report;
+use crate::saved_tests;
 use crate::sidecar;
 use crate::store::Store;
 use crate::timefmt;
@@ -127,7 +128,10 @@ pub fn apply(
     choice: &FixChoice,
 ) -> Result<AppliedFix> {
     let detail = load(store, incident_id)?;
-    if detail.row.state == IncidentState::Fixed {
+    let project = &detail.row.project_path;
+    if detail.row.state == IncidentState::Fixed
+        && saved_tests::of(store, project, incident_id)?.is_none()
+    {
         bail!("This problem is already fixed. Undo that fix first to try another.");
     }
     let plan = build(store, hooks, &detail, Some(choice))?;

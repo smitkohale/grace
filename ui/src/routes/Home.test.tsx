@@ -186,6 +186,27 @@ describe("Home", () => {
     ).toBeInTheDocument();
   });
 
+  it("names a saved check that fails, with its file, linked to the fix", async () => {
+    const file = ".grace/tests/2026-11-30-R1.toml";
+    home({
+      needs_a_look: [
+        {
+          kind: "saved_test",
+          incident_id: 4,
+          rule_id: "R1",
+          file,
+          project_id: 7,
+          project: "Maple & Moss",
+        },
+      ],
+    });
+    renderWithQuery(<Home />);
+    const link = await screen.findByRole("link", {
+      name: `R1 could be broken again in Maple & Moss. The check in ${file} fails.`,
+    });
+    expect(link).toHaveAttribute("href", "/problems/4");
+  });
+
   it("leaves out the turns when you typed nothing in the last session", async () => {
     const last_session = { ...maple.last_session, turns: 0 };
     home({ cards: [{ ...maple, last_session, last_asked: null }] });

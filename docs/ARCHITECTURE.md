@@ -109,6 +109,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `verdict.rs`: decides why a rule broke. How the evidence is found differs by tool: Claude Code's part is in the file itself, Codex's in `verdict/codex.rs`, and Antigravity's in `verdict/antigravity.rs`.
 - `fixes.rs`: one Fix it for each verdict (4.4).
 - `report.rs` and `regression.rs`: the report in `.grace/incidents/` and the test in `.grace/tests/` that each fix saves, and `grace test`.
+- `saved_tests.rs`: runs those tests after each scan when something they rest on changed, or once a day, and remembers which fail. Only the ones a standing fix wrote on this computer.
 
 **Where you left off (M3)**
 - `resume.rs`: Home's status and cards, the suggested next step, git's uncommitted changes, the brief's text and the tray's "Last worked in…" (4.8).
@@ -307,6 +308,7 @@ Only one Grace runs. A second start hands over to the running one, which shows h
 | 11 | M6 | `profile`, `saved_chats`, `proxy_requests`, `proxy_told`, `browsers` | What Grace may say about the person, the chats she keeps herself, each request to Ollama and how much of it fitted, the cut rules already told, and the paired browsers with a hash of their token |
 | 12 | M7 | `memory_checks`, `memory_entries`, `memory_findings`, `quick_checks` | Which memories were compared with which rules, what was found (never the words), and how each Quick check went |
 | 13 | M8 | `moment_runs`, `moments` | Each replayed answer that was paid for, judged and without its words, and the last result for each problem |
+| 14 | Saved tests | `saved_tests` | For each fix, whether its test held at the last check, and whether the person was told |
 
 Rules and decisions live in `keep.toml`, not the database, so a project's rules travel with it. Your own tasks stay in the database, so they don't.
 

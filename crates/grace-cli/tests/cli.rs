@@ -969,6 +969,34 @@ fn self_test_runs_only_graces_own_program() {
     );
 }
 
+/// A project's settings can start Grace's own program too, to do something
+/// else. Here it would take her hooks out of every project.
+#[test]
+fn self_test_starts_graces_program_only_as_the_hook() {
+    let home = fake_home();
+    let project = project_with_blocks(&home);
+    let grace = Path::new(env!("CARGO_BIN_EXE_grace"));
+    install_hooks_running(&project, "Bash|Edit|Write", grace);
+    let path = project.join(".claude/settings.local.json");
+    let settings = fs::read_to_string(&path).unwrap();
+    let other = r#"hook remove --all \"hook claude-code pre-tool-use\""#;
+    let changed = settings.replace("hook claude-code pre-tool-use", other);
+    assert_ne!(settings, changed);
+    fs::write(&path, &changed).unwrap();
+    let output = home
+        .grace()
+        .args(["hook", "self-test", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        out.contains("runs another program as Grace's hook"),
+        "{out}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+}
+
 #[test]
 fn self_test_fails_when_a_block_is_off() {
     let home = fake_home();

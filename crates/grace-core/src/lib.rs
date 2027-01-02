@@ -61,6 +61,7 @@ pub mod report;
 pub mod resume;
 pub mod safe_stop;
 pub mod saved_chats;
+pub mod saved_tests;
 pub mod scan;
 pub mod scoreboard;
 pub mod search;

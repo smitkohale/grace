@@ -15,6 +15,7 @@ use crate::report;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::cell::OnceCell;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, value};
 
 /// The test format this Grace writes, and the newest it reads.
 const VERSION: i64 = 1;
+/// Grace's own tests are far smaller. A project can bring any file.
+pub(crate) const MAX_BYTES: u64 = 64 * 1024;
 const HEADER: &str = "# A test Grace saved with a fix. `grace test` checks that it still holds.\n";
 
 /// What a test checks. A fix fills in what it makes true.
@@ -198,11 +201,20 @@ pub fn run(project: &Path, hooks: &Hooks) -> Result<Vec<Outcome>> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "toml") && path.is_file())
         .collect();
     files.sort();
-    Ok(files
-        .iter()
-        .map(|path| outcome(project, hooks, path))
-        .collect())
+    let mut tester = Tester::new(project, hooks);
+    Ok(files.iter().map(|path| tester.run(path)).collect())
 }
+
+/// Runs a project's tests. The self-tests start Grace's program, so they run
+/// once for all of them.
+pub(crate) struct Tester<'a> {
+    project: &'a Path,
+    hooks: &'a Hooks,
+    claude_code: SelfTests,
+    codex: SelfTests,
+}
+
+type SelfTests = OnceCell<std::result::Result<Vec<SelfTestResult>, String>>;
 
 /// A saved test, as read back.
 struct Test {
@@ -210,37 +222,74 @@ struct Test {
     expect: Expect,
 }
 
-fn outcome(project: &Path, hooks: &Hooks, path: &Path) -> Outcome {
-    let file = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let read = files::text(path)
-        .map_err(|err| format!("Grace couldn't read this test: {err:#}"))
-        .and_then(|text| parse(&text.unwrap_or_default()));
-    let test = match read {
-        Ok(test) => test,
-        Err(message) => {
-            return Outcome {
-                file,
-                rule_id: String::new(),
-                passed: false,
-                message,
-            };
+impl<'a> Tester<'a> {
+    pub(crate) fn new(project: &'a Path, hooks: &'a Hooks) -> Tester<'a> {
+        Tester {
+            project,
+            hooks,
+            claude_code: OnceCell::new(),
+            codex: OnceCell::new(),
         }
-    };
-    let failed = failures(project, hooks, &test);
-    let message = if failed.is_empty() {
-        sentence(&test.expect.describe(&test.rule_id))
-    } else {
-        failed.join(" ")
-    };
-    Outcome {
-        file,
-        passed: failed.is_empty(),
-        rule_id: test.rule_id,
-        message,
     }
+
+    pub(crate) fn run(&mut self, path: &Path) -> Outcome {
+        let file = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let test = match read(self.project, path) {
+            Ok(test) => test,
+            Err(message) => {
+                return Outcome {
+                    file,
+                    rule_id: String::new(),
+                    passed: false,
+                    message,
+                };
+            }
+        };
+        let failed = self.failures(&test);
+        let message = if failed.is_empty() {
+            sentence(&test.expect.describe(&test.rule_id))
+        } else {
+            failed.join(" ")
+        };
+        Outcome {
+            file,
+            passed: failed.is_empty(),
+            rule_id: test.rule_id,
+            message,
+        }
+    }
+
+    /// Why `ai`'s safety check didn't refuse the rule's sample, if so.
+    fn let_through(&self, id: &str, ai: ToolId) -> Option<String> {
+        let tested = match ai {
+            ToolId::Codex => &self.codex,
+            _ => &self.claude_code,
+        };
+        let_through(
+            id,
+            tested.get_or_init(|| {
+                let tested = self.hooks.self_test(ai, self.project);
+                tested.map_err(|err| format!("{err:#}"))
+            }),
+        )
+    }
+}
+
+/// Reads a test that's in the project itself, and no larger than one of
+/// Grace's could be. A project can come from anyone.
+fn read(project: &Path, path: &Path) -> std::result::Result<Test, String> {
+    let couldnt = |err: anyhow::Error| format!("Grace couldn't read this test: {err:#}");
+    let size = fs::metadata(path).map_err(|err| couldnt(err.into()))?.len();
+    let inside = path.strip_prefix(project).unwrap_or(path).to_string_lossy();
+    // Says so when it leads outside, or to a login.
+    files::inside(project, &inside).map_err(couldnt)?;
+    if size > MAX_BYTES {
+        return Err("This test is too large to be one of Grace's.".into());
+    }
+    parse(&files::text(path).map_err(couldnt)?.unwrap_or_default())
 }
 
 /// Reads a test; errors are plain sentences.
@@ -300,94 +349,97 @@ fn parse(text: &str) -> std::result::Result<Test, String> {
     Ok(Test { rule_id, expect })
 }
 
-/// What no longer holds, a sentence each; empty when the test passes.
-fn failures(project: &Path, hooks: &Hooks, test: &Test) -> Vec<String> {
-    let id = test.rule_id.as_str();
-    let expect = &test.expect;
-    let keep = match Keep::load(project) {
-        Ok(Some(keep)) => keep,
-        Ok(None) => return vec![format!("{id}'s project has no .grace/keep.toml any more.")],
-        Err(err) => {
-            return vec![format!(
-                "keep.toml can't be read, so {id} can't be checked: {err:#}"
-            )];
+impl Tester<'_> {
+    /// What no longer holds, a sentence each; empty when the test passes.
+    fn failures(&self, test: &Test) -> Vec<String> {
+        let (project, hooks) = (self.project, self.hooks);
+        let id = test.rule_id.as_str();
+        let expect = &test.expect;
+        let keep = match Keep::load(project) {
+            Ok(Some(keep)) => keep,
+            Ok(None) => return vec![format!("{id}'s project has no .grace/keep.toml any more.")],
+            Err(err) => {
+                return vec![format!(
+                    "keep.toml can't be read, so {id} can't be checked: {err:#}"
+                )];
+            }
+        };
+        let rule = match keep.rules() {
+            Ok(rules) => rules.into_iter().find(|rule| rule.id == id),
+            Err(err) => {
+                return vec![format!(
+                    "keep.toml can't be read, so {id} can't be checked: {err:#}"
+                )];
+            }
+        };
+        let mut failed = Vec::new();
+        let needs_rule = expect.blocks.is_some()
+            || expect.pinned_and_resent
+            || expect.agents_has_rule
+            || expect.hook_self_test
+            || expect.codex_self_test;
+        if needs_rule && rule.is_none() {
+            failed.push(format!("{id} isn't in keep.toml any more."));
         }
-    };
-    let rule = match keep.rules() {
-        Ok(rules) => rules.into_iter().find(|rule| rule.id == id),
-        Err(err) => {
-            return vec![format!(
-                "keep.toml can't be read, so {id} can't be checked: {err:#}"
-            )];
+        if let (Some(call), Some(_)) = (&expect.blocks, &rule) {
+            match hook::refusing_rules(project, &call.tool, &call_input(project, call)) {
+                Ok(refusing) if refusing.iter().any(|rule| rule == id) => {}
+                Ok(_) => failed.push(format!("{id} no longer blocks {}.", call.describe())),
+                Err(err) => failed.push(format!("{id}'s block can't be checked: {err:#}")),
+            }
         }
-    };
-    let mut failed = Vec::new();
-    let needs_rule = expect.blocks.is_some()
-        || expect.pinned_and_resent
-        || expect.agents_has_rule
-        || expect.hook_self_test
-        || expect.codex_self_test;
-    if needs_rule && rule.is_none() {
-        failed.push(format!("{id} isn't in keep.toml any more."));
-    }
-    if let (Some(call), Some(_)) = (&expect.blocks, &rule) {
-        match hook::refusing_rules(project, &call.tool, &call_input(project, call)) {
-            Ok(refusing) if refusing.iter().any(|rule| rule == id) => {}
-            Ok(_) => failed.push(format!("{id} no longer blocks {}.", call.describe())),
-            Err(err) => failed.push(format!("{id}'s block can't be checked: {err:#}")),
-        }
-    }
-    if let (true, Some(rule)) = (expect.pinned_and_resent, &rule) {
-        if !rule.pinned {
-            failed.push(format!("{id} isn't pinned any more."));
-        }
-        if !resend_installed(project) {
-            failed.push(format!(
+        if let (true, Some(rule)) = (expect.pinned_and_resent, &rule) {
+            if !rule.pinned {
+                failed.push(format!("{id} isn't pinned any more."));
+            }
+            if !resend_installed(project) {
+                failed.push(format!(
                 "Grace's re-send hook for {id} isn't on in Claude Code for this project any more."
             ));
+            }
         }
-    }
-    if let (true, Some(rule)) = (expect.agents_has_rule, &rule)
-        && !agents_has(project, rule)
-    {
-        failed.push(format!(
-            "Grace's block in AGENTS.md doesn't have {id}, as keep.toml words it, any more."
-        ));
-    }
-    if expect.claude_imports_agents && !claude_imports_agents(project) {
-        failed.push(format!(
-            "CLAUDE.md doesn't import AGENTS.md, where {id} is kept, any more."
-        ));
-    }
-    if let Some(decision) = &expect.decision {
-        match keep.decisions() {
-            Ok(decisions) if decisions.iter().any(|one| &one.id == decision) => {}
-            Ok(_) => failed.push(format!(
-                "Decision {decision}, which says {id} wins, isn't in keep.toml any more."
-            )),
-            Err(err) => failed.push(format!("keep.toml's decisions can't be read: {err:#}")),
+        if let (true, Some(rule)) = (expect.agents_has_rule, &rule)
+            && !agents_has(project, rule)
+        {
+            failed.push(format!(
+                "Grace's block in AGENTS.md doesn't have {id}, as keep.toml words it, any more."
+            ));
         }
+        if expect.claude_imports_agents && !claude_imports_agents(project) {
+            failed.push(format!(
+                "CLAUDE.md doesn't import AGENTS.md, where {id} is kept, any more."
+            ));
+        }
+        if let Some(decision) = &expect.decision {
+            match keep.decisions() {
+                Ok(decisions) if decisions.iter().any(|one| &one.id == decision) => {}
+                Ok(_) => failed.push(format!(
+                    "Decision {decision}, which says {id} wins, isn't in keep.toml any more."
+                )),
+                Err(err) => failed.push(format!("keep.toml's decisions can't be read: {err:#}")),
+            }
+        }
+        if let (true, Some(_)) = (expect.hook_self_test, &rule) {
+            failed.extend(self.let_through(id, ToolId::ClaudeCode));
+        }
+        if let (true, Some(_)) = (expect.codex_self_test, &rule) {
+            failed.extend(match hooks.states_in_codex().check_problem() {
+                Some(problem) => Some(format!("{id}'s block doesn't stop Codex. {problem}")),
+                None => self.let_through(id, ToolId::Codex),
+            });
+        }
+        failed
     }
-    if let (true, Some(_)) = (expect.hook_self_test, &rule) {
-        failed.extend(let_through(
-            id,
-            hooks.self_test(ToolId::ClaudeCode, project),
-        ));
-    }
-    if let (true, Some(_)) = (expect.codex_self_test, &rule) {
-        failed.extend(match hooks.states_in_codex().check_problem() {
-            Some(problem) => Some(format!("{id}'s block doesn't stop Codex. {problem}")),
-            None => let_through(id, hooks.self_test(ToolId::Codex, project)),
-        });
-    }
-    failed
 }
 
 /// What the self-test says when the rule's block didn't refuse its sample.
-fn let_through(id: &str, tested: Result<Vec<SelfTestResult>>) -> Option<String> {
+fn let_through(
+    id: &str,
+    tested: &std::result::Result<Vec<SelfTestResult>, String>,
+) -> Option<String> {
     let results = match tested {
         Ok(results) => results,
-        Err(err) => return Some(format!("{id}'s safety check can't be tested: {err:#}")),
+        Err(err) => return Some(format!("{id}'s safety check can't be tested: {err}")),
     };
     match results.iter().find(|result| result.rule_id == id) {
         Some(result) if result.refused => None,
