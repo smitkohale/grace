@@ -362,8 +362,8 @@ mod windows {
     }
 
     /// This computer's own C: as a network share, which its administrators
-    /// have. GitHub's git trusts every folder. Elsewhere Grace passes on that
-    /// git doesn't, and changes nothing.
+    /// have. GitHub's git trusts every folder. Where git doesn't, Grace says
+    /// so and changes nothing.
     #[test]
     fn a_project_on_a_network_share_goes_back() {
         let local = Repo::new();
@@ -382,7 +382,17 @@ mod windows {
             _temp: tempfile::tempdir().unwrap(),
             dir,
         };
-        let (made, then) = (repo.make(), repo.files());
+        let then = repo.files();
+        let made = match checkpoints::make(&repo.dir, Reason::Asked, NOW) {
+            Ok(made) => made,
+            Err(error) => {
+                let why = format!("{error:#}");
+                assert!(std::env::var_os("CI").is_none(), "{why}");
+                assert!(why.contains("dubious ownership"), "{why}");
+                assert_eq!(repo.files(), then);
+                return;
+            }
+        };
         repo.write("menu.txt", "broken\n");
         repo.write("new.txt", "the AI's\n");
         repo.there_and_back(&made.id, &then);
