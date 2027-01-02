@@ -945,20 +945,27 @@ mod tests {
     }
 
     #[test]
-    fn a_database_from_m5_goes_up_to_the_newest_and_keeps_what_it_had() {
+    fn a_database_from_m5_or_m7_goes_up_to_the_newest_and_keeps_what_it_had() {
+        for from in [10, 12] {
+            goes_up(from);
+        }
+    }
+
+    fn goes_up(from: usize) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grace.db");
         let old = Connection::open(&path).unwrap();
-        for sql in &MIGRATIONS[..10] {
+        for sql in &MIGRATIONS[..from] {
             old.execute_batch(sql).unwrap();
         }
         old.execute_batch(
             "INSERT INTO projects (id, path, name) VALUES (7, '/home/test/shop', 'shop');
              INSERT INTO sessions (id, tool, session_id, source_file, project_id)
-                 VALUES (3, 'claude_code', 's1', '/home/test/s1.jsonl', 7);
-             PRAGMA user_version = 10;",
+                 VALUES (3, 'claude_code', 's1', '/home/test/s1.jsonl', 7);",
         )
         .unwrap();
+        old.pragma_update(None, "user_version", from as i64)
+            .unwrap();
         drop(old);
 
         let store = Store::open(&path).unwrap();
@@ -973,7 +980,7 @@ mod tests {
             .unwrap();
         assert_eq!(kept, ("s1".to_string(), "shop".to_string()));
 
-        // What M6 and M7 each added is there, as in a new database.
+        // What M6, M7 and M8 each added is there, as in a new database.
         let schema = schema(&store.conn);
         for table in [
             "profile",
@@ -981,6 +988,8 @@ mod tests {
             "browsers",
             "memory_findings",
             "quick_checks",
+            "moment_runs",
+            "moments",
         ] {
             assert!(schema.iter().any(|(name, _)| name == table), "{table}");
         }

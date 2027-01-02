@@ -1031,6 +1031,10 @@ pub struct Finding {
     pub sureness: Sureness,
     /// What both say, in one sentence.
     pub summary: String,
+    /// The memory's own words, redacted and shortened.
+    pub says: String,
+    /// The rule's.
+    pub rule_says: String,
     /// Why Grace thinks so, and why she isn't surer.
     pub because: String,
     pub memory: Cite,
@@ -1250,6 +1254,8 @@ fn compare_entry(
                     guide.id,
                     quote(&guide.text)
                 ),
+                says: quote(&unit.text),
+                rule_says: quote(&guide.text),
                 because,
                 memory: Cite {
                     path: entry.path.clone(),

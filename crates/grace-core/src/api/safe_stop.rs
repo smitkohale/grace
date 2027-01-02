@@ -5,9 +5,10 @@ use super::rules::{SwitchQuery, SwitchRequest, bad_input};
 use super::{ApiError, ApiResult, AppState, Shared, blocking_api};
 use crate::checkpoints::{self, Checkpoint, Preview, Reason, Stop};
 use crate::fixes::SwitchPlan;
+use crate::resume::{Home, NeedsALook};
 use crate::safe_stop::{self, Applied, State as SafeStop, WentBack};
 use crate::store::{ProjectRow, Store};
-use crate::{resume, timefmt};
+use crate::{paths, resume, timefmt};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -71,6 +72,33 @@ async fn in_project<T: Send + 'static>(
         Ok(work(&state, store, project))
     });
     done.await.map_err(Refused::Api)?.map(Json)
+}
+
+/// Adds the AIs' requests to what needs a look on Home, first: an AI waits.
+pub(super) fn add_requests(
+    store: &Store,
+    grace_home: &FsPath,
+    home: &mut Home,
+) -> anyhow::Result<()> {
+    let waiting = safe_stop::waiting(grace_home)?;
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let projects = store.list_projects()?;
+    for one in waiting.into_iter().rev() {
+        let key = paths::folder_key(&one.project);
+        let same = |row: &&ProjectRow| paths::folder_key(&row.path) == key;
+        if let Some(row) = projects.iter().find(same) {
+            let asked = NeedsALook::SafeStop {
+                project_id: row.id,
+                project: row.name.clone(),
+                tool: one.asked.ai,
+            };
+            home.needs_a_look.insert(0, asked);
+            home.all_reached_today = false;
+        }
+    }
+    Ok(())
 }
 
 /// How things are when the project opens. Old checkpoints go first.

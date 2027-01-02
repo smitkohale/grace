@@ -279,6 +279,13 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
         ToolId::Codex => "answer",
         _ => "request",
     };
+    let place = row.tool.place();
+    // Antigravity keeps the last request only, not the first after a change.
+    let which = match row.tool {
+        ToolId::Antigravity => "last request on record",
+        ToolId::Codex => "first answer",
+        _ => "first request",
+    };
     for c in &found.checks {
         let label = match c.kind.as_str() {
             "session_start" => "Session started",
@@ -291,7 +298,7 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
         };
         match c.request_line {
             None => println!(
-                "\n{label} (line {}): not checked yet, no {sent} after it",
+                "\n{label} ({place} {}): not checked yet, no {sent} after it",
                 c.line_no
             ),
             Some(request) => {
@@ -300,8 +307,12 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
                 } else {
                     format!("; loaded {}", c.files_loaded.join(", "))
                 };
+                let which = match &c.missing {
+                    Some(_) if row.tool == ToolId::Antigravity => "first answer",
+                    _ => which,
+                };
                 println!(
-                    "\n{label} (line {}): first {sent} at line {request}{loaded}",
+                    "\n{label} ({place} {}): {which} at {place} {request}{loaded}",
                     c.line_no
                 );
             }

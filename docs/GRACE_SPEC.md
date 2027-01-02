@@ -239,7 +239,7 @@ Verify each on a real machine before coding its adapter: formats change between 
   - `api-request-blob`: one message, keyed by `hash`;
   - `api-request`: the call's `params` (model, betas, thinking, effort), its `shapeHash`, and its message list as a delta against an earlier request (`base`, `keep`, plus new blob hashes in `tail`).
   - Blobs exist only for messages that aren't already chat entries in the transcript, such as injected instruction files and reminders. On 2.1.330, 792 blob lines covered 5,156 referenced messages. Rule text arrives in those injected messages, so it's on record. The rest are named by a fingerprint alone, and are found in the chat itself (M8): one `user` or `assistant` line, the lines of one answer (`message.id`), or every `user` line between two answers. The first place in the file counts. A copy can also come after the request that needs it, and a shape can be written again later.
-  - **The fingerprints** (`hash`, `shapeHash`, `requestDigest`) are SHA-256 of compact JSON with sorted keys, as JavaScript writes it. Text content counts as one text block, and cache marks are left out. `requestDigest` covers the whole request, so a rebuilt one can be checked.
+  - **The fingerprints** (`hash`, `shapeHash`, `requestDigest`) are SHA-256 of compact JSON with sorted keys, as JavaScript writes it. Text content counts as one text block, and cache marks are left out. `requestDigest` covers the whole request, so a rebuilt one can be checked. How each is made: "Rebuilding real requests" in `docs/plans/m8-core.md`.
   This is the delivery check's main evidence. Attachment `prompt_snapshot` also records the system prompt. For versions before 2.1.300, fall back to instruction attachments and hook logs, and say so in reports.
 - Instruction loads are `attachment` entries of type `instructions`: `files[]` with `path`, `type` (`Project` for CLAUDE.md, `AutoMem` for MEMORY.md, …) and `content`.
 - Compaction leaves a `system` entry with subtype `compact_boundary` (`compactMetadata`: `trigger` auto/manual, `preTokens`, `postTokens`, preserved segment; `parentUuid` is null and `logicalParentUuid` links back), then a `user` entry with `isCompactSummary`, `compact_file_reference` attachments for re-attached files, and a `derived-from` entry (`sessions[]` with `via: "compact"`). Resume and fork markers were not seen yet; `derived-from` with another `via` is the likely shape.
@@ -271,6 +271,19 @@ Verify each on a real machine before coding its adapter: formats change between 
 - Never store the account fields (`account_scoped`, `creator_user_id`, `creator_account_id`, or the plan and limits in `token_count`), and never open `~/.codex/auth.json`.
 - `~/.codex/state_5.sqlite` is only an index (the number changes between releases). Hooks are in §9.
 
+**Antigravity (app, CLI, IDE)**
+- Checked on 2027-01-01 from copies of real chats, by structure only: the app 2.41.3 and the CLI `agy` 1.1.5 on Windows (`docs/plans/m9-antigravity-format.md`). The IDE, macOS and Linux are unchecked.
+- Each product has a folder in `~/.gemini`: `antigravity/` is the app's, `antigravity-cli/` the CLI's and `antigravity-ide/` the IDE's. A chat is `conversations/<uuid>.db`, with a log in `brain/<uuid>/.system_generated/logs/transcript_full.jsonl`.
+- **The database is the source.** Its blobs are protobuf without a published schema, so fields go by number, and Grace reads only `user_version` 1. The log is the fallback, and has the words of results, which nobody has found in the database yet.
+- **Read it from a copy.** The newest steps are in the `-wal`, and SQLite can write beside a database even for a reader. Antigravity also changes steps it has written, so a chat that changed is read from its first step again.
+- **Only the last request is kept**, in the last `gen_metadata` row: the instructions and the messages, whole. So a rule arrived when its own words are in there, and for anything earlier Grace says it isn't on record. The file name `AGENTS.md` proves nothing: Antigravity's own instructions explain that file.
+- **A `CHECKPOINT` step isn't a compaction.** Most dropped nothing. It counts as one when the next answer's context, new and cached tokens, is half or less of what it was.
+- **What the person said** is the text in `<USER_REQUEST>`, without `<talker_agent_context>`, which comes from the voice agent.
+- **Helper chats** have a parent in `conversation_summaries.db`, and Grace leaves them out. A forked chat names its parent in `parent_references` and repeats its steps, which Grace leaves to the parent.
+- **Rules files** (documented, not seen arriving): `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` from the folder up to the repository's root, and global ones in `~/.gemini/config/`. Not CLAUDE.md. A file is cut at 24,000 bytes, and all of them share 20,000 tokens.
+- A finding cites the step's own number, which counts from 0, where the other tools have a line.
+- Never open `~/.gemini/oauth_creds.json` or `google_accounts.json`. Hooks are in §9.
+
 **Ollama**
 - Local API at `http://localhost:11434`, plus an OpenAI-compatible `/v1` API.
 - The default context window depends on VRAM (4,096 tokens below ~23 GiB). In a chat that's too long, whole messages go first, oldest first, but never a system message or the last one. Only if those alone don't fit is the prompt itself cut from the front. So rules in a system message survive a long chat, and rules in the first user message don't. It happens silently, with only a server log line. The proxy (M6) makes it visible. (From the source of Ollama's `chatPrompt` as others quote it; not tried on a real Ollama yet.)
@@ -286,7 +299,6 @@ Verify each on a real machine before coding its adapter: formats change between 
 - Grace can't see what these apps send to their models, so it can't prove delivery there. Support them with context packs and, later, the browser extension (user-initiated only).
 
 **Later:**
-- Antigravity: the CLI is `agy` (on Windows under `%LOCALAPPDATA%\agy\bin`) and inherits hooks from Gemini CLI. Data lives in `~/.gemini/antigravity/` (IDE) and `~/.gemini/antigravity-cli/` (CLI), with `conversations/`, `brain/` and `knowledge/` folders. Transcript format still unverified.
 - Cursor: local storage format unverified.
 
 ---
@@ -476,7 +488,7 @@ Shows what you worked on and where you left off, across tools.
 
 Ranked options in two clearly separated parts:
 1. *Catalog facts* from `catalog/models.toml`: provider, free/paid, price, context window, good-at tags, RAM needed to run locally, `last_verified` and a source URL. This is data, never hardcoded. Flag entries more than 60 days old.
-2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), over 90 days, with totals. The Scoreboard (M9) takes this over.
+2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), over 90 days, with totals. It comes from the Scoreboard (§8.10). A hand-off counts once its AI has answered, and for the AI that got the note.
 
 Grace detects the user's RAM and GPU and suggests only local models that fit.
 
@@ -515,11 +527,17 @@ Finds the turn where the agent committed to breaking the rule.
 - Binary-search for the earliest *k* where the violation shows up in most runs. Up to 2 second looks afterwards say how sure that is, and why.
 - This needs the user's own API key for the same model. Show a cost estimate and a hard cap before running, and cache results.
 - **User sees:** "Turn 37: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from turn 36)", plus what changed at turn 37.
+- **It starts from a problem** and the check that was on when the rule broke. Nothing is sent before a yes to the exact requests, where they go and the limit. Each paid answer is kept, so nothing is asked twice.
+- Secrets are hidden in the preview, but sent: a changed chat is refused. The preview says so. Chats with tools that run at the provider can't be replayed. With a key of another account, some models answer without their earlier thinking.
+- Only chats with Claude Code, over the person's own Anthropic API key. CLI: `grace moment RULE`, which needs the yes typed in a terminal.
+- Whether Anthropic accepts a rebuilt request isn't proven yet. It needs the maintainer's yes (`docs/plans/m8-core.md`).
 - **Acceptance:** with a mock model and a planted turn, it finds the turn within log2(n) + 1 probes.
 
 ### 8.10 Scoreboard (Retention Index), M9
 
-- **Local first:** for each tool, model and version, the rule delivery rate across context changes, the violation rate and the hand-off loss rate, from the user's own sessions. This feeds "Suggest an AI".
+- **Local first:** for each tool, model and version, the rule delivery rate across context changes, the violation rate and the hand-off loss rate, from the user's own sessions. This feeds "Suggest an AI". CLI: `grace scoreboard`.
+  - Each measure has two counts: what people know (rules that arrived) and what AIs are compared by (sessions where every rule arrived).
+  - Under 5 sessions or hand-offs it says "Not enough yet". Two AIs differ only when Fisher's exact test says that luck is unlikely. What isn't on record is "unknown", never a guess.
 - **Public later, opt-in only:** anonymized scores (never transcripts), reproducible scenarios, re-run when tools release new versions, published as a static page.
 
 ---
@@ -560,6 +578,9 @@ The onboarding flow in `docs/DESIGN.md` runs on this engine.
   - `vscode://openai.chatgpt/settings/hooks-settings` opens the Hooks page. The entry is under "User config", with Trust beside it.
 - **Ollama:** detect it; offer the proxy (M6).
 - **Web chats:** context packs (M6) and extension pairing (M6).
+- **Antigravity hooks and server (M9), documented but not tried in the real app.** Everything that offers them says so.
+  - **Hooks** go in `~/.gemini/config/hooks.json`, in a group called `grace`: `PreToolUse` refuses with `{"decision": "deny", "reason": …}`, and `PreInvocation` gives a new chat its note once (`injectSteps` with `systemMessage`). `SessionStart` isn't in the guide of CLI 1.1.5, and there's no compaction hook. When Grace has nothing to say she answers `{}`, never "allow", which could skip a question the person should get. One entry covers every project. The Block switch doesn't add it: the person does, with its own switch, or with Fix it for a rule that Antigravity ignored.
+  - **Grace's server** goes in `~/.gemini/config/mcp_config.json`. That file can hold other servers' keys, so Grace changes her own entry in the text, leaves every other byte as it is, shows only her entry, and keeps no copy of the file: undo takes out her entry.
 - **Every change** is recorded in the `changes` table with a backup, shown in plain words ("Grace will add 2 hooks and 1 tool to Claude Code"), with the exact diff on request, and can be undone from Connections.
 - **Disconnect** restores backups and removes plugins. **Remove Grace completely** undoes every connection and deletes Grace's data after confirmation.
 - **Plugins as a second way in:** someone who installs Grace's plugin inside Claude Code or Codex first gets a `/grace setup` command that offers to install the app or the CLI, with consent.
@@ -639,7 +660,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 
 - Transcripts can contain secrets and personal data. Redact on ingest (API keys, tokens, passwords, private keys; emails optional), store only what features need, and offer "Forget this session/project".
 - Never open credential files: `~/.codex/auth.json`, `~/.claude/.credentials.json`, `.env`, keychains.
-- Nothing leaves the machine unless the user picked a cloud model, and then only after a preview. Other apps' requests through the Ollama proxy are theirs, so they get no preview, but those to Ollama's servers need a yes first. The Quick check sends only the questions it showed, through the person's own AI. Find the moment would send a whole chat, unredacted, so it needs a preview and a yes of its own.
+- Nothing leaves the machine unless the user picked a cloud model, and then only after a preview. Other apps' requests through the Ollama proxy are theirs, so they get no preview, but those to Ollama's servers need a yes first. The Quick check sends only the questions it showed, through the person's own AI. Find the moment is the one place where Grace sends a chat unredacted. Its preview says so, and it needs a yes of its own to exactly what was shown.
 - Local API: binds to 127.0.0.1 only, requires a random token, and allows only the app's own origin. The extension has a listener of its own (§7.2), which allows only the paired extension and its token. Chromium sends no Origin with an extension's GET, so there the token alone counts.
 - Extension: least privilege, no remote code, pairing code.
 - Signed installers and signed updates.

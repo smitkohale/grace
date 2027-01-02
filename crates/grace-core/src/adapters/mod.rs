@@ -1,5 +1,6 @@
 //! Tool adapters turn each tool's session files into normalized events (spec §7.3).
 
+pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 mod parser;
@@ -12,6 +13,7 @@ use std::fs::{self, DirEntry};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+pub use antigravity::Antigravity;
 pub use claude_code::ClaudeCode;
 pub use codex::Codex;
 
@@ -269,6 +271,12 @@ pub trait Adapter: Send + Sync {
     /// The folders to watch for changes.
     fn roots(&self) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    /// Whether the tool changes what it has written, so a session that changed
+    /// is read from the start, not from where the last read stopped.
+    fn rereads(&self) -> bool {
+        false
     }
 
     /// Whether a session Grace hasn't read yet is one of the person's own,

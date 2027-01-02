@@ -15,6 +15,10 @@
 #   ollama       its name in Ollama, for one that runs on your own computer.
 #   download_gb  how big it is there, at its smallest.
 #   memory_gb    the memory it needs, only when its maker says so.
+#
+# Each [[price]] at the end is for Find the moment (§8.9), which asks the same
+# model again. It's there for a model that isn't suggested any more, or that
+# costs more for long prompts: over `long_from` tokens, the `long_` prices hold.
 
 [[model]]
 id = "claude-fable-5-2"
@@ -236,4 +240,91 @@ ollama = "qwen4:35b-a3b"
 download_gb = 37.0
 context = 1_000_000
 source = "https://ollama.com/library/qwen4"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-haiku-5-5"
+input = 0.10
+output = 0.50
+long_from = 100_000
+long_input = 0.50
+long_output = 2.50
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-fable-5-1"
+input = 10.0
+output = 50.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-fable-5"
+input = 10.0
+output = 50.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-opus-5-5"
+input = 4.0
+output = 20.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-opus-5"
+input = 5.0
+output = 25.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-opus-4-8"
+input = 5.0
+output = 25.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-opus-4-7"
+input = 5.0
+output = 25.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-opus-4-6"
+input = 5.0
+output = 25.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-sonnet-5-5"
+input = 2.0
+output = 10.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-sonnet-5"
+input = 2.0
+output = 10.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-sonnet-4-6"
+input = 3.0
+output = 15.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+last_verified = "2027-01-01"
+
+[[price]]
+id = "claude-haiku-4-5"
+input = 1.0
+output = 5.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
 last_verified = "2027-01-01"

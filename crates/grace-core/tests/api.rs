@@ -152,13 +152,13 @@ impl Server {
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
-        write!(
-            stream,
+        // In one piece: Grace can refuse it and hang up before the rest of it came.
+        let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             self.port,
             body.len()
-        )
-        .unwrap();
+        );
+        stream.write_all(request.as_bytes()).unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         let status = response[9..12].parse().unwrap();
@@ -220,6 +220,23 @@ fn a_scan_that_fails_says_why_until_one_works() {
     assert_eq!(job["last"]["unread"][0]["tool"], "claude_code", "{job}");
     let why = job["last"]["unread"][0]["why"].as_str().unwrap_or_default();
     assert!(why.contains("couldn't list"), "{job}");
+}
+
+#[test]
+fn rules_that_cannot_be_read_are_not_called_none() {
+    let server = start();
+    server.scanned();
+    let keep = server.project.join(".grace/keep.toml");
+    fs::create_dir_all(keep.parent().unwrap()).unwrap();
+    fs::write(&keep, "version = 1\n[[rules]]\nid = \"R1\"\n").unwrap();
+
+    let projects = server.ok("GET", "/api/projects", None);
+    assert_eq!(projects[0]["has_rules"], true, "{projects}");
+    assert_eq!(projects[0]["rules"], 0);
+    // And the page that opens them says why.
+    let id = projects[0]["id"].as_i64().unwrap();
+    let (status, body) = server.call("GET", &format!("/api/projects/{id}/rules"), None);
+    assert_ne!(status, 200, "{body}");
 }
 
 #[test]
@@ -1224,6 +1241,49 @@ fn who_can_ask_grace_through_the_api() {
     );
 }
 
+/// Antigravity asks Grace through its own two files, each after a yes.
+#[test]
+fn antigravitys_switches_through_the_api() {
+    let server = start();
+    let gemini = server._dir.path().join("Test User/.gemini");
+    std::fs::create_dir_all(gemini.join("antigravity/conversations")).unwrap();
+    let tools = server.ok("GET", "/api/tools", None);
+    assert_eq!(tools[2]["name"], "Antigravity");
+    assert_eq!(tools[2]["offer"], true);
+
+    let there = server.ok("GET", "/api/ask", None);
+    let names: Vec<_> = there
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["name"])
+        .collect();
+    assert!(names.contains(&&json!("Antigravity")), "{there}");
+    let hooks = "/api/antigravity/hooks";
+    for (path, apply, file) in [
+        (
+            "/api/ask/antigravity/preview",
+            "/api/ask/antigravity",
+            "mcp_config.json",
+        ),
+        (hooks, hooks, "hooks.json"),
+    ] {
+        let plan = || server.ok("GET", &format!("{path}?on=true"), None);
+        let shown = plan();
+        assert_eq!(files(&shown["changes"]), [file], "{shown}");
+        let summary = shown["summary"].as_str().unwrap();
+        assert!(summary.contains("Not tried in the real app"), "{summary}");
+        assert!(!gemini.join("config").join(file).exists(), "only shown");
+
+        let applied = server.ok("POST", apply, Some(json!({ "on": true })));
+        assert!(gemini.join("config").join(file).exists());
+        assert_eq!(plan()["changes"], json!([]));
+        let undo = format!("/api/change-groups/{}/undo", applied["group_id"]);
+        server.ok("POST", &undo, None);
+        assert!(!gemini.join("config").join(file).exists());
+    }
+}
+
 /// Carrying on in Codex: from the button to what arrived.
 #[test]
 fn a_hand_off_through_the_api() {
@@ -1599,4 +1659,38 @@ fn suggests_an_ai_with_both_parts() {
     let free = server.ok("POST", "/api/suggest", Some(free));
     let free = free["picks"].as_array().unwrap();
     assert!(free.iter().all(|pick| pick["facts"]["free"].is_string()));
+}
+
+#[test]
+fn the_scoreboard_answers_for_a_period_and_a_project() {
+    let server = start();
+    server.scanned();
+    let projects = server.ok("GET", "/api/projects", None);
+    let id = projects[0]["id"].as_i64().unwrap();
+    let all = server.ok("GET", "/api/scoreboard?days=3650", None);
+    let one = server.ok(
+        "GET",
+        &format!("/api/scoreboard?days=3650&project={id}"),
+        None,
+    );
+    for board in [&all, &one] {
+        let claude = &board["tools"][0];
+        assert_eq!(claude["name"], "Claude Code", "{board}");
+        assert_eq!(claude["sessions"], 1);
+        assert_eq!(claude["broke"]["enough"], false);
+        assert_eq!(claude["broke"]["all"], json!({ "count": 0, "total": 1 }));
+        assert_eq!(board["comparisons"], json!([]));
+        assert!(board["method"][0].is_string());
+        assert!(board["sessions"][0]["source_file"].is_string());
+    }
+    assert_eq!(one["project"], projects[0]["path"]);
+    assert_eq!(server.ok("GET", "/api/scoreboard", None)["days"], 90);
+
+    let (status, said) = server.call("GET", "/api/scoreboard?days=0", None);
+    assert_eq!((status, said["error"].is_string()), (400, true));
+    let (status, _) = server.call("GET", "/api/scoreboard?project=9999", None);
+    assert_eq!(status, 404);
+    // It only reads.
+    let (status, _) = server.call("POST", "/api/scoreboard", Some(json!({})));
+    assert_eq!(status, 405);
 }

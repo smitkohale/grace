@@ -416,6 +416,39 @@ pub fn find(store: &Store, session_id: &str, rule_id: &str) -> Result<Option<i64
     incident_for(store.conn(), session_id, rule_id)
 }
 
+/// A problem's rule with the check that was on when it broke, or else the
+/// check it has now: a flag can be for a rule that had none. `None` when it
+/// has no check either way.
+pub fn rule_with_check(
+    store: &Store,
+    row: &IncidentRow,
+    broke_at: Option<&str>,
+) -> Result<Option<Rule>> {
+    let (path, name) = (&row.project_path, &row.project_name);
+    if let Some(ms) = broke_at.and_then(timefmt::parse_rfc3339_ms) {
+        // One that can't be read any more is as good as none.
+        let periods = periods(store.conn(), path, name, &mut Vec::new())?;
+        let then = periods.into_iter().rev();
+        let mut then = then.filter(|period| period.rule_id == row.rule_id && period.covers(ms));
+        if let Some(period) = then.next() {
+            return Ok(Some(Rule {
+                id: period.rule_id,
+                text: row.rule_text.clone(),
+                pinned: false,
+                applies_to: period.applies_to,
+                check: Some(period.check),
+            }));
+        }
+    }
+    let rules = match Keep::load(Path::new(path))? {
+        Some(keep) => keep.rules()?,
+        None => Vec::new(),
+    };
+    Ok(rules
+        .into_iter()
+        .find(|rule| rule.id == row.rule_id && rule.check.is_some()))
+}
+
 /// Records the change group that fixed an incident; `None` clears it. The
 /// incident counts as fixed while that group stands.
 pub fn set_fix_group(store: &Store, incident_id: i64, group: Option<i64>) -> Result<()> {
@@ -745,6 +778,7 @@ impl Judge<'_> {
         let Some(first) = calls.first() else {
             return Ok(());
         };
+        let _held = evidence::hold(self.store, session.id)?;
         let results = call_results(conn, session.id, first.seq)?;
         let prompted = last_prompt(conn, session.id, first.seq)?;
         let continued = continued_calls(conn, session)?;
@@ -982,10 +1016,10 @@ fn has_call(ids: &HashSet<String>, call: &str) -> bool {
     ids.contains(call) || program.is_some_and(|program| ids.contains(program))
 }
 
-/// The calls of the chat that a Codex session goes on from, if it does. A fork
-/// in the older format repeats them.
+/// The calls of the chat that a session goes on from, if it does. A fork in
+/// Codex's older format repeats them.
 fn continued_calls(conn: &Connection, session: &SessionInfo) -> Result<Option<HashSet<String>>> {
-    if session.tool != ToolId::Codex {
+    if !matches!(session.tool, ToolId::Codex | ToolId::Antigravity) {
         return Ok(None);
     }
     let told = |detail: String| serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null);
@@ -1001,15 +1035,27 @@ fn continued_calls(conn: &Connection, session: &SessionInfo) -> Result<Option<Ha
     };
     let mut statement = conn.prepare(
         "SELECT e.detail FROM events e JOIN sessions s ON s.id = e.session_ref
-         WHERE s.session_id = ?1 AND s.tool = 'codex' AND e.kind = 'tool_call'",
+         WHERE s.session_id = ?1 AND s.tool = ?2 AND e.kind = 'tool_call'",
     )?;
     let from = from["from_session"].as_str().unwrap_or_default();
-    let calls = statement.query_map([from], |row| row.get::<_, String>(0))?;
+    let of = params![from, session.tool.as_str()];
+    let calls = statement.query_map(of, |row| row.get::<_, String>(0))?;
     let mut ids = HashSet::new();
     for detail in calls {
         ids.extend(told(detail?)["tool_use_id"].as_str().map(String::from));
     }
     Ok(Some(ids))
+}
+
+/// The calls in a session that a hook refused, so they never ran.
+pub(crate) fn refused_calls(store: &Store, session_ref: i64) -> Result<HashSet<String>> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT MIN(seq) FROM events WHERE session_ref = ?1")?;
+    let first: Option<i64> = statement.query_row([session_ref], |row| row.get(0))?;
+    // Results always come after their calls, so never first.
+    let from = first.unwrap_or_default().max(0) as u64;
+    Ok(call_results(store.conn(), session_ref, from)?.refused)
 }
 
 /// The results recorded after `from_seq`.

@@ -12,21 +12,28 @@
 //! the chat itself (`adapters/codex/context.rs`). Codex puts what a line says
 //! in its `payload`, which Claude Code never has.
 //!
+//! Antigravity has a database, not lines. A step of it is handed on as an
+//! object with all it says under `antigravity`, which the others never have;
+//! its number stands for both the line and the offset.
+//!
 //! Nothing read here is stored or shown unredacted: the delivery check and the
 //! rule checks only compare it with rule text and patterns.
 
 use crate::ToolId;
+use crate::adapters::antigravity::chat::{self, Shared, Step};
+use crate::adapters::antigravity::tools;
 use crate::adapters::codex::calls::{self, Source};
 use crate::adapters::codex::{self, messages};
 use crate::store::Store;
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
 
 /// One message as the model received it, with its text joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -90,8 +97,8 @@ pub struct RequestRef {
     pub id: String,
 }
 
-/// Whether Codex wrote this session.
-pub(crate) fn is_codex(store: &Store, session_ref: i64) -> Result<bool> {
+/// Whose session it is.
+pub(crate) fn tool_of(store: &Store, session_ref: i64) -> Result<Option<ToolId>> {
     let tool: Option<String> = store
         .conn()
         .query_row(
@@ -100,7 +107,35 @@ pub(crate) fn is_codex(store: &Store, session_ref: i64) -> Result<bool> {
             |row| row.get(0),
         )
         .optional()?;
-    Ok(tool.as_deref() == Some(ToolId::Codex.as_str()))
+    Ok(tool.as_deref().and_then(ToolId::parse))
+}
+
+/// Whether Codex wrote this session.
+pub(crate) fn is_codex(store: &Store, session_ref: i64) -> Result<bool> {
+    Ok(tool_of(store, session_ref)? == Some(ToolId::Codex))
+}
+
+/// Keeps one of Antigravity's chats open while many questions about it are
+/// asked, so it's copied once. Nothing for the other tools.
+pub(crate) fn hold(store: &Store, session_ref: i64) -> Result<Option<Shared>> {
+    match tool_of(store, session_ref)? {
+        Some(ToolId::Antigravity) => chat::shared(&source_file(store, session_ref)?).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Whether a session's file is one of Antigravity's: a database, or its log.
+fn is_antigravitys(file: &Path) -> bool {
+    file.extension() == Some("db".as_ref())
+        || file.file_name() == Some("transcript_full.jsonl".as_ref())
+}
+
+/// What the places in this file are: "line", or "step" in Antigravity's.
+pub fn place_in(file: &str) -> &'static str {
+    match is_antigravitys(Path::new(file)) {
+        true => ToolId::Antigravity.place(),
+        false => "line",
+    }
 }
 
 pub fn instruction_loads(store: &Store, session_ref: i64) -> Result<Vec<InstructionLoad>> {
@@ -161,8 +196,10 @@ pub fn instruction_text(store: &Store, session_ref: i64, load: &InstructionLoad)
 
 /// The requests sent to the model, in order. Codex keeps none, but each answer
 /// of its model comes from one, which held everything before it in the chat.
+/// Antigravity keeps the last one, so there it's the answers too.
 pub fn requests(store: &Store, session_ref: i64) -> Result<Vec<RequestRef>> {
-    if is_codex(store, session_ref)? {
+    let tool = tool_of(store, session_ref)?;
+    if matches!(tool, Some(ToolId::Codex | ToolId::Antigravity)) {
         return answers(store, session_ref);
     }
     Ok(request_records(store, session_ref)?
@@ -291,6 +328,16 @@ pub fn calls_after(
 /// The transcript entry whose line starts at `offset`.
 pub fn entry_at(store: &Store, session_ref: i64, offset: u64) -> Result<Value> {
     let file = source_file(store, session_ref)?;
+    if is_antigravitys(&file) {
+        let chat = chat::shared(&file)?;
+        let step = chat
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .step(offset);
+        return step
+            .map(|step| json!({ "antigravity": step }))
+            .with_context(|| format!("step {offset} of {} can't be read", file.display()));
+    }
     let line = read_line_at(&file, offset)?;
     serde_json::from_str(&line).with_context(|| {
         format!(
@@ -305,8 +352,22 @@ fn codex(entry: &Value) -> Option<&Value> {
     entry.get("payload").filter(|payload| payload.is_object())
 }
 
+/// The step of an Antigravity chat that an entry is.
+fn antigravity(entry: &Value) -> Option<Step> {
+    serde_json::from_value(entry.get("antigravity")?.clone()).ok()
+}
+
 /// What `call` was given, in full, if the entry holds it.
 pub fn tool_input(entry: &Value, call: &CallRef) -> Option<ToolInput> {
+    if let Some(step) = antigravity(entry) {
+        let mut calls = step.calls.iter();
+        let asked = calls.find(|asked| asked.id == call.tool_use_id)?;
+        return Some(ToolInput {
+            // Which shell it is depends on the chat's folder.
+            name: call.tool.clone(),
+            input: tools::known(&asked.tool, &asked.args, None).input,
+        });
+    }
     if let Some(payload) = codex(entry) {
         let record = calls::record_in(payload)?;
         let (_, found) = record.numbered().find(|(id, _)| *id == call.tool_use_id)?;
@@ -328,6 +389,12 @@ pub fn tool_input(entry: &Value, call: &CallRef) -> Option<ToolInput> {
 
 /// A user entry's own words: its text, without tool results.
 pub fn user_text(entry: &Value) -> String {
+    if let Some(step) = antigravity(entry) {
+        return match step.is(chat::USER_INPUT) {
+            true => chat::persons_words(&step.text),
+            false => step.text,
+        };
+    }
     if let Some(payload) = codex(entry) {
         return messages::prompt_in(payload).map_or_else(String::new, |prompt| prompt.words);
     }
@@ -345,6 +412,10 @@ pub fn user_text(entry: &Value) -> String {
 
 /// The text of the result for `tool_use_id`, if the entry holds it.
 pub fn tool_result_text(entry: &Value, tool_use_id: &str) -> Option<String> {
+    if let Some(step) = antigravity(entry) {
+        let of = step.result_of.as_ref().map(|call| call.id.as_str());
+        return (of == Some(tool_use_id)).then_some(step.text);
+    }
     if let Some(payload) = codex(entry) {
         // A line holds one answer, though not always under the call's own id:
         // a program's can come with the call that waited for it.
@@ -483,6 +554,20 @@ pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMa
     let Some(&last) = wanted.last() else {
         return Ok(found);
     };
+    if is_antigravitys(path) {
+        let chat = chat::shared(path)?;
+        let mut chat = chat.lock().unwrap_or_else(PoisonError::into_inner);
+        // The steps of the request on record come with what it sent.
+        let request = chat.request();
+        for &step in wanted {
+            let sent = request.as_ref().filter(|sent| sent.steps.contains(&step));
+            if let Some(read) = chat.step(step) {
+                let entry = json!({ "antigravity": read, "sent": sent.map(|sent| sent.text()) });
+                found.insert(step, entry.to_string());
+            }
+        }
+        return Ok(found);
+    }
     let mut reader = BufReader::with_capacity(
         256 * 1024,
         File::open(path).with_context(|| format!("couldn't open {}", path.display()))?,
@@ -504,6 +589,9 @@ pub fn lines_at(path: &std::path::Path, wanted: &BTreeSet<u64>) -> Result<HashMa
 /// message's words and tool calls, a tool's result, or the files an
 /// instruction load held. Other entries are named by their type.
 pub fn line_text(entry: &Value) -> String {
+    if let Some(step) = antigravity(entry) {
+        return step_text(&step);
+    }
     let kind = entry["type"].as_str().unwrap_or_default();
     if let Some(payload) = codex(entry) {
         return codex_text(kind, payload);
@@ -521,6 +609,31 @@ pub fn line_text(entry: &Value) -> String {
         "api-request" => "A request sent to the model.".to_string(),
         "" => String::new(),
         other => format!("An entry of type {other}."),
+    }
+}
+
+fn step_text(step: &Step) -> String {
+    let words = match step.is(chat::USER_INPUT) {
+        true => chat::persons_words(&step.text),
+        false => step.text.clone(),
+    };
+    let calls = step.calls.iter().map(|asked| {
+        let known = tools::known(&asked.tool, &asked.args, None);
+        let name = match asked.tool.as_str() {
+            tools::RUN_COMMAND => "Command",
+            other => other,
+        };
+        format!("{name}: {}", call_text(&known.input))
+    });
+    let words = Some(words).filter(|words| !words.trim().is_empty());
+    let said: Vec<String> = words.into_iter().chain(calls).collect();
+    match (said.is_empty(), step.kind.as_deref()) {
+        (false, _) => said.join("\n"),
+        (true, Some(chat::USER_INPUT)) => "(no text)".to_string(),
+        (true, kind) => format!(
+            "A step of type {}, with no words on record.",
+            kind.unwrap_or("unknown")
+        ),
     }
 }
 

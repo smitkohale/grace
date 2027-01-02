@@ -89,6 +89,9 @@ fn alerts_once_for_a_lost_pinned_rule() {
         "Maple & Moss: “Never edit files in migrations/.” Open Grace to see why."
     );
 
+    let projects = s.store.list_projects().unwrap();
+    assert_eq!(alert.page, format!("/projects/{}", projects[0].id));
+
     // Once per problem: the same loss doesn't alert again.
     assert!(live::new_alerts(&s.store).unwrap().is_empty());
 }

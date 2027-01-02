@@ -3,6 +3,7 @@
 //! Everything here works without any AI model (spec §4, principle 4).
 
 pub mod adapters;
+pub mod antigravity_settings;
 #[cfg(feature = "server")]
 pub mod api;
 pub mod ask;
@@ -30,6 +31,7 @@ pub mod hooklog;
 pub mod hooks;
 mod hooks_file;
 pub mod incidents;
+mod json_text;
 pub mod keep;
 pub mod keys;
 pub mod live;
@@ -37,12 +39,14 @@ pub mod manifest;
 pub mod mcp;
 pub mod memory_check;
 pub mod memory_watch;
+pub mod moment;
 pub mod ollama_chats;
 pub mod ollama_proxy;
 pub mod ollama_switch;
 pub mod open_in;
 pub mod overview;
 pub mod pack;
+pub mod pages;
 pub mod panics;
 pub mod paths;
 pub mod process;
@@ -57,6 +61,7 @@ pub mod resume;
 pub mod safe_stop;
 pub mod saved_chats;
 pub mod scan;
+pub mod scoreboard;
 pub mod search;
 pub mod sidecar;
 pub mod store;

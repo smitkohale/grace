@@ -31,12 +31,14 @@ mod handoffs;
 mod incidents;
 mod left_off;
 mod memory;
+mod moment;
 mod ollama;
 mod packs;
 mod providers;
 mod quick_check;
 mod rules;
 mod safe_stop;
+mod scoreboard;
 mod suggest;
 
 pub use beside::Beside;
@@ -95,6 +97,10 @@ struct AppState {
     scan: Mutex<ScanJob>,
     /// Ask Grace's answers that are on their way.
     answers: chat::Answers,
+    /// The Quick checks that are being asked, and how they went.
+    checks: quick_check::Checks,
+    /// Searches for the moment an AI was going to break a rule.
+    searches: moment::Searches,
     /// The Ollama proxy, which runs beside the API when it's on.
     ollama: crate::ollama_switch::Switch,
     /// What the browser extension talks to, on an address of its own.
@@ -142,6 +148,8 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         opts,
         scan: Mutex::new(ScanJob::default()),
         answers: chat::Answers::default(),
+        checks: quick_check::Checks::default(),
+        searches: moment::Searches::default(),
     });
     beside::start(&state);
     Router::new()
@@ -151,6 +159,10 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         .route("/api/ask", get(ask::list))
         .route("/api/ask/{tool}", post(ask::apply))
         .route("/api/ask/{tool}/preview", get(ask::preview))
+        .route(
+            "/api/antigravity/hooks",
+            get(ask::preview_antigravity_hooks).post(ask::apply_antigravity_hooks),
+        )
         .route(
             "/api/chat",
             get(chat::list).post(chat::ask).delete(chat::clear),
@@ -167,6 +179,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
             put(providers::save).delete(providers::remove),
         )
         .route("/api/suggest", post(suggest::suggest))
+        .route("/api/scoreboard", get(scoreboard::scoreboard))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/scan", get(scan_status).post(start_scan))
         .route("/api/sessions", get(list_sessions))
@@ -254,6 +267,11 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
             "/api/projects/{id}/quick-check",
             get(quick_check::recent).post(quick_check::ask),
         )
+        .route("/api/projects/{id}/quick-check/now", get(quick_check::now))
+        .route(
+            "/api/projects/{id}/quick-check/stop",
+            post(quick_check::stop),
+        )
         .route(
             "/api/projects/{id}/quick-check/plan",
             post(quick_check::plan),
@@ -272,6 +290,7 @@ pub fn router_with(opts: ApiOptions, beside: Beside) -> Router {
         )
         .route("/api/incidents/{id}/report", post(incidents::save_report))
         .merge(safe_stop::routes())
+        .merge(moment::routes())
         .fallback(ui_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
