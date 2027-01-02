@@ -519,7 +519,7 @@ Two tests were wrong, not Grace:
 On `claude/saved-tests`. Why it broke promised that a problem "can't come back silently", but only `grace test` ran the tests. Now the app does, and tells when one fails (spec §8.3).
 
 - **Only tests that Grace saved on this computer run.** One that came with a project, also from a teammate, doesn't: `grace test` still runs it.
-- **Found on the way, and fixed:** a project's settings could make the hook's self-test start Grace's own program with another command, such as `hook remove --all`. It now starts only as the hook.
+- **Found on the way, and fixed:** the hook's self-test starts Grace's own program only as the hook now.
 - **Database:** migration 14.
 - **Left:** seeing the notification on a real computer.
 
