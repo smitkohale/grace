@@ -223,6 +223,23 @@ fn a_scan_that_fails_says_why_until_one_works() {
 }
 
 #[test]
+fn rules_that_cannot_be_read_are_not_called_none() {
+    let server = start();
+    server.scanned();
+    let keep = server.project.join(".grace/keep.toml");
+    fs::create_dir_all(keep.parent().unwrap()).unwrap();
+    fs::write(&keep, "version = 1\n[[rules]]\nid = \"R1\"\n").unwrap();
+
+    let projects = server.ok("GET", "/api/projects", None);
+    assert_eq!(projects[0]["has_rules"], true, "{projects}");
+    assert_eq!(projects[0]["rules"], 0);
+    // And the page that opens them says why.
+    let id = projects[0]["id"].as_i64().unwrap();
+    let (status, body) = server.call("GET", &format!("/api/projects/{id}/rules"), None);
+    assert_ne!(status, 200, "{body}");
+}
+
+#[test]
 fn rules_delivery_check_and_undo_through_the_api() {
     let server = start();
     server.scanned();

@@ -12,7 +12,7 @@ use grace_core::providers::{Kind, Provider};
 use grace_core::scan::scan;
 use grace_core::store::Store;
 use problem::{KEY, Setup, npm, setup, setup_with, swayed};
-use serde_json::Value;
+use serde_json::{Value, json};
 use standin::{Asked, Reply};
 use std::fs;
 
@@ -169,6 +169,28 @@ fn without_a_yes_to_exactly_this_nothing_is_sent() {
     assert!(s.server.asked().is_empty());
 }
 
+/// What stands above Send is never less than the preview shows.
+#[test]
+fn a_password_told_by_its_field_is_counted_too() {
+    let s = setup_with(8, swayed, |chat| {
+        let message = json!({ "role": "assistant", "content": [{ "type": "tool_use",
+            "id": "call-x", "name": "Login", "input": { "password": "hunter2hunter2" } }] });
+        for line in &mut chat.lines {
+            let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            if entry["type"] == "api-request-blob" && entry["message"]["content"] == "Add dish 1" {
+                let hash = entry["hash"].as_str().unwrap().to_string();
+                entry["message"] = message.clone();
+                chat.known.insert(hash, message.clone());
+                *line = entry.to_string();
+            }
+        }
+    });
+    let ready = s.ready();
+    let shown = ready.shown(ready.last.number).unwrap();
+    assert!(!shown.body.contains("hunter2"), "{}", shown.body);
+    assert_eq!((ready.secrets, shown.hidden), (1, 1));
+}
+
 #[test]
 fn a_chat_that_changed_since_the_preview_isnt_sent() {
     let s = setup(swayed);
@@ -176,6 +198,32 @@ fn a_chat_that_changed_since_the_preview_isnt_sent() {
     let file = s.dir.path().join("projects/-menu/s.jsonl");
     let text = fs::read_to_string(&file).unwrap();
     fs::write(&file, text.replace("Add dish 1", "Add dish X")).unwrap();
+    let stopped = s.search(&ready).unwrap();
+    let why = Stop::ChatChanged;
+    assert!(matches!(stopped.outcome, Outcome::Stopped { why: one, .. } if one == why));
+    assert!(s.server.asked().is_empty());
+}
+
+#[test]
+fn another_chat_in_its_place_isnt_sent() {
+    let s = setup(swayed);
+    let ready = s.ready();
+    // As if another program had written the file again: whole, and with the
+    // right fingerprints for what it says now.
+    let other = setup_with(8, swayed, |chat| {
+        for line in &mut chat.lines {
+            *line = line.replace("Add dish 1", "Add dish X");
+        }
+        for message in chat.known.values_mut() {
+            if message["content"] == "Add dish 1" {
+                message["content"] = "Add dish X".into();
+            }
+        }
+    });
+    assert!(other.ready().token.is_some());
+    let file = |s: &Setup| s.dir.path().join("projects/-menu/s.jsonl");
+    fs::copy(file(&other), file(&s)).unwrap();
+    assert!(ready.shown(1).is_err());
     let stopped = s.search(&ready).unwrap();
     let why = Stop::ChatChanged;
     assert!(matches!(stopped.outcome, Outcome::Stopped { why: one, .. } if one == why));

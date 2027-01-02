@@ -142,7 +142,8 @@ function Asked({
   const words = t.safeStop.asked;
   const queryClient = useQueryClient();
   const tool = asked.ai && t.toolNames[asked.ai];
-  const from = before(asked, state);
+  const elsewhere = state.asked_in;
+  const from = elsewhere ? undefined : before(asked, state);
   const dismiss = useMutation({
     mutationFn: () => safeStop.dismiss(projectId),
     onSuccess: async (now) => {
@@ -154,10 +155,17 @@ function Asked({
   return (
     <Notice icon={Hand} colour="text-amber-strong" title={words.title(tool)}>
       <p className="break-words">{asked.text ? words.says(tool, asked.text) : words.silent}</p>
-      <p className="text-muted">
-        {asked.checkpoint && `${words.kept} `}
-        {!from && words.none}
-      </p>
+      {elsewhere ? (
+        <p className="text-muted">
+          {words.elsewhere} <span className="font-mono text-xs break-all">{elsewhere}</span>.{" "}
+          {words.notFromHere}
+        </p>
+      ) : (
+        <p className="text-muted">
+          {asked.checkpoint && `${words.kept} `}
+          {!from && words.none}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3 pt-1">
         {from && (
           <Button asChild className="h-auto min-h-9 py-1.5 whitespace-normal">

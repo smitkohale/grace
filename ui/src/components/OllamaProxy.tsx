@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { errorMessage } from "../lib/api";
 import { copyText } from "../lib/copy";
 import { type OllamaNow, outside } from "../lib/outside";
@@ -13,6 +21,8 @@ import { Switch } from "./ui/switch";
 const words = t.outside.ollama;
 /** A held request waits two minutes, so the question has to come up soon. */
 const LOOK_MS = 1_500;
+/** Longer than a double-click, and shorter than it takes to read a question. */
+const SETTLE_MS = 600;
 
 /**
  * Changes something, and shows how things are afterwards. `done` comes even
@@ -55,6 +65,15 @@ export function OllamaProxy() {
     opened.current = true;
     if (now.waiting.length > 0) questions.current?.scrollIntoView({ block: "center" });
   }, [now]);
+  // When an answered question goes, the next one moves into its place. The
+  // second press of a double-click would answer that one, unread.
+  const moved = useRef(0);
+  const before = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    const waiting = now?.waiting ?? [];
+    if (before.current.some((model) => !waiting.includes(model))) moved.current = Date.now();
+    before.current = waiting;
+  }, [now]);
   return (
     <section className="mt-8" aria-labelledby={headingId}>
       <h2 ref={heading} tabIndex={-1} id={headingId} className="font-display text-lg font-semibold">
@@ -69,7 +88,7 @@ export function OllamaProxy() {
       )}
       <div ref={questions} aria-live="polite">
         {now?.waiting.map((model) => (
-          <CloudQuestion key={model} model={model} done={backToHeading} />
+          <CloudQuestion key={model} model={model} moved={moved} done={backToHeading} />
         ))}
       </div>
       {now && (
@@ -128,11 +147,22 @@ function Address({ address }: { address: string }) {
  * May a request leave this computer? Keeping it here is the one that stands
  * out: it's what happens anyway when nobody answers.
  */
-function CloudQuestion({ model, done }: { model: string; done: () => void }) {
+function CloudQuestion({
+  model,
+  moved,
+  done,
+}: {
+  model: string;
+  /** When the questions last moved up. */
+  moved: RefObject<number>;
+  done: () => void;
+}) {
   const titleId = useId();
   const helpId = useId();
   const answer = useChange((allow: boolean) => outside.answerCloud(model, allow), done);
-  const say = (allow: boolean) => !answer.isPending && answer.mutate(allow);
+  const say = (allow: boolean) => {
+    if (!answer.isPending && Date.now() - moved.current > SETTLE_MS) answer.mutate(allow);
+  };
   return (
     <Card
       role="group"

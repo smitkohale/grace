@@ -37,6 +37,7 @@ Calls to an AI provider the person configured are allowed (R7). One elsewhere ge
 - [ ] **Every outgoing connection is local.** `git grep -n -E "TcpStream::connect|UdpSocket" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src` finds only the checks whether Ollama is running, in `discover.rs` and `providers/ollama.rs`, and the Ollama proxy's own in `ollama_proxy.rs`, where `start` refuses any address but this computer's (`it_never_leaves_this_computer`). `git grep -n -E "fetch\(|WebSocket|XMLHttpRequest|EventSource|sendBeacon" -- ui/src` finds only Grace's API client in `ui/src/lib/api.ts`, and the same search in `extension/lib` and `extension/entrypoints` only `extension/lib/grace.ts`.
 - [ ] **Ollama's own servers get nothing without a yes** (M6). `cargo test -p grace-core --test ollama_proxy` passes: cloud models and web searches are held, and a request that Grace can't place isn't sent. With each large release of Ollama, look again at how it marks what runs elsewhere.
 - [ ] **The Quick check asks only after a yes** (M7). `cargo test -p grace-core --test quick_ask` passes: it starts the person's own AI only with the token of the plan they saw, and sends only the prompt it showed.
+- [ ] **Find the moment sends only what was shown, after a yes** (M8). It's the one place where a chat leaves unredacted: `providers/anthropic.rs::send_replay`, to the address of the Anthropic provider the person set up. `git grep -n "send_replay" -- crates app` finds it used only by tests and by `moment.rs`, which needs the token of a preview. `cargo test -p grace-core -p grace-cli moment` passes, with `without_a_yes_to_exactly_this_nothing_is_sent` and `moment_shows_what_it_would_send_and_needs_a_person`. Grace's server for AIs (`grace mcp`) has no tool for it.
 - [ ] **The window can only reach Grace.** In `app/src-tauri/tauri.conf.json`, `security.csp` still limits `connect-src` to `'self'`, Tauri's IPC and `http://127.0.0.1:*`.
 
 ## 5. The local API answers only Grace (spec §12)
@@ -44,7 +45,7 @@ Calls to an AI provider the person configured are allowed (R7). One elsewhere ge
 - [ ] **It listens on this computer only.** `git grep -n "TcpListener::bind" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src` shows only `127.0.0.1`, the Ollama proxy's `options.listen` (checked as above) and the extension's `address` (127.0.0.1:24723).
 - [ ] **Its guard works.** `cargo test -p grace-core --all-features api::tests` passes (the host check, and the token's length and matching). So does `cargo test -p grace-core --all-features --test api_guard`: a page on another website is refused even with the token, and so is a request sent to another host name (DNS rebinding), while Grace's own page and window get answers. The end-to-end run passes too (`pnpm -C ui e2e`).
 - [ ] **The browser extension's listener is guarded** (M6). `cargo test -p grace-core --all-features --test extension` passes: the exact host, the paired extension's origin, a token that's kept only as a hash, six digits with five tries, and nothing that deletes another program's sessions.
-- [ ] **The extension asks for little** (M6). `pnpm -C extension e2e` passes: the built manifest has the three sites, Grace's address, `scripting` and `storage`, and no more. `extension/public/licenses.txt` covers what's built in.
+- [ ] **The extension asks for little** (M6). `pnpm -C extension e2e` passes: the built manifest has `activeTab`, Grace's address, `scripting` and `storage`, and no more, and the extension reaches only the tab where its icon was clicked. `extension/public/licenses.txt` covers what's built in.
 - [ ] **The token stays out of logs.** It reaches the window after the `#` in the address, which browsers never send to a server, and `ui/src/lib/api.ts` moves it into session storage.
 
 ## 6. Your files change only with a backup and Undo (R12, R4)
@@ -55,6 +56,7 @@ Calls to an AI provider the person configured are allowed (R7). One elsewhere ge
   ```
 - [ ] `cargo test -p grace-core --test connect --test fixes` passes: writing with backups, and undo.
 - [ ] **Safe stop never loses work** (M7). `cargo test -p grace-core --test checkpoints --test safe_stop` passes on Windows, macOS and Linux. Going back needs a yes to a preview, an undo checkpoint comes first, and credential files are never in one.
+- [ ] **Antigravity's settings keep every byte that isn't Grace's** (M9). `cargo test -p grace-core antigravity` passes. `mcp_config.json` can hold other servers' keys: only Grace's entry is shown, and no copy is kept.
 - [ ] **The memory check edits only AIs' own memory folders** (M7). `cargo test -p grace-core --test memory_check` passes: links out of them are refused.
 - [ ] **Chats that Grace keeps are redacted** (M6). `cargo test -p grace-core --all-features --test extension --test ollama_chats --test ollama_proxy` passes.
 

@@ -1513,6 +1513,21 @@ fn hook_remove_all_takes_codexs_entry_out_too() {
     assert_eq!(fs::read_to_string(&path).unwrap(), with);
 }
 
+/// Antigravity's file is `config/hooks.json` too.
+#[test]
+fn hook_remove_finds_codexs_hooks_in_a_folder_named_config() {
+    let home = fake_home();
+    install_in_codex(&home);
+    let codex = home.home.join("config");
+    fs::rename(home.home.join(".codex"), &codex).unwrap();
+    let mut command = home.grace();
+    command.env("CODEX_HOME", &codex);
+    let (ok, out, err) = run(command.args(["hook", "remove", "--all", "--yes"]));
+    assert!(ok, "{out}{err}");
+    let now = fs::read_to_string(codex_settings::hooks_path(&codex)).unwrap_or_default();
+    assert!(!now.contains("grace"), "{out}\n{now}");
+}
+
 /// The Windows uninstaller runs `hook remove --all --yes`, also for someone
 /// who never opened Grace: it must not leave a new Grace folder behind.
 #[test]

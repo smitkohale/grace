@@ -286,7 +286,7 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
         // would create it, and the uninstaller runs this for people who never
         // opened Grace too.
         let mut files = match env.grace_home.join("grace.db").is_file() {
-            true => settings_files(&rules::open_store()?.0)?,
+            true => settings_files(&rules::open_store()?.0, &env)?,
             false => Vec::new(),
         };
         for file in [codex, antigravity_settings::hooks_path(&env.gemini_home)] {
@@ -312,7 +312,7 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
                 continue;
             }
         };
-        let ai = its_ai(&path);
+        let ai = its_ai(&path, &env);
         let without = match ai {
             ToolId::Antigravity => antigravity_settings::without_grace_hooks(&current),
             _ => safe_stop::settings::without_grace(ai, &current),
@@ -420,8 +420,13 @@ pub fn remove(all: bool, project: Option<PathBuf>, yes: bool) -> Result<()> {
 }
 
 /// Whose settings a file is.
-fn its_ai(settings: &Path) -> ToolId {
-    // Codex's file has the same name.
+fn its_ai(settings: &Path, env: &DiscoveryEnv) -> ToolId {
+    // Where they are now is sure. Codex's folder can have any name, also the
+    // one that Antigravity's has.
+    if settings == codex_settings::hooks_path(&env.codex_home) {
+        return ToolId::Codex;
+    }
+    // For where they were once, there's only the name, and it's the same file's.
     if settings.ends_with(antigravity_settings::hooks_path(Path::new(""))) {
         return ToolId::Antigravity;
     }
@@ -433,12 +438,12 @@ fn its_ai(settings: &Path) -> ToolId {
 
 /// The settings files with Grace's hooks that she has written to, from her
 /// change history, oldest first. Codex's folder can have been another one.
-fn settings_files(store: &Store) -> Result<Vec<PathBuf>> {
+fn settings_files(store: &Store, env: &DiscoveryEnv) -> Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = Vec::new();
     for change in changes::list(store)?.into_iter().rev() {
         let path = PathBuf::from(&change.path);
-        let is_settings =
-            its_ai(&path) != ToolId::ClaudeCode || path.ends_with(".claude/settings.local.json");
+        let is_settings = its_ai(&path, env) != ToolId::ClaudeCode
+            || path.ends_with(".claude/settings.local.json");
         if is_settings && !files.contains(&path) {
             files.push(path);
         }

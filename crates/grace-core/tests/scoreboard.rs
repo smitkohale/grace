@@ -351,6 +351,38 @@ fn counts_each_measure_and_cites_every_session_behind_it() {
 }
 
 #[test]
+fn an_ai_that_keeps_less_on_record_isnt_called_better() {
+    let s = Setup::new();
+    for id in 1..=10 {
+        for (tool, id, start) in [
+            ("claude_code", id, "lost"),
+            ("antigravity", id + 10, "not_on_record"),
+        ] {
+            s.session(Spec {
+                id,
+                tool,
+                lines: &[
+                    line("user_message", 1, "", "1"),
+                    line("request_snapshot", 1, OPUS, "1"),
+                    line("request_snapshot", 2, OPUS, "1"),
+                ],
+                changes: &[("session_start", 1), ("compact", 3)],
+                ..Spec::default()
+            });
+            s.checked(id, 0, 2, &[start]);
+            s.checked(id, 1, 3, &["reached"]);
+        }
+    }
+    let board = s.board();
+    assert_eq!(claude(&board).score.arrived.fair, of(0, 10));
+    let other = &tool(&board, ToolId::Antigravity).score.arrived;
+    // What was seen is counted, but not that every rule arrived.
+    assert_eq!((other.all, other.fair), (of(10, 10), of(0, 0)));
+    assert!(!other.enough);
+    assert!(board.comparisons.iter().all(|one| one.better.is_none()));
+}
+
+#[test]
 fn a_break_belongs_to_the_model_that_made_the_call() {
     let s = Setup::new();
     s.session(Spec {

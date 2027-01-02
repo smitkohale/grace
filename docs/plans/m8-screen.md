@@ -1,6 +1,6 @@
 # Grace M8: the screen for Find the moment
 
-> Built 2027-01-01, on `claude/m8-screen`. The four choices below are **provisional**: the planning session took the recommended answer for each, and the maintainer hasn't confirmed them. One real request hasn't been tried yet ("Trying it once for real" in `m8-core.md`). The engine and `grace moment`: `docs/plans/m8-core.md`.
+> Built 2027-01-01, on `claude/m8-screen`. The maintainer **confirmed** the four choices below on 2027-01-02, passed on by the planning session. One real request hasn't been tried yet ("Trying it once for real" in `m8-core.md`). The engine and `grace moment`: `docs/plans/m8-core.md`.
 
 **Goal:** from a broken rule, you see from which point in the chat the AI was going to break it, and what came in just before. You know first what's sent, to whom, and what it costs at most.
 
@@ -19,7 +19,7 @@
 4. **Should a finished search notify, when the app's window isn't in front?**
    - **Recommended: yes.** The person waits for it and paid for it.
 
-### Chosen for now, and how to change it
+### Confirmed, and how to change it later
 
 | Question | Chosen | To change it |
 |---|---|---|
@@ -125,7 +125,7 @@ The numbers are examples.
 
 ## Joined with the other screens
 
-On 2027-01-02 `claude/join-screens-m8-m9` (`a110e2b`) was merged in here, so this branch goes in right after it. What was settled:
+On 2027-01-02 `claude/join-screens-m8-m9` (`a110e2b`, then `304a96c`) was merged in here, so this branch goes in right after it. What was settled:
 
 - The clashes in the app's `main.rs`, `api/mod.rs`, `playwright.config.ts` and `WhyItBroke.tsx` keep both sides.
 - Clicking the notification opens this problem's page (`pages::moment`).
@@ -136,7 +136,8 @@ On 2027-01-02 `claude/join-screens-m8-m9` (`a110e2b`) was merged in here, so thi
 ## Text for the shared documents
 
 - **STATUS, done:** "M8's screen: Find the moment, from Why it broke. What's sent, the cost and the limit first, then progress with Stop, then the answer with its evidence. Tried only with a stand-in AI."
-- **STATUS, open:** "The maintainer confirms the four choices in `m8-screen.md`. One real request. The tray line and the notification on a real computer."
+- **STATUS, decisions:** "**Find the moment's screen** (maintainer, 2027-01-02, passed on by the planning session): it has a page of its own, the limit can be changed, the button shows without a key, and a notification tells when a search ends."
+- **STATUS, open:** "One real request for Find the moment. The tray line and the notification on a real computer."
 - **Changelog:** the entry in `m8-core.md` stands. Add: "While she looks, the tray says how far she is, and a notification tells you when she's done."
 - **DESIGN, Why it broke:** "Under the timeline, a quiet button, Find the moment. Once it's found, its sentence stands there and the moment is marked in the timeline."
 - **DESIGN, a part of its own, in place of the line under Still to be drawn:** "Find the moment: what goes where, what it costs and the limit, then how many parts look like a secret and that they're sent as well, right above Send and look. One main button in each state. The answer says it's how the AI acts when asked again, not proof."

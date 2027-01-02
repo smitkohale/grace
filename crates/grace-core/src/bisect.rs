@@ -245,7 +245,9 @@ impl Points {
                 .enumerate()
                 .collect::<Vec<_>>(),
         );
-        if digest.is_none() || digest.as_deref() != record["requestDigest"].as_str() {
+        // The person said yes to the request as it was read then. A file that
+        // agrees with itself can still have another one in that place.
+        if digest.as_deref() != Some(source.digest.as_str()) {
             bail!(changed);
         }
         Ok(Request {
@@ -482,7 +484,16 @@ fn costs(points: &Points, settings: &Settings) -> Result<Vec<Cost>> {
         };
         let max = points.params(index)["max_tokens"].as_u64();
         let max = max.unwrap_or(settings.max_output_tokens);
-        let cost = |bytes: u64, output_tokens| {
+        // The size in tokens is a guess, so close to where the price goes up,
+        // the worst case takes the higher one.
+        let worst = Prices {
+            long: prices.long.map(|long| Long {
+                over: long.over / 10 * 9,
+                ..long
+            }),
+            ..prices
+        };
+        let cost = |prices: Prices, bytes: u64, output_tokens| {
             prices.cost(Usage {
                 input_tokens: source.bytes.div_ceil(bytes),
                 output_tokens,
@@ -490,8 +501,8 @@ fn costs(points: &Points, settings: &Settings) -> Result<Vec<Cost>> {
         };
         costs.push(Cost {
             prices,
-            likely: cost(USUAL_BYTES, max.min(USUAL_OUTPUT_TOKENS)),
-            most: cost(FEWEST_BYTES, max),
+            likely: cost(prices, USUAL_BYTES, max.min(USUAL_OUTPUT_TOKENS)),
+            most: cost(worst, FEWEST_BYTES, max),
         });
     }
     Ok(costs)

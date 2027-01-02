@@ -17,5 +17,5 @@
     "noEmit": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["entrypoints", "lib", "stand-in", "test", "e2e", "*.config.ts"]
+  "include": ["entrypoints", "lib", "stand-in", "test", "e2e", "store", "*.config.ts"]
 }

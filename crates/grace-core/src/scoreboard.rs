@@ -406,6 +406,16 @@ type Starts = HashMap<Option<String>, Vec<(i64, String)>>;
 
 // ----- counting -----
 
+/// What one session says about the rules that reached an AI.
+#[derive(Default)]
+struct Arrivals {
+    all: Of,
+    lost: bool,
+    /// Some rule isn't on record, so "every rule arrived" can't be said.
+    unknown: bool,
+    spots: Vec<Spot>,
+}
+
 struct Tally<'a> {
     store: &'a Store,
     scope: &'a Scope,
@@ -690,13 +700,16 @@ impl<'a> Tally<'a> {
 
     fn count_arrived(&mut self, session: &Session, versions: &Versions) -> Result<()> {
         // A rule with no record of whether it arrived says nothing either way.
+        // Nor does its session, unless another rule is known to be lost: an AI
+        // that keeps less on record would look better for it.
         let mut statement = self.store.conn().prepare_cached(
             "SELECT d.boundary_idx, d.line_no, COALESCE(b.event_seq, 0),
-                    SUM(d.status = 'reached'), COUNT(*),
-                    json_group_array(d.rule_id) FILTER (WHERE d.status != 'reached')
+                    SUM(d.status = 'reached'), SUM(d.status != 'not_on_record'), COUNT(*),
+                    json_group_array(d.rule_id)
+                        FILTER (WHERE d.status NOT IN ('reached', 'not_on_record'))
              FROM rule_deliveries d
              LEFT JOIN boundaries b ON b.session_ref = d.session_ref AND b.idx = d.boundary_idx
-             WHERE d.session_ref = ?1 AND d.status != 'not_on_record'
+             WHERE d.session_ref = ?1
              GROUP BY d.boundary_idx ORDER BY d.boundary_idx",
         )?;
         let changes = statement.query_map([session.id], |row| {
@@ -706,7 +719,8 @@ impl<'a> Tally<'a> {
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)? as u64,
                 row.get::<_, i64>(4)? as u64,
-                row.get::<_, String>(5)?,
+                row.get::<_, i64>(5)? as u64,
+                row.get::<_, String>(6)?,
             ))
         })?;
         let changes = changes.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -714,8 +728,8 @@ impl<'a> Tally<'a> {
             return Ok(());
         }
         let repeated = self.repeated(session)?;
-        let mut whole: BTreeMap<Key, bool> = BTreeMap::new();
-        for (idx, line_no, event_seq, count, total, lost) in changes {
+        let mut by_key: BTreeMap<Key, Arrivals> = BTreeMap::new();
+        for (idx, line_no, event_seq, count, total, all, lost) in changes {
             if repeated.contains(&idx) {
                 continue;
             }
@@ -735,15 +749,31 @@ impl<'a> Tally<'a> {
                 fair: true,
             };
             for key in self.keys(session.tool, &who) {
-                *whole.entry(key.clone()).or_insert(true) &= count == total;
-                let arrived = &mut self.score(&key).arrived;
-                arrived.all.count += count;
-                arrived.all.total += total;
-                arrived.evidence.push(spot.clone());
+                let seen = by_key.entry(key).or_default();
+                seen.lost |= count < total;
+                seen.unknown |= total < all;
+                if total > 0 {
+                    seen.all.count += count;
+                    seen.all.total += total;
+                    seen.spots.push(spot.clone());
+                }
             }
         }
-        for (key, whole) in whole {
-            self.score(&key).arrived.fair.add(whole);
+        for (key, seen) in by_key {
+            if seen.spots.is_empty() {
+                continue;
+            }
+            let fair = seen.lost || !seen.unknown;
+            let arrived = &mut self.score(&key).arrived;
+            arrived.all.count += seen.all.count;
+            arrived.all.total += seen.all.total;
+            let spots = seen.spots.into_iter();
+            arrived
+                .evidence
+                .extend(spots.map(|spot| Spot { fair, ..spot }));
+            if fair {
+                arrived.fair.add(!seen.lost);
+            }
         }
         Ok(())
     }

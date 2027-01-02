@@ -164,6 +164,10 @@ test("without a key, it says what's missing", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Go to Connections" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send and look" })).toHaveCount(0);
   await looksRight(page, "no-key");
+  // The place it names is there, by that name.
+  await expect(page.getByText(/on Connections, under “Who writes my answers”/)).toBeVisible();
+  await page.getByRole("link", { name: "Go to Connections" }).click();
+  await expect(page.getByRole("heading", { name: "Who writes my answers" })).toBeVisible();
 });
 
 test("it shows what goes out, and sends nothing before a yes", async ({ page }) => {

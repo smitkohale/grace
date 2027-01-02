@@ -71,7 +71,7 @@ popup (the only part that runs)
 ## Choices made
 
 - **Popup only, in React (R3).** No background part means nothing runs when the popup is closed. If you close it in the middle of a save, you don't see whether it worked.
-- **Permissions:** the three sites, `http://127.0.0.1:24723`, `scripting` (to put the adapter in) and `storage` (to remember the pairing and the last project). Nothing else, and the popup's security policy allows connections to Grace only.
+- **Permissions:** `activeTab` (the open tab, only after a press on the extension's button; it took the place of the three sites on 2027-01-01), `http://127.0.0.1:24723`, `scripting` (to put the adapter in) and `storage` (to remember the pairing and the last project). Nothing else, and the popup's security policy allows connections to Grace only.
 - **The token is kept away from page scripts** (`storage.local` limited to the extension's own pages).
 - **"See what goes in"** shows the exact text first. Chat sites can store drafts before you press send, so the box itself isn't a private preview.
 - **Both roles or nothing.** When a page shows only one side of a chat, nothing is saved, so a redesign can't quietly save half of it.

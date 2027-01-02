@@ -239,7 +239,7 @@ Verify each on a real machine before coding its adapter: formats change between 
   - `api-request-blob`: one message, keyed by `hash`;
   - `api-request`: the call's `params` (model, betas, thinking, effort), its `shapeHash`, and its message list as a delta against an earlier request (`base`, `keep`, plus new blob hashes in `tail`).
   - Blobs exist only for messages that aren't already chat entries in the transcript, such as injected instruction files and reminders. On 2.1.330, 792 blob lines covered 5,156 referenced messages. Rule text arrives in those injected messages, so it's on record. The rest are named by a fingerprint alone, and are found in the chat itself (M8): one `user` or `assistant` line, the lines of one answer (`message.id`), or every `user` line between two answers. The first place in the file counts. A copy can also come after the request that needs it, and a shape can be written again later.
-  - **The fingerprints** (`hash`, `shapeHash`, `requestDigest`) are SHA-256 of compact JSON with sorted keys, as JavaScript writes it. Text content counts as one text block, and cache marks are left out. `requestDigest` covers the whole request, so a rebuilt one can be checked.
+  - **The fingerprints** (`hash`, `shapeHash`, `requestDigest`) are SHA-256 of compact JSON with sorted keys, as JavaScript writes it. Text content counts as one text block, and cache marks are left out. `requestDigest` covers the whole request, so a rebuilt one can be checked. How each is made: "Rebuilding real requests" in `docs/plans/m8-core.md`.
   This is the delivery check's main evidence. Attachment `prompt_snapshot` also records the system prompt. For versions before 2.1.300, fall back to instruction attachments and hook logs, and say so in reports.
 - Instruction loads are `attachment` entries of type `instructions`: `files[]` with `path`, `type` (`Project` for CLAUDE.md, `AutoMem` for MEMORY.md, …) and `content`.
 - Compaction leaves a `system` entry with subtype `compact_boundary` (`compactMetadata`: `trigger` auto/manual, `preTokens`, `postTokens`, preserved segment; `parentUuid` is null and `logicalParentUuid` links back), then a `user` entry with `isCompactSummary`, `compact_file_reference` attachments for re-attached files, and a `derived-from` entry (`sessions[]` with `via: "compact"`). Resume and fork markers were not seen yet; `derived-from` with another `via` is the likely shape.
@@ -488,7 +488,7 @@ Shows what you worked on and where you left off, across tools.
 
 Ranked options in two clearly separated parts:
 1. *Catalog facts* from `catalog/models.toml`: provider, free/paid, price, context window, good-at tags, RAM needed to run locally, `last_verified` and a source URL. This is data, never hardcoded. Flag entries more than 60 days old.
-2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), over 90 days, with totals. The Scoreboard (M9) takes this over.
+2. *From your projects*: how each tool actually did for this user (rule delivery, violations, hand-off losses), over 90 days, with totals. It comes from the Scoreboard (§8.10). A hand-off counts once its AI has answered, and for the AI that got the note.
 
 Grace detects the user's RAM and GPU and suggests only local models that fit.
 
@@ -503,7 +503,7 @@ Grace detects the user's RAM and GPU and suggests only local models that fit.
 - **Browser extension** (`extension/`, WXT, Manifest V3, Chromium first):
   - "Insert context" pastes a pack into the chat box on chatgpt.com, claude.ai and gemini.google.com.
   - "Save this chat" sends the visible conversation to the local Grace API, only when the user clicks. Each save is a snapshot, redacted on arrival, and Undo takes that one back. It's only ever quoted to other AIs, never passed on as a request.
-  - Least permissions (those three sites + localhost), pairing with a code shown in the app, and one adapter per site so a redesign breaks only that adapter.
+  - Least permissions (the open tab, only after a click on the extension's icon, + localhost), pairing with a code shown in the app, and one adapter per site so a redesign breaks only that adapter.
 - **Acceptance:** packs fit their budget; the extension works on all three sites; saved chats show up on Home.
 
 ### 8.8 Safety: Quick check, Memory check, Safe stop (M7)
@@ -527,11 +527,17 @@ Finds the turn where the agent committed to breaking the rule.
 - Binary-search for the earliest *k* where the violation shows up in most runs. Up to 2 second looks afterwards say how sure that is, and why.
 - This needs the user's own API key for the same model. Show a cost estimate and a hard cap before running, and cache results.
 - **User sees:** "Turn 37: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from turn 36)", plus what changed at turn 37.
+- **It starts from a problem** and the check that was on when the rule broke. Nothing is sent before a yes to the exact requests, where they go and the limit. Each paid answer is kept, so nothing is asked twice.
+- Secrets are hidden in the preview, but sent: a changed chat is refused. The preview says so. Chats with tools that run at the provider can't be replayed. With a key of another account, some models answer without their earlier thinking.
+- Only chats with Claude Code, over the person's own Anthropic API key. CLI: `grace moment RULE`, which needs the yes typed in a terminal.
+- Whether Anthropic accepts a rebuilt request isn't proven yet. It needs the maintainer's yes (`docs/plans/m8-core.md`).
 - **Acceptance:** with a mock model and a planted turn, it finds the turn within log2(n) + 1 probes.
 
 ### 8.10 Scoreboard (Retention Index), M9
 
-- **Local first:** for each tool, model and version, the rule delivery rate across context changes, the violation rate and the hand-off loss rate, from the user's own sessions. This feeds "Suggest an AI".
+- **Local first:** for each tool, model and version, the rule delivery rate across context changes, the violation rate and the hand-off loss rate, from the user's own sessions. This feeds "Suggest an AI". CLI: `grace scoreboard`.
+  - Each measure has two counts: what people know (rules that arrived) and what AIs are compared by (sessions where every rule arrived).
+  - Under 5 sessions or hand-offs it says "Not enough yet". Two AIs differ only when Fisher's exact test says that luck is unlikely. What isn't on record is "unknown", never a guess.
 - **Public later, opt-in only:** anonymized scores (never transcripts), reproducible scenarios, re-run when tools release new versions, published as a static page.
 
 ---
@@ -654,7 +660,7 @@ Local-first means there is almost nothing to deploy: users run Grace on their ow
 
 - Transcripts can contain secrets and personal data. Redact on ingest (API keys, tokens, passwords, private keys; emails optional), store only what features need, and offer "Forget this session/project".
 - Never open credential files: `~/.codex/auth.json`, `~/.claude/.credentials.json`, `.env`, keychains.
-- Nothing leaves the machine unless the user picked a cloud model, and then only after a preview. Other apps' requests through the Ollama proxy are theirs, so they get no preview, but those to Ollama's servers need a yes first. The Quick check sends only the questions it showed, through the person's own AI. Find the moment would send a whole chat, unredacted, so it needs a preview and a yes of its own.
+- Nothing leaves the machine unless the user picked a cloud model, and then only after a preview. Other apps' requests through the Ollama proxy are theirs, so they get no preview, but those to Ollama's servers need a yes first. The Quick check sends only the questions it showed, through the person's own AI. Find the moment is the one place where Grace sends a chat unredacted. Its preview says so, and it needs a yes of its own to exactly what was shown.
 - Local API: binds to 127.0.0.1 only, requires a random token, and allows only the app's own origin. The extension has a listener of its own (§7.2), which allows only the paired extension and its token. Chromium sends no Origin with an extension's GET, so there the token alone counts.
 - Extension: least privilege, no remote code, pairing code.
 - Signed installers and signed updates.

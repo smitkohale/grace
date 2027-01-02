@@ -449,6 +449,9 @@ export const en = {
       silent: "It didn't say why.",
       kept: "I kept the files as they were when it asked. It can't go back by itself: that's up to you.",
       look: "Look at the checkpoint from before",
+      /** It works in a worktree, which has checkpoints of its own. */
+      elsewhere: "It works in another copy of this project, so the checkpoints below don't help:",
+      notFromHere: "I can't take that copy back from here yet.",
       none: "There's no checkpoint from before it asked.",
       dismiss: "I don't need it",
       error: "I couldn't save that. Your files are safe. Try again.",

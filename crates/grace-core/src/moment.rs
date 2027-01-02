@@ -190,10 +190,10 @@ pub fn prepare(store: &Store, config: &Config, incident: i64, wanted: Wanted) ->
     }
     let redactor = Redactor::default();
     let mut secrets = 0;
-    points.each_part(|mut part| secrets += hide(&mut part, &redactor))?;
+    points.each_part(|mut part| secrets += hide(&mut part, "", &redactor))?;
     let provider = provider(config).cloned();
     let needs = provider.is_none().then(|| {
-        "Grace asks the same model again, so she needs an API key from Anthropic. A Claude plan isn't one. Add it on Connections.".to_string()
+        "Grace asks the same model again, so she needs an API key from Anthropic. A Claude plan isn't one. Add it on Connections, under “Who writes my answers”. It works for this too.".to_string()
     });
     let to = provider.as_ref().map(|provider| To {
         name: provider.name(),
@@ -282,7 +282,7 @@ impl Ready {
         let request = plan.points.request(index)?;
         let replay = providers::replay(provider, &plan.settings.whole(request))?;
         let mut body: Value = serde_json::from_str(&replay.body)?;
-        let hidden = hide(&mut body, &Redactor::default());
+        let hidden = hide(&mut body, "", &Redactor::default());
         Ok(Shown {
             step: step(&plan.points, index),
             to: replay.to,
@@ -293,25 +293,75 @@ impl Ready {
     }
 }
 
-/// Hides what looks like a secret, and counts it. Signatures and pictures look
-/// like one, but aren't.
-fn hide(value: &mut Value, redactor: &Redactor) -> usize {
+/// Hides what looks like a secret, and counts it. `name` is the field it's in,
+/// which can tell a password. Signatures of thinking and pictures look like a
+/// secret, but aren't.
+fn hide(value: &mut Value, name: &str, redactor: &Redactor) -> usize {
     match value {
         Value::String(text) => {
-            let clean = redactor.redact(text).into_owned();
-            let marks = |text: &str| text.matches("[redacted:").count();
-            let hidden = marks(&clean).saturating_sub(marks(text));
-            *text = clean;
+            let (clean, hidden) = hide_text(text, redactor);
+            let named = named_secret(name, text, redactor).filter(|_| hidden == 0);
+            let hidden = hidden + usize::from(named.is_some());
+            *text = named.unwrap_or(clean);
             hidden
         }
-        Value::Array(items) => items.iter_mut().map(|item| hide(item, redactor)).sum(),
-        Value::Object(fields) => fields
+        Value::Number(number) => {
+            let Some(named) = named_secret(name, &number.to_string(), redactor) else {
+                return 0;
+            };
+            *value = named.into();
+            1
+        }
+        Value::Array(items) => items
             .iter_mut()
-            .filter(|(name, _)| !matches!(name.as_str(), "signature" | "data"))
-            .map(|(_, field)| hide(field, redactor))
+            .map(|item| hide(item, name, redactor))
             .sum(),
+        Value::Object(fields) => {
+            let not_secret = match fields.get("type").and_then(Value::as_str) {
+                Some("thinking") => "signature",
+                Some("base64" | "redacted_thinking") => "data",
+                _ => "",
+            };
+            let mut hidden = 0;
+            let mut shown = serde_json::Map::new();
+            for (name, mut field) in std::mem::take(fields) {
+                if name != not_secret {
+                    hidden += hide(&mut field, &name, redactor);
+                }
+                let (mut clean, in_name) = hide_text(&name, redactor);
+                hidden += in_name;
+                // Two names can look the same once they're hidden.
+                while shown.contains_key(&clean) {
+                    clean.push('_');
+                }
+                shown.insert(clean, field);
+            }
+            *fields = shown;
+            hidden
+        }
         _ => 0,
     }
+}
+
+fn hide_text(text: &str, redactor: &Redactor) -> (String, usize) {
+    let clean = redactor.redact(text).into_owned();
+    let marks = |text: &str| text.matches("[redacted:").count();
+    let hidden = marks(&clean).saturating_sub(marks(text));
+    (clean, hidden)
+}
+
+/// What to show in place of a value whose field's name says it's a secret, such
+/// as `password`. The redactor judges the two together, as in `name=value`.
+fn named_secret(name: &str, text: &str, redactor: &Redactor) -> Option<String> {
+    if name.is_empty() || text.starts_with("[redacted:") {
+        return None;
+    }
+    let first = text.split_whitespace().next()?;
+    // What would end the value early there is part of it here.
+    let first = first.replace(['"', '\'', ',', ';', '\\'], "x");
+    let pair = redactor.redact(&format!("{name}={first}")).into_owned();
+    let hidden = pair.strip_prefix(name)?.strip_prefix('=')?;
+    hidden.starts_with("[redacted:").then(|| hidden.to_string())
 }
 
 // Asking.
@@ -527,7 +577,8 @@ pub fn last(store: &Store, incident: i64) -> Result<Option<Last>> {
 
 #[cfg(test)]
 mod tests {
-    use super::dollars;
+    use super::{Redactor, Value, dollars, hide};
+    use serde_json::json;
 
     #[test]
     fn money_is_never_rounded_down() {
@@ -540,5 +591,47 @@ mod tests {
         ] {
             assert_eq!(dollars(millionths), said);
         }
+    }
+
+    fn hidden(mut value: Value) -> (Value, usize) {
+        let count = hide(&mut value, "", &Redactor::default());
+        (value, count)
+    }
+
+    #[test]
+    fn a_secret_is_hidden_wherever_it_is() {
+        let key = "sk-ant-api03-AbCdEf0123456789AbCdEf0123456789";
+        for input in [
+            json!({ "data": key }),
+            json!({ "signature": key }),
+            json!({ key: "x" }),
+            json!({ "password": "Hunter2Tulip99xQ" }),
+            json!({ "password": "two, \"words\" here" }),
+            json!({ "db_password": 12345678 }),
+            json!({ "passwords": ["Hunter2Tulip99xQ"] }),
+        ] {
+            let call = json!({ "type": "tool_use", "input": input });
+            let (shown, count) = hidden(call);
+            let text = shown.to_string();
+            assert_eq!(count, 1, "{text}");
+            assert!(text.contains("[redacted:"), "{text}");
+            for secret in [key, "Hunter2", "words\\", "1234"] {
+                assert!(!text.contains(secret), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_only_looks_like_a_secret_stays() {
+        let body = json!({
+            "max_tokens": 32000,
+            "messages": [{ "role": "user", "content": [
+                { "type": "thinking", "thinking": "", "signature": "sk-ant-aaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+                { "type": "image", "source": { "type": "base64", "data": "AKIAAAAAAAAAAAAAAAAA" } },
+                { "type": "text", "text": "The password field is required" },
+            ] }],
+            "tools": [{ "input_schema": { "properties": { "password": { "type": "string" } } } }],
+        });
+        assert_eq!(hidden(body.clone()), (body, 0));
     }
 }

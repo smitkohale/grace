@@ -41,14 +41,17 @@ pub(super) struct ProjectSummary {
 
 fn summary(row: ProjectRow) -> ProjectSummary {
     let folder = PathBuf::from(&row.path);
-    let rules = Keep::load(&folder)
-        .ok()
-        .flatten()
-        .and_then(|keep| keep.rules().ok());
+    let keep = Keep::load(&folder);
     ProjectSummary {
         exists: folder.is_dir(),
-        has_rules: rules.is_some(),
-        rules: rules.map_or(0, |rules| rules.len()),
+        // A file that can't be read is still there. The pages that open it say
+        // what's wrong, where "no rules yet" would be untrue.
+        has_rules: !matches!(keep, Ok(None)),
+        rules: keep
+            .ok()
+            .flatten()
+            .and_then(|keep| keep.rules().ok())
+            .map_or(0, |rules| rules.len()),
         id: row.id,
         name: row.name,
         path: row.path,
