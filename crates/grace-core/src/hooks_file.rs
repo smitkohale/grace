@@ -41,12 +41,17 @@ pub(crate) fn group_hooks(group: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Whether `command` starts Grace's own program: the copy in `grace_home`,
-/// or the one running now.
-pub(crate) fn runs_grace(command: &[String], grace_home: &Path) -> bool {
-    let Some(program) = command
-        .first()
-        .and_then(|program| std::fs::canonicalize(program).ok())
-    else {
+/// or the one running now. And starts it as `asked`, such as `hook codex
+/// pre-tool-use`: a settings file can come with a project, and Grace's program
+/// can do other things.
+pub(crate) fn runs_grace(command: &[String], grace_home: &Path, asked: &str) -> bool {
+    let Some((program, args)) = command.split_first() else {
+        return false;
+    };
+    if !args.iter().map(String::as_str).eq(asked.split(' ')) {
+        return false;
+    }
+    let Ok(program) = std::fs::canonicalize(program) else {
         return false;
     };
     [

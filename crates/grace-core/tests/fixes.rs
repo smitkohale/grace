@@ -6,16 +6,20 @@ use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::changes;
 use grace_core::checks::{Check, CheckKind};
 use grace_core::claude_settings::{self, HookPlan};
+use grace_core::config::Config;
+use grace_core::discover::DiscoveryEnv;
 use grace_core::fixes::{self, FixChoice, FixKind};
 use grace_core::hooks::Hooks;
 use grace_core::incidents::{self, IncidentState};
 use grace_core::keep::{self, Keep};
 use grace_core::regression;
 use grace_core::report;
+use grace_core::resume::{self, NeedsALook};
+use grace_core::saved_tests;
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::timefmt::parse_rfc3339_ms;
-use grace_core::{Redactor, ToolId};
+use grace_core::{Redactor, ToolId, live};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -590,4 +594,246 @@ fn undo_takes_the_decision_out_of_agents_md_and_keeps_the_rest() {
         fs::read_to_string(&agents).unwrap(),
         format!("{connected}\nAsk before adding a dependency.\n")
     );
+}
+
+// The app checks the tests she saved by herself (spec §8.3).
+
+impl Setup {
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.root.with_file_name("grace.db")).unwrap()
+    }
+
+    fn check_saved(&self) -> Vec<saved_tests::Failed> {
+        let project = self.store.list_projects().unwrap().remove(0).path;
+        saved_tests::check(&self.store, &self.hooks, &project).unwrap();
+        saved_tests::failed(&self.store, &project).unwrap()
+    }
+
+    fn block(&self, on: bool) {
+        let mut keep = Keep::load(&self.project).unwrap().unwrap();
+        keep.set_check("R1", Some(&npm(on))).unwrap();
+        keep.save().unwrap();
+    }
+
+    /// The one test she saved.
+    fn saved(&self) -> PathBuf {
+        let mut tests = fs::read_dir(self.project.join(".grace/tests")).unwrap();
+        tests.next().unwrap().unwrap().path()
+    }
+
+    fn checked_at(&self, at: &str) {
+        let changed = self
+            .db()
+            .execute("UPDATE saved_tests SET checked_at = ?1", [at]);
+        assert_eq!(changed.unwrap(), 1);
+    }
+}
+
+fn fixed() -> (Setup, i64) {
+    let (mut s, id) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
+    (s, id)
+}
+
+#[test]
+fn a_saved_test_that_fails_is_told_once_and_goes_away_when_it_passes() {
+    let (s, id) = fixed();
+    assert_eq!(s.check_saved(), []);
+    assert!(saved_tests::untold(&s.store).unwrap().is_empty());
+
+    s.block(false);
+    let failed = s.check_saved();
+    assert_eq!(failed.len(), 1);
+    assert_eq!((failed[0].incident_id, &*failed[0].rule_id), (id, "R1"));
+    let name = s.saved().file_name().unwrap().to_str().unwrap().to_string();
+    assert_eq!(failed[0].file, format!(".grace/tests/{name}"));
+    assert!(failed[0].message.contains("no longer blocks"));
+
+    let told = saved_tests::untold(&s.store).unwrap();
+    let (title, body) = saved_tests::notification(&told).unwrap();
+    assert_eq!(title, "R1 could be broken again");
+    assert!(
+        body.contains(&name) && body.contains("Maple & Moss"),
+        "{body}"
+    );
+    assert_eq!(saved_tests::page(&told), format!("/problems/{id}"));
+    s.check_saved();
+    assert!(saved_tests::untold(&s.store).unwrap().is_empty());
+
+    s.block(true);
+    assert_eq!(s.check_saved(), []);
+    // Another time is news again.
+    s.block(false);
+    s.check_saved();
+    assert_eq!(saved_tests::untold(&s.store).unwrap().len(), 1);
+}
+
+#[test]
+fn saved_tests_run_when_something_changed_and_once_a_day() {
+    let (s, _) = fixed();
+    let at = || -> String {
+        s.db()
+            .query_row("SELECT checked_at FROM saved_tests", [], |row| row.get(0))
+            .unwrap()
+    };
+    s.check_saved();
+    let soon = grace_core::timefmt::format_rfc3339_ms(grace_core::timefmt::now_ms() - 3_600_000);
+    s.checked_at(&soon);
+    s.check_saved();
+    assert_eq!(at(), soon, "nothing changed");
+    for (file, text) in [
+        ("CLAUDE.md", "Be kind."),
+        ("AGENTS.md", "Be kind."),
+        (".claude/settings.local.json", "{}"),
+        ("../.codex/hooks.json", "{}"),
+    ] {
+        let path = s.project.join(file);
+        let path = match file.strip_prefix("../") {
+            Some(own) => s.hooks.codex_home.parent().unwrap().join(own),
+            None => path,
+        };
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        s.check_saved();
+        assert_ne!(at(), soon, "{file}");
+        s.checked_at(&soon);
+    }
+    s.checked_at("2026-11-01T00:00:00.000Z");
+    s.check_saved();
+    assert!(at() > soon);
+}
+
+/// A project can come from anyone. Only what Grace saved here herself runs.
+#[test]
+fn a_test_from_someone_else_is_never_run() {
+    let (s, _) = incident_from("verdict_ignored.jsonl", &[("R1", R1, Some(npm(false)))]);
+    let tests = s.project.join(".grace/tests");
+    fs::create_dir_all(&tests).unwrap();
+    let made_up = "version = 1\nrule = \"R1\"\n[expect]\nhook_self_test = true\n";
+    fs::write(tests.join("2026-12-01-R1.toml"), made_up).unwrap();
+    let before = files(&s.project);
+    assert_eq!(s.check_saved(), []);
+    assert_eq!(files(&s.project), before);
+}
+
+#[test]
+fn undoing_the_fix_or_deleting_its_test_ends_the_alert() {
+    let (s, _) = fixed();
+    s.block(false);
+    assert_eq!(s.check_saved().len(), 1);
+    fs::remove_file(s.saved()).unwrap();
+    assert_eq!(s.check_saved(), []);
+
+    let (mut s, id) = fixed();
+    fs::remove_dir_all(s.project.join(".claude")).unwrap();
+    s.block(false);
+    assert_eq!(s.check_saved().len(), 1);
+    let group = incidents::detail(&s.store, id).unwrap().unwrap().fix_group;
+    s.db()
+        .execute(
+            "UPDATE change_groups SET undone_at = 'now' WHERE id = ?1",
+            [group],
+        )
+        .unwrap();
+    let project = s.store.list_projects().unwrap().remove(0).path;
+    assert_eq!(saved_tests::failed(&s.store, &project).unwrap(), []);
+    // And the problem can be fixed as before.
+    fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
+}
+
+#[test]
+fn it_can_be_fixed_again_and_the_new_test_counts() {
+    let (mut s, id) = fixed();
+    s.check_saved();
+    let err = fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap_err();
+    assert!(err.to_string().contains("already fixed"), "{err}");
+
+    s.block(false);
+    assert_eq!(s.check_saved().len(), 1);
+    fixes::apply(&mut s.store, &s.hooks, id, &FixChoice::default()).unwrap();
+    assert_eq!(s.check_saved(), []);
+    let rows: i64 = s
+        .db()
+        .query_row("SELECT COUNT(*) FROM saved_tests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn saying_its_fine_ends_the_alert_until_something_else_fails() {
+    let (s, id) = fixed();
+    s.block(false);
+    s.check_saved();
+    assert!(saved_tests::dismiss(&s.store, id).unwrap());
+    assert!(s.check_saved().is_empty());
+    assert!(saved_tests::untold(&s.store).unwrap().is_empty());
+    assert!(!saved_tests::dismiss(&s.store, 99).unwrap());
+
+    let mut keep = Keep::load(&s.project).unwrap().unwrap();
+    keep.set_check("R1", None).unwrap();
+    keep.save().unwrap();
+    assert!(s.check_saved().is_empty(), "it still says the same");
+    fs::write(s.saved(), "not a test = =").unwrap();
+    assert_eq!(s.check_saved().len(), 1);
+}
+
+/// Her own file, changed by someone: it may lead nowhere, and can't be huge.
+#[cfg(unix)]
+#[test]
+fn a_changed_test_makes_grace_read_nothing_else() {
+    let (s, _) = fixed();
+    let test = s.saved();
+    let outside = s.root.join("private.toml");
+    fs::write(&outside, "secret = \"hunter2\" =").unwrap();
+    fs::remove_file(&test).unwrap();
+    std::os::unix::fs::symlink(&outside, &test).unwrap();
+    let message = s.check_saved().remove(0).message;
+    assert!(message.contains("outside this project"), "{message}");
+
+    fs::remove_file(&test).unwrap();
+    fs::write(&test, format!("version = 1\n#{}", "x".repeat(100_000))).unwrap();
+    let message = s.check_saved().remove(0).message;
+    assert!(message.contains("too large"), "{message}");
+
+    // The file it names is only compared, never opened.
+    let path = "/etc/passwd";
+    let text = format!(
+        "version = 1\nrule = \"R1\"\n[expect]\nblocks = {{ tool = \"Write\", part = \"npm install\", path = \"{path}\" }}\n"
+    );
+    fs::write(&test, text).unwrap();
+    let before = files(&s.project);
+    assert!(s.check_saved()[0].message.contains("no longer blocks"));
+    assert_eq!(files(&s.project), before);
+}
+
+#[test]
+fn a_live_check_looks_at_the_saved_tests_too() {
+    let (mut s, id) = fixed();
+    s.block(false);
+    let dir = s.root.parent().unwrap().to_path_buf();
+    let env = DiscoveryEnv {
+        home: dir.clone(),
+        grace_home: s.grace_home.clone(),
+        path_dirs: Vec::new(),
+        local_app_data: None,
+        claude_home: dir.clone(),
+        codex_home: s.hooks.codex_home.clone(),
+        gemini_home: dir.join(".gemini"),
+        ollama_addr: ([127, 0, 0, 1], 9).into(),
+        opens_links: |_| false,
+    };
+    let mut found = live::Found::default();
+    live::check(&mut s.store, &Config::default(), &env, &mut found).unwrap();
+    assert_eq!(found.tests.len(), 1);
+    let home = resume::home(&s.store, grace_core::timefmt::now_ms(), 0).unwrap();
+    assert!(
+        home.needs_a_look.iter().any(
+            |one| matches!(one, NeedsALook::SavedTest { incident_id, .. } if *incident_id == id)
+        ),
+        "{:?}",
+        home.needs_a_look
+    );
+    let mut again = live::Found::default();
+    live::check(&mut s.store, &Config::default(), &env, &mut again).unwrap();
+    assert!(again.tests.is_empty());
 }

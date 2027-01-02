@@ -8,7 +8,7 @@ use crate::manifest::{self, Status};
 use crate::memory_check::Source;
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
 use crate::{BoundaryKind, Redactor, TaskStatus, ToolId, timefmt};
-use crate::{handoff, memory_watch, paths, process, redact, tasks};
+use crate::{handoff, memory_watch, paths, process, redact, saved_tests, tasks};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -74,6 +74,14 @@ pub enum NeedsALook {
         source: Source,
         /// Their IDs.
         rules: Vec<String>,
+        project_id: i64,
+        project: String,
+    },
+    /// A test saved with a fix that no longer holds.
+    SavedTest {
+        incident_id: i64,
+        rule_id: String,
+        file: String,
         project_id: i64,
         project: String,
     },
@@ -294,6 +302,14 @@ pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
         needs_a_look.extend(in_handoff);
         needs_a_look.extend(lost_today(store, project, &today, &named)?);
         needs_a_look.extend(against_rules(store, project)?);
+        let tests = saved_tests::failed(store, &project.path)?.into_iter();
+        needs_a_look.extend(tests.map(|one| NeedsALook::SavedTest {
+            incident_id: one.incident_id,
+            rule_id: one.rule_id,
+            file: one.file,
+            project_id: project.id,
+            project: project.name.clone(),
+        }));
     }
     Ok(Home {
         all_reached_today: needs_a_look.is_empty() && all_reached(store, &today)?,

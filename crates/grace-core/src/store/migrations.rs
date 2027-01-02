@@ -450,4 +450,20 @@ pub const MIGRATIONS: &[&str] = &[
         result TEXT NOT NULL
     );
     ",
+    // v14: the tests saved with the fixes, as they were at the last check.
+    r"
+    CREATE TABLE saved_tests (
+        -- The problem whose fix saved it.
+        incident_id INTEGER PRIMARY KEY REFERENCES incidents(id) ON DELETE CASCADE,
+        -- Stands for everything it rests on.
+        inputs TEXT NOT NULL,
+        checked_at TEXT NOT NULL,
+        -- What no longer holds, or NULL when it passed.
+        failed TEXT,
+        -- A notification told of it.
+        told INTEGER NOT NULL DEFAULT 0,
+        -- The person said it's fine.
+        fine INTEGER NOT NULL DEFAULT 0
+    );
+    ",
 ];

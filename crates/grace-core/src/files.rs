@@ -136,13 +136,27 @@ pub(crate) fn readable(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The same, for a file that's in place and no larger than `max`.
+pub(crate) fn readable_up_to(path: &Path, max: u64) -> Option<String> {
+    let small = fs::symlink_metadata(path).is_ok_and(|one| one.is_file() && one.len() <= max);
+    small.then(|| readable(path))?
+}
+
 /// The text of a file that instructs the AIs, such as AGENTS.md, for showing
 /// or changing it; `None` when there's none. It can be a link, as long as that
 /// stays in the project's repository.
 pub fn instructions(project: &Path, file: &str) -> Result<Option<String>> {
-    let path = project.join(file);
-    let Some(real) = real(&path)? else {
-        return Ok(None);
+    match inside(project, file)? {
+        true => text(&project.join(file)),
+        false => Ok(None),
+    }
+}
+
+/// Whether `file` is there. Refuses one that leads out of the project's
+/// repository, or to a login.
+pub(crate) fn inside(project: &Path, file: &str) -> Result<bool> {
+    let Some(real) = real(&project.join(file))? else {
+        return Ok(false);
     };
     let project = fs::canonicalize(project)
         .with_context(|| format!("couldn't read {}", project.display()))?;
@@ -151,7 +165,7 @@ pub fn instructions(project: &Path, file: &str) -> Result<Option<String>> {
             "{file} leads to a file outside this project, so Grace leaves it alone. Put a copy of that file in the project instead, then try again."
         );
     }
-    text(&path)
+    Ok(true)
 }
 
 /// The top folder of the repository that `folder` is in, or `folder` itself.
