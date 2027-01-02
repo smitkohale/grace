@@ -1,7 +1,7 @@
 //! Grace's hook entries in Claude Code's `.claude/settings.local.json`
 //! (design §6). Claude Code reads hooks from there, in the desktop app too,
 //! and the file stays on this computer: Grace's entries name its own copy of
-//! the CLI. Grace's entries are the ones whose command runs `hook
+//! the CLI. Grace's entries are the ones whose command runs `grace hook
 //! claude-code`. Everything else in the file stays as it was, in its order
 //! and layout.
 
@@ -407,7 +407,7 @@ fn parse(current: Option<&str>) -> Result<Map<String, Value>> {
 }
 
 fn is_graces(hook: &Value) -> bool {
-    command(hook).is_some_and(|command| command.contains(MARK))
+    command(hook).is_some_and(|command| hooks_file::is_graces(command, MARK))
 }
 
 /// Every group holding one of Grace's hooks, with its event, in file order.

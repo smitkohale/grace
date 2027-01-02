@@ -544,3 +544,36 @@ fn planned_shows_the_settings_change_with_its_undo() {
         "Take Grace's hooks out of Claude Code"
     );
 }
+
+/// Someone else's program can take the same words.
+#[test]
+fn another_programs_hook_is_not_graces() {
+    for command in [
+        "lint-rules hook claude-code pre-tool-use",
+        "/opt/disgrace hook claude-code pre-tool-use",
+        "\"/opt/my tools/not grace\" hook claude-code pre-tool-use",
+        "\"/opt/grace/lint\" hook claude-code pre-tool-use",
+        "/opt/grace hook claude-codex pre-tool-use",
+    ] {
+        let theirs = json!({ "hooks": { "PreToolUse": [
+            { "matcher": "Bash", "hooks": [{ "type": "command", "command": command }] }
+        ] } })
+        .to_string();
+        assert_eq!(installed(&theirs), HookPlan::default(), "{command}");
+        assert_eq!(without_grace_hooks(&theirs).unwrap(), None, "{command}");
+    }
+    // Hers, from any of her folders and from any version.
+    for command in [
+        "\"/home/me/.grace/bin/grace\" hook claude-code pre-tool-use",
+        "\"C:/Users/Test User/.grace/bin/grace.exe\" hook claude-code pre-tool-use",
+        "/home/me/.grace/bin/grace hook claude-code pre-tool-use",
+        "grace hook claude-code pre-tool-use",
+    ] {
+        let hers = json!({ "hooks": { "PreToolUse": [
+            { "matcher": "Bash", "hooks": [{ "type": "command", "command": command }] }
+        ] } })
+        .to_string();
+        assert!(installed(&hers).pre_tool_use.is_some(), "{command}");
+        assert!(without_grace_hooks(&hers).unwrap().is_some(), "{command}");
+    }
+}

@@ -542,7 +542,7 @@ fn parse(current: Option<&str>) -> Result<Map<String, Value>> {
 }
 
 fn is_graces(hook: &Value) -> bool {
-    command(hook).is_some_and(|command| command.contains(MARK))
+    command(hook).is_some_and(|command| hooks_file::is_graces(command, MARK))
 }
 
 fn has_graces(group: &Value) -> bool {
