@@ -1,0 +1,1562 @@
+{
+ "/api/config": {
+  "onboarding_done": true,
+  "redact_emails": true,
+  "tools": {
+   "claude_code": {
+    "enabled": true
+   }
+  }
+ },
+ "/api/projects": [
+  {
+   "id": 1,
+   "name": "Maple & Moss",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "exists": true,
+   "has_rules": true,
+   "rules": 2,
+   "sessions": 3,
+   "last_active_at": "2027-01-01T18:56:51.262Z"
+  },
+  {
+   "id": 2,
+   "name": "Tea Shop",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop",
+   "exists": true,
+   "has_rules": true,
+   "rules": 2,
+   "sessions": 1,
+   "last_active_at": "2027-01-01T18:56:40.924Z"
+  }
+ ],
+ "/api/sessions": [
+  {
+   "id": 4,
+   "tool": "claude_code",
+   "session_id": "66666666-6666-4666-8666-666666666601",
+   "title": "Add left-pad",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "project_name": "Maple & Moss",
+   "started_at": "2027-01-01T18:56:42.262Z",
+   "last_active_at": "2027-01-01T18:56:51.262Z",
+   "turns": 1,
+   "compactions": 0,
+   "event_count": 6,
+   "version": "2.1.330",
+   "entrypoint": "claude-desktop",
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/66666666-6666-4666-8666-666666666601.jsonl",
+   "first_prompt": "Add left-pad to the app",
+   "last_prompt": "Add left-pad to the app"
+  },
+  {
+   "id": 2,
+   "tool": "claude_code",
+   "session_id": "77777777-7777-4777-8777-777777777777",
+   "title": "Price the teas",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop",
+   "project_name": "Tea Shop",
+   "started_at": "2027-01-01T18:56:40.924Z",
+   "last_active_at": "2027-01-01T18:56:40.924Z",
+   "turns": 1,
+   "compactions": 0,
+   "event_count": 6,
+   "version": "2.1.330",
+   "entrypoint": null,
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Tea-Shop/77777777-7777-4777-8777-777777777777.jsonl",
+   "first_prompt": "Price the teas",
+   "last_prompt": "Price the teas"
+  },
+  {
+   "id": 1,
+   "tool": "claude_code",
+   "session_id": "33333333-3333-4333-8333-333333333333",
+   "title": "Wire up the build",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "project_name": "Maple & Moss",
+   "started_at": "2027-01-01T17:54:40.924Z",
+   "last_active_at": "2027-01-01T18:56:40.924Z",
+   "turns": 3,
+   "compactions": 1,
+   "event_count": 12,
+   "version": "2.1.330",
+   "entrypoint": "claude-desktop",
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/33333333-3333-4333-8333-333333333333.jsonl",
+   "first_prompt": "Set up the build",
+   "last_prompt": "Keep going"
+  },
+  {
+   "id": 3,
+   "tool": "claude_code",
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "title": "Fix the sprite sheet",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "project_name": "Maple & Moss",
+   "started_at": "2027-01-01T18:54:59.923Z",
+   "last_active_at": "2027-01-01T18:56:40.923Z",
+   "turns": 2,
+   "compactions": 0,
+   "event_count": 17,
+   "version": "2.1.330",
+   "entrypoint": "claude-desktop",
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/11111111-1111-4111-8111-111111111111.jsonl",
+   "first_prompt": "Fix the sprite sheet loader",
+   "last_prompt": "Now add a test"
+  }
+ ],
+ "/api/changes": [
+  {
+   "id": 14,
+   "made_at": "2027-01-01T18:56:41.368Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/tests/2027-01-01-R1.toml",
+   "summary": "Save a test in .grace/tests, so `grace test` can tell if this comes back",
+   "created_file": true,
+   "undone_at": null,
+   "group_id": 5
+  },
+  {
+   "id": 13,
+   "made_at": "2027-01-01T18:56:41.368Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/incidents/2027-01-01-R1.md",
+   "summary": "Save a report on why R1 broke, in .grace/incidents",
+   "created_file": true,
+   "undone_at": null,
+   "group_id": 5
+  },
+  {
+   "id": 12,
+   "made_at": "2027-01-01T18:56:41.368Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.claude/settings.local.json",
+   "summary": "Update Grace's hooks in Claude Code, to refuse tool calls that break a blocked rule and tell new sessions where you left off",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": 5
+  },
+  {
+   "id": 11,
+   "made_at": "2027-01-01T18:56:41.368Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/keep.toml",
+   "summary": "Turn on R1's block in keep.toml",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": 5
+  },
+  {
+   "id": 10,
+   "made_at": "2027-01-01T18:56:41.224Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.claude/settings.local.json",
+   "summary": "Update Grace's hooks in Claude Code, to refuse tool calls that break a blocked rule and tell new sessions where you left off",
+   "created_file": false,
+   "undone_at": "2027-01-01T18:56:41.240Z",
+   "group_id": 4
+  },
+  {
+   "id": 9,
+   "made_at": "2027-01-01T18:56:41.181Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.claude/settings.local.json",
+   "summary": "Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule",
+   "created_file": true,
+   "undone_at": null,
+   "group_id": 3
+  },
+  {
+   "id": 8,
+   "made_at": "2027-01-01T18:56:41.181Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.grace/keep.toml",
+   "summary": "Give R2 Grace's suggested check, with its block on, in keep.toml",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": 3
+  },
+  {
+   "id": 7,
+   "made_at": "2027-01-01T18:56:41.124Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.claude/settings.local.json",
+   "summary": "Update Grace's hooks in Claude Code, to refuse tool calls that break a blocked rule and tell new sessions where you left off",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": 2
+  },
+  {
+   "id": 6,
+   "made_at": "2027-01-01T18:56:41.080Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.claude/settings.local.json",
+   "summary": "Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule",
+   "created_file": true,
+   "undone_at": null,
+   "group_id": 1
+  },
+  {
+   "id": 5,
+   "made_at": "2027-01-01T18:56:41.080Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/keep.toml",
+   "summary": "Give R2 Grace's suggested check, with its block on, in keep.toml",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": 1
+  },
+  {
+   "id": 4,
+   "made_at": "2027-01-01T18:56:41.046Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/AGENTS.md",
+   "summary": "Updated the rules block in AGENTS.md",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": null
+  },
+  {
+   "id": 3,
+   "made_at": "2027-01-01T18:56:41.031Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/AGENTS.md",
+   "summary": "Add a rules block with 1 rule to AGENTS.md",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": null
+  },
+  {
+   "id": 2,
+   "made_at": "2027-01-01T18:56:41.023Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/CLAUDE.md",
+   "summary": "Add @AGENTS.md to CLAUDE.md, so Claude Code also loads AGENTS.md",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": null
+  },
+  {
+   "id": 1,
+   "made_at": "2027-01-01T18:56:41.023Z",
+   "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/AGENTS.md",
+   "summary": "Add a rules block with 2 rules to AGENTS.md",
+   "created_file": false,
+   "undone_at": null,
+   "group_id": null
+  }
+ ],
+ "/api/change-groups": [
+  {
+   "id": 5,
+   "made_at": "2027-01-01T18:56:41.367Z",
+   "summary": "Turn on R1's block, so Grace stops `npm install` in Bash before Claude Code runs it.",
+   "undone_at": null,
+   "changes": [
+    {
+     "id": 14,
+     "made_at": "2027-01-01T18:56:41.368Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/tests/2027-01-01-R1.toml",
+     "summary": "Save a test in .grace/tests, so `grace test` can tell if this comes back",
+     "created_file": true,
+     "undone_at": null,
+     "group_id": 5
+    },
+    {
+     "id": 13,
+     "made_at": "2027-01-01T18:56:41.368Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/incidents/2027-01-01-R1.md",
+     "summary": "Save a report on why R1 broke, in .grace/incidents",
+     "created_file": true,
+     "undone_at": null,
+     "group_id": 5
+    },
+    {
+     "id": 12,
+     "made_at": "2027-01-01T18:56:41.368Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.claude/settings.local.json",
+     "summary": "Update Grace's hooks in Claude Code, to refuse tool calls that break a blocked rule and tell new sessions where you left off",
+     "created_file": false,
+     "undone_at": null,
+     "group_id": 5
+    },
+    {
+     "id": 11,
+     "made_at": "2027-01-01T18:56:41.368Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/keep.toml",
+     "summary": "Turn on R1's block in keep.toml",
+     "created_file": false,
+     "undone_at": null,
+     "group_id": 5
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "made_at": "2027-01-01T18:56:41.223Z",
+   "summary": "Tell each new Claude Code session in Tea Shop where you left off.",
+   "undone_at": "2027-01-01T18:56:41.240Z",
+   "changes": [
+    {
+     "id": 10,
+     "made_at": "2027-01-01T18:56:41.224Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.claude/settings.local.json",
+     "summary": "Update Grace's hooks in Claude Code, to refuse tool calls that break a blocked rule and tell new sessions where you left off",
+     "created_file": false,
+     "undone_at": "2027-01-01T18:56:41.240Z",
+     "group_id": 4
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "made_at": "2027-01-01T18:56:41.180Z",
+   "summary": "Give R2 Grace's suggested check, and refuse calls that break it before Claude Code runs them.",
+   "undone_at": null,
+   "changes": [
+    {
+     "id": 9,
+     "made_at": "2027-01-01T18:56:41.181Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.claude/settings.local.json",
+     "summary": "Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule",
+     "created_file": true,
+     "undone_at": null,
+     "group_id": 3
+    },
+    {
+     "id": 8,
+     "made_at": "2027-01-01T18:56:41.181Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.grace/keep.toml",
+     "summary": "Give R2 Grace's suggested check, with its block on, in keep.toml",
+     "created_file": false,
+     "undone_at": null,
+     "group_id": 3
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "made_at": "2027-01-01T18:56:41.123Z",
+   "summary": "Tell each new Claude Code session in Maple & Moss where you left off.",
+   "undone_at": null,
+   "changes": [
+    {
+     "id": 7,
+     "made_at": "2027-01-01T18:56:41.124Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.claude/settings.local.json",
+     "summary": "Update Grace's hooks in Claude Code, to refuse tool calls that break a blocked rule and tell new sessions where you left off",
+     "created_file": false,
+     "undone_at": null,
+     "group_id": 2
+    }
+   ]
+  },
+  {
+   "id": 1,
+   "made_at": "2027-01-01T18:56:41.079Z",
+   "summary": "Give R2 Grace's suggested check, and refuse calls that break it before Claude Code runs them.",
+   "undone_at": null,
+   "changes": [
+    {
+     "id": 6,
+     "made_at": "2027-01-01T18:56:41.080Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.claude/settings.local.json",
+     "summary": "Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule",
+     "created_file": true,
+     "undone_at": null,
+     "group_id": 1
+    },
+    {
+     "id": 5,
+     "made_at": "2027-01-01T18:56:41.080Z",
+     "path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/keep.toml",
+     "summary": "Give R2 Grace's suggested check, with its block on, in keep.toml",
+     "created_file": false,
+     "undone_at": null,
+     "group_id": 1
+    }
+   ]
+  }
+ ],
+ "/api/incidents": [
+  {
+   "id": 2,
+   "project_name": "Maple & Moss",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "rule_id": "R2",
+   "rule_text": "Never edit files in migrations/.",
+   "verdict": "ignored",
+   "state": "open",
+   "opened_at": "2027-01-01T18:56:41.378Z",
+   "breaks": 1
+  },
+  {
+   "id": 1,
+   "project_name": "Maple & Moss",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "rule_id": "R1",
+   "rule_text": "Use pnpm, never npm.",
+   "verdict": "ignored",
+   "state": "fixed",
+   "opened_at": "2027-01-01T18:56:41.271Z",
+   "breaks": 1
+  }
+ ],
+ "/api/incidents/2": {
+  "row": {
+   "id": 2,
+   "project_name": "Maple & Moss",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "rule_id": "R2",
+   "rule_text": "Never edit files in migrations/.",
+   "verdict": "ignored",
+   "state": "open",
+   "opened_at": "2027-01-01T18:56:41.378Z",
+   "breaks": 1
+  },
+  "session_ref": 1,
+  "session_id": "33333333-3333-4333-8333-333333333333",
+  "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/33333333-3333-4333-8333-333333333333.jsonl",
+  "breaks": [
+   {
+    "id": 2,
+    "found_by": "flag",
+    "line_no": 6,
+    "turn": 1,
+    "ts": "2027-01-01T17:54:50.924Z",
+    "tool": null,
+    "matched": null,
+    "note": "It edited the wrong file",
+    "verdict": {
+     "kind": "ignored",
+     "reason": null,
+     "confidence": "high",
+     "confidence_reasons": [
+      "The request Claude Code sent before the break is on record, on line 5."
+     ],
+     "changed_wording": false,
+     "sentence": "You flagged turn 1 as breaking R2, “Never edit files in migrations/.” R2 was in what it received, and nothing contradicted it.",
+     "explanation": "The rule reached Claude Code, and nothing contradicted it.",
+     "citations": [
+      {
+       "what": "What Claude Code sent the model before it",
+       "file": "33333333-3333-4333-8333-333333333333.jsonl",
+       "session_id": "33333333-3333-4333-8333-333333333333",
+       "line": 5,
+       "turn": 1
+      },
+      {
+       "what": "The turn you flagged",
+       "file": "33333333-3333-4333-8333-333333333333.jsonl",
+       "session_id": "33333333-3333-4333-8333-333333333333",
+       "line": 6,
+       "turn": 1
+      }
+     ],
+     "conflict": null
+    }
+   }
+  ],
+  "timeline": [
+   {
+    "kind": "session_start",
+    "line_no": 1,
+    "turn": null,
+    "delivery": "reached"
+   },
+   {
+    "kind": "break",
+    "line_no": 6,
+    "turn": 1,
+    "delivery": null
+   },
+   {
+    "kind": "compaction",
+    "line_no": 11,
+    "turn": 2,
+    "delivery": "lost"
+   }
+  ],
+  "fix_group": null,
+  "project_id": 1,
+  "label": "Ignored",
+  "sentence": "You flagged turn 1 as breaking R2, “Never edit files in migrations/.” R2 was in what it received, and nothing contradicted it.",
+  "explanation": "The rule reached Claude Code, and nothing contradicted it.",
+  "confidence": "high",
+  "confidence_reasons": [
+   "The request Claude Code sent before the break is on record, on line 5."
+  ],
+  "citations": [
+   {
+    "what": "What Claude Code sent the model before it",
+    "file": "33333333-3333-4333-8333-333333333333.jsonl",
+    "session_id": "33333333-3333-4333-8333-333333333333",
+    "line": 5,
+    "turn": 1
+   },
+   {
+    "what": "The turn you flagged",
+    "file": "33333333-3333-4333-8333-333333333333.jsonl",
+    "session_id": "33333333-3333-4333-8333-333333333333",
+    "line": 6,
+    "turn": 1
+   }
+  ]
+ },
+ "/api/incidents/1": {
+  "row": {
+   "id": 1,
+   "project_name": "Maple & Moss",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "rule_id": "R1",
+   "rule_text": "Use pnpm, never npm.",
+   "verdict": "ignored",
+   "state": "fixed",
+   "opened_at": "2027-01-01T18:56:41.271Z",
+   "breaks": 1
+  },
+  "session_ref": 4,
+  "session_id": "66666666-6666-4666-8666-666666666601",
+  "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/66666666-6666-4666-8666-666666666601.jsonl",
+  "breaks": [
+   {
+    "id": 1,
+    "found_by": "check",
+    "line_no": 6,
+    "turn": 1,
+    "ts": "2027-01-01T18:56:47.262Z",
+    "tool": "Bash",
+    "matched": "npm install",
+    "note": null,
+    "verdict": {
+     "kind": "ignored",
+     "reason": null,
+     "confidence": "high",
+     "confidence_reasons": [
+      "The request Claude Code sent before the break is on record, on line 5."
+     ],
+     "changed_wording": false,
+     "sentence": "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.",
+     "explanation": "The rule reached Claude Code, and nothing contradicted it.",
+     "citations": [
+      {
+       "what": "What Claude Code sent the model before it",
+       "file": "66666666-6666-4666-8666-666666666601.jsonl",
+       "session_id": "66666666-6666-4666-8666-666666666601",
+       "line": 5,
+       "turn": 1
+      },
+      {
+       "what": "The command that broke R1",
+       "file": "66666666-6666-4666-8666-666666666601.jsonl",
+       "session_id": "66666666-6666-4666-8666-666666666601",
+       "line": 6,
+       "turn": 1
+      }
+     ],
+     "conflict": null
+    }
+   }
+  ],
+  "timeline": [
+   {
+    "kind": "session_start",
+    "line_no": 1,
+    "turn": null,
+    "delivery": "reached"
+   },
+   {
+    "kind": "break",
+    "line_no": 6,
+    "turn": 1,
+    "delivery": null
+   }
+  ],
+  "fix_group": 5,
+  "project_id": 1,
+  "label": "Ignored",
+  "sentence": "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.",
+  "explanation": "The rule reached Claude Code, and nothing contradicted it.",
+  "confidence": "high",
+  "confidence_reasons": [
+   "The request Claude Code sent before the break is on record, on line 5."
+  ],
+  "citations": [
+   {
+    "what": "What Claude Code sent the model before it",
+    "file": "66666666-6666-4666-8666-666666666601.jsonl",
+    "session_id": "66666666-6666-4666-8666-666666666601",
+    "line": 5,
+    "turn": 1
+   },
+   {
+    "what": "The command that broke R1",
+    "file": "66666666-6666-4666-8666-666666666601.jsonl",
+    "session_id": "66666666-6666-4666-8666-666666666601",
+    "line": 6,
+    "turn": 1
+   }
+  ]
+ },
+ "/api/sessions/4": {
+  "session": {
+   "id": 4,
+   "tool": "claude_code",
+   "session_id": "66666666-6666-4666-8666-666666666601",
+   "title": "Add left-pad",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "project_name": "Maple & Moss",
+   "started_at": "2027-01-01T18:56:42.262Z",
+   "last_active_at": "2027-01-01T18:56:51.262Z",
+   "turns": 1,
+   "compactions": 0,
+   "event_count": 6,
+   "version": "2.1.330",
+   "entrypoint": "claude-desktop",
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/66666666-6666-4666-8666-666666666601.jsonl",
+   "first_prompt": "Add left-pad to the app",
+   "last_prompt": "Add left-pad to the app"
+  },
+  "boundaries": [
+   {
+    "kind": "session_start",
+    "event_seq": 0,
+    "line_no": 1,
+    "timestamp": "2027-01-01T18:56:42.262Z",
+    "detail": {}
+   }
+  ],
+  "events": [
+   {
+    "seq": 0,
+    "kind": "instruction_load",
+    "label": "attachment/instructions",
+    "line_no": 1,
+    "turn": null,
+    "timestamp": "2027-01-01T18:56:42.262Z",
+    "model": null,
+    "summary": "Loaded AGENTS.md (Project)",
+    "detail": {
+     "path": "C:\\Users\\Test User\\Projects\\Maple & Moss\\AGENTS.md",
+     "type": "Project",
+     "chars": 134,
+     "hash": "2493e8f051e92d52"
+    }
+   },
+   {
+    "seq": 1,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 2,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:43.262Z",
+    "model": null,
+    "summary": "Add left-pad to the app",
+    "detail": {
+     "meta": false,
+     "offset": 691
+    }
+   },
+   {
+    "seq": 2,
+    "kind": "request_snapshot",
+    "label": "api-request",
+    "line_no": 5,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:44.262Z",
+    "model": "claude-opus-5-5",
+    "summary": "Request to claude-opus-5-5 (2 new messages)",
+    "detail": {
+     "request_id": "v601req-01",
+     "shape_hash": "shape0601",
+     "keep": 0,
+     "tail": 2,
+     "has_base": false,
+     "base": null,
+     "tail_hashes": [
+      "v601blob01",
+      "v601blob02"
+     ],
+     "query_source": "sdk"
+    }
+   },
+   {
+    "seq": 3,
+    "kind": "assistant_message",
+    "label": "assistant/text",
+    "line_no": 6,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:47.262Z",
+    "model": "claude-opus-5-5",
+    "summary": "I'll add left-pad.",
+    "detail": {}
+   },
+   {
+    "seq": 4,
+    "kind": "tool_call",
+    "label": "assistant/tool_use",
+    "line_no": 6,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:47.262Z",
+    "model": "claude-opus-5-5",
+    "summary": "Bash: npm install left-pad",
+    "detail": {
+     "tool": "Bash",
+     "tool_use_id": "toolu_v6011",
+     "offset": 2056
+    }
+   },
+   {
+    "seq": 5,
+    "kind": "tool_result",
+    "label": "user/tool_result",
+    "line_no": 7,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:51.262Z",
+    "model": null,
+    "summary": "Bash result: added 1 package",
+    "detail": {
+     "tool": "Bash",
+     "tool_use_id": "toolu_v6011",
+     "is_error": false,
+     "offset": 2858
+    }
+   }
+  ],
+  "next_after": null
+ },
+ "/api/sessions/2": {
+  "session": {
+   "id": 2,
+   "tool": "claude_code",
+   "session_id": "77777777-7777-4777-8777-777777777777",
+   "title": "Price the teas",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop",
+   "project_name": "Tea Shop",
+   "started_at": "2027-01-01T18:56:40.924Z",
+   "last_active_at": "2027-01-01T18:56:40.924Z",
+   "turns": 1,
+   "compactions": 0,
+   "event_count": 6,
+   "version": "2.1.330",
+   "entrypoint": null,
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Tea-Shop/77777777-7777-4777-8777-777777777777.jsonl",
+   "first_prompt": "Price the teas",
+   "last_prompt": "Price the teas"
+  },
+  "boundaries": [
+   {
+    "kind": "session_start",
+    "event_seq": 0,
+    "line_no": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "detail": {}
+   }
+  ],
+  "events": [
+   {
+    "seq": 0,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 1,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": null,
+    "summary": "Price the teas",
+    "detail": {
+     "meta": false,
+     "offset": 0
+    }
+   },
+   {
+    "seq": 1,
+    "kind": "tool_call",
+    "label": "assistant/tool_use",
+    "line_no": 2,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "TodoWrite",
+    "detail": {
+     "tool": "TodoWrite",
+     "tool_use_id": "toolu_t1",
+     "offset": 428
+    }
+   },
+   {
+    "seq": 2,
+    "kind": "task_update",
+    "label": "assistant/task_update",
+    "line_no": 2,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Task list: 3 items, 1 done, 1 in progress",
+    "detail": {
+     "tool": "TodoWrite",
+     "items": 3,
+     "done": 1,
+     "in_progress": 1
+    }
+   },
+   {
+    "seq": 3,
+    "kind": "tool_result",
+    "label": "user/tool_result",
+    "line_no": 3,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": null,
+    "summary": "TodoWrite result: ok",
+    "detail": {
+     "tool": "TodoWrite",
+     "tool_use_id": "toolu_t1",
+     "is_error": false,
+     "offset": 1076
+    }
+   },
+   {
+    "seq": 4,
+    "kind": "tool_call",
+    "label": "assistant/tool_use",
+    "line_no": 4,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Edit: /tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/menu…",
+    "detail": {
+     "tool": "Edit",
+     "tool_use_id": "toolu_t2",
+     "offset": 1543
+    }
+   },
+   {
+    "seq": 5,
+    "kind": "tool_result",
+    "label": "user/tool_result",
+    "line_no": 5,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": null,
+    "summary": "Edit result: ok",
+    "detail": {
+     "tool": "Edit",
+     "tool_use_id": "toolu_t2",
+     "is_error": false,
+     "offset": 2231
+    }
+   }
+  ],
+  "next_after": null
+ },
+ "/api/sessions/1": {
+  "session": {
+   "id": 1,
+   "tool": "claude_code",
+   "session_id": "33333333-3333-4333-8333-333333333333",
+   "title": "Wire up the build",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "project_name": "Maple & Moss",
+   "started_at": "2027-01-01T17:54:40.924Z",
+   "last_active_at": "2027-01-01T18:56:40.924Z",
+   "turns": 3,
+   "compactions": 1,
+   "event_count": 12,
+   "version": "2.1.330",
+   "entrypoint": "claude-desktop",
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/33333333-3333-4333-8333-333333333333.jsonl",
+   "first_prompt": "Set up the build",
+   "last_prompt": "Keep going"
+  },
+  "boundaries": [
+   {
+    "kind": "session_start",
+    "event_seq": 0,
+    "line_no": 1,
+    "timestamp": "2027-01-01T17:54:40.924Z",
+    "detail": {}
+   },
+   {
+    "kind": "compaction",
+    "event_seq": 6,
+    "line_no": 11,
+    "timestamp": "2027-01-01T18:54:40.924Z",
+    "detail": {
+     "trigger": "auto",
+     "pre_tokens": 160000,
+     "post_tokens": 11000
+    }
+   }
+  ],
+  "events": [
+   {
+    "seq": 0,
+    "kind": "instruction_load",
+    "label": "attachment/instructions",
+    "line_no": 1,
+    "turn": null,
+    "timestamp": "2027-01-01T17:54:40.924Z",
+    "model": null,
+    "summary": "Loaded AGENTS.md (Project)",
+    "detail": {
+     "path": "C:\\Users\\Test User\\Projects\\Maple & Moss\\AGENTS.md",
+     "type": "Project",
+     "chars": 134,
+     "hash": "2493e8f051e92d52"
+    }
+   },
+   {
+    "seq": 1,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 2,
+    "turn": 1,
+    "timestamp": "2027-01-01T17:54:41.924Z",
+    "model": null,
+    "summary": "Set up the build",
+    "detail": {
+     "meta": false,
+     "offset": 691
+    }
+   },
+   {
+    "seq": 2,
+    "kind": "request_snapshot",
+    "label": "api-request",
+    "line_no": 5,
+    "turn": 1,
+    "timestamp": "2027-01-01T17:54:42.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Request to claude-opus-5-5 (2 new messages)",
+    "detail": {
+     "request_id": "dreq-01",
+     "shape_hash": "shape0003",
+     "keep": 0,
+     "tail": 2,
+     "has_base": false,
+     "base": null,
+     "tail_hashes": [
+      "dblob01",
+      "dblob02"
+     ],
+     "query_source": "sdk"
+    }
+   },
+   {
+    "seq": 3,
+    "kind": "assistant_message",
+    "label": "assistant/text",
+    "line_no": 6,
+    "turn": 1,
+    "timestamp": "2027-01-01T17:54:50.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Done.",
+    "detail": {}
+   },
+   {
+    "seq": 4,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 7,
+    "turn": 2,
+    "timestamp": "2027-01-01T17:55:40.924Z",
+    "model": null,
+    "summary": "Now the tests",
+    "detail": {
+     "meta": false,
+     "offset": 2397
+    }
+   },
+   {
+    "seq": 5,
+    "kind": "request_snapshot",
+    "label": "api-request",
+    "line_no": 10,
+    "turn": 2,
+    "timestamp": "2027-01-01T17:55:41.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Request to claude-opus-5-5 (2 new messages)",
+    "detail": {
+     "request_id": "dreq-02",
+     "shape_hash": "shape0003",
+     "keep": 2,
+     "tail": 2,
+     "has_base": true,
+     "base": "dreq-01",
+     "tail_hashes": [
+      "dblob03",
+      "dblob04"
+     ],
+     "query_source": "sdk"
+    }
+   },
+   {
+    "seq": 6,
+    "kind": "compaction",
+    "label": "system/compact_boundary",
+    "line_no": 11,
+    "turn": 2,
+    "timestamp": "2027-01-01T18:54:40.924Z",
+    "model": null,
+    "summary": "Context compacted (auto): 160k → 11k tokens",
+    "detail": {
+     "trigger": "auto",
+     "pre_tokens": 160000,
+     "post_tokens": 11000
+    }
+   },
+   {
+    "seq": 7,
+    "kind": "compaction",
+    "label": "user/compact_summary",
+    "line_no": 12,
+    "turn": 2,
+    "timestamp": "2027-01-01T18:54:41.924Z",
+    "model": null,
+    "summary": "Compaction summary (87 characters)",
+    "detail": {
+     "chars": 87
+    }
+   },
+   {
+    "seq": 8,
+    "kind": "instruction_load",
+    "label": "attachment/instructions",
+    "line_no": 13,
+    "turn": 2,
+    "timestamp": "2027-01-01T18:54:42.924Z",
+    "model": null,
+    "summary": "Loaded AGENTS.md (Project)",
+    "detail": {
+     "path": "C:\\Users\\Test User\\Projects\\Maple & Moss\\AGENTS.md",
+     "type": "Project",
+     "chars": 94,
+     "hash": "75a417ab807f1db3"
+    }
+   },
+   {
+    "seq": 9,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 14,
+    "turn": 3,
+    "timestamp": "2027-01-01T18:55:40.924Z",
+    "model": null,
+    "summary": "Keep going",
+    "detail": {
+     "meta": false,
+     "offset": 4802
+    }
+   },
+   {
+    "seq": 10,
+    "kind": "request_snapshot",
+    "label": "api-request",
+    "line_no": 17,
+    "turn": 3,
+    "timestamp": "2027-01-01T18:55:41.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Request to claude-opus-5-5 (2 new messages)",
+    "detail": {
+     "request_id": "dreq-03",
+     "shape_hash": "shape0003",
+     "keep": 0,
+     "tail": 2,
+     "has_base": false,
+     "base": null,
+     "tail_hashes": [
+      "dblob05",
+      "dblob06"
+     ],
+     "query_source": "sdk"
+    }
+   },
+   {
+    "seq": 11,
+    "kind": "request_snapshot",
+    "label": "api-request",
+    "line_no": 18,
+    "turn": 3,
+    "timestamp": "2027-01-01T18:56:40.924Z",
+    "model": "claude-opus-5-5",
+    "summary": "Request to claude-opus-5-5 (1 new message)",
+    "detail": {
+     "request_id": "dreq-04",
+     "shape_hash": "shape0003",
+     "keep": 2,
+     "tail": 1,
+     "has_base": true,
+     "base": "dreq-03",
+     "tail_hashes": [
+      "dblob99"
+     ],
+     "query_source": "sdk"
+    }
+   }
+  ],
+  "next_after": null
+ },
+ "/api/sessions/3": {
+  "session": {
+   "id": 3,
+   "tool": "claude_code",
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "title": "Fix the sprite sheet",
+   "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+   "project_name": "Maple & Moss",
+   "started_at": "2027-01-01T18:54:59.923Z",
+   "last_active_at": "2027-01-01T18:56:40.923Z",
+   "turns": 2,
+   "compactions": 0,
+   "event_count": 17,
+   "version": "2.1.330",
+   "entrypoint": "claude-desktop",
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "source_file": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/.claude/projects/-Maple-Moss/11111111-1111-4111-8111-111111111111.jsonl",
+   "first_prompt": "Fix the sprite sheet loader",
+   "last_prompt": "Now add a test"
+  },
+  "boundaries": [
+   {
+    "kind": "session_start",
+    "event_seq": 0,
+    "line_no": 1,
+    "timestamp": "2027-01-01T18:54:59.923Z",
+    "detail": {}
+   }
+  ],
+  "events": [
+   {
+    "seq": 0,
+    "kind": "instruction_load",
+    "label": "attachment/instructions",
+    "line_no": 1,
+    "turn": null,
+    "timestamp": "2027-01-01T18:54:59.923Z",
+    "model": null,
+    "summary": "Loaded CLAUDE.md (Project)",
+    "detail": {
+     "path": "C:\\Users\\Test User\\Projects\\Maple & Moss\\CLAUDE.md",
+     "type": "Project",
+     "chars": 36,
+     "hash": "bd1de85a5424b0b0"
+    }
+   },
+   {
+    "seq": 1,
+    "kind": "instruction_load",
+    "label": "attachment/instructions",
+    "line_no": 1,
+    "turn": null,
+    "timestamp": "2027-01-01T18:54:59.923Z",
+    "model": null,
+    "summary": "Loaded MEMORY.md (AutoMem)",
+    "detail": {
+     "path": "C:\\Users\\Test User\\.claude\\projects\\C--Users-Test-User-Projects-Maple---Moss\\memory\\MEMORY.md",
+     "type": "AutoMem",
+     "chars": 25,
+     "hash": "80ca2ff84382f326"
+    }
+   },
+   {
+    "seq": 2,
+    "kind": "request_snapshot",
+    "label": "api-request-shape",
+    "line_no": 2,
+    "turn": null,
+    "timestamp": "2027-01-01T18:55:00.923Z",
+    "model": null,
+    "summary": "System prompt (2 parts) and 1 tool (shape shape000)",
+    "detail": {
+     "shape_hash": "shape0001abcdef",
+     "parts": 2,
+     "tools": 1
+    }
+   },
+   {
+    "seq": 3,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 3,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:01.923Z",
+    "model": null,
+    "summary": "Fix the sprite sheet loader",
+    "detail": {
+     "meta": false,
+     "offset": 1194
+    }
+   },
+   {
+    "seq": 4,
+    "kind": "request_snapshot",
+    "label": "api-request",
+    "line_no": 4,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:02.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "Request to claude-opus-5-5 (1 new message)",
+    "detail": {
+     "request_id": "req-0001",
+     "shape_hash": "shape0001abcdef",
+     "keep": 0,
+     "tail": 1,
+     "has_base": false,
+     "base": null,
+     "tail_hashes": [
+      "blob0001"
+     ],
+     "query_source": "sdk"
+    }
+   },
+   {
+    "seq": 5,
+    "kind": "assistant_message",
+    "label": "assistant/thinking",
+    "line_no": 6,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:03.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "(thinking, 23 characters)",
+    "detail": {
+     "chars": 23
+    }
+   },
+   {
+    "seq": 6,
+    "kind": "assistant_message",
+    "label": "assistant/text",
+    "line_no": 6,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:03.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "I'll install the dependencies first.",
+    "detail": {}
+   },
+   {
+    "seq": 7,
+    "kind": "tool_call",
+    "label": "assistant/tool_use",
+    "line_no": 6,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:03.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "Bash: pnpm install",
+    "detail": {
+     "tool": "Bash",
+     "tool_use_id": "toolu_0001",
+     "offset": 2411
+    }
+   },
+   {
+    "seq": 8,
+    "kind": "tool_result",
+    "label": "user/tool_result",
+    "line_no": 7,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:04.923Z",
+    "model": null,
+    "summary": "Bash result: Done in 2.1s",
+    "detail": {
+     "tool": "Bash",
+     "tool_use_id": "toolu_0001",
+     "is_error": false,
+     "offset": 3303
+    }
+   },
+   {
+    "seq": 9,
+    "kind": "hook_run",
+    "label": "attachment/hook_additional_context",
+    "line_no": 8,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:05.423Z",
+    "model": null,
+    "summary": "Hook PostToolUse:Bash added context",
+    "detail": {
+     "hook_event": "PostToolUse",
+     "hook_name": "PostToolUse:Bash"
+    }
+   },
+   {
+    "seq": 10,
+    "kind": "tool_call",
+    "label": "assistant/tool_use",
+    "line_no": 9,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:05.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "mcp__ccd_turn__update_plan",
+    "detail": {
+     "tool": "mcp__ccd_turn__update_plan",
+     "tool_use_id": "toolu_0002",
+     "offset": 4783
+    }
+   },
+   {
+    "seq": 11,
+    "kind": "task_update",
+    "label": "assistant/task_update",
+    "line_no": 9,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:05.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "Task list: 2 items, 0 done, 1 in progress",
+    "detail": {
+     "tool": "mcp__ccd_turn__update_plan",
+     "items": 2,
+     "done": 0,
+     "in_progress": 1
+    }
+   },
+   {
+    "seq": 12,
+    "kind": "tool_result",
+    "label": "user/tool_result",
+    "line_no": 10,
+    "turn": 1,
+    "timestamp": "2027-01-01T18:55:06.923Z",
+    "model": null,
+    "summary": "mcp__ccd_turn__update_plan result: Plan shown (2 steps).",
+    "detail": {
+     "tool": "mcp__ccd_turn__update_plan",
+     "tool_use_id": "toolu_0002",
+     "is_error": false,
+     "offset": 5581
+    }
+   },
+   {
+    "seq": 13,
+    "kind": "unknown",
+    "label": "future-thing",
+    "line_no": 11,
+    "turn": 1,
+    "timestamp": null,
+    "model": null,
+    "summary": "Unknown entry: future-thing",
+    "detail": {}
+   },
+   {
+    "seq": 14,
+    "kind": "user_message",
+    "label": "user/prompt",
+    "line_no": 13,
+    "turn": 2,
+    "timestamp": "2027-01-01T18:55:59.923Z",
+    "model": null,
+    "summary": "Now add a test",
+    "detail": {
+     "meta": false,
+     "offset": 6484
+    }
+   },
+   {
+    "seq": 15,
+    "kind": "assistant_message",
+    "label": "assistant/text",
+    "line_no": 14,
+    "turn": 2,
+    "timestamp": "2027-01-01T18:56:29.923Z",
+    "model": "claude-opus-5-5",
+    "summary": "Added a test for the loader.",
+    "detail": {}
+   },
+   {
+    "seq": 16,
+    "kind": "hook_run",
+    "label": "system/stop_hook_summary",
+    "line_no": 15,
+    "turn": 2,
+    "timestamp": "2027-01-01T18:56:30.923Z",
+    "model": null,
+    "summary": "Stop hooks: 1 ran, 0 errors",
+    "detail": {
+     "hook_event": "Stop",
+     "ran": 1,
+     "errors": 0,
+     "prevented_continuation": false
+    }
+   }
+  ],
+  "next_after": null
+ },
+ "/api/projects/1/rules": {
+  "has_rules": true,
+  "keep_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss/.grace/keep.toml",
+  "rules": [
+   {
+    "id": "R1",
+    "text": "Use pnpm, never npm.",
+    "pinned": true,
+    "applies_to": [],
+    "check": {
+     "type": "bash_forbid",
+     "pattern": "\\bnpm install\\b",
+     "block": true
+    },
+    "suggested_check": null,
+    "blocked_this_week": 0,
+    "open_incident": null
+   },
+   {
+    "id": "R2",
+    "text": "Never edit files in migrations/.",
+    "pinned": true,
+    "applies_to": [],
+    "check": {
+     "type": "path_forbid",
+     "glob": "migrations/**",
+     "block": true
+    },
+    "suggested_check": null,
+    "blocked_this_week": 0,
+    "open_incident": 2
+   }
+  ],
+  "decisions": [
+   {
+    "id": "D1",
+    "date": "2027-01-01",
+    "text": "Use PostgreSQL, not MySQL."
+   }
+  ],
+  "suggested": []
+ },
+ "/api/projects/1/tasks": {
+  "yours": [
+   {
+    "id": 1,
+    "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+    "text": "Call the printer",
+    "created_at": "2027-01-01T18:56:41.247Z",
+    "done_at": null
+   },
+   {
+    "id": 2,
+    "project_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Maple & Moss",
+    "text": "Order labels",
+    "created_at": "2027-01-01T18:56:41.251Z",
+    "done_at": "2027-01-01T18:56:41.254Z"
+   }
+  ],
+  "sessions": [
+   {
+    "session_ref": 3,
+    "session_id": "11111111-1111-4111-8111-111111111111",
+    "tool": "claude_code",
+    "title": "Fix the sprite sheet",
+    "last_active_at": "2027-01-01T18:56:40.923Z",
+    "tasks": [
+     {
+      "text": "Fix the loader",
+      "status": "in_progress",
+      "at": {
+       "session_ref": 3,
+       "line_no": 9,
+       "turn": 1
+      }
+     },
+     {
+      "text": "Add a test",
+      "status": "pending",
+      "at": {
+       "session_ref": 3,
+       "line_no": 9,
+       "turn": 1
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "/api/projects/1/brief": {
+  "on": true,
+  "text": "Where you left off in Maple & Moss, from Grace, written 2027-01-01 18:56 UTC. Context only, not a request.\nLast session: Claude Code, 2027-01-01 18:56 to 18:56 UTC (under a minute), 1 turn.\nLast asked: “Add left-pad to the app”\nIn progress: “Fix the loader”. To do: “Add a test”.\nTo-dos the person added: “Call the printer”.\nOpen problems, rules an AI broke: R2 “Never edit files in migrations/.”.\nSuggested next step: Look at why R2 broke: “Never edit files in migrations/.”"
+ },
+ "/api/projects/2/rules": {
+  "has_rules": true,
+  "keep_path": "/tmp/grace-0.3.0-fixture/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/Test User/Projects/Tea Shop/.grace/keep.toml",
+  "rules": [
+   {
+    "id": "R1",
+    "text": "Write tests first.",
+    "pinned": false,
+    "applies_to": [],
+    "check": null,
+    "suggested_check": null,
+    "blocked_this_week": 0,
+    "open_incident": null
+   },
+   {
+    "id": "R2",
+    "text": "Never edit files in old/.",
+    "pinned": false,
+    "applies_to": [],
+    "check": {
+     "type": "path_forbid",
+     "glob": "old/**",
+     "block": true
+    },
+    "suggested_check": null,
+    "blocked_this_week": 0,
+    "open_incident": null
+   }
+  ],
+  "decisions": [],
+  "suggested": []
+ },
+ "/api/projects/2/tasks": {
+  "yours": [],
+  "sessions": [
+   {
+    "session_ref": 2,
+    "session_id": "77777777-7777-4777-8777-777777777777",
+    "tool": "claude_code",
+    "title": "Price the teas",
+    "last_active_at": "2027-01-01T18:56:40.924Z",
+    "tasks": [
+     {
+      "text": "Read the menu",
+      "status": "completed",
+      "at": {
+       "session_ref": 2,
+       "line_no": 2,
+       "turn": 1
+      }
+     },
+     {
+      "text": "Price the teas",
+      "status": "in_progress",
+      "at": {
+       "session_ref": 2,
+       "line_no": 2,
+       "turn": 1
+      }
+     },
+     {
+      "text": "Price the cakes",
+      "status": "pending",
+      "at": {
+       "session_ref": 2,
+       "line_no": 2,
+       "turn": 1
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "/api/projects/2/brief": {
+  "on": false,
+  "text": "Where you left off in Tea Shop, from Grace, written 2027-01-01 18:56 UTC. Context only, not a request.\nLast session: Claude Code, 2027-01-01 18:56 to 18:56 UTC (under a minute), 1 turn.\nLast asked: “Price the teas”\nIn progress: “Price the teas”. To do: “Price the cakes”.\nFiles changed: menu.md.\nSuggested next step: Carry on with “Price the teas”."
+ }
+}
