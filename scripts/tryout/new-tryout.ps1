@@ -94,6 +94,14 @@ $practice = Join-Path $root 'Practice'
 $real = Join-Path $root 'Real'
 foreach ($part in $practice, $real) { New-Item -ItemType Directory -Path (Join-Path $part 'Grace data') -Force | Out-Null }
 
+# Where Grace's hooks look for her program. In the real part, her app puts it
+# there herself, as she does for everyone.
+if ($programs) {
+    $bin = Join-Path (Join-Path $practice 'Grace data') 'bin'
+    New-Item -ItemType Directory -Path $bin | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Grace 'grace.exe') -Destination $bin
+}
+
 $person = Join-Path $practice 'Made-up person'
 $claude = Join-Path $person '.claude'
 $made = Join-Path $practice 'Projects'
