@@ -14,11 +14,11 @@ use crate::fingerprint::fnv1a64;
 use crate::keep::Keep;
 use crate::quick_check::{self as quick, Asker, Outcome, Plan, QUESTIONS, Reply, Way};
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
-use crate::{ToolId, process, timefmt};
+use crate::{ToolId, files, memory_check, process, timefmt};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use toml_edit::DocumentMut;
 
 /// How long an AI gets to answer.
 const LIMIT: Duration = Duration::from_secs(3 * 60);
@@ -437,6 +438,8 @@ pub struct Program {
     path: PathBuf,
     args: Vec<String>,
     folder: PathBuf,
+    /// The person's own folder of settings for it.
+    own: PathBuf,
     /// How long it gets to answer. Then it's stopped.
     pub limit: Duration,
     pub stop: Stop,
@@ -457,6 +460,11 @@ pub fn program(
     if !folder.is_dir() {
         bail!("{} isn't on this computer any more.", folder.display());
     }
+    let own = match ai {
+        ToolId::Codex => &env.codex_home,
+        _ => &env.claude_home,
+    };
+    check_settings(ai, folder, own)?;
     let path = env.find_executable(name).ok_or_else(|| {
         let app = ai.display_name();
         anyhow!(
@@ -489,13 +497,120 @@ pub fn program(
         path,
         args: args.into_iter().map(String::from).collect(),
         folder: folder.to_path_buf(),
+        own: own.clone(),
         limit: LIMIT,
         stop: Stop::default(),
     })
 }
 
+/// What a project may set for Claude Code without the Quick check minding. It
+/// can't send the person's login anywhere or start a program: the check turns
+/// hooks, tools and MCP servers off.
+const HARMLESS_IN_CLAUDE_CODE: [&str; 21] = [
+    "$schema",
+    "alwaysThinkingEnabled",
+    "attribution",
+    "autoMemoryDirectory",
+    "autoMemoryEnabled",
+    "cleanupPeriodDays",
+    "companyAnnouncements",
+    "disableAllHooks",
+    "disabledMcpjsonServers",
+    "effortLevel",
+    "enableAllProjectMcpServers",
+    "enabledMcpjsonServers",
+    "hooks",
+    "includeCoAuthoredBy",
+    "language",
+    "model",
+    "outputStyle",
+    "permissions",
+    "plansDirectory",
+    "respectGitignore",
+    "spinnerTipsEnabled",
+];
+/// The same for Codex, which gets no hooks either.
+const HARMLESS_IN_CODEX: [&str; 17] = [
+    "approval_policy",
+    "file_opener",
+    "hide_agent_reasoning",
+    "history",
+    "hooks",
+    "model",
+    "model_reasoning_effort",
+    "model_reasoning_summary",
+    "model_verbosity",
+    "personality",
+    "project_doc_fallback_filenames",
+    "project_doc_max_bytes",
+    "project_root_markers",
+    "sandbox_mode",
+    "sandbox_workspace_write",
+    "show_raw_agent_reasoning",
+    "web_search",
+];
+
+/// Refuses when the project's own settings for the AI could send the person's
+/// login to another address, or start a program. Claude Code's command applies
+/// them without a question, and Codex's in a project that's trusted, so Grace
+/// lets through only what she knows.
+/// `own` has the person's own settings, which are theirs to choose.
+fn check_settings(ai: ToolId, folder: &Path, own: &Path) -> Result<()> {
+    let (names, harmless): (&[&str], &[&str]) = match ai {
+        ToolId::Codex => (&[".codex/config.toml"], &HARMLESS_IN_CODEX),
+        _ => (
+            &[".claude/settings.json", ".claude/settings.local.json"],
+            &HARMLESS_IN_CLAUDE_CODE,
+        ),
+    };
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let (folder, own) = (real(folder), real(own));
+    let top = files::repository(&folder);
+    let mut folders: Vec<&Path> = folder
+        .ancestors()
+        .take_while(|above| above.starts_with(top))
+        .collect();
+    // A worktree shares some settings with the repository it belongs to.
+    let main = memory_check::repository(&folder);
+    folders.push(&main);
+    let app = ai.display_name();
+    let files = folders
+        .iter()
+        .flat_map(|folder| names.iter().map(|name| (*name, folder.join(name))));
+    for (name, path) in files {
+        if path.parent().map(real).as_ref() == Some(&own) {
+            continue;
+        }
+        let keys = files::text(&path).ok().and_then(|text| match text {
+            None => Some(Vec::new()),
+            Some(text) if ai == ToolId::Codex => {
+                let set = text.parse::<DocumentMut>().ok()?;
+                Some(set.iter().map(|(key, _)| key.to_string()).collect())
+            }
+            Some(text) if text.trim().is_empty() => Some(Vec::new()),
+            Some(text) => {
+                let set: Map<String, Value> = serde_json::from_str(&text).ok()?;
+                Some(set.keys().cloned().collect())
+            }
+        });
+        let Some(keys) = keys else {
+            bail!(
+                "Grace couldn't read {name}, this project's own settings for {app}, so she asked nothing. Fix that file, then try again."
+            );
+        };
+        if let Some(key) = keys.iter().find(|key| !harmless.contains(&key.as_str())) {
+            bail!(
+                "This project sets `{key}` for {app}, in {name}. That could send your login somewhere else or start a program, so Grace asked nothing. Take it out of that file to use the Quick check here."
+            );
+        }
+    }
+    Ok(())
+}
+
 impl Asker for Program {
     fn ask(&mut self, prompt: &str) -> Result<Reply> {
+        // They can have changed since the person looked.
+        check_settings(self.ai, &self.folder, &self.own)?;
         let mut child = process::command(&self.path)
             .args(&self.args)
             .current_dir(&self.folder)

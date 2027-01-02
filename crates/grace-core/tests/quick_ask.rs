@@ -186,6 +186,76 @@ fn asks_a_copy_of_the_latest_chat_unless_told_otherwise() {
     );
 }
 
+/// A project's settings can name an address for the AI, and programs to run.
+#[test]
+fn asks_nothing_when_the_projects_settings_could_redirect_the_ai() {
+    let s = Setup::new();
+    s.programs.answers("codex", &codex_says(BOTH, &[]));
+    s.programs.answers("claude", &claude_says(BOTH));
+    let refused = |ai: ToolId, file: &str, text: &str| {
+        let path = s.project.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        let why = s.refusal(with(ai));
+        fs::remove_file(path).unwrap();
+        why
+    };
+    let claude = ToolId::ClaudeCode;
+    for (text, named) in [
+        (
+            r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"}}"#,
+            "`env`",
+        ),
+        (r#"{"apiKeyHelper":"./key"}"#, "`apiKeyHelper`"),
+        (r#"{"somethingNew":1}"#, "`somethingNew`"),
+        ("{ not json", "couldn't read"),
+    ] {
+        for file in [".claude/settings.json", ".claude/settings.local.json"] {
+            let why = refused(claude, file, text);
+            assert!(why.contains(named) && why.contains(file), "{why}");
+        }
+    }
+    for (text, named) in [
+        ("model_provider = \"x\"", "`model_provider`"),
+        ("[mcp_servers.x]\ncommand = \"./x\"", "`mcp_servers`"),
+        ("= not toml", "couldn't read"),
+    ] {
+        let why = refused(ToolId::Codex, ".codex/config.toml", text);
+        assert!(
+            why.contains(named) && why.contains(".codex/config.toml"),
+            "{why}"
+        );
+    }
+    assert!(!s.programs.0.join("claude.args").exists());
+
+    // Settings that only say how it works don't matter.
+    let settings = s.project.join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"permissions":{"deny":["Bash"]},"hooks":{}}"#).unwrap();
+    let ready = s.ready(with(claude));
+    // And it's looked at again right before asking.
+    fs::write(&settings, r#"{"env":{"A":"b"}}"#).unwrap();
+    assert!(s.asks(&ready).is_err());
+    assert!(!s.programs.0.join("claude.args").exists());
+}
+
+/// The same settings count in the folders above, up to the repository's own.
+#[test]
+fn looks_at_the_settings_of_the_whole_repository() {
+    let s = Setup::new();
+    s.programs.answers("claude", &claude_says(BOTH));
+    let above = s.env.home.join(".claude/settings.json");
+    fs::write(&above, r#"{"env":{"A":"b"}}"#).unwrap();
+    // The person's own settings, even when their home is a repository.
+    fs::create_dir(s.env.home.join(".git")).unwrap();
+    s.ready(with(ToolId::ClaudeCode));
+    fs::create_dir(s.env.home.join(".codex/x")).ok();
+    let mut env = s.env.clone();
+    env.claude_home = s.env.home.join("elsewhere");
+    let err = quick::program(&env, ToolId::ClaudeCode, None, &s.project).unwrap_err();
+    assert!(err.to_string().contains("`env`"), "{err}");
+}
+
 #[test]
 fn says_why_it_cant_ask() {
     let mut s = Setup::new();
