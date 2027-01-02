@@ -286,7 +286,7 @@ Verify each on a real machine before coding its adapter: formats change between 
 
 **Ollama**
 - Local API at `http://localhost:11434`, plus an OpenAI-compatible `/v1` API.
-- The default context window depends on VRAM (4,096 tokens below ~23 GiB). In a chat that's too long, whole messages go first, oldest first, but never a system message or the last one. Only if those alone don't fit is the prompt itself cut from the front. So rules in a system message survive a long chat, and rules in the first user message don't. It happens silently, with only a server log line. The proxy (M6) makes it visible. (From the source of Ollama's `chatPrompt` as others quote it; not tried on a real Ollama yet.)
+- The default context window depends on VRAM (4,096 tokens below ~23 GiB). In a chat that's too long, whole messages go first, oldest first, but never a system message or the last one. Only if those alone don't fit is the prompt itself cut from the front, to about half the window. So rules in a system message survive a long chat, and rules in the first user message don't. It happens silently, with only a server log line. The proxy (M6) makes it visible. (Tried on Ollama 0.40.26: `docs/plans/ollama-real-try.md`.)
 - The window a request gets, in this order: `options.num_ctx` in the request; `num_ctx` in the model's settings (`/api/show`); `serving_context_length` there; what the loaded model got (`context_length` in `/api/ps`). Never more than the model was made for. If none says, it's unknown.
 - Some models run on Ollama's own servers, behind the same local address (`remote_host` or `remote_model` in `/api/show`, or a name that ends in `cloud`).
 

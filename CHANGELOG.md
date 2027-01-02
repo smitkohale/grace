@@ -19,18 +19,21 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - **The Scoreboard,** under Suggest an AI: how well each AI kept your rules, with the sessions behind every number.
 - **Antigravity:** Grace can read its chats, from its app, CLI and IDE. She's off for it until you say yes. She checks whether your rules reached it, but it keeps only its last request, so for earlier turns she says "Couldn't check". You can carry on from Antigravity in another AI, and the other way round.
 - **Experimental, not tried in the real app:** blocks in Antigravity, and letting it ask Grace.
-- **Notifications open the page they're about,** on Windows and Linux when you click them, and on every system when you open Grace within five minutes.
+- **Notifications open the page they're about** when you click them, or when you open Grace within five minutes.
+- **A user guide** in everyday words, in [`docs/guide/`](docs/guide/README.md).
 - **CLI:** `grace pack`, `grace proxy ollama`, `grace memory`, `grace quick-check`, `grace safe-stop`, `grace checkpoints`, `grace moment` and `grace scoreboard`.
 
 ### Changed
 
-- After this update, an older Grace can't open her data any more.
+- After this update, an older Grace can't open her data any more. Nothing is lost, and updating again brings it back.
+- **More care with what a project brings:** Grace checks its files, links and AI settings first. She adds your rules only when AGENTS.md and CLAUDE.md are plain text inside the project, and the Quick check asks nothing in a project with unusual AI settings.
 
 ### Fixed
 
 - "From your projects" counted hand-offs that nobody had answered, counted some for the wrong AI, and counted context changes twice in some older Codex chats.
 - A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
 - Passwords in quotes inside a tool call weren't always hidden.
+- When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
 
 ## Not released yet: Ask Grace and Suggest an AI
 
