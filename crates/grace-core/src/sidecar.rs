@@ -44,7 +44,7 @@ pub fn refresh(source: &Path, grace_home: &Path) -> Result<Option<PathBuf>> {
 pub fn install(source: &Path, grace_home: &Path) -> Result<PathBuf> {
     let target = installed_cli(grace_home);
     let bin = grace_home.join("bin");
-    fs::create_dir_all(&bin).with_context(|| format!("couldn't create {}", bin.display()))?;
+    crate::files::create_own_dirs(&bin)?;
     clear_leftovers(&bin);
     if same_bytes(source, &target)? {
         return Ok(target);

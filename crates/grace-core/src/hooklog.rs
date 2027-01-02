@@ -75,7 +75,7 @@ pub fn state_dir(grace_home: &Path) -> PathBuf {
 pub fn append(grace_home: &Path, entry: &Entry) -> Result<()> {
     let ms = timefmt::parse_rfc3339_ms(&entry.ts).unwrap_or_else(timefmt::now_ms);
     let dir = logs_dir(grace_home);
-    fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    crate::files::create_own_dirs(&dir)?;
     let path = dir.join(format!("hooks-{}.jsonl", day(ms)));
     let new_day = !path.exists();
     let mut line = serde_json::to_string(entry)?;

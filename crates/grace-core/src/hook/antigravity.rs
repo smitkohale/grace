@@ -12,9 +12,9 @@ use crate::ToolId;
 use crate::adapters::antigravity::chat::{folder_at, is_uuid};
 use crate::adapters::antigravity::tools;
 use crate::{briefs, hooklog};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -131,7 +131,7 @@ fn is_first(grace_home: &Path, chat: &str) -> Result<bool> {
     let mut mark = notes_path(grace_home, AI, chat);
     mark.set_extension("told");
     let folder = hooklog::state_dir(grace_home);
-    fs::create_dir_all(&folder).with_context(|| format!("couldn't create {}", folder.display()))?;
+    crate::files::create_own_dirs(&folder)?;
     match OpenOptions::new().write(true).create_new(true).open(&mark) {
         Ok(_) => Ok(true),
         Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(false),

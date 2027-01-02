@@ -828,7 +828,7 @@ fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
 /// [`ask::backup_folder`] says, under a name no other backup has.
 fn back_up(grace_home: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let dir = ask::backup_folder(path).unwrap_or_else(|| grace_home.join("backups"));
-    std::fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    files::create_own_dirs(&dir)?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

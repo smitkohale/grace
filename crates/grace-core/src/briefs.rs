@@ -203,7 +203,7 @@ pub fn read(grace_home: &Path, folder: &Path) -> Result<Option<String>> {
 pub fn write(grace_home: &Path, folder: &Path, text: &str) -> Result<PathBuf> {
     let path = file(grace_home, folder);
     let dir = dir(grace_home);
-    fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    files::create_own_dirs(&dir)?;
     files::save(&path, text.as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))?;
     Ok(path)

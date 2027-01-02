@@ -79,8 +79,7 @@ pub fn write(store: &mut Store, file: &Path, chat: &Chat) -> Result<i64> {
 
 fn write_whole(file: &Path, text: &str) -> Result<()> {
     let parent = file.parent().context("a chat's file is in a folder")?;
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("couldn't create {}", parent.display()))?;
+    files::create_own_dirs(parent)?;
     files::save(file, text.as_bytes()).with_context(|| format!("couldn't save {}", file.display()))
 }
 

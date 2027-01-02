@@ -65,6 +65,34 @@ pub(crate) fn create_private_dir(folder: &Path) -> std::io::Result<()> {
     fs::create_dir(folder)
 }
 
+/// Makes `folder`, in Grace's own, and those above it that are missing. Only
+/// the person can open the new ones.
+pub(crate) fn create_own_dirs(folder: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(folder)
+        .with_context(|| format!("couldn't create {}", folder.display()))
+}
+
+/// Grace's own folder, made when it's missing. On Windows, a person's folder
+/// keeps others out of the ones in it.
+pub(crate) fn own_home(folder: &Path) -> Result<()> {
+    create_own_dirs(folder)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let rights = fs::metadata(folder).map(|meta| meta.permissions().mode() & 0o777);
+        if rights.is_ok_and(|rights| rights & 0o077 != 0) {
+            // Some drives have no such rights. Grace works there all the same.
+            let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(())
+}
+
 /// Where `path` really is, links followed. `None` when nothing is there.
 /// Refuses a file that can hold a login.
 pub(crate) fn real(path: &Path) -> Result<Option<PathBuf>> {
