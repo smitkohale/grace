@@ -137,6 +137,113 @@ fn plain_words_match_only_where_a_command_starts() {
     );
 }
 
+/// A command that another one runs breaks the rule just the same.
+#[test]
+fn a_command_behind_another_one_is_found() {
+    let check = compiled(bash(&plain_to_pattern("npm")), &[]);
+    let found = |tool: &str, command: &str| part(&check, tool, json!({ "command": command }));
+    for command in [
+        "timeout 60 npm test",
+        "timeout -k 5 --signal KILL 1m npm test",
+        "timeout --preserve-status 60 npm test",
+        "sudo -u me npm i",
+        "sudo -Eu me npm i",
+        "sudo --user me npm i",
+        "sudo -p 'my password' npm i",
+        "nice -n 10 npm i",
+        "nice -n10 npm i",
+        "xargs -n 1 npm i",
+        "ls | xargs -0 -P 4 -I {} npm i {}",
+        "env -u CI npm test",
+        "NAME=\"a b\" npm test",
+        "sudo timeout 60 nice -n 5 npm i",
+        "bash -c \"npm install\"",
+        "bash -lc 'cd app && npm install'",
+        "bash -euo pipefail -c 'npm ci'",
+        "/bin/sh -c npm",
+        "zsh -c \"echo \\\"hi\\\"; npm ci\"",
+        "timeout 60 bash -c 'sudo -u me npm i'",
+        "bash -c \"sh -c 'npm i'\"",
+        "cmd /c npm install",
+        "cmd.exe //c \"cd app && npm install\"",
+        "cmd /d /s /C \"npm install\"",
+        "powershell -Command \"npm install\"",
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -command 'cd app; npm ci'",
+        "pwsh -c npm install",
+        "powershell \"npm install\"",
+    ] {
+        assert_eq!(found("Bash", command).as_deref(), Some("npm"), "{command}");
+    }
+    for command in [
+        "bash -c \"npm install\"",
+        "cmd /c \"npm install\"",
+        "pwsh -Command \"Write-Output `\"hi`\"; npm ci\"",
+        "powershell -Command { npm install }",
+    ] {
+        let found = found("PowerShell", command);
+        assert_eq!(found.as_deref(), Some("npm"), "{command}");
+    }
+    for command in [
+        "echo \"npm install\"",
+        "timeout 60 echo npm",
+        "timeout 60 git commit -m 'bash -c \"npm install\"'",
+        "git commit -m \"Run bash -c 'npm install'\"",
+        "bash -c \"echo 'npm install'\"",
+        "bash -c \"echo \\\"hi; npm install\\\"\"",
+        "bash -c 'git commit -m \"gone; npm install\"'",
+        "bash -c 'pnpm install' npm",
+        "bash scripts/npm.sh -c npm",
+        "sudo -u npm pnpm i",
+        "xargs -I npm echo npm",
+        "cmd /c echo npm install",
+        "pwsh -File npm.ps1 -Command npm",
+        "powershell -Command \"Write-Output 'npm install'\"",
+        "grep -c npm package.json",
+        "— bash -c “npm install”",
+        "bash -c",
+        "timeout 60",
+        "bash -c \"",
+    ] {
+        assert_eq!(found("Bash", command), None, "{command}");
+    }
+    let text = "pwsh -Command \"Write-Output `\"gone; npm install`\"\"";
+    assert_eq!(found("PowerShell", text), None);
+    // Commands inside each other come to an end.
+    found("Bash", &"bash -c ".repeat(5_000));
+    // And no mix of quotes, escapes and wide characters stops the check.
+    let parts = [
+        "bash -c ",
+        "cmd /c ",
+        "pwsh -Command ",
+        "timeout ",
+        "sudo -u ",
+        "\"",
+        "'",
+        "\\",
+        "`",
+        "é",
+        "“",
+        " ",
+        ";",
+        "npm",
+        "$(",
+        "<<E",
+        "\n",
+        "\u{2003}",
+    ];
+    let mut seed = 7_u32;
+    for _ in 0..20_000 {
+        let mut command = String::new();
+        for _ in 0..8 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            command.push_str(parts[(seed >> 16) as usize % parts.len()]);
+        }
+        for tool in COMMAND_TOOLS {
+            found(tool, &command);
+        }
+    }
+}
+
 #[test]
 fn run_this_first_counts_only_commands_that_run() {
     let check = compiled(

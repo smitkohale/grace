@@ -321,23 +321,224 @@ impl Shell {
 }
 
 /// Words that run the word after them as the command: `sudo npm`, `if npm
-/// test`, `xargs npm`.
-const LEAD_WORDS: [&str; 18] = [
-    "sudo", "env", "command", "exec", "nohup", "time", "nice", "xargs", "builtin", "!", "{", "if",
-    "then", "elif", "else", "while", "until", "do",
+/// test`, `xargs npm`. With the options that take the next word as their
+/// value: `sudo -u me npm`.
+const LEAD_WORDS: [(&str, &str, &[&str]); 19] = [
+    (
+        "sudo",
+        "ugpCThUrtDR",
+        &["user", "group", "prompt", "host", "chdir", "chroot"],
+    ),
+    ("env", "uCS", &["unset", "chdir", "split-string"]),
+    ("timeout", "sk", &["signal", "kill-after"]),
+    ("nice", "n", &["adjustment"]),
+    (
+        "xargs",
+        "nPILsadE",
+        &[
+            "max-args",
+            "max-procs",
+            "max-chars",
+            "arg-file",
+            "delimiter",
+        ],
+    ),
+    ("time", "fo", &["format", "output"]),
+    ("exec", "a", &[]),
+    ("command", "", &[]),
+    ("nohup", "", &[]),
+    ("builtin", "", &[]),
+    ("!", "", &[]),
+    ("{", "", &[]),
+    ("if", "", &[]),
+    ("then", "", &[]),
+    ("elif", "", &[]),
+    ("else", "", &[]),
+    ("while", "", &[]),
+    ("until", "", &[]),
+    ("do", "", &[]),
 ];
+
+/// How deep commands inside each other are followed: `bash -c "sh -c …"`.
+const DEPTH: u32 = 4;
 
 /// Each command in a shell line, as byte offsets: where its first word
 /// starts, where the program's name in that word starts (past any folders),
 /// and where its simple command ends. The first word comes past variable
-/// settings, and past words that run the next one, with their options.
+/// settings, and past words that run the next one, with their options. What
+/// another shell is asked to run (`bash -c "…"`) has its commands here too.
 fn command_starts(text: &str, shell: Shell) -> Vec<(usize, usize, usize)> {
-    simple_commands(text.as_bytes(), shell)
-        .into_iter()
-        .filter_map(|(start, end)| {
-            first_word(text, start, end, shell).map(|(word, name)| (word, name, end))
-        })
-        .collect()
+    let mut starts = Vec::new();
+    add_starts(text, shell, DEPTH, &|at| at, &mut starts);
+    starts
+}
+
+/// `place` says where a byte of `text` is in the line as a whole.
+fn add_starts(
+    text: &str,
+    shell: Shell,
+    depth: u32,
+    place: &dyn Fn(usize) -> usize,
+    starts: &mut Vec<(usize, usize, usize)>,
+) {
+    for (start, end) in simple_commands(text.as_bytes(), shell) {
+        let Some((word, name)) = first_word(text, start, end, shell) else {
+            continue;
+        };
+        starts.push((place(word), place(name), place(end)));
+        if depth == 0 {
+            continue;
+        }
+        if let Some((asked, from, inner)) = asked_of_a_shell(text, name, end, shell) {
+            match unquoted(&text[from..end], shell) {
+                Some((asked_text, places)) => {
+                    let place = |at: usize| place(from + places[at]);
+                    add_starts(&asked_text, inner, depth - 1, &place, starts);
+                }
+                None => {
+                    let to = match asked {
+                        Asked::Word => word_end(text, from, end, shell),
+                        Asked::Rest => end,
+                    };
+                    let place = |at: usize| place(from + at);
+                    add_starts(&text[from..to], inner, depth - 1, &place, starts);
+                }
+            }
+        }
+    }
+}
+
+/// What a shell reads as the command it's asked to run, when that isn't
+/// quoted: one word, or everything that follows.
+enum Asked {
+    Word,
+    Rest,
+}
+
+/// Where the command starts that the program at `name` is asked to run, when
+/// it's a shell, and which one runs it.
+fn asked_of_a_shell(
+    text: &str,
+    name: usize,
+    end: usize,
+    shell: Shell,
+) -> Option<(Asked, usize, Shell)> {
+    let mut at = word_end(text, name, end, shell);
+    let program = text[name..at].to_ascii_lowercase();
+    let program = program.strip_suffix(".exe").unwrap_or(&program);
+    let mut next = || {
+        let start = at + (text[at..end].len() - text[at..end].trim_start().len());
+        at = word_end(text, start, end, shell);
+        (start < at).then(|| (start, &text[start..at]))
+    };
+    match program {
+        "sh" | "bash" | "zsh" | "dash" => {
+            let mut asked = false;
+            loop {
+                let (start, word) = next()?;
+                let Some(options) = word.strip_prefix(['-', '+']) else {
+                    return asked.then_some((Asked::Word, start, Shell::Posix));
+                };
+                if matches!(word, "--rcfile" | "--init-file") || takes_next(options, "oO") {
+                    next()?;
+                }
+                asked |= !options.starts_with('-') && options.contains('c');
+            }
+        }
+        "cmd" => loop {
+            let (_, word) = next()?;
+            match word.to_ascii_lowercase().trim_start_matches('/') {
+                "c" | "k" => return next().map(|(start, _)| (Asked::Rest, start, Shell::Posix)),
+                _ if word.starts_with('/') => {}
+                _ => return None,
+            }
+        },
+        "powershell" | "pwsh" => loop {
+            let (start, word) = next()?;
+            let word = word.to_ascii_lowercase();
+            let Some(option) = word.strip_prefix('-') else {
+                // Windows PowerShell runs what it's given. The newer one
+                // reads it as a script's name.
+                return (program == "powershell").then_some((
+                    Asked::Rest,
+                    start,
+                    Shell::PowerShell,
+                ));
+            };
+            match option {
+                _ if !option.is_empty() && "command".starts_with(option) => {
+                    return next().map(|(start, _)| (Asked::Rest, start, Shell::PowerShell));
+                }
+                "sta" | "mta" | "l" | "login" | "i" | "interactive" => {}
+                _ if option.starts_with("no") => {}
+                // A script, or a command nobody can read.
+                "e" | "ec" => return None,
+                _ if option.starts_with('f') || option.starts_with("en") => return None,
+                _ => {
+                    next()?;
+                }
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Whether the last of these short options, written as one word without the
+/// dash, takes the next word: `Eu` does when `u` takes a value, `n10` has it.
+fn takes_next(options: &str, with_value: &str) -> bool {
+    options
+        .find(|option| with_value.contains(option))
+        .is_some_and(|at| at + 1 == options.len())
+}
+
+/// Where the word that starts at `at` ends. A space in quotes doesn't end it.
+fn word_end(text: &str, mut at: usize, end: usize, shell: Shell) -> usize {
+    let bytes = &text.as_bytes()[..end];
+    let posix = shell == Shell::Posix;
+    while at < end {
+        // Just past an escape, which can come before a wide character.
+        if !text.is_char_boundary(at) {
+            at += 1;
+            continue;
+        }
+        match bytes[at] {
+            b'\\' if posix => at += 2,
+            b'`' if !posix => at += 2,
+            b'\'' => at = past(bytes, at + 1, b"'"),
+            b'"' => at = past_double_quotes(bytes, at + 1, if posix { b'\\' } else { b'`' }),
+            _ if text[at..end].starts_with(char::is_whitespace) => return at,
+            _ => at += 1,
+        }
+    }
+    end
+}
+
+/// What the quotes at the start of `text` hold, as the shell reads it, and
+/// where each byte of it is in `text`, with one more for its end. `None`
+/// when it doesn't start with quotes that end.
+fn unquoted(text: &str, shell: Shell) -> Option<(String, Vec<usize>)> {
+    let quote = text.chars().next().filter(|first| "'\"".contains(*first))?;
+    let (mut held, mut places) = (String::new(), Vec::new());
+    let mut chars = text.char_indices().skip(1).peekable();
+    while let Some((at, mut c)) = chars.next() {
+        let next = chars.peek().map(|(_, next)| *next);
+        let escapes = match (shell, quote) {
+            (Shell::Posix, '"') => c == '\\' && next.is_some_and(|next| "\"\\$`".contains(next)),
+            (Shell::Posix, _) => false,
+            (Shell::PowerShell, _) => {
+                (c == '`' && quote == '"') || (c == quote && next == Some(quote))
+            }
+        };
+        if escapes {
+            c = chars.next()?.1;
+        } else if c == quote {
+            places.push(at);
+            return Some((held, places));
+        }
+        held.push(c);
+        places.extend(std::iter::repeat_n(at, c.len_utf8()));
+    }
+    None
 }
 
 /// The byte ranges of a shell line's simple commands, split at `;`, `&`,
@@ -471,35 +672,55 @@ fn past_heredoc(bytes: &[u8], mut at: usize, delimiter: &[u8]) -> usize {
 /// Where the command in `text[start..end]` starts, as (first word, program
 /// name), or `None` when there's none.
 fn first_word(text: &str, start: usize, end: usize, shell: Shell) -> Option<(usize, usize)> {
-    let mut options = false;
+    // The word before that runs this one: which of its options take a value.
+    let mut lead: Option<(&str, &[&str])> = None;
+    let mut time_to_come = false;
     let mut at = start;
     loop {
         let rest = &text[at..end];
         let word_start = at + (rest.len() - rest.trim_start().len());
-        let rest = &text[word_start..end];
-        if rest.is_empty() {
+        if word_start == end {
             return None;
         }
-        let word_end = word_start + rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let word = &text[word_start..word_end];
+        at = word_end(text, word_start, end, shell);
+        let word = &text[word_start..at];
         if shell == Shell::PowerShell && word.starts_with('$') {
             // `$out = npm install` runs the command and keeps what it prints.
-            if let Some(value) = text[word_end..end].trim_start().strip_prefix('=') {
+            if let Some(value) = text[at..end].trim_start().strip_prefix('=') {
                 at = end - value.len();
-                options = false;
+                lead = None;
                 continue;
             }
         }
-        let lead = LEAD_WORDS.contains(&word);
-        let option = options && word.starts_with('-');
-        if !(lead || option || (shell == Shell::Posix && is_setting(word))) {
-            let name = word
-                .rfind(['/', '\\'])
-                .map_or(word_start, |n| word_start + n + 1);
-            return (name < word_end).then_some((word_start, name));
+        if let (Some((short, long)), Some(option)) = (lead, word.strip_prefix('-')) {
+            let has_value = match option.strip_prefix('-') {
+                Some(option) => long.contains(&option),
+                None => takes_next(option, short),
+            };
+            if has_value {
+                let rest = &text[at..end];
+                at += rest.len() - rest.trim_start().len();
+                at = word_end(text, at, end, shell);
+            }
+            continue;
         }
-        options = lead || option;
-        at = word_end;
+        if std::mem::take(&mut time_to_come) {
+            // `timeout 60 npm test`
+            continue;
+        }
+        if let Some((name, short, long)) = LEAD_WORDS.iter().find(|(name, ..)| *name == word) {
+            lead = Some((short, long));
+            time_to_come = *name == "timeout";
+            continue;
+        }
+        if shell == Shell::Posix && is_setting(word) {
+            lead = None;
+            continue;
+        }
+        let name = word
+            .rfind(['/', '\\'])
+            .map_or(word_start, |n| word_start + n + 1);
+        return (name < at).then_some((word_start, name));
     }
 }
 
