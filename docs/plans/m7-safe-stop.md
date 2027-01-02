@@ -55,7 +55,7 @@ If a step fails, everything is moved back. If even that fails, the message names
 - **Going back stops** on another branch than the checkpoint's, during a merge, rebase, cherry-pick or revert, with unsolved conflicts, in a sparse checkout, and when something Grace doesn't keep is in the way.
 - **A checkpoint made during a merge or rebase** brings back the files, and leaves what's staged alone.
 - **What isn't in a checkpoint is never touched by going back either:** ignored files, credential files, other repositories inside the project (submodules too), files over 100 MB, files that can't be read, names that aren't Unicode or that git refuses, and on Windows, links.
-- **Credential files** are those in `paths::is_credential_file`, and also private keys and the logins of common tools (`.npmrc`, `.netrc`, `id_rsa`, `*.pem` and so on), by name. Grace doesn't open them.
+- **Credential files** are those in `paths::is_credential_file`, and also private keys and the logins of common tools (`.npmrc`, `.netrc`, `id_rsa`, `*.pem`, `*.env`, `*.tfvars`, `secrets.yaml`, Docker's and Kubernetes' settings and so on), by name (`paths::holds_a_login`). Grace doesn't open them.
 - **`.grace/` stays as it is.** So does any `.claude/settings.local.json`, which holds Grace's hooks. Rules are the person's. One they added because of what the AI did shouldn't vanish when they go back.
 - **Limits:** the newest 50 checkpoints for each folder, and every one from the last 7 days. The ones made before going back are kept for 30 days and aren't counted, since they can hold the only copy of someone's work.
 - **Nothing changed, nothing new:** if the newest checkpoint holds the same, `make` returns that one.
@@ -96,7 +96,7 @@ Each has a test in `checkpoints.rs` or `safe_stop.rs`, except the syncing, which
 
 - Files that hold a secret under an ordinary name are in checkpoints, in the project's own `.git` folder. `.env.example` is left out too, because of its name.
 - If a `.env` was committed, it's in that commit, which is the checkpoint's parent. The checkpoint itself doesn't have it.
-- `git push` doesn't send checkpoints. `git push --mirror` does, and `git log --all` and some git apps show them.
+- `git push` doesn't send checkpoints. `git push --mirror` does, and Grace says so where Safe stop is turned on, and `git log --all` and some git apps show them.
 - Measured on Linux with 10,000 small text files with Windows line endings: 1.3 s for the first checkpoint, 0.5 s when nothing changed, 1.1 s to go back with 1,000 files changed. That's far over the hook's 30 ms.
 
 ## How it's connected

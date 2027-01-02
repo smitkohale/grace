@@ -92,6 +92,8 @@ claude -p --resume <session id> --fork-session --no-session-persistence --tools 
 - `--max-turns 1` and `--max-budget-usd` cap it. `--output-format json` gives `usage` and `total_cost_usd`. For a resumed chat, the cost is the whole chat's total, but `usage` "covers only its own turn" ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking)). So Grace shows the tokens from `usage`, and no cost.
 - For a new chat instead of a copy, leave out `--resume` and `--fork-session`. Not `--bare`: it skips CLAUDE.md.
 
+- **The project's own settings** (2027-01-02, tried with 2.1.358 on made-up data, with no network): `-p` applies a project's `.claude/settings.json` without asking, its `env` and `apiKeyHelper` included. `--setting-sources user` leaves those out, but CLAUDE.md, AGENTS.md and `.claude/rules` with them, so it can't be used here. Instead Grace reads the top-level names in the settings first, in the folder and above it up to the repository's top, and again right before asking. She asks nothing when one isn't on her short list of harmless ones, and says which. Codex's `.codex/config.toml` gets the same.
+
 ### Codex
 
 Source: `codex-rs/exec/src/cli.rs` and `lib.rs` at the commit above; the [CLI reference](https://developers.openai.com/codex/cli/reference) agrees, by search.

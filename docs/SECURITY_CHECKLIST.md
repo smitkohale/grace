@@ -50,7 +50,7 @@ Calls to an AI provider the person configured are allowed (R7). One elsewhere ge
 
 ## 6. Your files change only with a backup and Undo (R12, R4)
 
-- [ ] **Direct writes touch only Grace's own files.** Each hit of this search is a test, or writes Grace's config, window theme, hook log or notes in Grace's folder, the project's `.grace/keep.toml`, the chats and Safe stop's notes in Grace's folder, the CLI copy there, or a private temporary copy of an Antigravity chat (`adapters/antigravity/db.rs`), which is deleted after reading. In a project, `checkpoints.rs` moves files when the person goes back, which has an undo of its own (below). Every other change goes through `changes::write`, which backs the file up and can be undone.
+- [ ] **Direct writes touch only Grace's own files.** Each hit of this search is a test, the shared writer in `files.rs` that the others use, or writes Grace's config, window theme, hook log or notes in Grace's folder, the project's `.grace/keep.toml`, the chats and Safe stop's notes in Grace's folder, the CLI copy there, or a private temporary copy of an Antigravity chat (`adapters/antigravity/db.rs`), which is deleted after reading. In a project, `checkpoints.rs` moves files when the person goes back, which has an undo of its own (below). Every other change goes through `changes::write`, which backs the file up and can be undone.
   ```
   git grep -n -E "fs::write\(|File::create\(|OpenOptions::new\(|fs::copy\(|fs::rename\(|fs::remove_file\(" -- crates/grace-core/src crates/grace-cli/src app/src-tauri/src | grep -v changes.rs
   ```
@@ -63,6 +63,7 @@ Calls to an AI provider the person configured are allowed (R7). One elsewhere ge
 ## 7. Grace's hook and server can't be turned against you (M2, M4)
 
 - [ ] `cargo test -p grace-core --test claude_settings --test hook` passes. Claude Code runs only Grace's own CLI, from Grace's folder, quoted so a path with a space or `&` stays one path (`command_quotes_a_path_with_spaces`). The hook only answers allow or refuse; it never runs the call itself.
+- [ ] **A project's own files can't lead Grace astray.** `cargo test -p grace-core --test project_files --test quick_ask` passes: links, files that aren't plain text, and programs or addresses that a project's settings name. `git grep -n "\.tmp\"" -- "crates/*.rs"` finds temporary files only in `files.rs`, in `sidecar.rs` (Grace's own folder) and in tests. New code starts git through `process::git`, and reads a project's files through `files.rs`.
 - [ ] `cargo test -p grace-core --test ask --test mcp` passes. An AI can ask Grace only after a yes, for each AI. It can add a decision (which has Undo), a task or a report, but not change a rule or remove anything, and secrets are taken out of what it saves. Claude Code's private settings are never shown, and never copied into Grace's folder.
 
 ## 8. Dependencies stay free and known (R16, R6)

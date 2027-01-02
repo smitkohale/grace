@@ -6,6 +6,8 @@ Each finding was shown with a small throwaway test on made-up data, on Linux, an
 
 **Nine findings:** three below, and six reported privately.
 
+All nine are fixed now, each with a test. `docs/STATUS.md` says more, and "Security boundaries" in `docs/ARCHITECTURE.md` has what Grace does today.
+
 ## Findings
 
 ### 1. Quick check lets a project's own settings choose where your Claude key goes, and run a program (high)
