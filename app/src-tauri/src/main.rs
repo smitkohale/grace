@@ -33,7 +33,7 @@ use grace_core::{
 };
 use notices::notify;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -257,6 +257,7 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
             .for_each(|notice| notify(app, notice.title, notice.body, notice.page)),
         Err(err) => eprintln!("Grace couldn't look for an AI's request: {err:#}"),
     }
+    catch_up(&discovery.grace_home);
     if let Some(alert) = found.alerts.last()
         && let Ok(mut lost) = status.lost.lock()
     {
@@ -267,6 +268,22 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
         eprintln!("Grace couldn't check your sessions: {err:#}");
         Latest::default()
     }));
+}
+
+/// Helps a checkpoint that took too long to be quick the next time. That can
+/// take a while, so nothing waits for it, and one at a time is enough.
+fn catch_up(grace_home: &Path) {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let home = grace_home.to_path_buf();
+    std::thread::spawn(move || {
+        if let Err(err) = panics::caught(|| safe_stop::catch_up(&home)) {
+            eprintln!("Grace couldn't get to know a project's files: {err:#}");
+        }
+        BUSY.store(false, Ordering::SeqCst);
+    });
 }
 
 fn main() {

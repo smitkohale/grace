@@ -24,6 +24,7 @@ use crate::{
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -160,7 +161,7 @@ pub fn plan(hooks: &Hooks, project: &ProjectRow, on: bool) -> Result<SwitchPlan>
         on,
         summary: match on {
             true => format!(
-                "Keep {name}'s files as they are when a session starts and before a risky command, so that you can go back."
+                "Keep {name}'s files as they are when a session starts and before a risky command, so that you can go back. The first time can take a minute in a big project."
             ),
             false => format!(
                 "Stop keeping {name}'s files for Safe stop. The checkpoints that are there stay."
@@ -304,11 +305,37 @@ fn make_within(folder: &Path, reason: Reason, wait: Duration) -> Result<(), Stri
     });
     wait_for.recv_timeout(wait).unwrap_or_else(|_| {
         work.stop();
+        // A pack that git is writing gets its end, and is there the next time.
+        let _ = wait_for.recv_timeout(Duration::from_millis(250));
         Err(format!(
             "It took longer than {} seconds, so the command went ahead without one.",
             WAIT.as_secs()
         ))
     })
+}
+
+/// After a command that didn't wait for its checkpoint: gets to know the files
+/// there, so that the next one is made in time. The app does this while it
+/// runs. Otherwise, the next session's first checkpoint does.
+pub fn catch_up(grace_home: &Path) -> Result<()> {
+    let path = dir(grace_home).join("caught-up");
+    let done = read_text(&path)?.unwrap_or_default();
+    let mut missed = Vec::new();
+    for project in projects(grace_home) {
+        let notes = notes(grace_home, Path::new(&project))?;
+        let new = |note: &Note| note.kind == Kind::Missed && note.at.as_str() > done.trim();
+        missed.extend(notes.into_iter().filter(new));
+    }
+    let Some(newest) = missed.iter().map(|note| &note.at).max() else {
+        return Ok(());
+    };
+    // First, so that a folder where it can't work isn't tried for ever.
+    fs::write(&path, newest).with_context(|| format!("couldn't write {}", path.display()))?;
+    let folders: BTreeSet<&str> = missed.iter().map(|note| note.folder.as_str()).collect();
+    for folder in folders {
+        checkpoints::learn(Path::new(folder))?;
+    }
+    Ok(())
 }
 
 /// The folder to make a checkpoint of: the project that it's on for, or the

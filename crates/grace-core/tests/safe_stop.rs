@@ -427,6 +427,31 @@ fn a_session_that_starts_gets_a_checkpoint_and_old_ones_go() {
     );
 }
 
+/// A command that didn't wait: the next one finds Grace prepared, and there's
+/// no checkpoint of a moment when the command was running.
+#[test]
+fn after_a_miss_grace_gets_to_know_the_files_once() {
+    let mut s = setup_alone();
+    s.switch(true);
+    s.write("menu.txt", "only copy\n");
+    let list = || {
+        let found = fs::read_dir(s.folder.join(".git/grace")).unwrap();
+        let mut paths = found.map(|one| one.unwrap().path());
+        paths.find(|path| path.to_string_lossy().contains("known-"))
+    };
+    fs::remove_file(list().unwrap()).unwrap();
+    safe_stop::catch_up(s.home()).unwrap();
+    assert_eq!(list(), None, "nothing was missed");
+
+    s.runs_in(&s.folder, "rm -rf .", Duration::ZERO);
+    assert!(!s.state().missed.is_empty());
+    safe_stop::catch_up(s.home()).unwrap();
+    fs::remove_file(list().unwrap()).unwrap();
+    assert_eq!(s.checkpoints().len(), 1);
+    safe_stop::catch_up(s.home()).unwrap();
+    assert_eq!(list(), None, "once is enough");
+}
+
 #[test]
 fn a_risky_command_waits_for_its_checkpoint() {
     let mut s = setup_alone();

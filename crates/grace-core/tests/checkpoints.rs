@@ -776,11 +776,12 @@ fn there_and_back(repo: &Repo, id: &str) {
     nothing_left_behind(repo);
 }
 
-/// Grace's work folder and temporary index are gone. Her lock stays.
+/// Grace's work folder and temporary index are gone. Her lock stays, and the
+/// list of files she knows.
 fn nothing_left_behind(repo: &Repo) {
     let left = fs::read_dir(repo.dir.join(".git/grace")).unwrap();
     let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
-    left.retain(|name| name != "going-back.lock");
+    left.retain(|name| name != "going-back.lock" && !name.to_string_lossy().starts_with("known-"));
     assert!(left.is_empty(), "{left:?}");
 }
 
