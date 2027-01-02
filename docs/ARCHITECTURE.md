@@ -75,7 +75,7 @@ The UI uses plain labels, docs and the website use the brand names (DESIGN.md §
 | `catalog/` | `models.toml`: what's known about the AIs that Suggest an AI picks from, each with its source and the day it was read. Built into the engine. |
 | `assets/brand/` | The mascot's master render, the logo, and `mascot/`: the Blender script that builds `grace.glb`, and stills. |
 | `scripts/` | `check-licenses.mjs`, `check-sizes.mjs`, `prepare-sidecar.mjs`, and `licenses.mjs`, which collects the license text of everything that ships for the About page. Texts missing from a package are in `assets/licenses/`. |
-| `.github/workflows/` | `ci.yml` and `release.yml`. |
+| `.github/workflows/` | `ci.yml`; `release.yml`, which also builds the installers without a release when it's started by hand; and `ollama-real.yml`, a try with a real Ollama. |
 | `docs/` | The spec, design, status, plans (`plans/`), decisions (`adr/`), the security checklist, the M1 handoff and this file. |
 
 Planned in the spec but not built yet: an adapter for Cursor, the Claude Code and Codex plugins (`plugins/`) and the website (`site/`).
