@@ -107,6 +107,12 @@ function PairForm({ outside, onPaired }: { outside: Outside; onPaired: (token: s
       }}
     >
       <h2>{strings.pairTitle}</h2>
+      <section id="about" aria-labelledby="about-title" className="about">
+        <h3 id="about-title">{strings.aboutTitle}</h3>
+        <p>{strings.aboutSave}</p>
+        <p>{strings.aboutInsert}</p>
+        <p>{strings.aboutWhen}</p>
+      </section>
       <p>{strings.pairHow}</p>
       <label htmlFor="code">{strings.code}</label>
       <input
@@ -117,7 +123,7 @@ function PairForm({ outside, onPaired }: { outside: Outside; onPaired: (token: s
         value={code}
         onChange={(event) => setCode(event.target.value)}
       />
-      <button type="submit" className="main">
+      <button type="submit" className="main" aria-describedby="about">
         {strings.pair}
       </button>
       <NoteBox note={note} />

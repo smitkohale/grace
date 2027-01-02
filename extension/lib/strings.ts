@@ -17,7 +17,13 @@ export const strings = {
   pairHow:
     "Open the Grace app on this computer, go to Connections, and choose Pair a browser. Then type the code it shows.",
   code: "Code from Grace",
-  pair: "Pair",
+  aboutTitle: "What I read, and where it goes",
+  aboutInsert:
+    "Insert context puts your project's context from Grace in the chat box. You read it and send it yourself.",
+  aboutSave:
+    "Save this chat reads the open chat: its messages, title and address. They go to the Grace app on this computer, and nowhere else. Grace keeps the chat and can quote it in later context.",
+  aboutWhen: "I do each one only when you press its button.",
+  pair: "Agree and pair",
   sixDigits: "The code has six digits. Check it in Grace, then try again.",
   unpair: "Unpair this browser",
   unpairedHereOnly:
