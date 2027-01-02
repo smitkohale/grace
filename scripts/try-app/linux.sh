@@ -121,7 +121,9 @@ say "When other programs use up the folders a computer watches"
 could_not_check() { grep "^Grace's tray says" "$work/grace.log" | tail -1 | grep -q "couldn't check"; }
 could_check() { ! could_not_check; }
 room=$(sysctl -n fs.inotify.max_user_watches)
-if as_root sysctl -q fs.inotify.max_user_watches=0 2>/dev/null; then
+# It calls itself done even where it may not change this, as in a container.
+as_root sysctl -q fs.inotify.max_user_watches=0 2>/dev/null || true
+if [ "$(sysctl -n fs.inotify.max_user_watches)" = 0 ]; then
   start "$name"
   check "her tray says she couldn't check" soon 10 could_not_check
   as_root sysctl -q fs.inotify.max_user_watches="$room"
@@ -151,6 +153,8 @@ dpkg -L "$name" | while read -r path; do [ -d "$path" ] || echo "$path"; done >"
 packages remove "$name"
 check "her $(wc -l <"$work/files") files are gone" eval '! xargs -d "\n" ls -d <"$work/files" 2>/dev/null'
 check "her data stays" [ -s "$HOME/.grace/grace.db" ]
+# Nothing takes her hooks out here. They run the copy in her data.
+made_up refuses
 echo "Left behind:"
 find "$HOME" -maxdepth 4 \( -path "$HOME/.grace" -o -name "*app.grace.desktop*" -o -name "grace-app*" \) 2>/dev/null | sed "s/^/      /"
 

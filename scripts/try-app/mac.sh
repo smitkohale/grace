@@ -117,6 +117,8 @@ check "she quits" quit
 say "Deleting her"
 rm -r "$app"
 check "her data stays" [ -s "$HOME/.grace/grace.db" ]
+# Nothing takes her hooks out here. They run the copy in her data.
+made_up refuses
 echo "Left behind:"
 find "$HOME/.grace" "$HOME/Library" -maxdepth 2 \( -path "$HOME/.grace" -o -name "*app.grace.desktop*" -o -iname "grace*" \) 2>/dev/null | sed "s/^/      /"
 exit $wrong
