@@ -35,6 +35,7 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
 - Passwords in quotes inside a tool call weren't always hidden.
 - Grace's test of her own safety check is stricter about what it starts.
+- "Why it broke" could say a rule never reached Claude Code when it stood in the chat: you had typed it, the AI had opened the file, or a summary repeated it. Now she says where it was. With nothing on record, she says she can't tell.
 - Home said "All rules reached your AIs today." after checking only each project's newest chat. Now every chat from today counts, and she says when a project's rules can't be read.
 - A rule on a command, such as npm, wasn't noticed when another command ran it: `timeout 60 npm test` or `bash -c "npm install"`. Now it is, in blocks and in checks.
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.

@@ -94,6 +94,7 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
         status,
         citations,
         chats,
+        stood: None,
         gone,
         conflict,
         confidence,

@@ -384,7 +384,7 @@ For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Co
    - It was never present in this session, but the chat starts from a hand-off, and the AI before it had the rule at the end → **Lost in hand-off**. Say why it isn't here, and cite a line in each session.
    - It was never present in this session → **Never loaded**. Explain why: wrong file, CLAUDE.md shadowing AGENTS.md, path scope, or a tool that doesn't read that file. For Codex: only in CLAUDE.md, hidden by AGENTS.override.md, after the size limit, or a folder marked as not trusted.
    - It was present earlier → **Lost at a context change**. Name it: compaction, resume, model switch or a changed AGENTS.md. A hand-off isn't one of them: its note adds to what the AI has, and takes nothing away.
-   - Some of what the model had isn't on record (Codex) → **Not on record**. Say what's missing, and claim nothing about the rule.
+   - Some of what the model had isn't on record (Codex), or none of it is (Claude Code) → **Not on record**. Say what's missing, and claim nothing about the rule.
 2. Only part of the rule is present → **Cut short** (file too long, nested file loaded only partly, Ollama window).
 3. The rule is present, but a later instruction conflicts (user message, another instruction file, tool output, agent memory) → **Overridden**. Show both texts side by side. A hand-off's note counts as a user message, except its lines that only say how things stand, such as the files changed.
 4. A safety check (hook) for this rule was configured but the tool call went through → **Safety check didn't fire** (hook didn't run, failed open, or had the wrong matcher). Show the hook logs.
@@ -392,7 +392,7 @@ For each broken rule: why, where, the fix, and a saved test. M2 covers Claude Co
 
 Each verdict carries a confidence level with reasons, evidence links (file, line, turn) and a one-sentence summary in plain words.
 
-**Evidence:** the last request before the break, which shows what Claude Code received; without one, the instruction files loaded since the last context change, at lower confidence. A break's verdict is decided once, when it's found, and kept.
+**Evidence:** the last request before the break, which shows what Claude Code received; without one, the instruction files loaded since the last context change, at lower confidence. When that request isn't whole or there's none, a rule that stands in the chat itself since then also reached it: in a message, a tool's result (the AI opened AGENTS.md) or the chat's summary. The sentence says where. A break's verdict is decided once, when it's found, and kept.
 
 **The likely verdicts** (Claude Code 2.1.330): Claude Code re-attaches instruction files after a compaction (§7.6), so rules kept in AGENTS.md or CLAUDE.md are most often **Never loaded** (CLAUDE.md shadowing AGENTS.md), **Ignored** or **Overridden**. Blocking is the fix that matters most.
 

@@ -25,8 +25,10 @@ use anyhow::{Result, bail};
 use regex::Regex;
 use rusqlite::params;
 use serde::Serialize;
+use serde_json::Value;
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -386,6 +388,70 @@ fn received_with(
     })
 }
 
+/// Where a rule stands in the chat itself.
+pub(crate) struct Said {
+    /// As it stood there, or in changed words.
+    pub status: Status,
+    /// Such as "a user message".
+    pub what: &'static str,
+    pub line_no: u64,
+    pub turn: Option<u32>,
+}
+
+/// The latest place in the chat's own messages, results and summaries among
+/// these events that has the rule: typed, read from a file or repeated. For
+/// when what Claude Code sent isn't all on record.
+pub(crate) fn said(
+    store: &Store,
+    session_ref: i64,
+    rule_text: &str,
+    range: &Range<u64>,
+) -> Result<Option<Said>> {
+    let mut statement = store.conn().prepare_cached(
+        "SELECT kind, line_no, turn, detail FROM events
+         WHERE session_ref = ?1 AND seq >= ?2 AND seq < ?3
+           AND (kind IN ('user_message', 'tool_result')
+                OR (kind = 'compaction' AND label = 'user/compact_summary'))
+         ORDER BY seq DESC",
+    )?;
+    let end = i64::try_from(range.end).unwrap_or(i64::MAX);
+    let mut rows = statement.query(params![session_ref, range.start as i64, end])?;
+    while let Some(row) = rows.next()? {
+        let (kind, detail): (String, String) = (row.get(0)?, row.get(3)?);
+        let line_no = row.get::<_, i64>(1)? as u64;
+        let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+        let entry = match detail["offset"].as_u64() {
+            Some(offset) => evidence::entry_at(store, session_ref, offset),
+            None => evidence::entry_on(store, session_ref, line_no),
+        };
+        // A line that can't be read shows nothing.
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let (text, what) = match kind.as_str() {
+            "tool_result" => {
+                let id = detail["tool_use_id"].as_str().unwrap_or_default();
+                let text = evidence::tool_result_text(&entry, id).unwrap_or_default();
+                (text, "a tool result")
+            }
+            "compaction" => (evidence::user_text(&entry), "the chat's summary"),
+            _ if detail["meta"] == true => (evidence::user_text(&entry), "an injected message"),
+            _ => (evidence::user_text(&entry), "a user message"),
+        };
+        let status = classify(rule_text, &text);
+        if matches!(status, Status::Reached | Status::Changed) {
+            let turn: Option<i64> = row.get(2)?;
+            return Ok(Some(Said {
+                status,
+                what,
+                line_no,
+                turn: turn.and_then(|turn| u32::try_from(turn).ok()),
+            }));
+        }
+    }
+    Ok(None)
+}
+
 /// What became of each rule, and why some of what the model was given isn't on
 /// record. Then a rule counts only when it's there: nobody knows about the
 /// others.
@@ -523,7 +589,7 @@ fn check_changes(
         // What was loaded since the AI last started over is still there.
         let mut before = changes[..=i].iter();
         let since = before.rfind(|change| change.starts_over());
-        let since = since.map_or(0, |change| change.line_no);
+        let since = since.map_or((0, 0), |change| (change.line_no, change.event_seq));
         firsts.push((change, since, request, until, known));
     }
     let unsettled = firsts.iter().filter(|(.., known)| known.contains(&None));
@@ -536,7 +602,7 @@ fn check_changes(
     };
 
     let mut checks = Vec::new();
-    for (change, since, request, until, known) in firsts {
+    for (change, (since, since_seq), request, until, known) in firsts {
         let until = request.map_or(until, |r| r.line_no);
         let window: Vec<&InstructionLoad> = loads
             .iter()
@@ -558,10 +624,19 @@ fn check_changes(
                     found
                 }
                 None if known.contains(&None) => {
-                    let received = received_with(store, session_ref, request, &window)?.text;
-                    let received = Cleaned::new(&received);
-                    let status = |rule: &Rule| received.classify(&rule.text);
-                    rules.iter().map(status).collect()
+                    let got = received_with(store, session_ref, request, &window)?;
+                    let received = Cleaned::new(&got.text);
+                    let mut found = Vec::new();
+                    for rule in rules {
+                        let mut status = received.classify(&rule.text);
+                        if status != Status::Reached && got.unavailable > 0 {
+                            let range = since_seq..request.seq;
+                            let said = said(store, session_ref, &rule.text, &range)?;
+                            status = said.map_or(status, |said| said.status);
+                        }
+                        found.push(status);
+                    }
+                    found
                 }
                 None => Vec::new(),
             };

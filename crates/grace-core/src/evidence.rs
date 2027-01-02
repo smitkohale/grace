@@ -763,6 +763,12 @@ fn attachment_text(attachment: &Value) -> String {
     }
 }
 
+/// The transcript entry on a line whose offset isn't stored.
+pub(crate) fn entry_on(store: &Store, session_ref: i64, line_no: u64) -> Result<Value> {
+    let file = source_file(store, session_ref)?;
+    Ok(serde_json::from_str(&read_line_number(&file, line_no)?)?)
+}
+
 fn read_line_number(path: &std::path::Path, line_no: u64) -> Result<String> {
     let mut reader = BufReader::with_capacity(
         256 * 1024,

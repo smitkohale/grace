@@ -15,6 +15,7 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
         status: Status::NotOnRecord,
         citations: Vec::new(),
         chats: Vec::new(),
+        stood: None,
         gone: None,
         conflict: None,
         confidence: Confidence::High,

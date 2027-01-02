@@ -8,11 +8,13 @@ use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::checks::{Call, Check, CheckKind, Compiled, OrderState};
 use grace_core::evidence;
 use grace_core::keep::Rule;
+use grace_core::manifest::{self, Status};
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
 use grace_core::verdict::{
     self, BreakPoint, Broke, Confidence, Context, HookOutcome, Verdict, VerdictKind,
 };
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +32,11 @@ struct Setup {
 }
 
 fn scanned(fixture: &str) -> Setup {
+    scanned_with(fixture, |_| {})
+}
+
+/// The same, once `change` has changed the transcript's lines.
+fn scanned_with(fixture: &str, change: impl FnOnce(&mut Vec<Value>)) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("projects");
     let folder = root.join("C--Users-Test-User-Projects-Maple---Moss");
@@ -41,6 +48,10 @@ fn scanned(fixture: &str) -> Setup {
     )
     .unwrap()
     .replace("\r\n", "\n");
+    let mut lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
+    let mut lines: Vec<Value> = lines.by_ref().collect();
+    change(&mut lines);
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
     fs::write(folder.join("session.jsonl"), text).unwrap();
     let mut store = Store::open(&dir.path().join("grace.db")).unwrap();
     let adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ClaudeCode::new(root))];
@@ -253,6 +264,95 @@ fn lost_at_compaction_cites_the_compaction() {
         cites_line(&v, 5),
         "where R2 last reached it: {:?}",
         v.citations
+    );
+    assert_cited(&s, &at, &v);
+}
+
+/// Without what Claude Code keeps of its requests, as older ones and some
+/// settings leave a chat.
+fn without_requests(lines: &mut Vec<Value>) {
+    lines.retain(|line| {
+        !line["type"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("api-request"))
+    });
+}
+
+/// What the person typed, the AI read or a summary repeats did reach it.
+#[test]
+fn a_rule_in_the_chat_itself_reached_it() {
+    let typed = scanned_with("verdict_never_loaded.jsonl", |lines| {
+        lines[1]["message"]["content"] = "Use pnpm, never npm. Add left-pad to the app".into();
+        // The request is on record, but not this message of it.
+        lines.retain(|line| line["hash"] != "v603blob02");
+    });
+    let (at, v) = decide(&typed, &r1(), None);
+    assert_eq!(v.kind, VerdictKind::Ignored, "{}", v.sentence);
+    assert_eq!(v.confidence, Confidence::Medium);
+    assert_eq!(
+        v.sentence,
+        format!("{R1_SAYS} R1 was in a user message on line 2, and nothing contradicted it.")
+    );
+    assert!(cites_line(&v, 2), "{:?}", v.citations);
+    assert_cited(&typed, &at, &v);
+    let delivered = manifest::check_session(&typed.store, typed.session, &[r1()], None).unwrap();
+    assert_eq!(delivered.checks[0].deliveries[0].status, Status::Reached);
+
+    let read = scanned_with("verdict_never_loaded.jsonl", |lines| {
+        without_requests(lines);
+        let (mut call, mut result) = (lines[2].clone(), lines[3].clone());
+        call["uuid"] = "b6030000-0000-4000-8000-000000000009".into();
+        call["message"]["id"] = "msg_v6039".into();
+        call["message"]["content"] = json!([{ "type": "tool_use", "id": "toolu_v6039",
+            "name": "Read", "input": { "file_path": "AGENTS.md" } }]);
+        result["uuid"] = "u6030000-0000-4000-8000-000000000009".into();
+        result["message"]["content"] = json!([{ "type": "tool_result",
+            "tool_use_id": "toolu_v6039", "content": "     3\t- [R1] Use pnpm, never npm." }]);
+        lines.splice(2..2, [call, result]);
+    });
+    let (at, v) = decide(&read, &r1(), None);
+    assert_eq!(v.kind, VerdictKind::Ignored, "{}", v.sentence);
+    assert!(
+        v.sentence.contains("R1 was in a tool result on line 4,"),
+        "{}",
+        v.sentence
+    );
+    assert_cited(&read, &at, &v);
+
+    let summed_up = scanned_with("verdict_lost_compaction.jsonl", |lines| {
+        without_requests(lines);
+        for line in lines {
+            if line["isCompactSummary"] == true {
+                line["message"]["content"] =
+                    "Summary:\n- Never edit files in migrations/.\n- It's planned.".into();
+            }
+        }
+    });
+    let (at, v) = decide(&summed_up, &r2(), None);
+    assert_eq!(v.kind, VerdictKind::Ignored, "{}", v.sentence);
+    assert!(
+        v.sentence
+            .contains("R2 was in the chat's summary on line 5,"),
+        "{}",
+        v.sentence
+    );
+    assert_cited(&summed_up, &at, &v);
+}
+
+#[test]
+fn nothing_on_record_is_no_proof_of_a_loss() {
+    let s = scanned_with("verdict_never_loaded.jsonl", |lines| {
+        without_requests(lines);
+        lines.remove(0);
+    });
+    let (at, v) = decide(&s, &r1(), None);
+    assert_eq!(v.kind, VerdictKind::NotOnRecord, "{}", v.sentence);
+    assert_eq!(v.confidence, Confidence::Low);
+    assert_eq!(
+        v.sentence,
+        format!(
+            "{R1_SAYS} Grace can't tell whether R1 reached it. Nothing Claude Code received before the break is on record."
+        )
     );
     assert_cited(&s, &at, &v);
 }

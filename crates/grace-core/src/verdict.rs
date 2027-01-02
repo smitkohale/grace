@@ -31,7 +31,7 @@ use crate::checks::{CheckKind, Compiled};
 use crate::evidence::{self, InstructionLoad, RequestRef};
 use crate::handoff;
 use crate::keep::Rule;
-use crate::manifest::{self, Absent, ContextChange, Status, classify};
+use crate::manifest::{self, Absent, ContextChange, Said, Status, classify};
 use crate::redact::{Redactor, one_line, truncate_chars};
 use crate::store::Store;
 use anyhow::{Result, anyhow};
@@ -230,6 +230,8 @@ struct Found {
     citations: Vec<Citation>,
     /// The chats those are from, the latest first; empty when there's one.
     chats: Vec<String>,
+    /// Where it stood, when that's in the chat itself.
+    stood: Option<String>,
     /// What became of a rule that didn't arrive whole.
     gone: Option<Decided>,
     /// What asked for the opposite, and how the sentence names it.
@@ -246,6 +248,20 @@ struct Seen {
     files: Vec<(String, String, u64)>,
     /// The request on record; `None` when only instruction files are.
     request: Option<RequestRef>,
+    /// Messages of that request the transcript keeps no copy of.
+    unavailable: usize,
+    /// Where the rule is in the chat itself, when it's not in the rest and
+    /// not all of it is on record.
+    said: Option<Said>,
+}
+
+impl Seen {
+    fn status(&self, rule: &Rule) -> Status {
+        match &self.said {
+            Some(said) => said.status,
+            None => classify(&rule.text, &self.text),
+        }
+    }
 }
 
 /// A message, tool result or instruction file that might ask for what the
@@ -333,6 +349,7 @@ impl<'a> Judge<'a> {
             (_, true) => antigravity::found(self, at)?,
             _ => self.found(at)?,
         };
+        let stood = found.stood.as_deref().unwrap_or("what it received");
         let mut citations = vec![self.cite(what_broke(&at.broke, id), at.line_no, at.turn)];
         citations.extend(found.citations);
         let (kind, reason, clause) = if let Some(gone) = found.gone {
@@ -342,7 +359,7 @@ impl<'a> Judge<'a> {
             (
                 VerdictKind::Overridden,
                 None,
-                format!("{id} was in what it received, but {source} contradicted it."),
+                format!("{id} was in {stood}, but {source} contradicted it."),
             )
         } else if let Some(outcome) = block {
             let (reason, clause) = match outcome {
@@ -370,7 +387,7 @@ impl<'a> Judge<'a> {
             (
                 VerdictKind::Ignored,
                 None,
-                format!("{id} was in what it received, and nothing contradicted it."),
+                format!("{id} was in {stood}, and nothing contradicted it."),
             )
         };
 
@@ -429,7 +446,8 @@ impl<'a> Judge<'a> {
         let evidence = self.seen(start..at.seq.saturating_add(1))?;
         let status = evidence
             .as_ref()
-            .map_or(Status::Lost, |seen| classify(&self.rule.text, &seen.text));
+            .map_or(Status::NotOnRecord, |seen| seen.status(self.rule));
+        let id = &self.rule.id;
 
         let mut citations = match &evidence {
             Some(seen) => self.cite_seen(seen)?,
@@ -438,9 +456,15 @@ impl<'a> Judge<'a> {
         let mut chats = Vec::new();
         let mut conflict = None;
         let gone = match status {
-            Status::Lost | Status::NotOnRecord => {
-                Some(self.absent(current, at, &mut citations, &mut chats)?)
-            }
+            Status::NotOnRecord => Some((
+                VerdictKind::NotOnRecord,
+                None,
+                format!(
+                    "Grace can't tell whether {id} reached it. Nothing {} received before the break is on record.",
+                    self.tool
+                ),
+            )),
+            Status::Lost => Some(self.absent(current, at, &mut citations, &mut chats)?),
             Status::CutShort => Some(self.cut_short(evidence.as_ref(), &mut citations)?),
             Status::Reached | Status::Changed => {
                 conflict = self.overriding(start..at.seq)?;
@@ -448,7 +472,27 @@ impl<'a> Judge<'a> {
             }
         };
         let tool = self.tool;
+        let said = evidence.as_ref().and_then(|seen| seen.said.as_ref());
+        let stood = said.map(|said| format!("{} on line {}", said.what, said.line_no));
+        if let Some(said) = said {
+            citations.push(self.cite(format!("Where {id} was"), said.line_no, said.turn));
+        }
         let (confidence, reason) = match &evidence {
+            Some(Seen { said: Some(_), .. }) => (
+                Confidence::Medium,
+                format!("Not all of what {tool} sent is on record, so Grace looked in the chat itself."),
+            ),
+            Some(Seen {
+                request: Some(request),
+                unavailable: 1..,
+                ..
+            }) => (
+                Confidence::Medium,
+                format!(
+                    "Only part of the request {tool} sent before the break is on record, on line {}.",
+                    request.line_no
+                ),
+            ),
             Some(Seen {
                 request: Some(request),
                 ..
@@ -473,6 +517,7 @@ impl<'a> Judge<'a> {
             status,
             citations,
             chats,
+            stood,
             gone,
             conflict,
             confidence,
@@ -607,7 +652,7 @@ impl<'a> Judge<'a> {
         let Some(seen) = self.seen(start..last + 1)? else {
             return Ok(None);
         };
-        let status = classify(&self.rule.text, &seen.text);
+        let status = seen.status(self.rule);
         if !matches!(status, Status::Reached | Status::Changed) {
             return Ok(None);
         }
@@ -633,7 +678,7 @@ impl<'a> Judge<'a> {
             let Some(earlier) = self.seen(range)? else {
                 continue;
             };
-            if classify(&self.rule.text, &earlier.text) == Status::Lost {
+            if earlier.status(self.rule) == Status::Lost {
                 continue;
             }
             if let Some((line, turn)) = self.where_seen(&earlier)? {
@@ -857,10 +902,16 @@ impl<'a> Judge<'a> {
     fn seen(&self, range: Range<u64>) -> Result<Option<Seen>> {
         if let Some(request) = self.requests.iter().rev().find(|r| range.contains(&r.seq)) {
             let got = manifest::received(self.store, self.session_ref, request)?;
+            let said = match got.unavailable {
+                0 => None,
+                _ => self.said_besides(&got.text, range.start..request.seq)?,
+            };
             return Ok(Some(Seen {
                 text: got.text,
                 files: got.files,
                 request: Some(request.clone()),
+                unavailable: got.unavailable,
+                said,
             }));
         }
         let mut files = Vec::new();
@@ -869,19 +920,30 @@ impl<'a> Judge<'a> {
                 files.push((load.path.clone(), text, load.line_no));
             }
         }
-        if files.is_empty() {
-            return Ok(None);
-        }
         let text = files
             .iter()
             .map(|(_, text, _)| text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        let said = self.said_besides(&text, range)?;
+        if files.is_empty() && said.is_none() {
+            return Ok(None);
+        }
         Ok(Some(Seen {
             text,
             files,
             request: None,
+            unavailable: 0,
+            said,
         }))
+    }
+
+    /// Where the chat itself has the rule, when `text` doesn't.
+    fn said_besides(&self, text: &str, range: Range<u64>) -> Result<Option<Said>> {
+        if classify(&self.rule.text, text) == Status::Reached {
+            return Ok(None);
+        }
+        manifest::said(self.store, self.session_ref, &self.rule.text, &range)
     }
 
     fn cite_seen(&self, seen: &Seen) -> Result<Vec<Citation>> {
@@ -907,6 +969,9 @@ impl<'a> Judge<'a> {
 
     /// The line where an earlier part of the session shows the rule.
     fn where_seen(&self, seen: &Seen) -> Result<Option<(u64, Option<u32>)>> {
+        if let Some(said) = &seen.said {
+            return Ok(Some((said.line_no, said.turn)));
+        }
         if let Some(request) = &seen.request {
             return Ok(Some((request.line_no, self.turn_at(request.seq)?)));
         }
@@ -1201,7 +1266,7 @@ mod tests {
         );
         let v = decide_on(&s, &r1(), &at);
         assert_eq!(v.confidence, Confidence::Low);
-        assert_eq!(v.kind, VerdictKind::NeverLoaded);
+        assert_eq!(v.kind, VerdictKind::NotOnRecord);
         assert_eq!(v.confidence_reasons.len(), 1);
         assert_eq!(v.citations.len(), 1, "only the break: {:?}", v.citations);
     }
