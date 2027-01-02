@@ -34,6 +34,7 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - A rule's text on the Rules tab shrank to a few letters a line in a narrow window.
 - Passwords in quotes inside a tool call weren't always hidden.
 - When an AI had opened a project through a link or one of Windows' short names, a terminal command such as `grace tasks` could work on the project you used last.
+- On Ubuntu and Debian, a system update could put another program in Grace's place: a tool for drawing charts that's also called `grace`, with a higher version number. Grace's package is called `grace-app` now. Installing it over 0.3.0 replaces the old one and keeps your data.
 
 ## Not released yet: Ask Grace and Suggest an AI
 

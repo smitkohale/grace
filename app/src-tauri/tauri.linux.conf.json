@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "grace-app",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "conflicts": ["grace"],
+        "replaces": ["grace (<< 1:0)"],
+        "desktopTemplate": "linux/grace.desktop"
+      }
+    }
+  }
+}
