@@ -265,20 +265,20 @@ fn nothing_is_lost_and_no_file_changes_without_a_yes() {
     let old = old();
     assert_eq!(schema(&old.db()).0, ITS_SCHEMA);
     let files = old.projects();
-    // JSON for a path on Windows would need other slashes, as in the database.
+    // On Windows a path has other slashes, so there both sides get the same.
+    let slashes = |json: String| match cfg!(windows) {
+        true => json.replace("\\\\", "/"),
+        false => json,
+    };
     let said = read_json("said.json");
     let made_in = format!("{MADE_IN}{}", "x".repeat(LENGTH - MADE_IN.len()));
-    let said = said.replace(&made_in, &old.root);
+    let said = slashes(said.replace(&made_in, &old.root));
     let said: BTreeMap<String, Value> = serde_json::from_str(&said).unwrap();
     let server = old.serve();
     for when in ["just updated", "after a scan"] {
         let mut found = Vec::new();
         for (path, told) in &said {
-            let now = server.ok("GET", path).to_string();
-            let now = match cfg!(windows) {
-                true => now.replace("\\\\", "/"),
-                false => now,
-            };
+            let now = slashes(server.ok("GET", path).to_string());
             lost(told, &serde_json::from_str(&now).unwrap(), path, &mut found);
         }
         assert!(found.is_empty(), "{when}:\n{}", found.join("\n"));
