@@ -37,6 +37,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: The same file open twice, as in release.yml
+        run: |
+          dmg=$(node scripts/try-app/released.mjs get "$RUNNER_TEMP")
+          mkdir -p "$RUNNER_TEMP/one" "$RUNNER_TEMP/two"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/one" "$dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/two" "$dmg" || echo "the second time: exit $?"
       - run: scripts/try-app/mac.sh "$(node scripts/try-app/released.mjs get "$RUNNER_TEMP")"
       - name: What's there
         if: always()

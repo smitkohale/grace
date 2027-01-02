@@ -6,7 +6,7 @@
 #
 # First the public Grace, with a made-up person's projects and chats
 # (made-up.mjs). Then the new app in its place: is everything still there, does
-# she start, stay and quit? Then she's deleted.
+# she start, stay, come back from the menu bar and quit? Then she's deleted.
 #
 # These files never came from a browser, so macOS doesn't ask whether to open an
 # app that isn't notarized. Only a person can try that.
@@ -39,13 +39,15 @@ soon() { # SECONDS COMMAND...: whether it comes true within that time
 }
 made_up() { node "$here/made-up.mjs" "$@" || wrong=1; }
 
-# Opens the .dmg and drags her to Applications, in place of an older one.
+# Opens the .dmg and drags her to Applications, in place of an older one. It's a
+# copy, because macOS opens the same file only once.
 install() {
   mkdir -p "$work/dmg"
-  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/dmg" "$1"
+  cp "$1" "$work/Grace.dmg"
+  hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$work/Grace.dmg" >/dev/null
   [ ! -e "$app" ] || rm -r "$app"
   cp -R "$work/dmg/Grace.app" /Applications/
-  hdiutil detach -quiet "$work/dmg"
+  hdiutil detach "$work/dmg" >/dev/null
 }
 
 running() { [ "$(pgrep -x grace-app | wc -l | tr -d " ")" = "$1" ]; }
@@ -67,6 +69,17 @@ start() {
   check "she starts, with a window called Grace" soon 60 has_window
   check "the page in it runs" soon 30 page_ran
 }
+# The red button, as a person clicks it.
+close_window() {
+  osascript - "$(pgrep -xo grace-app)" <<'E' >/dev/null
+on run {app_id}
+  tell application "System Events" to tell (first process whose unix id is (app_id as integer))
+    click (first button of window 1 whose subrole is "AXCloseButton")
+  end tell
+end run
+E
+}
+window_gone() { ! has_window; }
 quit() {
   osascript -e 'tell application "Grace" to quit'
   soon 20 running 0
@@ -91,6 +104,10 @@ check "and keeps her window" has_window
 open -n "$app"
 sleep 5
 check "a second start leaves one Grace, with her window" eval 'running 1 && has_window'
+close_window || true
+check "closing her window leaves her in the menu bar" eval 'soon 10 window_gone && running 1'
+open "$app"
+check "opening her again brings her window back" soon 20 has_window
 check "her command line works: $("$cli" --version)" [ "$("$cli" --version)" = "grace $version" ]
 check "her hooks run the new one too" soon 20 cmp -s "$cli" "$HOME/.grace/bin/grace"
 made_up same "$cli"
