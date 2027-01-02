@@ -210,7 +210,7 @@ $run = 'HKCU:', 'HKLM:' | ForEach-Object { Get-ItemProperty "$_\Software\Microso
 Check 'nor among the programs that start with Windows' (-not ("$run" -match 'grace')) "$run"
 Check "nor in Windows' list of apps" (-not (Test-Path "HKCU:\$uninstallKey"))
 MadeUp gone
-Write-Host 'Left on purpose, or by the installer:'
+Write-Host 'Left behind:'
 foreach ($path in $graceHome, "$env:LOCALAPPDATA\app.grace.desktop", "$env:APPDATA\app.grace.desktop", 'HKCU:\Software\grace') {
     if (Test-Path $path) { Write-Host "      $path" }
 }

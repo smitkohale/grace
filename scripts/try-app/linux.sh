@@ -125,6 +125,8 @@ dpkg -L "$name" | while read -r path; do [ -d "$path" ] || echo "$path"; done >"
 packages remove "$name"
 check "her $(wc -l <"$work/files") files are gone" eval '! xargs -d "\n" ls -d <"$work/files" 2>/dev/null'
 check "her data stays" [ -s "$HOME/.grace/grace.db" ]
+echo "Left behind:"
+find "$HOME" -maxdepth 4 \( -path "$HOME/.grace" -o -name "*app.grace.desktop*" -o -name "grace-app*" \) 2>/dev/null | sed "s/^/      /"
 
 if [ $wrong != 0 ]; then
   say "What Grace wrote"

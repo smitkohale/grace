@@ -48,16 +48,15 @@ install() {
   hdiutil detach -quiet "$work/dmg"
 }
 
-running() { [ "$(pgrep -xc grace-app || true)" = "$1" ]; }
+running() { [ "$(pgrep -x grace-app | wc -l | tr -d " ")" = "$1" ]; }
 page_ran() { grep -qxE "light|dark" "$HOME/.grace/window-theme"; }
-# Her windows that are on the screen, as macOS lists them. Smaller ones are her
-# place in the menu bar.
+# Whether macOS lists a window of hers on the screen that's called Grace.
 has_window() {
   osascript -l JavaScript - "$(pgrep -xo grace-app || echo 0)" <<'E' | grep -q "^[1-9]"
 ObjC.import("CoreGraphics");
 function run([app]) {
   const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)));
-  return all.filter((one) => one.kCGWindowOwnerPID === Number(app) && one.kCGWindowBounds.Height > 400).length;
+  return all.filter((one) => one.kCGWindowOwnerPID === Number(app) && one.kCGWindowName === "Grace").length;
 }
 E
 }
@@ -65,7 +64,7 @@ start() {
   # Her window's page writes light or dark here, once it runs.
   mkdir -p "$HOME/.grace" && echo unknown >"$HOME/.grace/window-theme"
   open "$app"
-  check "she starts, with a window" soon 60 has_window
+  check "she starts, with a window called Grace" soon 60 has_window
   check "the page in it runs" soon 30 page_ran
 }
 quit() {
@@ -101,4 +100,6 @@ check "she quits" quit
 say "Deleting her"
 rm -r "$app"
 check "her data stays" [ -s "$HOME/.grace/grace.db" ]
+echo "Left behind:"
+find "$HOME/.grace" "$HOME/Library" -maxdepth 2 \( -path "$HOME/.grace" -o -name "*app.grace.desktop*" -o -iname "grace*" \) 2>/dev/null | sed "s/^/      /"
 exit $wrong
