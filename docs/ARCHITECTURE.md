@@ -234,7 +234,7 @@ Undo puts back the exact bytes when the file is as Grace left it. If someone edi
 At start, the desktop app (`app/src-tauri/src/main.rs`):
 
 1. binds a random port on 127.0.0.1, makes a fresh token, and runs the local API in-process;
-2. opens the window, unless another Grace is running;
+2. opens the window, unless another Grace is running. If it can't be made, a notification says why (`notices::no_window`);
 3. builds the tray: a status line, Open Grace, Pause Grace and Quit Grace;
 4. watches the session folders of the tools that are switched on, and follows a switch within a minute; 2 s after changes settle, or 30 s after the first if they never do, it scans, re-checks rules and looks for breaks (`live::check`), and notifies about what that found, even if a later step failed (`check_and_notify`);
 5. updates the CLI copy in `~/.grace/bin` if there is one, then checks once.

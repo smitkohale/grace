@@ -6,8 +6,9 @@
 # First the public Grace, with a made-up person's projects and chats
 # (made-up.mjs). Then the new installer over it, while she waits in the tray,
 # with what it offers on every page: is everything still there, does she start,
-# stay, and refuse what the rules say? Then she's uninstalled the way Windows'
-# settings do it. Each page that comes up is shown here.
+# stay, refuse what the rules say, and tell when her window can't open? Then
+# she's uninstalled the way Windows' settings do it. Each page that comes up is
+# shown here.
 param([Parameter(Mandatory)] [string] $New)
 $ErrorActionPreference = 'Stop'
 
@@ -196,6 +197,32 @@ Check 'she is in the Start menu' (Test-Path $startMenu)
 Check 'her hooks run the new one too' (Soon 20 { (Get-FileHash $cli).Hash -eq (Get-FileHash "$graceHome\bin\grace.exe").Hash })
 MadeUp same $cli
 MadeUp refuses
+
+Say "When her window can't open"
+function Told { @(Get-Content $said -ErrorAction Ignore | Where-Object { $_ -match "^Grace notified: Grace couldn't open her window" }).Count }
+$said = "$env:TEMP\grace-said.txt"
+Graces | Stop-Process -Force
+$null = Soon 10 { -not (Graces) }
+# As on a computer without WebView2, which shows it.
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "$env:TEMP\no-webview2"
+Start-Process $app -RedirectStandardError $said
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
+Check 'she says so' (Soon 20 { (Told) -eq 1 })
+Start-Process $startMenu
+Check "and says it again when she's opened again" (Soon 20 { (Told) -eq 2 })
+Get-Content $said | ForEach-Object { Write-Host "      $_" }
+# Only Windows' own PowerShell can ask which notifications there are.
+$shown = powershell.exe -NoProfile -Command @'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('app.grace.desktop') | ForEach-Object { $_.Content.InnerText }
+'@
+$shown | ForEach-Object { Write-Host "      $_" }
+Check 'and what to do' ("$shown" -match 'Install Grace again')
+Graces | Stop-Process -Force
+$null = Soon 10 { -not (Graces) }
+ForgetPage
+Start-Process $startMenu
+CheckStarted
 
 Say "Uninstalling her, as Windows' settings do"
 MadeUp more $cli

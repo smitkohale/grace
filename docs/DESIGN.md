@@ -181,6 +181,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - From M4, one for each hand-off that lost rules: "R1 was lost in a hand-off", or "2 rules were lost in a hand-off". None for rules the person left behind on purpose, or changed since.
 - From M7, one for memories that go against a rule, when Grace is sure: "Claude Code's memory goes against R1", or "3 memories go against your rules". And one for each time an AI asks for Safe stop: "Claude Code asks you for Safe stop".
 - From M8, one when looking for a moment ends, unless Grace's window is in front or the person stopped it.
+- When her window can't open, one says why and what helps: "Grace couldn't open her window". Without it, a click on her would do nothing.
 
 ### Browser extension popup (M6)
 - Built in `extension/`, with Grace's small avatar. Pairing once with the six digits from Connections.

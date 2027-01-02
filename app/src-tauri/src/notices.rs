@@ -51,6 +51,27 @@ pub fn notify(app: &AppHandle, title: String, body: String, page: String) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+/// What to say when Grace's window can't be made: why, and the one thing that
+/// helps. Her installer adds WebView2, which shows windows on Windows, to a
+/// computer that has none.
+pub fn no_window(err: &str, no_web_view: bool) -> (String, String) {
+    let title = "Grace couldn't open her window".to_string();
+    if no_web_view {
+        let body = "WebView2, the part of Windows that shows it, is missing. Your data is safe. Install Grace again, which adds it.";
+        return (title, body.to_string());
+    }
+    // WebView2's errors are written for programmers, with the words inside.
+    let said = err
+        .split_once("message: \"")
+        .and_then(|(_, said)| said.split_once('"'))
+        .map_or(err, |(said, _)| said);
+    let said = said.trim_end_matches('.');
+    let body = format!(
+        "Your computer said: {said}. Your data is safe. Restart the computer, then open Grace again."
+    );
+    (title, body)
+}
+
 /// Opens Grace at the page of a notification that was clicked.
 fn follow(app: &AppHandle, page: String) {
     let handle = app.clone();
@@ -302,6 +323,24 @@ mod tests {
         assert!(waits.start().is_none());
         waiting.pop();
         assert!(waits.start().is_some(), "one is gone, so there's room");
+    }
+
+    #[test]
+    fn a_window_that_cannot_open_says_why_and_what_helps() {
+        let (title, body) = no_window("Not a directory (os error 20)", false);
+        assert_eq!(title, "Grace couldn't open her window");
+        assert_eq!(
+            body,
+            "Your computer said: Not a directory (os error 20). Your data is safe. Restart the computer, then open Grace again."
+        );
+        let locked = r#"runtime error: failed to create webview: WebView2 error: WindowsError(Error { code: HRESULT(0x80070005), message: "Access is denied." })"#;
+        let (_, body) = no_window(locked, false);
+        assert!(
+            body.starts_with("Your computer said: Access is denied. Your data is safe."),
+            "{body}"
+        );
+        let (_, body) = no_window(locked, true);
+        assert!(body.ends_with("Install Grace again, which adds it."));
     }
 
     #[test]

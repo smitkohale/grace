@@ -39,6 +39,7 @@ Carry your rules to web chats and Ollama, go back when an AI breaks your files, 
 - On a Mac, opening Grace again from the Dock, Launchpad or Finder did nothing once her window was closed. It brings her window back now.
 - On Linux, other programs can use up the folders that a computer watches. Grace then checked your sessions once and never again, and didn't say so. Now her tray says she couldn't, she looks once a minute, and she watches again as soon as there's room.
 - While several AIs wrote without a pause, Grace checked nothing. She now does after 30 seconds at the latest.
+- When Grace's window couldn't open, for example on Windows without WebView2, a click on her did nothing. She now tells you why, and what to do.
 
 ## Not released yet: Ask Grace and Suggest an AI
 

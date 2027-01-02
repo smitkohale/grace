@@ -201,7 +201,8 @@ fn page_theme(window: WebviewWindow, dark: bool) {
 /// Shows the window, building it again if it was closed. It's painted in the
 /// theme it last had from its first frame. Nothing says which theme that is
 /// before the very first window, so that one stays hidden until it's built.
-/// Soon after a notification, it opens at the page that was about.
+/// Soon after a notification, it opens at the page that was about. If it can't
+/// be made, another one says so: else a click on Grace would do nothing.
 fn open_window(app: &AppHandle) {
     let page = app.state::<notices::Last>().take();
     if let Some(window) = app.get_webview_window("main") {
@@ -216,8 +217,8 @@ fn open_window(app: &AppHandle) {
     let Some(mut config) = app.config().app.windows.first().cloned() else {
         return;
     };
-    if let Some(page) = page {
-        config.url = WebviewUrl::App(format!("index.html{}", notices::hash(&page)).into());
+    if let Some(page) = &page {
+        config.url = WebviewUrl::App(format!("index.html{}", notices::hash(page)).into());
     }
     let dark = window_theme::was_dark(&paths::grace_home());
     let window = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
@@ -244,7 +245,12 @@ fn open_window(app: &AppHandle) {
             }
             let _ = window.set_focus();
         }
-        Err(err) => eprintln!("Grace couldn't open its window: {err}"),
+        Err(err) => {
+            eprintln!("Grace couldn't open her window: {err}");
+            let no_web_view = cfg!(windows) && tauri::webview_version().is_err();
+            let (title, body) = notices::no_window(&err.to_string(), no_web_view);
+            notify(app, title, body, page.unwrap_or_else(|| "/".to_string()));
+        }
     }
 }
 

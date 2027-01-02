@@ -132,6 +132,16 @@ else
   echo "Not tried: this computer's limit can't be changed from here."
 fi
 
+say "When her window can't open"
+told() { [ "$(grep -c "^Grace notified: Grace couldn't open her window" "$work/grace.log")" = "$1" ]; }
+# No place for what it keeps.
+XDG_DATA_HOME=/dev/null launch "$name"
+check "she says so" soon 20 told 1
+launch "$name"
+check "and says it again when she's opened again" soon 20 told 2
+check "she quits from her tray menu" quit
+check "nothing of her still runs" soon 20 running 0
+
 say "The system's own updates"
 as_root apt-get -s dist-upgrade >"$work/upgrade" || true
 check "they don't replace her with another program" eval '! grep -iE "^(Inst|Remv) grace" "$work/upgrade"'
