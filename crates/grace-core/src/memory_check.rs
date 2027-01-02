@@ -16,6 +16,7 @@
 use crate::changes::{self, Change, Structural, Write};
 use crate::checks::{self, Call, CheckKind, Compiled, OrderState};
 use crate::discover::DiscoveryEnv;
+use crate::files;
 use crate::fingerprint::fnv1a64;
 use crate::keep::Keep;
 use crate::paths;
@@ -193,7 +194,7 @@ pub fn new_entries<'a>(entries: &'a [Entry], seen: &BTreeSet<String>) -> Vec<&'a
 
 /// One of Claude Code's settings, from a file that may not be there.
 fn claude_setting(folder: &Path, file: &str, name: &str) -> Option<Value> {
-    let text = fs::read_to_string(folder.join(file)).ok()?;
+    let text = files::readable(&folder.join(file))?;
     let mut settings: Value = serde_json::from_str(&text).ok()?;
     settings.get_mut(name).map(Value::take)
 }
@@ -266,7 +267,7 @@ fn read_claude(out: &mut Memories, places: &Places, project: &Path) {
 
 /// The folder whose name Claude Code's memory goes by: the repository's, which
 /// all its worktrees share, or the project's own outside Git.
-fn repository(project: &Path) -> PathBuf {
+pub(crate) fn repository(project: &Path) -> PathBuf {
     for folder in project.ancestors() {
         let git = folder.join(".git");
         if git.is_dir() {

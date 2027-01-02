@@ -171,7 +171,7 @@ All paths are under `crates/grace-core/src/`. Each module starts with a comment 
 - `extension.rs`: what the browser extension talks to, on a listener of its own, and pairing on Connections.
 - `beside.rs`: starts what runs beside the API, on 127.0.0.1:11435 (the proxy) and 127.0.0.1:24723 (the extension).
 
-**Helpers:** `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a and SHA-256), `panics.rs` (a crash becomes an error), `process.rs` (starting programs without a console window on Windows) and `window_theme.rs` (whether the desktop window was last light or dark, so the next one starts in that colour).
+**Helpers:** `files.rs` (writing files whole, and reading the ones a project brings), `timefmt.rs` (times stay RFC 3339 strings), `fingerprint.rs` (FNV-1a and SHA-256), `panics.rs` (a crash becomes an error), `process.rs` (starting programs without a console window on Windows) and `window_theme.rs` (whether the desktop window was last light or dark, so the next one starts in that colour).
 
 ## 4. How the parts work together
 
@@ -316,6 +316,7 @@ Rules and decisions live in `keep.toml`, not the database, so a project's rules 
 - **The browser extension's address** answers only requests that name it exactly, come from the paired extension and carry its token. Only the token's hash is kept. Tests: `tests/extension.rs`.
 - **Network.** Only `providers/` can reach another computer, for the AI the person set up (M5). Ollama's address must be a loopback one. The Ollama proxy listens and talks on this computer only, refuses web pages it doesn't know, and holds what Ollama would send to its own servers until there's a yes. The Quick check starts the person's own AI after a yes. Find the moment sends a whole chat, unredacted, to the person's own Anthropic account, only with the token of the preview they said yes to. No telemetry (R7).
 - **Secrets.** Text is redacted before it's stored or shown, and Grace never opens credential files (R8).
+- **A project can come from anyone.** `files.rs` reads and writes the files a project brings. A link there never leads Grace to a login, and instructions such as AGENTS.md have to be in the project's repository. A file that isn't UTF-8 text is never taken for a missing one. Every file is written under a new name, then renamed into place. `process::git` runs no hook or file watcher that a repository names. The Quick check asks nothing when the project's settings could redirect the AI. Tests: `tests/project_files.rs` and `tests/quick_ask.rs`.
 - **Cite, don't quote.** Reports and tests in a project cite the transcript. The full evidence stays in the app.
 - **A broken Grace never stops work.** When Grace itself fails, the hook lets the call through, and a crash in a scan or a check ends that job with an error (`panics.rs`).
 - **Before every release:** [`SECURITY_CHECKLIST.md`](SECURITY_CHECKLIST.md).

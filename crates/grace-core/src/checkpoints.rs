@@ -782,7 +782,7 @@ impl Place {
                 skip(&String::from_utf8_lossy(path.unwrap_or(line)), Why::Name);
                 continue;
             };
-            if is_credentials(&listed.path) {
+            if paths::holds_a_login(&listed.path) {
                 skip(&listed.path, Why::Credentials);
                 continue;
             }
@@ -850,7 +850,7 @@ impl Place {
                 seen.sparse |= out_of_folder.contains(&path);
                 continue;
             };
-            if is_credentials(&path) {
+            if paths::holds_a_login(&path) {
                 skip(&path, Why::Credentials);
             } else if found.is_symlink() {
                 if cfg!(windows) {
@@ -1498,7 +1498,7 @@ impl Place {
             let Some(listed) = Listed::read(line)? else {
                 continue;
             };
-            if is_credentials(&listed.path) || refused.contains(listed.path.as_str()) {
+            if paths::holds_a_login(&listed.path) || refused.contains(listed.path.as_str()) {
                 continue;
             }
             if did.staged.contains(&listed.path) && target.index.contains_key(&listed.path) {
@@ -2296,40 +2296,6 @@ fn split(output: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|part| !part.is_empty())
 }
 
-/// Files that hold logins or keys, besides those in
-/// [`paths::is_credential_file`].
-const LOGINS: [&str; 13] = [
-    ".npmrc",
-    ".netrc",
-    "_netrc",
-    ".pypirc",
-    ".pgpass",
-    ".envrc",
-    ".git-credentials",
-    ".htpasswd",
-    "credentials",
-    "id_rsa",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
-];
-const KEYS: [&str; 7] = ["pem", "key", "p12", "pfx", "jks", "keystore", "ppk"];
-const SECRET_FOLDERS: [&str; 3] = [".ssh", ".aws", ".gnupg"];
-
-/// Whether `path` can hold passwords or keys, by the name of the file or of a
-/// folder it's in.
-fn is_credentials(path: &str) -> bool {
-    let path = path.trim_end_matches('/').to_ascii_lowercase();
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
-    paths::is_credential_file(Path::new(name))
-        || LOGINS.contains(&name)
-        || extension.is_some_and(|extension| KEYS.contains(&extension))
-        || folders.split('/').any(|folder| {
-            SECRET_FOLDERS.contains(&folder) || paths::is_credential_file(Path::new(folder))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2525,29 +2491,5 @@ mod tests {
     fn windows_paths_are_given_to_git_in_its_own_form() {
         assert_eq!(plain(r"\\?\C:\Café\a.txt"), "C:/Café/a.txt");
         assert_eq!(plain(r"\\?\UNC\nas\work\a.txt"), "//nas/work/a.txt");
-    }
-
-    #[test]
-    fn credentials_are_known_by_name_alone() {
-        for path in [
-            ".env",
-            "api/.ENV.production",
-            ".env/inside",
-            "deploy/server.KEY",
-            ".aws/config",
-            "home/.ssh/known_hosts",
-            "id_ed25519",
-        ] {
-            assert!(is_credentials(path), "{path}");
-        }
-        for path in [
-            "src/env.rs",
-            "keyboard.js",
-            "docs/keys.md",
-            "id_rsa.md",
-            "awsome/a",
-        ] {
-            assert!(!is_credentials(path), "{path}");
-        }
     }
 }

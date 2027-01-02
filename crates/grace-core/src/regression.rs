@@ -5,6 +5,7 @@
 
 use crate::ToolId;
 use crate::claude_settings;
+use crate::files;
 use crate::fixes::FixPlan;
 use crate::hook::{self, SelfTestResult};
 use crate::hooks::Hooks;
@@ -214,9 +215,9 @@ fn outcome(project: &Path, hooks: &Hooks, path: &Path) -> Outcome {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let read = fs::read_to_string(path)
-        .map_err(|err| format!("Grace couldn't read this test: {err}."))
-        .and_then(|text| parse(&text));
+    let read = files::text(path)
+        .map_err(|err| format!("Grace couldn't read this test: {err:#}"))
+        .and_then(|text| parse(&text.unwrap_or_default()));
     let test = match read {
         Ok(test) => test,
         Err(message) => {
@@ -420,7 +421,7 @@ pub(crate) fn call_input(project: &Path, call: &BlockedCall) -> Value {
 }
 
 fn read_text(path: &Path) -> Option<String> {
-    fs::read_to_string(path).ok()
+    files::readable(path)
 }
 
 fn resend_installed(project: &Path) -> bool {

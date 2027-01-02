@@ -16,6 +16,9 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 /// Git, to run in `folder`. `None` when neither it nor a folder above it is a
 /// repository, so git is never started only to say so: on a Mac without
 /// Apple's developer tools, that opens a window offering to install them.
+///
+/// The repository can come from anyone, so git runs no hook or file watcher
+/// that its settings name, changes nothing on the side and downloads nothing.
 pub fn git(folder: &Path) -> Option<Command> {
     let full = folder.canonicalize().ok()?;
     if !full.ancestors().any(|dir| dir.join(".git").exists()) {
@@ -24,6 +27,10 @@ pub fn git(folder: &Path) -> Option<Command> {
     let mut git = command("git");
     git.arg("-C")
         .arg(folder)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     Some(git)

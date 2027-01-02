@@ -2,12 +2,11 @@
 //! `settings.local.json` and Codex's `hooks.json`. Both keep them as
 //! `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": …}]}]}}`.
 
-use crate::{listed, sidecar};
-use anyhow::{Context, Result, anyhow};
+use crate::{files, listed, sidecar};
+use anyhow::{Result, anyhow};
 use serde::Serialize;
 use serde_json::ser::PrettyFormatter;
 use serde_json::{Map, Value};
-use std::io::ErrorKind;
 use std::path::Path;
 
 /// The settings in `file` as an object, for `app`; `None` or a blank file is no
@@ -134,11 +133,7 @@ pub(crate) fn summary(app: &str, had_some: bool, purposes: &[&str]) -> String {
 
 /// The file's text; `None` when there's no file.
 pub(crate) fn read_text(path: &Path) -> Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
-    }
+    files::text(path)
 }
 
 /// How a settings file is laid out, so Grace writes it back the same way.

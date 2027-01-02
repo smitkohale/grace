@@ -23,6 +23,7 @@ pub mod connect;
 pub mod discover;
 pub mod event;
 pub mod evidence;
+pub mod files;
 pub mod fingerprint;
 pub mod fixes;
 pub mod handoff;

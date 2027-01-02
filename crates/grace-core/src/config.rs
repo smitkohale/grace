@@ -2,6 +2,7 @@
 //! anyone editing the file by hand keeps their comments and layout (toml_edit).
 
 use crate::ToolId;
+use crate::files;
 use crate::ollama_chats::Settings as OllamaProxy;
 use crate::providers::{Kind, Provider};
 use anyhow::{Context, Result};
@@ -104,7 +105,7 @@ impl Config {
         std::fs::create_dir_all(grace_home)
             .with_context(|| format!("couldn't create {}", grace_home.display()))?;
         let path = Self::path(grace_home);
-        let existing = std::fs::read_to_string(&path).ok();
+        let existing = files::text(&path)?;
         let mut doc: DocumentMut = match &existing {
             Some(text) => text
                 .parse()
@@ -133,12 +134,8 @@ impl Config {
         if existing.is_none() {
             text.insert_str(0, HEADER);
         }
-        let temp = path.with_extension("toml.tmp");
-        std::fs::write(&temp, text)
-            .with_context(|| format!("couldn't write {}", temp.display()))?;
-        std::fs::rename(&temp, &path)
-            .with_context(|| format!("couldn't save {}", path.display()))?;
-        Ok(())
+        files::save(&path, text.as_bytes())
+            .with_context(|| format!("couldn't save {}", path.display()))
     }
 }
 
@@ -248,6 +245,15 @@ mod tests {
         assert_eq!(config, Config::default());
         assert!(config.tool_enabled(ToolId::ClaudeCode));
         assert!(!config.tool_enabled(ToolId::Codex));
+    }
+
+    #[test]
+    fn settings_that_cant_be_read_are_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Config::path(dir.path());
+        std::fs::write(&path, b"# Caf\xe9\n").unwrap();
+        assert!(Config::default().save(dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"# Caf\xe9\n");
     }
 
     #[test]

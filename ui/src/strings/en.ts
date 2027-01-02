@@ -406,7 +406,7 @@ export const en = {
     // The switch.
     label: "Keep a way back",
     name: "Safe stop: keep a way back",
-    help: "I keep a copy of this project's files when an AI session starts and before an AI runs a risky command, such as deleting files. If something goes wrong, you can go back.",
+    help: "I keep a copy of this project's files when an AI session starts and before an AI runs a risky command, such as deleting files. If something goes wrong, you can go back. The copies stay on this computer, in the project's .git folder. Only `git push --mirror` would send them along.",
     on: "Done. I made the first checkpoint.",
     off: "Done. The checkpoints that are there stay.",
     problem: (why: string) => `It's on, but I couldn't make the first checkpoint. ${why}`,

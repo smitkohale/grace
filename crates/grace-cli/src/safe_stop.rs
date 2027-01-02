@@ -218,6 +218,11 @@ fn switch(project: &ProjectRow, on: bool, yes: bool) -> Result<()> {
             };
             println!("  {}{only}\n    {}.", change.path, change.summary);
         }
+        if on {
+            println!(
+                "The copies stay on this computer, in the project's .git folder. Only `git push --mirror` would send them along."
+            );
+        }
         println!("Nothing was changed. Run again with --yes to do it; you can undo it later.");
         return Ok(());
     }

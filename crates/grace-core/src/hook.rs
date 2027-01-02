@@ -16,6 +16,7 @@ mod sample;
 
 use crate::briefs;
 use crate::checks::{COMMAND_TOOLS, Call, Check, CheckKind, Compiled, OrderState};
+use crate::files;
 use crate::hooklog::{self, Decision, Entry};
 use crate::keep::{self, Keep, Rule};
 use crate::process;
@@ -445,9 +446,7 @@ fn save_notes(path: &Path, notes: &BTreeMap<String, OrderState>) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).with_context(|| format!("couldn't create {}", dir.display()))?;
     }
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, serde_json::to_string(notes)?)
-        .and_then(|()| fs::rename(&temp, path))
+    files::save(path, serde_json::to_string(notes)?.as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))
 }
 
@@ -461,7 +460,8 @@ impl TempHome {
             std::process::id(),
             timefmt::now_ms()
         ));
-        fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+        files::create_private_dir(&dir)
+            .with_context(|| format!("couldn't create {}", dir.display()))?;
         Ok(TempHome(dir))
     }
 }

@@ -6,7 +6,7 @@
 //! person can open, reads them there, and deletes the folder straight after.
 
 use super::super::parser::refuse_credentials;
-use crate::timefmt;
+use crate::{files, timefmt};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::fs::{self, File};
@@ -206,7 +206,8 @@ impl Folder {
         );
         let folder = temp.join(name);
         // Fails when it's there already, so nobody can have put it there.
-        create_private(&folder).with_context(|| format!("couldn't create {}", folder.display()))?;
+        files::create_private_dir(&folder)
+            .with_context(|| format!("couldn't create {}", folder.display()))?;
         Ok(Folder(folder))
     }
 }
@@ -219,17 +220,6 @@ impl Drop for Folder {
 
 /// On Windows and macOS the temporary folder is the person's own already. On
 /// Linux everyone shares it.
-#[cfg(unix)]
-fn create_private(folder: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    fs::DirBuilder::new().mode(0o700).create(folder)
-}
-
-#[cfg(not(unix))]
-fn create_private(folder: &Path) -> io::Result<()> {
-    fs::create_dir(folder)
-}
-
 /// Deletes copies that a Grace which was stopped in the middle left.
 fn clear_left_behind(temp: &Path) {
     for entry in fs::read_dir(temp).into_iter().flatten().flatten() {

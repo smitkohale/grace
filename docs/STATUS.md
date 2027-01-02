@@ -438,7 +438,7 @@ Built in five sessions side by side, then joined on `claude/join-m6-m7-m8`, and 
 - **Two parts that each worked, but not together,** each fixed with a test: saving a web chat hid a project's open tasks, and hid on Home that a hand-off had lost rules.
 - **The review of the whole** found more, all fixed with tests:
   - Safe stop: going back could delete a file whose name git refuses to keep, such as `git~1`, while the undo didn't have it. The other ones are in its plan.
-  - Secrets in quotes inside a tool call's arguments stayed readable in the chats Grace keeps from Ollama. The fix is in the redactor, so it counts for every AI. What Grace stored before isn't redacted again.
+  - Secrets in quotes inside a tool call's arguments stayed readable in the chats Grace keeps from Ollama. The fix is in the redactor, so it counts for every AI.
   - Ollama may search the web for a model on this computer, which would send words out. Such a request now waits for a yes too.
   - A saved web chat could be marked as breaking a rule, and got a made-up reason. It can't be marked any more.
 - **The real extension with the real Grace,** by hand on made-up pages: pairing, inserting, saving, Undo and unpairing worked for all three sites.
@@ -474,7 +474,7 @@ Seven finished branches, on `claude/join-screens-m8-m9`. The maintainer said yes
   - A double-click on one question about a cloud model could answer the next one.
   - `grace hook remove --all` missed Codex's hooks in a folder named `config`.
 - **Still open from the reviews:** when an AI worked in a worktree, the page can't go back there yet, and says so. Its checkpoints are kept. Whether `grace safe-stop back` does it there wasn't tried.
-- **The security review of `main`** (`claude/charming-babbage-w7n7we`) has findings of its own. They're fixed in another session, not here.
+- **The security review of `main`** (`claude/charming-babbage-w7n7we`) has findings of its own. They're fixed, under "Security fixes" below.
 - **Checked on Linux:** 1,226 Rust tests, 320 UI tests, 63 end-to-end tests, the extension's own tests and 12 end to end, lint, licenses, and the desktop app's lint. One Rust test, `a_project_folder_that_cannot_be_listed_keeps_its_sessions`, fails for root, which the cloud container runs as. The release CLI is 12.4 MB of 15. Nothing was sent to a real AI provider.
 
 ## M8's screen (2027-01-02)
@@ -487,6 +487,14 @@ Find the moment, from Why it broke, on `claude/sharp-darwin-ofhfab` (`docs/plans
 - **In the tray and as a notification:** how far she is, and that she's done. They compile, and nobody has seen them on a real computer.
 - **Still open:** one real request (Queue item 12, number 20).
 - **Checked on Linux:** 1,228 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too. The release CLI is 12.4 MB of 15.
+
+## Security fixes (2027-01-02)
+
+All nine findings of the security review (`docs/plans/security-review-2027-01.md`) are fixed on `claude/charming-babbage-w7n7we`, which waits for a yes to go into `main`.
+
+What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Two effects to know: the Quick check asks nothing in a project whose settings for the AI hold more than a short list of harmless names, and connecting a project stops when AGENTS.md or CLAUDE.md isn't UTF-8 text or is a link out of the repository. Redacting got about a third slower (853 KB of code and text: 0.3 to 0.4 s in a test that hits every rule).
+
+**Checked on Linux,** with pull requests 17, 18 and 19 in: 1,266 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too, and passes as another user. For Windows only the lint ran; GitHub's checks have still to run the tests there and on macOS.
 
 ## Queue
 

@@ -15,12 +15,11 @@ use crate::manifest::{self, Absent, Check, Cleaned, Delivery, Status};
 use crate::open_in::{self, App, Opening};
 use crate::resume::{self, Card};
 use crate::store::{ProjectRow, Store};
-use crate::{ToolId, evidence, listed, timefmt};
+use crate::{ToolId, evidence, files, listed, timefmt};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -312,8 +311,7 @@ impl Loaded {
             let files = RuleFiles::find(Some(&env.gemini_home), folder, agents.as_deref());
             return Loaded::Antigravity(files);
         }
-        let file =
-            |name: &str| planned(name).or_else(|| fs::read_to_string(folder.join(name)).ok());
+        let file = |name: &str| planned(name).or_else(|| files::readable(&folder.join(name)));
         let mut files = Vec::from_iter(file("CLAUDE.md"));
         let imports = |text: &String| keep::with_agents_import(text).is_none();
         if files.iter().all(imports) {

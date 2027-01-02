@@ -5,11 +5,11 @@
 //! AGENTS.md gets them.
 
 use crate::checks::{Check, CheckKind, Compiled};
+use crate::files;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashSet;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, value};
@@ -73,14 +73,8 @@ impl Keep {
     /// The project's rules file, or `None` when it has none yet.
     pub fn load(project: &Path) -> Result<Option<Keep>> {
         let path = Self::path_for(project);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(err) => {
-                return Err(err).with_context(|| format!("couldn't read {}", path.display()));
-            }
-        };
-        Self::parse(&path, &text).map(Some)
+        let text = files::text(&path)?;
+        text.map(|text| Self::parse(&path, &text)).transpose()
     }
 
     /// A rules file from its text, as read from `path`.
@@ -295,11 +289,7 @@ impl Keep {
         let dir = self.path.parent().context("the rules file has no folder")?;
         std::fs::create_dir_all(dir)
             .with_context(|| format!("couldn't create {}", dir.display()))?;
-        let text = self.to_text();
-        let temp = self.path.with_extension("toml.tmp");
-        std::fs::write(&temp, text)
-            .with_context(|| format!("couldn't write {}", temp.display()))?;
-        std::fs::rename(&temp, &self.path)
+        files::save(&self.path, self.to_text().as_bytes())
             .with_context(|| format!("couldn't save {}", self.path.display()))
     }
 
@@ -359,7 +349,8 @@ impl Keep {
 
     fn checked_text(&self, table: &Table, id: &str) -> Result<String> {
         match table.get("text").and_then(Item::as_str).map(str::trim) {
-            Some(text) if !text.is_empty() => Ok(text.to_string()),
+            Some(text) if !text.is_empty() => normalize(text, "rule or decision")
+                .with_context(|| format!("Change the words of {id} in {}", self.path.display())),
             _ => bail!("{id} in {} has no text.", self.path.display()),
         }
     }
@@ -504,7 +495,8 @@ pub fn import_rules(markdown: &str) -> Vec<ImportedRule> {
 pub fn suggested_rules(project: &Path) -> Vec<ImportedRule> {
     let mut found: Vec<ImportedRule> = Vec::new();
     for file in ["AGENTS.md", "CLAUDE.md"] {
-        let Ok(text) = std::fs::read_to_string(project.join(file)) else {
+        // Connecting the project says why it can't read one.
+        let Ok(Some(text)) = files::instructions(project, file) else {
             continue;
         };
         for mut rule in import_rules(&text) {

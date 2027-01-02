@@ -18,7 +18,9 @@ use crate::hooks_file::read_text;
 use crate::ollama_chats::Notice;
 use crate::resume::Card;
 use crate::store::{ProjectRow, Store, project_name};
-use crate::{Redactor, ToolId, claude_settings, keep, one_line, pages, paths, sidecar, timefmt};
+use crate::{
+    Redactor, ToolId, claude_settings, files, keep, one_line, pages, paths, sidecar, timefmt,
+};
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -449,9 +451,7 @@ fn tell(
         bail!("Safe stop is off in this project, so no hook tells the AI.");
     }
     let text = checkpoints::brief(folder, &restored.did, card, now_ms)?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, text)
-        .and_then(|()| fs::rename(&temp, &path))
+    files::save(&path, text.as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))
 }
 

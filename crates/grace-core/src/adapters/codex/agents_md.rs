@@ -8,7 +8,7 @@
 //! trusted it reads none. It never reads CLAUDE.md. Verified against Codex's
 //! own code (0.180).
 
-use crate::{manifest, paths};
+use crate::{files, manifest, paths};
 use std::fs;
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item};
@@ -164,7 +164,7 @@ impl AgentsMd {
         folders.reverse();
         let read = |file: PathBuf| match planned {
             Some(text) if file == folder.join(AGENTS) => Some(text.as_bytes().to_vec()),
-            _ if file.is_file() => Some(fs::read(file).unwrap_or_default()),
+            _ if file.is_file() => Some(files::bytes(&file).ok().flatten().unwrap_or_default()),
             _ => None,
         };
         let mut left = limit;
@@ -213,7 +213,10 @@ impl AgentsMd {
     /// would, and when it isn't in them. `loaded` says that Codex did load
     /// some, so the folder was trusted.
     pub fn why_not(&self, rule: &str, loaded: bool) -> Option<Why> {
-        let on_disk = |path: PathBuf| fs::read(path).is_ok_and(|text| holds(rule, &text));
+        let on_disk = |path: PathBuf| {
+            let text = files::bytes(&path).ok().flatten();
+            text.is_some_and(|text| holds(rule, &text))
+        };
         if !self.trusted && !loaded {
             return Some(Why::NotTrusted);
         }

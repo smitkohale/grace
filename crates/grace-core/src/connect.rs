@@ -3,6 +3,7 @@
 //! is planned and shown before anything is written (R12).
 
 use crate::changes::Structural;
+use crate::files;
 use crate::keep::{self, BEGIN_PREFIX, Keep};
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -34,7 +35,7 @@ pub fn planned(folder: &Path) -> Result<Vec<PlannedChange>> {
     let decisions = keep.decisions()?;
     let mut planned = Vec::new();
     let agents = folder.join("AGENTS.md");
-    let current = std::fs::read_to_string(&agents).ok();
+    let current = files::instructions(folder, "AGENTS.md")?;
     let after = keep::apply_block(current.as_deref(), &rules, &decisions)?;
     if current.as_deref() != Some(after.as_str()) {
         let structural = agents_undo(current.as_deref());
@@ -61,7 +62,7 @@ pub fn planned(folder: &Path) -> Result<Vec<PlannedChange>> {
         });
     }
     let claude = folder.join("CLAUDE.md");
-    if let Ok(text) = std::fs::read_to_string(&claude)
+    if let Some(text) = files::instructions(folder, "CLAUDE.md")?
         && let Some(after) = keep::with_agents_import(&text)
     {
         planned.push(PlannedChange {
