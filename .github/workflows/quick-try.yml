@@ -1,0 +1,47 @@
+# Only while the trials in scripts/try-app are being written: runs them with the
+# public 0.3.0 as the new one too, which needs no build. Goes again.
+name: Quick try
+on:
+  push:
+    branches: [claude/modest-fermat-302bvx]
+permissions:
+  contents: read
+concurrency:
+  group: quick-try
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - shell: pwsh
+        run: scripts/try-app/windows.ps1 (node scripts/try-app/released.mjs get $env:TEMP)
+      - name: What's there
+        if: always()
+        shell: pwsh
+        run: |
+          [Environment]::OSVersion.VersionString
+          Get-Process | Where-Object { $_.ProcessName -match 'grace|explorer|nsu|^Un|uninst|msedgewebview2' } | Format-Table Id, SessionId, ProcessName, Path
+          Get-Process -Id $PID | Format-Table Id, SessionId, ProcessName
+          Get-ChildItem $HOME\.grace -Recurse -ErrorAction Ignore | Format-Table FullName, Length
+          Get-ChildItem $env:LOCALAPPDATA\Grace, $env:LOCALAPPDATA\app.grace.desktop -ErrorAction Ignore
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: scripts/try-app/mac.sh "$(node scripts/try-app/released.mjs get "$RUNNER_TEMP")"
+      - name: What's there
+        if: always()
+        run: |
+          sw_vers
+          pgrep -fl -i grace || true
+          ls -la ~/.grace || true
+          osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).map((one) => [one.kCGWindowOwnerName, one.kCGWindowOwnerPID, one.kCGWindowName, one.kCGWindowLayer, one.kCGWindowBounds]))' || true
