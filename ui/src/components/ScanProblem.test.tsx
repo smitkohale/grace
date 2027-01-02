@@ -80,6 +80,17 @@ describe.each(pages)("%s", (_name, page, nothing) => {
 });
 
 describe("a failed check", () => {
+  it("says when rules couldn't be read, and why", async () => {
+    const errors = ["Maple & Moss: keep.toml has a mistake on line 3"];
+    vi.mocked(api.scanStatus).mockResolvedValue({ ...worked, found: { breaks: 0, errors } });
+    renderWithQuery(<Problems />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "I couldn't look for broken rules everywhere, so one could be missing here. Your data is safe.",
+    );
+    expect(screen.getByText(/keep\.toml has a mistake/)).toBeInTheDocument();
+    expect(screen.queryByText(t.problems.empty)).toBeNull();
+  });
+
   it("goes away once trying again works", async () => {
     vi.mocked(api.scanStatus).mockResolvedValueOnce(failed);
     renderWithQuery(<Problems />);

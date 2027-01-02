@@ -175,6 +175,8 @@ export const en = {
       "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe.",
     unread: (tools: string[]) =>
       `I couldn't read all of ${tools.map((tool) => `${tool}'s`).join(" and ")} session files, so what you see here may be out of date. Your data is safe.`,
+    unjudged:
+      "I couldn't look for broken rules everywhere, so one could be missing here. Your data is safe.",
     details: "Show details",
     retry: "Try again",
   },

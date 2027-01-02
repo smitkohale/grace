@@ -16,10 +16,13 @@ export interface ScanFailure {
 function failure(status: ScanJob | null): ScanFailure | null {
   if (status?.error) return { text: t.scan.unfinished, why: status.error };
   const unread = status?.last?.unread ?? [];
-  if (unread.length === 0) return null;
+  const unjudged = status?.found?.errors ?? [];
+  if (unread.length === 0) {
+    return unjudged.length > 0 ? { text: t.scan.unjudged, why: unjudged.join("; ") } : null;
+  }
   return {
     text: t.scan.unread([...new Set(unread.map(({ tool }) => t.toolNames[tool]))]),
-    why: unread.map(({ why }) => why).join("; "),
+    why: [...unread.map(({ why }) => why), ...unjudged].join("; "),
   };
 }
 

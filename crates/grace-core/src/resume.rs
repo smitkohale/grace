@@ -4,6 +4,7 @@
 //! every item cites the session and line it came from (R11).
 
 use crate::incidents::{self, IncidentState};
+use crate::keep::Keep;
 use crate::manifest::{self, Status};
 use crate::memory_check::Source;
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
@@ -257,8 +258,8 @@ impl NextStep {
 
 /// Home's data: a card for each project worked on in the [`ACTIVE_DAYS`]
 /// before `now_ms`, and what needs a look since `today_from_ms` (the app
-/// sends local midnight). Reads only Grace's database, and the rules of a
-/// project whose hand-off lost some, so it stays fast.
+/// sends local midnight). Reads only Grace's database, and the rules of the
+/// projects worked on today or whose hand-off lost some, so it stays fast.
 pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
     let problems = open_problems(store)?;
     let active_from = now_ms - ACTIVE_DAYS * DAY_MS;
@@ -312,7 +313,9 @@ pub fn home(store: &Store, now_ms: i64, today_from_ms: i64) -> Result<Home> {
         }));
     }
     Ok(Home {
-        all_reached_today: needs_a_look.is_empty() && all_reached(store, &today)?,
+        all_reached_today: needs_a_look.is_empty()
+            && all_reached(store, &today)?
+            && nothing_unchecked(store, &projects, &today)?,
         needs_a_look,
         cards,
     })
@@ -719,6 +722,41 @@ fn all_reached(store: &Store, today: &str) -> Result<bool> {
         [today],
         |row| row.get(0),
     )?)
+}
+
+/// Whether the rules of every project worked on since `today` could be read,
+/// and each of its sessions since then that got an answer has a result. Web
+/// chats get no rules, so they don't count.
+fn nothing_unchecked(store: &Store, projects: &[ProjectRow], today: &str) -> Result<bool> {
+    for project in projects {
+        if project
+            .last_active_at
+            .as_deref()
+            .is_none_or(|last| last < today)
+        {
+            continue;
+        }
+        let keep = Keep::load(Path::new(&project.path));
+        let Ok(rules) = keep.and_then(|keep| keep.map(|keep| keep.rules()).transpose()) else {
+            return Ok(false);
+        };
+        if rules.unwrap_or_default().is_empty() {
+            continue;
+        }
+        let mut statement = store.conn().prepare_cached(
+            "SELECT DISTINCT tool FROM sessions s
+             WHERE project_id = ?1 AND last_active_at >= ?2 AND turns > 0
+               AND NOT EXISTS (SELECT 1 FROM rule_deliveries d WHERE d.session_ref = s.id)",
+        )?;
+        let tools = statement.query_map(params![project.id, today], |row| row.get(0))?;
+        for tool in tools {
+            let tool: String = tool?;
+            if ToolId::parse(&tool).is_none_or(|tool| !tool.is_web()) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// A file's path as a card shows it: relative to the project when it's

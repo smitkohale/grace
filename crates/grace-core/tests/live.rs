@@ -347,3 +347,78 @@ fn a_project_whose_rules_are_gone_has_no_lost_rule() {
     live::new_alerts(&s.store).unwrap();
     assert_eq!(saved(&s), 0, "Home would keep saying a rule was lost");
 }
+
+/// Leaves only R1 in the project.
+fn only_r1(s: &Setup) {
+    fs::remove_file(Keep::path_for(&s.project)).unwrap();
+    let mut keep = Keep::create(&s.project, "Maple & Moss");
+    keep.add_rule_with_id("R1", "Use pnpm, never npm.", false)
+        .unwrap();
+    keep.save().unwrap();
+}
+
+/// Home's promise covers every chat from today, not only the newest.
+#[test]
+fn every_chat_from_today_is_checked_before_home_says_all_arrived() {
+    let mut s = setup(false);
+    let now = grace_core::timefmt::now_ms();
+    let transcript = s.root.join("maple").join("session.jsonl");
+    let text = fs::read_to_string(&transcript).unwrap();
+    // The same lines, minutes ago: from `minutes` on, one second each.
+    let today = |id: &str, minutes: i64, text: &str| {
+        let mut ms = now - minutes * 60_000;
+        let lines = text.lines().map(|line| {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            if line["timestamp"].is_string() {
+                ms += 1_000;
+                line["timestamp"] = grace_core::timefmt::format_rfc3339_ms(ms).into();
+            }
+            if line["sessionId"].is_string() {
+                line["sessionId"] = id.into();
+            }
+            format!("{line}\n")
+        });
+        lines.collect::<String>()
+    };
+    // R2 was lost in the older one. The newer one stopped before that.
+    fs::write(&transcript, today("older", 50, &text)).unwrap();
+    let cut = text
+        .lines()
+        .position(|line| line.contains("compact_boundary"));
+    let whole: Vec<&str> = text.lines().take(cut.unwrap()).collect();
+    let newer = s.root.join("maple").join("newer.jsonl");
+    fs::write(&newer, today("newer", 20, &whole.join("\n"))).unwrap();
+    s.scan();
+
+    let home = |s: &Setup| {
+        manifest::check_latest(&s.store).unwrap();
+        grace_core::resume::home(&s.store, now, now - 3_600_000).unwrap()
+    };
+    assert!(!home(&s).all_reached_today, "R2 was lost in the older one");
+
+    // Without that loss, every rule arrived.
+    only_r1(&s);
+    assert!(home(&s).all_reached_today);
+
+    // One that can't be checked has no result.
+    let gone = s.root.join("maple").join("gone.jsonl");
+    fs::write(&gone, today("gone", 40, &whole.join("\n"))).unwrap();
+    s.scan();
+    fs::remove_file(&gone).unwrap();
+    assert!(!home(&s).all_reached_today, "one has no result");
+}
+
+#[test]
+fn a_project_whose_rules_cannot_be_read_is_no_all_clear() {
+    let mut s = setup(false);
+    s.scan();
+    manifest::check_latest(&s.store).unwrap();
+    let last = s.store.list_projects().unwrap()[0].last_active_at.clone();
+    let last = grace_core::timefmt::parse_rfc3339_ms(&last.unwrap()).unwrap();
+    only_r1(&s);
+    manifest::check_latest(&s.store).unwrap();
+    let home = || grace_core::resume::home(&s.store, last, last - 86_400_000).unwrap();
+    assert!(home().all_reached_today);
+    fs::write(Keep::path_for(&s.project), "version = [").unwrap();
+    assert!(!home().all_reached_today);
+}

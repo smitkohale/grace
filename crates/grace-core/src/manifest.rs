@@ -620,12 +620,18 @@ pub struct LatestCheck {
     pub manifest: Manifest,
 }
 
-/// Checks the latest session of each project with rules, and saves the
-/// results, so Home and the tray can say whether the rules arrived. A project
-/// whose rules or transcript can't be read is left out: its own page has the
-/// message. One without rules any more has its old results removed.
+/// How far back a chat can still be one of today's, wherever the person is:
+/// the longest day has 25 hours.
+const TODAY_MS: i64 = 25 * 3_600_000;
+
+/// Checks the latest session of each project with rules, and every other one
+/// active in the last day, and saves the results, so Home and the tray can say
+/// whether the rules arrived. Returns the latest ones. A project whose rules
+/// or transcript can't be read is left out: its own page has the message. One
+/// without rules any more has its old results removed.
 pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
     let mut checks = Vec::new();
+    let since = timefmt::format_rfc3339_ms(timefmt::now_ms() - TODAY_MS);
     for project in store.list_projects()? {
         let folder = PathBuf::from(&project.path);
         let loaded = Keep::load(&folder).and_then(|keep| keep.map(|keep| keep.rules()).transpose());
@@ -640,6 +646,17 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
         let Some(session) = latest_session(store, &project.path)? else {
             continue;
         };
+        if project.last_active_at.as_deref() >= Some(since.as_str()) {
+            for (other, active) in active_since(store, project.id, &since)? {
+                if other == session.id || is_settled(store, other, &active, &rules)? {
+                    continue;
+                }
+                // Without a result, Home makes no promise about it.
+                if let Ok(manifest) = check_session(store, other, &rules, Some(&folder)) {
+                    save(store, &manifest)?;
+                }
+            }
+        }
         let Ok(manifest) = check_session(store, session.id, &rules, Some(&folder)) else {
             continue;
         };
@@ -652,6 +669,57 @@ pub fn check_latest(store: &Store) -> Result<Vec<LatestCheck>> {
         });
     }
     Ok(checks)
+}
+
+/// The project's sessions active since then, with when they last were. Not
+/// the web chats, which get no rules.
+fn active_since(store: &Store, project_id: i64, since: &str) -> Result<Vec<(i64, String)>> {
+    let mut statement = store.conn().prepare_cached(
+        "SELECT id, tool, last_active_at FROM sessions
+         WHERE project_id = ?1 AND last_active_at >= ?2 ORDER BY id",
+    )?;
+    let rows = statement.query_map(params![project_id, since], |row| {
+        Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))
+    })?;
+    let mut active = Vec::new();
+    for row in rows {
+        let (id, tool, last) = row?;
+        if ToolId::parse(&tool).is_some_and(|tool| !tool.is_web()) {
+            active.push((id, last));
+        }
+    }
+    Ok(active)
+}
+
+/// Whether a session's saved results still hold: nothing came after them, and
+/// they're for these rules. An AI can write a line down a little late.
+fn is_settled(store: &Store, session_ref: i64, active: &str, rules: &[Rule]) -> Result<bool> {
+    const LATE_MS: i64 = 10 * 60_000;
+    let saved = saved(store, session_ref)?;
+    let Some(last) = saved.last().map(|one| one.boundary_idx) else {
+        return Ok(false);
+    };
+    let ms = |text: &str| timefmt::parse_rfc3339_ms(text);
+    let after = |one: &Saved| {
+        ms(&one.checked_at)
+            .zip(ms(active))
+            .is_some_and(|(checked, active)| checked - active > LATE_MS)
+    };
+    let held: Vec<&Delivery> = saved
+        .iter()
+        .filter(|one| one.boundary_idx == last)
+        .map(|one| &one.delivery)
+        .collect();
+    let same = |rule: &Rule| {
+        held.iter().any(|one| {
+            (&one.rule_id, &one.rule_text, one.pinned) == (&rule.id, &rule.text, rule.pinned)
+        })
+    };
+    Ok(saved
+        .iter()
+        .all(|one| after(one) && one.delivery.status != Status::NotOnRecord)
+        && held.len() == rules.len()
+        && rules.iter().all(same))
 }
 
 /// The project's latest session with an AI that gets its rules. A web chat

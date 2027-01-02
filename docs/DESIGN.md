@@ -66,7 +66,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - People can zoom the desktop window with Ctrl or Cmd and + or −.
 
 ### Home: "Where you left off"
-- Grace greets the user with today's status: "All rules reached your AIs today." or "1 thing needs a look.", with each thing named and linked to where to look. She promises only what was checked: with no rules checked today she says "Nothing needs a look today."
+- Grace greets the user with today's status: "All rules reached your AIs today." or "1 thing needs a look.", with each thing named and linked to where to look. She promises only what was checked: with no rules checked today, a chat from today that has no result, or rules she can't read, she says "Nothing needs a look today."
 - One card per project worked on in the last 30 days, newest first: last tool and when, what you last asked, files changed, open tasks, problems. Long lists show five, then "and 12 more". Uncommitted changes appear a moment after the card, since git can be slow.
 - Each card ends with one **Next step**, and a link to act on it: "Look at why R1 broke", "Carry on with “Add the tea list”.", "Review the 3 uncommitted files, then commit them.", or "Pick up from what you last asked".
 - Buttons: **Open project**, and from M4 **Continue in…**: the other AI on this computer that Grace can read (Codex after Claude Code, and the other way round; ChatGPT, Claude and Gemini have a link below it, since M6). It's the project page's main button too.
@@ -200,7 +200,7 @@ Grace's engine is sophisticated. Users should never feel that.
 - Teach the next step, with Grace: "No sessions yet. Start a chat in Claude Code or Codex and I'll pick it up."
 
 ### When a check fails
-- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When a folder with a tool's sessions can't be read, it names the tool: "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe." What was read from that folder before stays.
+- Every page that checks your sessions says so at the top: "I couldn't finish checking your sessions, so what you see here may be out of date. Your data is safe." When a project's rules or a chat can't be judged: "I couldn't look for broken rules everywhere, so one could be missing here. Your data is safe." When a folder with a tool's sessions can't be read, it names the tool: "I couldn't read all of Claude Code's session files, so what you see here may be out of date. Your data is safe." What was read from that folder before stays.
 - **Try again** checks again. **Show details** has the reason, as the computer gave it.
 - What Grace already knew stays on the page. She never says there's nothing, or that all is well, when she couldn't look.
 
