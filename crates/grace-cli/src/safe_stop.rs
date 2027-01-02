@@ -33,28 +33,29 @@ pub struct Options {
     /// Print JSON instead of a summary.
     #[arg(long)]
     json: bool,
-    /// Don't read new session data first.
+    /// Don't read new chats first.
     #[arg(long, global = true)]
     no_scan: bool,
 }
 
 #[derive(Subcommand)]
 enum Action {
-    /// Show what turning Safe stop on would change; with --yes, turn it on.
+    /// Show what turning save points on would change; with --yes, turn them on.
     On {
-        /// Turn it on (you can undo it later).
+        /// Turn them on (you can undo it later).
         #[arg(long)]
         yes: bool,
     },
-    /// Show what turning Safe stop off would change; with --yes, turn it off.
+    /// Show what turning save points off would change; with --yes, turn them
+    /// off.
     Off {
-        /// Turn it off (you can undo it later).
+        /// Turn them off (you can undo it later).
         #[arg(long)]
         yes: bool,
     },
-    /// Go back to a checkpoint. Shows what would change, then asks you.
+    /// Go back to a save point. Shows what would change, then asks you.
     Back {
-        /// The checkpoint, as `grace checkpoints` names it.
+        /// The save point, as `grace checkpoints` names it.
         checkpoint: String,
     },
 }
@@ -110,7 +111,7 @@ pub fn checkpoints(project: Option<String>, json: bool, no_scan: bool) -> Result
     if json {
         println!("{}", serde_json::to_string_pretty(&found)?);
     } else if found.is_empty() {
-        println!("There are no checkpoints of {} yet.", project.name);
+        println!("There are no save points of {} yet.", project.name);
     } else {
         found.iter().for_each(|one| println!("{}", line(one)));
         println!(
@@ -133,10 +134,10 @@ fn when(ms: i64) -> String {
 
 fn line(one: &Checkpoint) -> String {
     let why = match one.reason {
-        Reason::SessionStart => "a session started",
+        Reason::SessionStart => "a chat started",
         Reason::RiskyCommand => "before a risky command",
         Reason::BeforeRestore => "before going back",
-        Reason::Asked => "asked for",
+        Reason::Asked => "you made it, or an AI asked you to step in",
     };
     format!("{}  {}  {why}", one.id, when(one.made_ms))
 }
@@ -148,23 +149,25 @@ fn show(project: &ProjectRow, json: bool) -> Result<()> {
         return Ok(());
     }
     let (name, on) = (&project.name, if state.on { "on" } else { "off" });
-    println!("Safe stop is {on} in {name}.");
+    println!("Save points are {on} in {name}.");
     print_details(&state);
     Ok(())
 }
 
 fn print_details(state: &State) {
     if let Some(why) = &state.unavailable {
-        println!("It can't work here: {why}");
+        println!("They can't work here: {why}");
     }
     for runs in &state.runs {
         let app = runs.tool.display_name();
         match runs.state {
             HookState::On => {}
             HookState::Off => {
-                println!("{app} doesn't have its hooks. Turn Safe stop off and on again.")
+                println!(
+                    "{app} doesn't have Grace's hooks for them. Turn save points off and on again."
+                )
             }
-            HookState::SwitchedOff => println!("Its hooks are switched off in {app}."),
+            HookState::SwitchedOff => println!("Grace's hooks for them are switched off in {app}."),
             HookState::Waiting => println!(
                 "{app} waits for your Trust: open Settings > Hooks there, and press Trust beside Grace's."
             ),
@@ -182,12 +185,12 @@ fn print_details(state: &State) {
     if let Some(asked) = &state.asked {
         let who = asked.ai.map_or("An AI", |ai| ai.display_name());
         let why = asked.text.as_deref().unwrap_or("It didn't say why.");
-        println!("{who} asked you for Safe stop: {why}");
+        println!("{who} asked you to step in: {why}");
     }
     if let Some(newest) = state.missed.first() {
         let why = newest.text.as_deref().unwrap_or_default();
         println!(
-            "Times in the last 7 days that work went ahead without a checkpoint: {}. The latest: {why}",
+            "Times in the last 7 days that work went ahead without a save point: {}. The latest: {why}",
             state.missed.len()
         );
     }
@@ -195,7 +198,7 @@ fn print_details(state: &State) {
         [] => {}
         [newest, ..] => println!(
             "{}, the newest from {}. `grace checkpoints` lists them.",
-            many(state.checkpoints.len(), "checkpoint"),
+            many(state.checkpoints.len(), "save point"),
             when(newest.made_ms)
         ),
     }
@@ -207,7 +210,7 @@ fn switch(project: &ProjectRow, on: bool, yes: bool) -> Result<()> {
     if !yes {
         let plan = safe_stop::plan(&hooks, project, on)?;
         if plan.changes.is_empty() {
-            println!("Safe stop is {word} in {name} already.");
+            println!("Save points are {word} in {name} already.");
             return Ok(());
         }
         println!("{}\nGrace would change:", plan.summary);
@@ -228,7 +231,7 @@ fn switch(project: &ProjectRow, on: bool, yes: bool) -> Result<()> {
     }
     let (mut store, _) = rules::open_store()?;
     let done = safe_stop::apply(&mut store, &hooks, project, on, &[], timefmt::now_ms())?;
-    println!("Safe stop is {word} in {name}.");
+    println!("Save points are {word} in {name}.");
     // Each file is a change of its own, and one alone leaves the others.
     let changes = done.switch.changes.iter().rev();
     let undo: Vec<String> = changes
@@ -238,7 +241,7 @@ fn switch(project: &ProjectRow, on: bool, yes: bool) -> Result<()> {
         println!("Undo with {}.", undo.join(" and "));
     }
     if let Some(problem) = done.problem {
-        println!("The first checkpoint couldn't be made: {problem}");
+        println!("The first save point couldn't be made: {problem}");
     }
     if on {
         let state = safe_stop::state(&hooks, Path::new(&project.path), timefmt::now_ms())?;
@@ -267,7 +270,7 @@ fn print_preview(preview: &Preview) {
     }
     if !preview.staged.is_empty() {
         println!(
-            "What's staged changes for {}.",
+            "Git's list of changes ready to save changes for {}.",
             many(preview.staged.len(), "file")
         );
     }
@@ -287,7 +290,7 @@ fn go_back(project: &ProjectRow, id: &str, card: Option<&resume::Card>) -> Resul
     let folder = Path::new(&project.path);
     let preview = checkpoints::preview(folder, id)?;
     if preview.is_empty() {
-        println!("The files are as they were at that checkpoint already.");
+        println!("The files are as they were at that save point already.");
         return Ok(());
     }
     print_preview(&preview);

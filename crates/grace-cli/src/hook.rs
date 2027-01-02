@@ -208,11 +208,11 @@ impl Tested {
             println!("{why}");
             works = false;
         }
-        let not = "A new session doesn't get the note on where you left off.";
+        let not = "A new chat doesn't get the note on where you left off.";
         match (&self.note, &self.unsent) {
             (None, _) => return works,
             (Some(Ok(())), None) => {
-                println!("A new session gets the note on where you left off.");
+                println!("A new chat gets the note on where you left off.");
                 return works;
             }
             (Some(Ok(())), Some(why)) => println!("{not} {why}"),
@@ -245,9 +245,9 @@ fn nearest_project(folder: &Path, grace_home: &Path) -> PathBuf {
 fn print_blocks(results: &[SelfTestResult]) -> bool {
     for result in results {
         let status = match (result.refused, result.sample.is_empty()) {
-            (true, _) => "refused",
+            (true, _) => "stopped",
             (false, false) => "let through",
-            (false, true) => "not tested",
+            (false, true) => "not tried",
         };
         let line = format!("{}  {status:<11}  {}", result.rule_id, result.sample);
         println!("{}", line.trim_end());
@@ -256,13 +256,14 @@ fn print_blocks(results: &[SelfTestResult]) -> bool {
         }
     }
     let refused = results.iter().filter(|result| result.refused).count();
-    let (blocks, their) = match results.len() {
-        1 => ("block", "its"),
-        _ => ("blocks", "their"),
-    };
     println!(
-        "{refused} of {} {blocks} refused {their} sample call.",
-        results.len()
+        "{refused} of {} {} stopped a step that breaks the rule.",
+        results.len(),
+        if results.len() == 1 {
+            "block"
+        } else {
+            "blocks"
+        },
     );
     let through: Vec<&str> = results
         .iter()

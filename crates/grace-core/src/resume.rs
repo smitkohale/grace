@@ -4,6 +4,7 @@
 //! every item cites the session and line it came from (R11).
 
 use crate::incidents::{self, IncidentState};
+use crate::keep::rule_name;
 use crate::manifest::{self, Status};
 use crate::memory_check::Source;
 use crate::store::{ProjectRow, SessionQuery, SessionRow, Store};
@@ -226,8 +227,26 @@ pub enum NextStep {
 }
 
 impl NextStep {
-    /// The step in one plain sentence, for the CLI and the brief.
+    /// The step in one plain sentence, as the app says it, for the command
+    /// line and Ask Grace.
     pub fn sentence(&self) -> String {
+        match self {
+            NextStep::Problem {
+                rule_id, rule_text, ..
+            } => format!("Look at why {} broke.", rule_name(rule_id, rule_text)),
+            NextStep::Uncommitted { files: 1 } => {
+                "Check the changed file, then save it in git (commit).".into()
+            }
+            NextStep::Uncommitted { files } => {
+                format!("Check the {files} changed files, then save them in git (commit).")
+            }
+            NextStep::OpenSession { .. } => "Open the last chat to see where it stopped.".into(),
+            NextStep::Task { .. } | NextStep::LastAsked { .. } => self.for_ai(),
+        }
+    }
+
+    /// The same for the note an AI gets.
+    fn for_ai(&self) -> String {
         match self {
             NextStep::Problem {
                 rule_id, rule_text, ..
@@ -1033,7 +1052,7 @@ fn brief_text(
     lines.push(match to {
         To::NewSession => format!(
             "Suggested next step: {}",
-            clip(&card.next_step.sentence(), chars + 40)
+            clip(&card.next_step.for_ai(), chars + 40)
         ),
         To::OtherAi => format!(
             "Next step: {}",

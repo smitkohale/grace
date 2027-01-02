@@ -321,7 +321,7 @@ fn a_project_is_found_by_every_name_of_its_folder() {
     home.add(&link.join("Tea Shop"));
     let here = home.user().join("Projects").join("Tea Shop");
     let out = home.ok_in(&here, &["safe-stop", "on", "--yes"]);
-    assert!(out.contains("Safe stop is on in Tea Shop."), "{out}");
+    assert!(out.contains("Save points are on in Tea Shop."), "{out}");
 }
 
 /// Undo of one leaves the other's alone, and the uninstaller takes out all.

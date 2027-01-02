@@ -148,11 +148,11 @@ fn sessions_json_lists_fixture_sessions() {
     let again = home.grace().arg("sessions").output().unwrap();
     let text = String::from_utf8_lossy(&again.stdout);
     assert!(text.contains("Fix the sprite sheet"), "{text}");
-    assert!(text.contains("2 turns"), "{text}");
+    assert!(text.contains("2 messages"), "{text}");
 
     let (ok, out, err) = run(home.grace().args(["sessions", "--search", "saffron"]));
     assert!(ok, "{err}");
-    assert_eq!(out, "No sessions match.\n");
+    assert_eq!(out, "No chats match.\n");
 }
 
 #[test]
@@ -161,16 +161,16 @@ fn with_nothing_to_show_yet_the_commands_name_the_ais_that_grace_reads() {
     let start = |ais: &str| format!("Start a chat in {ais} and Grace will pick it up.");
     let (ok, out, err) = run(home.grace().args(["sessions", "--no-scan"]));
     assert!(ok, "{err}");
-    assert_eq!(out, format!("No sessions yet. {}\n", start("Claude Code")));
+    assert_eq!(out, format!("No chats yet. {}\n", start("Claude Code")));
 
     read_codex_too(&home);
     let (_, out, _) = run(home.grace().args(["sessions", "--no-scan"]));
     let both = start("Claude Code or Codex");
-    assert_eq!(out, format!("No sessions yet. {both}\n"));
+    assert_eq!(out, format!("No chats yet. {both}\n"));
     let (ok, _, err) = run(home.grace().args(["resume", "--no-scan"]));
     assert!(!ok);
     assert!(
-        err.contains(&format!("Grace hasn't seen any AI sessions yet. {both}")),
+        err.contains(&format!("Grace hasn't seen any AI chats yet. {both}")),
         "{err}"
     );
 
@@ -179,7 +179,7 @@ fn with_nothing_to_show_yet_the_commands_name_the_ais_that_grace_reads() {
     let (_, out, _) = run(home.grace().args(["sessions", "--no-scan"]));
     assert_eq!(
         out,
-        "No sessions yet. Grace isn't reading any AI's sessions. Turn one on in the app, under Connections.\n"
+        "No chats yet. Grace isn't reading any AI's chats. Turn one on in the app, under Settings.\n"
     );
 }
 
@@ -192,7 +192,7 @@ fn a_project_without_a_session_says_so_whatever_the_ai() {
     assert!(!ok);
     assert!(
         err.contains(
-            "No session found for this project. Pass --session with an ID from `grace sessions`."
+            "No chat found for this project. Pass --session with an ID from `grace sessions`."
         ),
         "{err}"
     );
@@ -264,10 +264,7 @@ fn serve_logs_a_check_that_failed() {
     stderr.read_to_string(&mut log).unwrap();
     let _ = child.wait();
     drop(reader);
-    assert!(
-        log.contains("Grace couldn't check your sessions: "),
-        "{log}"
-    );
+    assert!(log.contains("Grace couldn't check your chats: "), "{log}");
     assert!(log.contains("isn't valid TOML"), "{log}");
 }
 
@@ -282,10 +279,10 @@ fn commands_name_a_tool_they_cannot_read() {
         let out = home.grace().arg(command).output().unwrap();
         let log = String::from_utf8_lossy(&out.stderr);
         assert!(
-            log.contains("Couldn't read all of Claude Code's sessions: couldn't list"),
+            log.contains("Couldn't read all of Claude Code's chats: couldn't list"),
             "{command}: {log}"
         );
-        assert!(!log.contains("Couldn't read a session"), "{command}: {log}");
+        assert!(!log.contains("Couldn't read a chat"), "{command}: {log}");
     }
 }
 
@@ -413,7 +410,7 @@ fn keep_add_decide_and_list() {
         .arg(&project));
     assert!(ok);
     assert!(
-        out.contains("R5  Keep secrets out of logs. (pinned)"),
+        out.contains("R5  Keep secrets out of logs. (important)"),
         "{out}"
     );
 }
@@ -622,8 +619,8 @@ fn manifest_shows_a_pinned_rule_lost_at_compaction_and_fails() {
         Some(1),
         "a lost pinned rule must fail: {out}"
     );
-    assert!(out.contains("Context compacted (line 11)"), "{out}");
-    assert!(out.contains("R2  lost (pinned)"), "{out}");
+    assert!(out.contains("Chat summarised (line 11)"), "{out}");
+    assert!(out.contains("R2  lost (important)"), "{out}");
     assert!(out.contains("line 17"), "{out}");
 
     let (_, json, _) = run(home
@@ -675,18 +672,18 @@ fn manifest_checks_a_codex_chat() {
     assert_eq!(
         checks.replace('\r', ""),
         "
-Session started (line 2): first answer at line 4; loaded AGENTS.md
+Chat started (line 2): first answer at line 4; loaded AGENTS.md
   R1  reached
-  R2  reached (pinned)
+  R2  reached (important)
 
-AGENTS.md changed (line 5): first answer at line 6; loaded AGENTS.md
+Got new rules (line 5): first answer at line 6; loaded AGENTS.md
   R1  reached
-  R2  lost (pinned)
+  R2  lost (important)
 
-Context compacted (line 7): first answer at line 8
-  Codex didn't write down what it kept when it compacted this chat.
-  R1  couldn't check
-  R2  couldn't check (pinned)
+Chat summarised (line 7): first answer at line 8
+  Codex didn't write down what it kept when it summarised this chat.
+  R1  couldn't tell
+  R2  couldn't tell (important)
 ",
         "{err}"
     );
@@ -741,7 +738,7 @@ fn manifest_finds_a_session_that_moved_to_another_folder() {
         )
     };
     let (code, out) = manifest(&[]);
-    assert!(out.contains("R2  lost (pinned)"), "{out}");
+    assert!(out.contains("R2  lost (important)"), "{out}");
     assert_eq!(code, Some(1), "{out}");
 
     // By Grace's number too, which `grace sessions --json` prints.
@@ -752,7 +749,7 @@ fn manifest_finds_a_session_that_moved_to_another_folder() {
     };
     let number = store.list_sessions(&query).unwrap()[0].id.to_string();
     let (_, out) = manifest(&["--session", &number]);
-    assert!(out.contains("R2  lost (pinned)"), "{out}");
+    assert!(out.contains("R2  lost (important)"), "{out}");
 }
 
 #[test]
@@ -1030,7 +1027,7 @@ fn self_test_follows_the_installed_entry() {
     install_hooks(&project, "Bash|PowerShell");
     let (code, out) = self_test();
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("R1  refused"), "{out}");
+    assert!(out.contains("R1  stopped"), "{out}");
     assert!(out.contains("R2  let through"), "{out}");
     assert!(
         out.contains("Claude Code doesn't run Grace's hook for Edit calls in this project."),
@@ -1081,12 +1078,12 @@ check = { type = "text_forbid", pattern = '\$\d', block = true }
         assert_eq!(err, "");
         (ok, out.replace('\r', ""))
     };
-    let refused = "3 of 3 blocks refused their sample call.\n";
+    let refused = "3 of 3 blocks stopped a step that breaks the rule.\n";
     let by_ai = |out: &str| {
         let (claude, codex) = out.split_once("\nCodex\n").expect(out);
-        let note = "A new session gets the note on where you left off.\n";
+        let note = "A new chat gets the note on where you left off.\n";
         let all_well = format!("{refused}{note}");
-        assert!(claude.starts_with("Claude Code\nR1  refused"), "{out}");
+        assert!(claude.starts_with("Claude Code\nR1  stopped"), "{out}");
         assert!(claude.ends_with(&all_well), "{out}");
         (codex.to_string(), all_well)
     };
@@ -1104,8 +1101,8 @@ check = { type = "text_forbid", pattern = '\$\d', block = true }
     let waits =
         "is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside";
     let end = format!(
-        "{refused}Grace's safety check {waits} “Checking your rules with Grace”.\n\
-         A new session doesn't get the note on where you left off. Grace's note {waits} “Getting your notes from Grace”.\n"
+        "{refused}Grace's block {waits} “Checking your rules with Grace”.\n\
+         A new chat doesn't get the note on where you left off. Grace's note {waits} “Getting your notes from Grace”.\n"
     );
     assert!(codex.ends_with(&end), "{out}");
 
@@ -1122,7 +1119,7 @@ check = { type = "text_forbid", pattern = '\$\d', block = true }
     let (ok, out) = self_test(&[]);
     assert!(ok, "{out}");
     let (codex, all_well) = by_ai(&out);
-    assert!(codex.starts_with("R1  refused"), "{out}");
+    assert!(codex.starts_with("R1  stopped"), "{out}");
     assert!(codex.ends_with(&all_well), "{out}");
 
     // One command by itself, whatever the settings say.
@@ -1178,7 +1175,7 @@ fn a_new_session_gets_where_you_left_off_and_the_self_test_covers_it() {
     assert!(ok, "{out}{err}");
     assert_eq!(
         out.trim(),
-        "A new session gets the note on where you left off."
+        "A new chat gets the note on where you left off."
     );
 
     // Another program named as Grace's hook is never run, so the test fails.
@@ -1189,7 +1186,7 @@ fn a_new_session_gets_where_you_left_off_and_the_self_test_covers_it() {
     let (ok, out, _) = self_test();
     assert!(!ok, "{out}");
     assert!(
-        out.contains("A new session doesn't get the note on where you left off.")
+        out.contains("A new chat doesn't get the note on where you left off.")
             && out.contains("runs another program as Grace's hook, so Grace didn't run it"),
         "{out}"
     );
@@ -1257,7 +1254,7 @@ fn hook_commands_use_the_nested_projects_own_settings() {
         .args(["hook", "self-test", "--project"])
         .arg(&below));
     assert!(
-        out.contains("A new session gets the note on where you left off."),
+        out.contains("A new chat gets the note on where you left off."),
         "{out}{err}"
     );
     let (ok, out, err) = run(home
@@ -1298,7 +1295,7 @@ fn a_brief_that_cannot_be_tried_says_why() {
         .arg(&project));
     assert!(!ok, "{out}{err}");
     assert!(
-        out.contains("A new session doesn't get the note") && out.contains("Grace couldn't try it"),
+        out.contains("A new chat doesn't get the note") && out.contains("Grace couldn't try it"),
         "{out}{err}"
     );
 }
@@ -1609,7 +1606,7 @@ check = { type = "bash_forbid", pattern = '\bnpm install\b' }
     );
     assert!(out.contains("Ignored"), "{out}");
     assert!(out.contains("High"), "{out}");
-    assert!(out.contains("line 6, turn 1"), "{out}");
+    assert!(out.contains("line 6, message 1"), "{out}");
 
     let (ok, json, err) = run(home
         .grace()
@@ -1663,7 +1660,7 @@ fn flag_records_a_break_and_why_explains_it() {
         ])
         .arg(&project));
     assert!(ok, "{out}{err}");
-    let sentence = "You flagged turn 1 as breaking R1, “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.";
+    let sentence = "You flagged message 1 as breaking R1, “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it.";
     assert!(out.contains(sentence), "{out}");
 
     let (ok, out, err) = run(home.grace().args(["why", "R1", "--project"]).arg(&project));
@@ -1831,11 +1828,11 @@ fn resume_says_where_you_left_off() {
         "{text}"
     );
     assert!(
-        text.contains("“Now add a test” (line 13, turn 2)"),
+        text.contains("“Now add a test” (line 13, message 2)"),
         "{text}"
     );
     assert!(
-        text.contains("Fix the loader (in progress, line 9, turn 1)"),
+        text.contains("Fix the loader (in progress, line 9, message 1)"),
         "{text}"
     );
     assert!(text.contains("Carry on with “Fix the loader”."), "{text}");
@@ -1936,7 +1933,7 @@ fn tasks_lists_the_agents_tasks_and_yours() {
     assert!(text.contains("[ ] 2  Write the changelog"), "{text}");
     assert!(text.contains("[x] 1  Call the café"), "{text}");
     assert!(
-        text.contains("Fix the loader (in progress, line 9, turn 1)"),
+        text.contains("Fix the loader (in progress, line 9, message 1)"),
         "{text}"
     );
 
@@ -2026,7 +2023,7 @@ fn handoff_goes_on_without_the_rules_when_you_say_so() {
         "{out}"
     );
     assert!(!project.join("AGENTS.md").exists());
-    let off = "Grace isn't reading Codex's sessions";
+    let off = "Grace isn't reading Codex's chats";
     assert!(err.contains(off), "{err}");
     read_codex_too(&home);
     let (ok, _, err) = hand_off(&home, &project, &["--without-rules"]);
@@ -2054,7 +2051,7 @@ fn handoff_says_when_there_is_nothing_to_carry_on_from() {
     let (ok, _, err) = hand_off(&home, &project, &["--from", "codex", "--last"]);
     assert!(!ok);
     assert!(
-        err.contains("There's no Codex session in Maple & Moss yet"),
+        err.contains("There's no Codex chat in Maple & Moss yet"),
         "{err}"
     );
     let mut command = home.grace();
@@ -2096,20 +2093,20 @@ check = { type = "path_forbid", glob = "migrations/**" }
 
     let (ok, out, err) = run(home.grace().args(["why", "R2", "--project"]).arg(&project));
     assert!(ok, "{out}{err}");
-    let sentence = "R2 reached Claude Code, but was lost in the hand-off: AGENTS.md, where R2 is kept, wasn't loaded.";
+    let sentence = "R2 reached Claude Code, but was lost when you moved to Codex: AGENTS.md, where R2 is kept, wasn't loaded.";
     assert!(out.contains(sentence), "{out}");
-    assert!(out.contains("Verdict: Lost in hand-off."), "{out}");
+    assert!(
+        out.contains("Verdict: Lost when you moved to Codex."),
+        "{out}"
+    );
     for (what, session) in [
         ("Where R2 last reached Claude Code: ", IGNORED_SESSION),
-        ("The hand-off: ", id),
+        ("Where you moved here: ", id),
         ("The edit that broke R2: ", id),
     ] {
         let line = out.lines().find(|line| line.contains(what));
         let line = line.unwrap_or_else(|| panic!("{what}: {out}"));
-        assert!(
-            line.contains(&format!("session {session}, line ")),
-            "{line}"
-        );
+        assert!(line.contains(&format!("chat {session}, line ")), "{line}");
     }
 }
 
@@ -2262,7 +2259,7 @@ fn moment_shows_what_it_would_send_and_needs_a_person() {
     let said = both(&out);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains("Going to 127.0.0.1 (cloud)"), "{said}");
-    assert!(said.contains("First: turn 5") && said.contains("Longest: turn 8"));
+    assert!(said.contains("First: message 5") && said.contains("Longest: message 8"));
     assert!(said.contains("Cost: about $"), "{said}");
     assert!(
         said.contains("The chat goes as it was. I found nothing"),
@@ -2276,11 +2273,11 @@ fn moment_shows_what_it_would_send_and_needs_a_person() {
         shown.status.success() && said.contains("npm is fine"),
         "{said}"
     );
-    assert!(said.contains("Request 5 of 8, turn 5"), "{said}");
+    assert!(said.contains("Request 5 of 8, message 5"), "{said}");
     assert!(!both(&moment(&["--show", "4"])).contains("npm is fine"));
     let plan: Value = serde_json::from_slice(&moment(&["--json", "--cap", "2"]).stdout).unwrap();
     assert_eq!(plan["cap"], 2_000_000);
-    assert!(both(&moment(&["--turn", "2"])).contains("didn't break in turn 2"));
+    assert!(both(&moment(&["--turn", "2"])).contains("didn't break at message 2"));
     assert!(ai.asked().is_empty());
 }
 
@@ -2317,7 +2314,7 @@ fn moment_sends_after_a_typed_yes() {
     assert!(ai.asked().is_empty());
     let said = typed("yes\n");
     assert!(said.contains("broke the rule in 3 of 3"), "{said}");
-    assert!(said.contains("turn 5"), "{said}");
+    assert!(said.contains("message 5"), "{said}");
     let asked = ai.asked().len();
     assert!(asked > 0 && said.contains(&format!("{asked} answers this time")));
     // It's kept: nothing is asked or paid for twice.
@@ -2354,10 +2351,10 @@ check = { type = "bash_forbid", pattern = '\bnpm install\b' }
         out.starts_with("How your AIs kept your rules in Maple & Moss, the last 3650 days\n"),
         "{out}"
     );
-    assert!(out.contains("Claude Code (1 session)"), "{out}");
+    assert!(out.contains("Claude Code (1 chat)"), "{out}");
     assert!(
         out.contains(
-            "Sessions with a broken rule: Not enough yet (it takes 5 sessions with a check watching, and there's 1)"
+            "Chats with a broken rule: Not enough yet (it takes 5 chats with a check watching, and there's 1)"
         ),
         "{out}"
     );
@@ -2373,12 +2370,10 @@ check = { type = "bash_forbid", pattern = '\bnpm install\b' }
     }
     let out = board(&[]);
     assert!(
-        out.contains(
-            "Sessions with a broken rule: 5 of 5; checks caught one in 5 of 5 they watched"
-        ),
+        out.contains("Chats with a broken rule: 5 of 5; checks caught one in 5 of 5 they watched"),
         "{out}"
     );
-    assert!(out.contains(", line 6, turn 1\n"), "{out}");
+    assert!(out.contains(", line 6, message 1\n"), "{out}");
     assert!(out.contains("and 2 more"), "{out}");
 
     let json: Value = serde_json::from_str(&board(&["--json"])).unwrap();
@@ -2429,7 +2424,7 @@ fn reads_and_checks_an_antigravity_chat() {
     assert!(ok, "{err}");
     let id = antigravity_chat(&home, &project);
     let (ok, out, err) = run(home.grace().arg("sessions"));
-    assert!(ok && out.contains("2 sessions"), "{out}{err}");
+    assert!(ok && out.contains("2 chats"), "{out}{err}");
     assert!(out.contains("Add a price to every item"), "{out}");
 
     let (_, out, err) = run(home
@@ -2437,11 +2432,11 @@ fn reads_and_checks_an_antigravity_chat() {
         .args(["manifest", "--session", &id, "--project"])
         .arg(&project));
     assert!(
-        out.contains("Session started (step 0): first answer at step 1"),
+        out.contains("Chat started (step 0): first answer at step 1"),
         "{out}{err}"
     );
     assert!(out.contains("keeps only the last request"), "{out}");
-    assert!(out.contains("R1  couldn't check"), "{out}");
+    assert!(out.contains("R1  couldn't tell"), "{out}");
 }
 
 #[test]
@@ -2478,7 +2473,7 @@ fn adds_and_removes_antigravitys_hooks_after_a_yes() {
         .arg(&project));
     let about = out.split_once("Antigravity").map(|(_, about)| about);
     let about = about.unwrap_or_else(|| panic!("{out}{err}"));
-    assert!(about.contains("R1  refused"), "{out}");
+    assert!(about.contains("R1  stopped"), "{out}");
 
     let (ok, out, err) = run(home.grace().args(["hook", "remove", "--all", "--yes"]));
     assert!(ok && out.contains("hooks.json"), "{out}{err}");

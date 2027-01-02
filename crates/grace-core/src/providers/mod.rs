@@ -288,13 +288,13 @@ impl Trouble {
                 format!("I couldn't reach {name}. Check your internet connection, then ask again.")
             }
             Trouble::WrongKey => {
-                format!("{name} didn't accept the key. Change it on Connections.")
+                format!("{name} didn't accept the key. Change it in Settings.")
             }
             Trouble::Limit => format!(
                 "{name} says you've reached a limit. Wait a little and ask again, or pick another AI."
             ),
             Trouble::NoModel => format!(
-                "{name} doesn't have the model {}. Pick another one on Connections.",
+                "{name} doesn't have the model {}. Pick another one in Settings.",
                 provider.model
             ),
             Trouble::TooLong => {

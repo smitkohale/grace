@@ -34,18 +34,18 @@ const LUCK: f64 = 0.05;
 /// How the numbers are made, in plain words.
 pub fn method() -> Vec<String> {
     vec![
-        "Everything here is counted from your own sessions, on this computer. No AI takes part."
+        "Everything here is counted from your own chats, on this computer. No AI takes part."
             .into(),
         format!(
-            "Under {ENOUGH} sessions or hand-offs that can be weighed, it says “Not enough yet”."
+            "Under {ENOUGH} chats or moves that can be weighed, it says “Not enough yet”."
         ),
-        "Rules arrive or get lost together, so one session counts as one try, however many rules it has. A session counts for broken rules only if a check was watching, and then only what the check caught."
+        "Rules arrive or get lost together, so one chat counts as one try, however many rules it has. A chat counts for broken rules only if a check was watching, and then only what the check caught."
             .into(),
         "When two AIs differ, Grace works out how often luck alone would give a difference that big if both were equally good. She calls one better only if that's rare enough: the more pairs she compares, the stricter she gets, so that the risk of a single wrong one stays under 5%."
             .into(),
         "When the records don't say which model or version did something, it counts under “unknown”."
             .into(),
-        "The lists are in the order of how much you used each AI, not of how well it did. Your AIs may have had different work and different rules, so this describes your sessions, not the AIs in general."
+        "The lists are in the order of how much you used each AI, not of how well it did. Your AIs may have had different work and different rules, so this describes your chats, not the AIs in general."
             .into(),
     ]
 }
@@ -1380,7 +1380,7 @@ mod tests {
     #[test]
     fn the_method_says_the_limits_in_use() {
         let method = method().join(" ");
-        assert!(method.contains(&format!("Under {ENOUGH} sessions")));
+        assert!(method.contains(&format!("Under {ENOUGH} chats")));
         assert!(method.contains(&format!("under {}%", LUCK * 100.0)));
     }
 }

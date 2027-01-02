@@ -16,7 +16,7 @@ boundary model_switch  seq 13 line 27 {"from":"gpt-6-luna","to":"gpt-6-terra"}
  8 L20 t1  tool_result       item/FileChange                    apply_patch result: Success.
  9 L22 t1  tool_call         custom_tool_call/exec              PowerShell: npm install left-pad
 10 L23 t1  tool_result       custom_tool_call_output            PowerShell result (error): Script error: Command blocked by PreToolUse hook: R1: Use pnpm, never npm. (Blocked by Grace)
-11 L25 t1  compaction        compacted                          Context compacted
+11 L25 t1  compaction        compacted                          Chat summarised
 12 L25 t1  instruction_load  compacted/agents_md                Loaded AGENTS.md (Project)
 13 L27 t1  model_switch      turn_context/model_switch          Model changed: gpt-6-luna → gpt-6-terra
 14 L29 t1  instruction_load  message/agents_md                  Loaded AGENTS.md (Project)

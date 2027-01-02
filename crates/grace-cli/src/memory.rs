@@ -166,7 +166,7 @@ fn remove(
         .map(|change| format!("`grace undo {}`", change.id))
         .collect();
     println!(
-        "It's out. To put it back: {}, or Undo in the app, on Connections.",
+        "It's out. To put it back: {}, or Undo in the app, under Settings.",
         undo.join(" and ")
     );
     Ok(())

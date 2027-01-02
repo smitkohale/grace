@@ -97,7 +97,7 @@ fn claude_code_can_ask_grace_once_its_switched_on() {
     assert_eq!(change.file, ".claude.json");
     assert_eq!(
         change.summary,
-        "Add Grace to Claude Code's settings, so it can ask her"
+        "Add Grace to Claude Code's settings, so it can look things up there"
     );
     // Only Grace's own words are shown: the file has the person's account.
     let shown = serde_json::to_string(&plan).unwrap();

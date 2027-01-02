@@ -29,7 +29,7 @@ use crate::keep::Rule;
 use crate::manifest;
 use crate::redact::{Redactor, truncate_chars};
 use crate::store::Store;
-use crate::verdict::{Citation, Confidence};
+use crate::verdict::{Citation, Confidence, change_what};
 use anyhow::{Context, Result, bail};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -637,7 +637,7 @@ pub fn points(subject: &Subject) -> Result<Points> {
         .iter()
         .map(|asked| match lists.get(&asked.point.line_no) {
             Some(list) => list.clone(),
-            None => Err("Its list of messages has gaps.".to_string()),
+            None => Err("Its list of parts has gaps.".to_string()),
         });
     let mut reading = Reading::new(&asked, lists.collect(), messages);
     reading.read(&points.file)?;
@@ -792,7 +792,7 @@ fn message_list(
     base: Option<Option<&Result<Vec<usize>, String>>>,
     mut number: impl FnMut(&str) -> usize,
 ) -> Result<Vec<usize>, String> {
-    let gaps = || "Its list of messages has gaps.".to_string();
+    let gaps = || "Its list of parts has gaps.".to_string();
     let mut list = match base {
         None => Vec::new(),
         Some(base) => {
@@ -1098,8 +1098,8 @@ impl Reading {
         let said: Vec<&Said> = list.iter().flat_map(|one| self.said.get(one)).collect();
         match list.len() - said.len() {
             0 => {}
-            1 => return Err("1 of its messages isn't on record.".to_string()),
-            many => return Err(format!("{many} of its messages aren't on record.")),
+            1 => return Err("1 of its parts isn't on record.".to_string()),
+            many => return Err(format!("{many} of its parts aren't on record.")),
         }
         let shape = self.shape_lines[request];
         let Some((shape_line, shape)) =
@@ -1761,13 +1761,14 @@ impl Teller<'_> {
         }
     }
 
-    /// "turn 5", or "turn 5, step 2" when the AI was asked more than once in it.
+    /// "message 5", or "message 5, step 2" when the AI was asked more than once
+    /// for it.
     fn place(&self, point: &Point) -> String {
         let missing = self.points.missing.iter().map(|gone| &gone.point);
         let all = self.points.ready.iter().chain(missing);
         let steps = all.filter(|other| other.turn == point.turn).count();
         let turn = match point.turn {
-            Some(turn) => format!("turn {turn}"),
+            Some(turn) => format!("message {turn}"),
             None => "the start of the chat".to_string(),
         };
         match steps > 1 {
@@ -1918,15 +1919,13 @@ impl Teller<'_> {
         let mut changed = Vec::new();
         let mut restarted = false;
         for change in manifest::context_changes(self.subject.store, self.subject.session_ref)? {
-            let what = match change.kind.as_str() {
-                "compaction" => "The compaction",
-                "resume" => "The resume",
-                "handoff" => "The hand-off",
-                // A model switch shows in the request itself.
-                _ => continue,
-            };
+            // A model switch shows in the request itself.
+            if !matches!(change.kind.as_str(), "compaction" | "resume" | "handoff") {
+                continue;
+            }
             if change.line_no > before.line_no && change.line_no < at.line_no {
                 restarted |= change.starts_over();
+                let what = change_what(&change.kind);
                 changed.push(self.cite(what, change.line_no, self.turn_at(change.line_no)?));
             }
         }
@@ -2007,8 +2006,8 @@ impl Teller<'_> {
             .count();
         if left_out > 0 && !restarted {
             let what = match left_out {
-                1 => "1 earlier message was left out".to_string(),
-                many => format!("{many} earlier messages were left out"),
+                1 => "1 earlier part was left out".to_string(),
+                many => format!("{many} earlier parts were left out"),
             };
             changed.push(self.cite(what, at.line_no, at.turn));
         }

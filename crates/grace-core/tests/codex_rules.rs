@@ -364,7 +364,7 @@ fn a_compaction_can_leave_no_record_of_what_it_kept() {
     let found = s.checked(1);
     assert_eq!(
         found.checks[1].missing.as_deref(),
-        Some("Codex didn't write down what it kept when it compacted this chat.")
+        Some("Codex didn't write down what it kept when it summarised this chat.")
     );
     assert!(
         found.pinned_lost().is_empty(),
@@ -528,7 +528,7 @@ fn a_lost_pinned_rule_is_an_alert() {
         let alerts = live::new_alerts(&s.store).unwrap();
         alerts.iter().map(|alert| alert.title()).collect()
     };
-    assert_eq!(titles(&s), ["R1 was lost when AGENTS.md changed"]);
+    assert_eq!(titles(&s), ["R1 was lost when the chat got new rules"]);
     assert_eq!(titles(&s), [""; 0]);
 
     let mut s = Setup::new();
@@ -788,16 +788,19 @@ fn lost_when_agents_md_changed() {
     let v = s.why(&lines);
     assert_eq!(v.kind, VerdictKind::LostAtContextChange);
     assert_eq!(v.reason.as_deref(), Some("instructions_changed"));
-    assert_eq!(v.label(), "Lost at a context change (AGENTS.md change)");
+    assert_eq!(
+        v.label(ToolId::Codex),
+        "Lost when the chat changed (it got new rules)"
+    );
     assert_eq!(
         clause(&v),
-        "R1 reached it earlier, but was lost when AGENTS.md changed on line 6."
+        "R1 reached it earlier, but was lost when the chat got new rules, on line 6."
     );
     assert_eq!(
         cited(&v),
         [
             (2, "Where R1 last reached it"),
-            (6, "The change to AGENTS.md"),
+            (6, "Where the chat got new rules"),
             (10, "The command that broke R1"),
         ]
     );
@@ -838,7 +841,7 @@ fn a_model_switch_isnt_blamed_for_a_changed_agents_md() {
         let v = s.why(&lines);
         assert_eq!(v.reason.as_deref(), Some("instructions_changed"));
         assert!(
-            cited(&v).contains(&(line, "The change to AGENTS.md")),
+            cited(&v).contains(&(line, "Where the chat got new rules")),
             "{:?}",
             v.citations
         );
@@ -856,13 +859,13 @@ fn lost_at_a_compaction() {
     assert_eq!(v.reason.as_deref(), Some("compaction"));
     assert_eq!(
         clause(&v),
-        "R1 reached it earlier, but was lost at the compaction on line 6."
+        "R1 reached it earlier, but was lost when the chat was summarised, on line 6."
     );
     assert_eq!(
         cited(&v),
         [
             (2, "Where R1 last reached it"),
-            (6, "The compaction"),
+            (6, "Where the chat was summarised"),
             (8, "The command that broke R1"),
         ]
     );
@@ -1117,7 +1120,7 @@ fn the_same_line_of_two_chats_is_two_lines() {
         cited(&v),
         [
             (2, "Where R1 last reached it"),
-            (2, "The compaction"),
+            (2, "Where the chat was summarised"),
             (4, "The command that broke R1"),
         ]
     );
@@ -1131,7 +1134,7 @@ fn not_on_record_when_the_first_chat_is_gone() {
     s.chat(2, forked(1, 4000), &lines);
     let v = s.why_r1();
     assert_eq!(v.kind, VerdictKind::NotOnRecord);
-    assert_eq!(v.label(), "Not on record");
+    assert_eq!(v.label(ToolId::Codex), "Couldn't tell");
     assert_eq!(
         clause(&v),
         "Grace can't tell whether R1 reached it. The chat it continues isn't on this computer."
@@ -1169,7 +1172,7 @@ fn a_flagged_turn_is_judged_by_its_last_answer() {
     assert_eq!(v.kind, VerdictKind::Ignored, "{}", v.sentence);
     assert_eq!(
         v.sentence,
-        "You flagged turn 1 as breaking R2, “Never edit files in migrations/.” R2 was in what it received, and nothing contradicted it."
+        "You flagged message 1 as breaking R2, “Never edit files in migrations/.” R2 was in what it received, and nothing contradicted it."
     );
     let v = why(2);
     assert_eq!(v.reason.as_deref(), Some("instructions_changed"));
@@ -1489,7 +1492,7 @@ fn says_why_a_block_didnt_stop_codex() {
         why(None),
         (
             "hook_didnt_run".into(),
-            "R1's block was on, but Grace's safety check didn't run.".into()
+            "R1's block was on, but it didn't run.".into()
         )
     );
     assert_eq!(why(Some(Decision::Allow)).0, "didnt_match");
@@ -1526,7 +1529,7 @@ fn repairs_the_safety_check_in_codex() {
     assert_eq!(changed(&plan), ["hooks.json"]);
     assert_eq!(
         plan.summary,
-        "Put Grace's safety check in Codex's settings, then test that it refuses R1's sample call. Codex runs it once you've pressed Trust for it there."
+        "Put R1's block in Codex's settings, then try it on a step that breaks R1. Codex runs it once you've pressed Trust for it there."
     );
     let applied = s.apply(incident);
     let test = &applied.self_test.as_ref().unwrap()[0];
@@ -1535,7 +1538,7 @@ fn repairs_the_safety_check_in_codex() {
     assert!(test.message.contains("couldn't start"), "{}", test.message);
     assert!(s.in_codex().pre_tool_use);
     // Until then its saved test fails, and says what's missing.
-    let waits = "Grace's safety check is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside “Checking your rules with Grace”.";
+    let waits = "Grace's block is waiting in Codex for your Trust. Open Settings > Hooks there, and press Trust beside “Checking your rules with Grace”.";
     let saved = &s.tests()[0];
     assert!(!saved.passed);
     assert_eq!(
@@ -1556,7 +1559,7 @@ fn repairs_the_safety_check_in_codex() {
     assert_eq!(
         s.fix(incident).advice.unwrap(),
         format!(
-            "Grace's safety check is switched off in Codex. Switch it on again there, under Settings > Hooks. {new_chat}"
+            "Grace's block is switched off in Codex. Switch it on again there, under Settings > Hooks. {new_chat}"
         )
     );
     fs::remove_file(&settings).unwrap();
@@ -1568,7 +1571,7 @@ fn repairs_the_safety_check_in_codex() {
     assert!(changed(&plan).is_empty());
     assert_eq!(
         plan.summary,
-        "Grace's safety check is on in Codex now. A chat that was open before goes on without it, so start a new one. Grace will test that it refuses R1's sample call."
+        "R1's block is on in Codex now. A chat that was open before goes on without it, so start a new one. Grace will try it on a step that breaks R1."
     );
 }
 
@@ -1586,7 +1589,7 @@ fn a_safety_check_that_failed_in_codex_is_tested_again() {
     assert_eq!(plan.kind, FixKind::RepairHook);
     assert_eq!(
         plan.summary,
-        "Grace's safety check is on in Codex now. Grace will test that it refuses R1's sample call."
+        "R1's block is on in Codex now. Grace will try it on a step that breaks R1."
     );
 }
 

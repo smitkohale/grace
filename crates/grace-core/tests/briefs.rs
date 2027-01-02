@@ -95,13 +95,13 @@ fn turning_it_on_shows_its_change_first_then_new_sessions_get_the_brief() {
     let plan = briefs::plan(&s.f.store, &s.hooks, &s.row(), true).unwrap();
     assert_eq!(
         plan.summary,
-        "Tell each new Claude Code session in Maple & Moss where you left off."
+        "Tell each new Claude Code chat in Maple & Moss where you left off."
     );
     let files: Vec<&str> = plan.changes.iter().map(|c| c.file.as_str()).collect();
     assert_eq!(files, ["settings.local.json"]);
     assert_eq!(
         plan.changes[0].summary,
-        "Add Grace's hook to Claude Code, to tell new sessions where you left off"
+        "Add Grace's hook to Claude Code, to tell new chats where you left off"
     );
     assert!(!settings_path(&s.folder).exists(), "nothing before the yes");
     assert_eq!(s.starts("startup", &s.folder), Reply::Allow);

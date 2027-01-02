@@ -78,19 +78,19 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
         let _ = writeln!(
             out,
             "- Verdict: {} ({} confidence)",
-            one.verdict.label(),
+            one.verdict.label(row.tool),
             confidence(one.verdict.confidence)
         );
     }
     let _ = writeln!(
         out,
-        "- Session: {}, in {}",
+        "- Chat: {}, in {}",
         incident.session_id,
         manifest::file_name(&incident.source_file)
     );
     let _ = writeln!(
         out,
-        "- Times it broke in this session: {}\n",
+        "- Times it broke in this chat: {}\n",
         incident.breaks.len()
     );
 
@@ -115,11 +115,11 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
         }
         let turn = citation
             .turn
-            .map(|turn| format!(", turn {turn}"))
+            .map(|turn| format!(", message {turn}"))
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "- {}: {}, session {}, {} {}{turn}",
+            "- {}: {}, chat {}, {} {}{turn}",
             citation.what,
             citation.file,
             citation.session_id,
@@ -128,13 +128,14 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
         );
     }
     if seen.is_empty() {
-        out.push_str("- No transcript lines on record.\n");
+        out.push_str("- No lines of the chat on record.\n");
     }
 
     out.push_str("\n## Probable cause\n\n");
     match first {
         Some(one) => {
-            let _ = writeln!(out, "{}. {}", one.verdict.label(), one.verdict.explanation);
+            let label = one.verdict.label(row.tool);
+            let _ = writeln!(out, "{label}. {}", one.verdict.explanation);
         }
         None => out.push_str("Not known.\n"),
     }
@@ -149,7 +150,7 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
     }
     if incident.breaks.len() > 1 {
         factors.push(format!(
-            "{id} broke {} times in this session.",
+            "{id} broke {} times in this chat.",
             incident.breaks.len()
         ));
     }
@@ -193,7 +194,7 @@ pub fn render_report(incident: &IncidentDetail, fix: &FixPlan) -> String {
 fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
     let id = incident.row.rule_id.as_str();
     let at = match item.turn {
-        Some(turn) => format!("Line {}, turn {turn}", item.line_no),
+        Some(turn) => format!("Line {}, message {turn}", item.line_no),
         None => format!("Line {}", item.line_no),
     };
     if item.kind == "break" {
@@ -203,16 +204,16 @@ fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
             .find(|one| one.line_no == item.line_no);
         let what = match found {
             Some(one) if one.found_by == "flag" => match &one.note {
-                Some(note) => format!("you flagged this turn as breaking {id}: “{note}”"),
-                None => format!("you flagged this turn as breaking {id}"),
+                Some(note) => format!("you flagged this message as breaking {id}: “{note}”"),
+                None => format!("you flagged this message as breaking {id}"),
             },
             Some(one) if one.found_by == "report" => {
                 let ai = incident.row.tool.display_name();
                 match &one.note {
                     Some(note) => {
-                        format!("{ai} reported that this turn broke {id} (model opinion): “{note}”")
+                        format!("{ai} reported that it broke {id} here (model opinion): “{note}”")
                     }
-                    None => format!("{ai} reported that this turn broke {id}"),
+                    None => format!("{ai} reported that it broke {id} here"),
                 }
             }
             Some(one) => match &one.matched {
@@ -224,12 +225,12 @@ fn timeline_line(incident: &IncidentDetail, item: &TimelineItem) -> String {
         return format!("{at}: {what}.");
     }
     let change = match item.kind.as_str() {
-        "session_start" => "Session start",
-        "compaction" => "Compaction",
-        "resume" => "Resume",
-        "model_switch" => "Model switch",
-        "instructions_changed" => "AGENTS.md change",
-        "handoff" => "Hand-off",
+        "session_start" => "Chat started",
+        "compaction" => "Chat summarised",
+        "resume" => "Resumed from an earlier chat",
+        "model_switch" => "Switched model",
+        "instructions_changed" => "Got new rules",
+        "handoff" => "Moved here from another chat",
         other => other,
     };
     let delivery = match item.delivery {

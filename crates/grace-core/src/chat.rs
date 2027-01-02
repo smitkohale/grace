@@ -348,7 +348,7 @@ static ADD_TASK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static WHERE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(next|le(?:ft|ave|aving) off|where was i|where were we|carry on|continue|pick up|working on|last (?:time|session)|yesterday|today)\b",
+        r"(?i)\b(next|le(?:ft|ave|aving) off|where was i|where were we|carry on|continue|pick up|working on|last (?:time|chat|session)|yesterday|today)\b",
     )
     .expect("valid")
 });
@@ -547,7 +547,7 @@ pub(crate) fn keys_for(
         // It would only be refused, after the question went out.
         Ok(None) => Err((
             format!(
-                "I have no key for {} any more, so I sent nothing. Set it up again on Connections.",
+                "I have no key for {} any more, so I sent nothing. Set it up again in Settings.",
                 provider.name()
             ),
             Trouble::WrongKey,

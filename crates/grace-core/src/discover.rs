@@ -263,12 +263,12 @@ fn claude_code(env: &DiscoveryEnv) -> ToolStatus {
             .any(|line| str_field(line, "entrypoint").as_deref() == Some("claude-desktop"))
         {
             s.notes
-                .push("Sessions come from the Claude desktop app.".into());
+                .push("Your chats come from the Claude desktop app.".into());
         }
     }
     if s.found && exe.is_none() {
         s.notes.push(
-            "The `claude` command isn't installed. That's fine: Grace reads the session files."
+            "The `claude` command isn't installed. That's fine: Grace reads your chats from their files."
                 .into(),
         );
     }

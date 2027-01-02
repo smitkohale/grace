@@ -250,7 +250,7 @@ impl Reader<'_> {
         let detail = json!({ "from_session": parent, "via": "fork" });
         self.p
             .boundary(BoundaryKind::Resume, e, detail.clone(), sink)?;
-        let summary = format!("Continued from session {short} (fork)");
+        let summary = format!("Resumed from chat {short} (fork)");
         let forked = ev(EventKind::Resume, "forked", summary, detail);
         self.p.push(forked, e, sink)
     }
@@ -451,7 +451,7 @@ impl Reader<'_> {
         self.p.state.info.compactions += 1;
         self.p
             .boundary(BoundaryKind::Compaction, e, json!({}), sink)?;
-        let summary = "Context compacted".to_string();
+        let summary = "Chat summarised".to_string();
         self.p.push(
             ev(EventKind::Compaction, label, summary, json!({})),
             e,

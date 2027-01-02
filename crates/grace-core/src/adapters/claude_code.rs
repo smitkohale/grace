@@ -257,7 +257,7 @@ impl Parser<'_> {
         let message = &e["message"];
         if e["isCompactSummary"].as_bool() == Some(true) {
             let chars = content_chars(&message["content"]);
-            let summary = format!("Compaction summary ({chars} characters)");
+            let summary = format!("The summary of the chat so far ({chars} characters)");
             let detail = json!({ "chars": chars });
             return self.push(
                 ev(
@@ -726,11 +726,11 @@ impl Parser<'_> {
                 self.boundary(BoundaryKind::Compaction, e, detail.clone(), sink)?;
                 let summary = match (pre, post) {
                     (Some(pre), Some(post)) => format!(
-                        "Context compacted ({trigger}): {} → {} tokens",
+                        "Chat summarised ({trigger}): {} → {} tokens",
                         short_count(pre),
                         short_count(post)
                     ),
-                    _ => format!("Context compacted ({trigger})"),
+                    _ => format!("Chat summarised ({trigger})"),
                 };
                 self.push(
                     ev(
@@ -752,7 +752,7 @@ impl Parser<'_> {
                     if errors == 1 { "error" } else { "errors" }
                 );
                 if stopped {
-                    summary.push_str(", stopped the turn");
+                    summary.push_str(", stopped the AI there");
                 }
                 let detail = json!({
                     "hook_event": "Stop",
@@ -834,7 +834,7 @@ impl Parser<'_> {
                     .or_else(|| str_at(attachment, "displayPath"))
                     .unwrap_or_default();
                 let summary = self.clean(
-                    &format!("Re-attached {} after compaction", file_name(path)),
+                    &format!("Attached {} again after the summary", file_name(path)),
                     SUMMARY_CHARS,
                 );
                 let detail = json!({ "path": self.redactor.redact(path) });
@@ -943,7 +943,7 @@ impl Parser<'_> {
             let short: String = from.chars().take(8).collect();
             let detail = json!({ "from_session": from, "via": via });
             self.boundary(BoundaryKind::Resume, e, detail.clone(), sink)?;
-            let summary = format!("Continued from session {short} ({via})");
+            let summary = format!("Resumed from chat {short} ({via})");
             self.push(
                 ev(EventKind::Resume, "derived-from", summary, detail),
                 e,

@@ -68,7 +68,7 @@ impl Expect {
         }
         if self.pinned_and_resent {
             clauses.push(format!(
-                "{rule_id} is still pinned, and Grace's re-send hook is still in Claude Code's settings"
+                "{rule_id} is still marked Important, and the hook that sends it again is still in Claude Code's settings"
             ));
         }
         if self.agents_has_rule {
@@ -82,12 +82,12 @@ impl Expect {
         }
         if self.hook_self_test {
             clauses.push(format!(
-                "Grace's safety check still refuses {rule_id}'s sample call"
+                "{rule_id}'s block still stops a step that breaks it"
             ));
         }
         if self.codex_self_test {
             clauses.push(format!(
-                "Grace's safety check still refuses {rule_id}'s sample call in Codex"
+                "{rule_id}'s block still stops a step that breaks it in Codex"
             ));
         }
         clauses
@@ -339,11 +339,11 @@ fn failures(project: &Path, hooks: &Hooks, test: &Test) -> Vec<String> {
     }
     if let (true, Some(rule)) = (expect.pinned_and_resent, &rule) {
         if !rule.pinned {
-            failed.push(format!("{id} isn't pinned any more."));
+            failed.push(format!("{id} isn't marked Important any more."));
         }
         if !resend_installed(project) {
             failed.push(format!(
-                "Grace's re-send hook for {id} isn't in Claude Code's settings for this project any more."
+                "The hook that sends {id} again isn't in Claude Code's settings for this project any more."
             ));
         }
     }
@@ -387,17 +387,15 @@ fn failures(project: &Path, hooks: &Hooks, test: &Test) -> Vec<String> {
 fn let_through(id: &str, tested: Result<Vec<SelfTestResult>>) -> Option<String> {
     let results = match tested {
         Ok(results) => results,
-        Err(err) => return Some(format!("{id}'s safety check can't be tested: {err:#}")),
+        Err(err) => return Some(format!("{id}'s block can't be tried: {err:#}")),
     };
     match results.iter().find(|result| result.rule_id == id) {
         Some(result) if result.refused => None,
         Some(result) => Some(format!(
-            "Grace's safety check let {id}'s sample call through: {}",
+            "{id}'s block let a step through that breaks it: {}",
             result.message
         )),
-        None => Some(format!(
-            "{id}'s block is off, so Grace's safety check doesn't test it."
-        )),
+        None => Some(format!("{id}'s block is off, so there's nothing to try.")),
     }
 }
 

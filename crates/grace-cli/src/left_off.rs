@@ -17,7 +17,7 @@ pub fn resume(project: Option<String>, json: bool, no_scan: bool) -> Result<()> 
     let store = store(no_scan)?;
     let found = project_for(&store, project)?;
     let mut card = resume::card(&store, found.id)?
-        .with_context(|| format!("Grace has no session for {} yet.", found.name))?;
+        .with_context(|| format!("Grace has no chat for {} yet.", found.name))?;
     let uncommitted = resume::uncommitted(Path::new(&card.project.path));
     resume::with_uncommitted(&mut card, uncommitted);
     if json {
@@ -81,9 +81,9 @@ pub fn project_for(
         Some(found) => Ok(found.clone()),
         None => match project {
             Some(name) => bail!(
-                "Grace hasn't seen an AI session in a project called “{name}”. `grace sessions` lists the sessions it has."
+                "Grace hasn't seen an AI chat in a project called “{name}”. `grace sessions` lists the chats she has."
             ),
-            None => bail!("Grace hasn't seen any AI sessions yet. {}", how_to_start()?),
+            None => bail!("Grace hasn't seen any AI chats yet. {}", how_to_start()?),
         },
     }
 }
@@ -101,7 +101,7 @@ pub fn how_to_start() -> Result<String> {
         .map(|reader| reader.name.as_str())
         .collect();
     Ok(match names.is_empty() {
-        true => "Grace isn't reading any AI's sessions. Turn one on in the app, under Connections."
+        true => "Grace isn't reading any AI's chats. Turn one on in the app, under Settings."
             .to_string(),
         false => format!(
             "Start a chat in {} and Grace will pick it up.",

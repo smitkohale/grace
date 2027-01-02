@@ -74,8 +74,8 @@ fn view(store: &Store, id: i64) -> Result<IncidentView, ApiError> {
     Ok(IncidentView {
         project_id,
         label: first.map_or_else(
-            || detail.row.verdict.label().to_string(),
-            |verdict| verdict.label(),
+            || detail.row.verdict.label(detail.row.tool),
+            |verdict| verdict.label(detail.row.tool),
         ),
         sentence: first.map(|v| v.sentence.clone()).unwrap_or_default(),
         explanation: first.map(|v| v.full_explanation()).unwrap_or_default(),
@@ -180,11 +180,11 @@ fn lines_of(
         .map(|citation| {
             let text = match &read {
                 None => {
-                    "The transcript isn't on this computer any more, so Grace can't show this line."
+                    "This chat's file isn't on this computer any more, so Grace can't show this line."
                         .to_string()
                 }
                 Some(lines) => match lines.get(&citation.line) {
-                    None => "This line isn't in the transcript any more.".to_string(),
+                    None => "This line isn't in the chat's file any more.".to_string(),
                     Some(raw) => match serde_json::from_str::<Value>(raw) {
                         Ok(entry) => readable(store, session_ref, &detail.row.rule_text, &entry),
                         Err(_) => "Grace can't read this line.".to_string(),
@@ -233,8 +233,8 @@ fn request_text(
 ) -> anyhow::Result<String> {
     let request = evidence::request_messages(store, session_ref, request_id)?;
     let mut text = match request.messages.len() {
-        1 => "1 message was sent to the model".to_string(),
-        count => format!("{count} messages were sent to the model"),
+        1 => "1 part was sent to the model".to_string(),
+        count => format!("{count} parts were sent to the model"),
     };
     if request.unavailable > 0 {
         text.push_str(&format!(
@@ -249,14 +249,14 @@ fn request_text(
         .find(|message| !rule_text.is_empty() && message.text.contains(rule_text));
     if let Some(message) = with_rule {
         text.push_str(&format!(
-            "\n\nThe {} message with the rule, line {}:\n{}",
+            "\n\nThe {} part with the rule, line {}:\n{}",
             message.role,
             message.line_no,
             excerpt(&message.text, rule_text)
         ));
     } else if let Some(last) = request.messages.last() {
         text.push_str(&format!(
-            "\n\nThe last {} message, line {}:\n{}",
+            "\n\nThe last {} part, line {}:\n{}",
             last.role, last.line_no, last.text
         ));
     }

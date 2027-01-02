@@ -7,7 +7,7 @@ use grace_core::store::SessionRow;
 use grace_core::tasks::TaskList;
 use grace_core::timefmt::{self, relative_time};
 use grace_core::verdict::{Citation, Confidence};
-use grace_core::{TaskStatus, evidence, truncate_chars};
+use grace_core::{TaskStatus, ToolId, evidence, truncate_chars};
 
 fn count(n: u32, noun: &str) -> String {
     if n == 1 {
@@ -26,7 +26,7 @@ pub fn doctor(report: &DoctorReport) -> String {
         }
         let sessions = tool
             .sessions
-            .map(|n| count(u32::try_from(n).unwrap_or(u32::MAX), "session"))
+            .map(|n| count(u32::try_from(n).unwrap_or(u32::MAX), "chat"))
             .unwrap_or_default();
         out += &format!(
             "  ✓ {:<12} {:<18} {:<13} {}\n",
@@ -54,10 +54,10 @@ pub fn doctor(report: &DoctorReport) -> String {
 pub fn sessions(rows: &[SessionRow], now_ms: i64) -> String {
     let mut out = format!(
         "{} (most recent first)\n\n",
-        count(u32::try_from(rows.len()).unwrap_or(u32::MAX), "session")
+        count(u32::try_from(rows.len()).unwrap_or(u32::MAX), "chat")
     );
     for row in rows {
-        let title = truncate_chars(row.title.as_deref().unwrap_or("Untitled session"), 44);
+        let title = truncate_chars(row.title.as_deref().unwrap_or("Untitled chat"), 44);
         let project = truncate_chars(row.project_name.as_deref().unwrap_or("–"), 18);
         let when = row
             .last_active_at
@@ -65,14 +65,14 @@ pub fn sessions(rows: &[SessionRow], now_ms: i64) -> String {
             .and_then(timefmt::parse_rfc3339_ms)
             .map(|ms| relative_time(now_ms - ms))
             .unwrap_or_default();
-        let compactions = if row.compactions > 0 {
-            count(row.compactions, "compaction")
-        } else {
-            String::new()
+        let summarised = match row.compactions {
+            0 => String::new(),
+            1 => "summarised once".to_string(),
+            times => format!("summarised {times} times"),
         };
         let line = format!(
-            "  {title:<44}  {project:<18}  {when:<14}  {:<9}  {compactions}",
-            count(row.turns, "turn")
+            "  {title:<44}  {project:<18}  {when:<14}  {:<12}  {summarised}",
+            count(row.turns, "message")
         );
         out += line.trim_end();
         out.push('\n');
@@ -98,10 +98,10 @@ pub fn incidents(rows: &[IncidentRow], now_ms: i64) -> String {
             IncidentState::Fixed => "fixed",
         };
         let line = format!(
-            "  #{:<4} {:<4}  {:<26}  {state:<5}  {:<18}  {when:<14}  {}",
+            "  #{:<4} {:<4}  {:<35}  {state:<5}  {:<18}  {when:<14}  {}",
             row.id,
             row.rule_id,
-            row.verdict.label(),
+            row.verdict.label(row.tool),
             truncate_chars(&row.project_name, 18),
             count(u32::try_from(row.breaks).unwrap_or(u32::MAX), "break"),
         );
@@ -118,7 +118,7 @@ pub fn why(detail: &IncidentDetail) -> String {
     let many = detail.breaks.len() > 1;
     if many {
         out += &format!(
-            "{} broke {} times in this session.\n\n",
+            "{} broke {} times in this chat.\n\n",
             detail.row.rule_id,
             detail.breaks.len()
         );
@@ -129,11 +129,11 @@ pub fn why(detail: &IncidentDetail) -> String {
         }
         if many {
             out += &match one.turn {
-                Some(turn) => format!("Line {}, turn {turn}:\n", one.line_no),
+                Some(turn) => format!("Line {}, message {turn}:\n", one.line_no),
                 None => format!("Line {}:\n", one.line_no),
             };
         }
-        out += &break_report(one);
+        out += &break_report(one, detail.row.tool);
     }
     out
 }
@@ -146,7 +146,7 @@ pub(crate) fn confidence(confidence: Confidence) -> &'static str {
     }
 }
 
-fn break_report(one: &BreakRow) -> String {
+fn break_report(one: &BreakRow, tool: ToolId) -> String {
     let verdict = &one.verdict;
     let mut out = format!("{}\n\n", verdict.sentence);
     if let Some(note) = &one.note {
@@ -154,7 +154,7 @@ fn break_report(one: &BreakRow) -> String {
     }
     out += &format!(
         "Verdict: {}. {}\n",
-        verdict.label(),
+        verdict.label(tool),
         verdict.full_explanation()
     );
     let confidence = confidence(verdict.confidence);
@@ -169,10 +169,10 @@ fn break_report(one: &BreakRow) -> String {
     out
 }
 
-/// `What: file, session ID, line N, turn T`.
+/// `What: file, chat ID, line N, message M`.
 pub(crate) fn cite(citation: &Citation) -> String {
     let place = format!(
-        "{}: {}, session {}, {} {}",
+        "{}: {}, chat {}, {} {}",
         citation.what,
         citation.file,
         citation.session_id,
@@ -180,7 +180,7 @@ pub(crate) fn cite(citation: &Citation) -> String {
         citation.line
     );
     match citation.turn {
-        Some(turn) => format!("{place}, turn {turn}"),
+        Some(turn) => format!("{place}, message {turn}"),
         None => place,
     }
 }
@@ -206,10 +206,10 @@ pub fn resume(card: &Card, now_ms: i64) -> String {
     let place = |at: &Cite| {
         let (session, place) = match at.session_ref == session.session_ref {
             true => ("", session.tool.place()),
-            false => ("another session, ", "line"),
+            false => ("another chat, ", "line"),
         };
         match at.turn {
-            Some(turn) => format!("{session}{place} {}, turn {turn}", at.line_no),
+            Some(turn) => format!("{session}{place} {}, message {turn}", at.line_no),
             None => format!("{session}{place} {}", at.line_no),
         }
     };
@@ -230,11 +230,11 @@ pub fn resume(card: &Card, now_ms: i64) -> String {
         _ => {}
     }
     if session.turns > 0 {
-        last.push(count(session.turns, "turn"));
+        last.push(count(session.turns, "message"));
     }
     row(
-        "Last session",
-        vec![last.join(", "), format!("session {}", session.session_id)],
+        "Last chat",
+        vec![last.join(", "), format!("chat {}", session.session_id)],
     );
     if let Some(asked) = &card.last_asked {
         row(
@@ -335,14 +335,14 @@ pub fn tasks(project: &str, list: &TaskList, now_ms: i64) -> String {
             .map(|ms| format!(", {}", relative_time(now_ms - ms)))
             .unwrap_or_default();
         out += &format!(
-            "\n  {}, session {}{when}\n",
+            "\n  {}, chat {}{when}\n",
             session.tool.display_name(),
             session.session_id
         );
         for task in &session.tasks {
             let place = format!("{} {}", session.tool.place(), task.at.line_no);
             let place = match task.at.turn {
-                Some(turn) => format!("{place}, turn {turn}"),
+                Some(turn) => format!("{place}, message {turn}"),
                 None => place,
             };
             out += &match task.status {

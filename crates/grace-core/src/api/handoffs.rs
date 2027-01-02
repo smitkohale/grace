@@ -67,7 +67,7 @@ pub(super) async fn start(
         let mut store = Store::open(&db)?;
         // An older note is better than none.
         if let Err(err) = read_on(&mut store, &env) {
-            eprintln!("Grace couldn't read new session data before a hand-off: {err:#}");
+            eprintln!("Grace couldn't read new chats before a move: {err:#}");
         }
         let project = project(&store, id)?;
         let Start {
@@ -176,7 +176,7 @@ pub(super) async fn open(
             }));
         };
         if let Err(err) = opening.start() {
-            eprintln!("Grace couldn't open an app for a hand-off: {err:#}");
+            eprintln!("Grace couldn't open an app for a move: {err:#}");
             let app = opening.app.display_name();
             return Err(ApiError::Internal(anyhow!(
                 "Grace couldn't open {app}. Open it yourself, and paste the note."

@@ -522,8 +522,8 @@ fn planned_shows_the_settings_change_with_its_undo() {
     );
     assert_eq!(
         change.summary,
-        "Add Grace's hooks to Claude Code, to refuse tool calls that break a blocked rule \
-         and re-send pinned rules after a compaction"
+        "Add Grace's hooks to Claude Code, to stop steps that break a rule with its block on \
+         and send important rules again when a chat is summarised"
     );
 
     // Once it's written, there's nothing left to do.
@@ -536,7 +536,7 @@ fn planned_shows_the_settings_change_with_its_undo() {
     let planned = claude_settings::planned(&project, &cli(), &commands_only).unwrap();
     assert_eq!(
         settings(&planned).unwrap().summary,
-        "Update Grace's hook in Claude Code, to refuse tool calls that break a blocked rule"
+        "Update Grace's hook in Claude Code, to stop steps that break a rule with its block on"
     );
     let planned = claude_settings::planned(&project, &cli(), &HookPlan::default()).unwrap();
     assert_eq!(

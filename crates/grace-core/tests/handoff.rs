@@ -735,11 +735,11 @@ fn says_when_there_is_nothing_to_carry_on() {
     s.save_session(1, &s.session(1, 9).you(ASKED));
     assert_eq!(
         s.refused(ToolId::ClaudeCode, None),
-        "You left off in Claude Code already. Open your last session there to carry on."
+        "You left off in Claude Code already. Open your last chat there to carry on."
     );
     assert_eq!(
         s.refused(ToolId::ClaudeCode, Some(ToolId::Codex)),
-        "There's no Codex session in Maple & Moss yet, so there's nothing to carry on from."
+        "There's no Codex chat in Maple & Moss yet, so there's nothing to carry on from."
     );
     assert_eq!(
         s.refused(ToolId::Ollama, None),
@@ -1164,10 +1164,10 @@ fn a_rule_that_only_claude_md_has_is_lost_on_the_way_to_codex() {
     let v = s.why(&chat_id(1), "R1");
     assert_eq!(v.kind, VerdictKind::LostInHandoff);
     assert_eq!(v.reason.as_deref(), Some("only_in_claude"));
-    assert_eq!(v.label(), "Lost in hand-off");
+    assert_eq!(v.label(ToolId::Codex), "Lost when you moved to Codex");
     assert_eq!(
         v.sentence,
-        "Codex ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Claude Code, but was lost in the hand-off: it's in CLAUDE.md, which Codex doesn't read."
+        "Codex ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Claude Code, but was lost when you moved to Codex: it's in CLAUDE.md, which Codex doesn't read."
     );
     assert_eq!(
         cited(&v),
@@ -1177,7 +1177,7 @@ fn a_rule_that_only_claude_md_has_is_lost_on_the_way_to_codex() {
                 4,
                 "Where R1 last reached Claude Code"
             ),
-            (chat_id(1).as_str(), 3, "The hand-off"),
+            (chat_id(1).as_str(), 3, "Where you moved here"),
             (chat_id(1).as_str(), 6, "The command that broke R1"),
         ]
     );
@@ -1214,7 +1214,7 @@ fn a_rule_can_get_lost_on_the_way_to_claude_code() {
     assert_eq!(v.reason.as_deref(), Some("shadowing"));
     assert_eq!(
         v.sentence,
-        "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Codex, but was lost in the hand-off: CLAUDE.md loaded without AGENTS.md, where R1 is kept."
+        "Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 reached Codex, but was lost when you moved to Claude Code: CLAUDE.md loaded without AGENTS.md, where R1 is kept."
     );
     assert_eq!(
         cited(&v),
@@ -1225,7 +1225,7 @@ fn a_rule_can_get_lost_on_the_way_to_claude_code() {
                 1,
                 "CLAUDE.md loaded without AGENTS.md"
             ),
-            (session_id(1).as_str(), 2, "The hand-off"),
+            (session_id(1).as_str(), 2, "Where you moved here"),
             (
                 session_id(1).as_str(),
                 4,
@@ -1259,7 +1259,7 @@ fn a_rule_can_leave_agents_md_before_codex_starts() {
     assert_eq!(v.reason.as_deref(), Some("agents_not_synced"));
     assert!(
         v.sentence.ends_with(
-            " R1 reached Claude Code, but was lost in the hand-off: AGENTS.md loaded, but Grace's block there didn't have R1."
+            " R1 reached Claude Code, but was lost when you moved to Codex: AGENTS.md loaded, but Grace's block there didn't have R1."
         ),
         "{}",
         v.sentence
@@ -1273,7 +1273,7 @@ fn a_rule_can_leave_agents_md_before_codex_starts() {
                 "Where R1 last reached Claude Code"
             ),
             (chat_id(1).as_str(), 2, "AGENTS.md loaded without R1"),
-            (chat_id(1).as_str(), 4, "The hand-off"),
+            (chat_id(1).as_str(), 4, "Where you moved here"),
         ]
     );
 }
@@ -1378,7 +1378,7 @@ fn the_note_can_go_to_a_new_session_of_the_same_ai() {
     assert_eq!(v.kind, VerdictKind::LostInHandoff);
     assert!(
         v.sentence.contains(
-            " R1 reached the session before it, but was lost in the hand-off: AGENTS.md, where R1 is kept, wasn't loaded."
+            " R1 reached the chat before it, but was lost when you moved to a new chat: AGENTS.md, where R1 is kept, wasn't loaded."
         ),
         "{}",
         v.sentence
@@ -1460,7 +1460,7 @@ fn a_hand_off_that_loses_rules_is_one_notification() {
     assert_eq!(
         s.told(),
         [[
-            "2 rules were lost in a hand-off",
+            "2 rules were lost when you moved to Codex",
             "Maple & Moss: R1 and R2 didn't reach Codex. Open Grace to see why."
         ]]
     );
@@ -1477,7 +1477,7 @@ fn a_hand_off_that_loses_rules_is_one_notification() {
     assert_eq!(
         s.told(),
         [[
-            "R1 was lost in a hand-off",
+            "R1 was lost when you moved to Codex",
             "Maple & Moss: “Use pnpm, never npm.” Open Grace to see why."
         ]]
     );
@@ -1495,7 +1495,7 @@ fn a_note_sent_in_another_folder_is_a_notification() {
     assert_eq!(
         s.told(),
         [[
-            "2 rules were lost in a hand-off",
+            "2 rules were lost when you moved to Codex",
             "Maple & Moss: R1 and R2 didn't reach Codex. Open Grace to see why."
         ]]
     );
@@ -1543,7 +1543,7 @@ fn a_note_from_another_computer_is_no_hand_off_of_graces() {
     let body = "Maple & Moss: “Use pnpm, never npm.” Open Grace to see why.";
     assert_eq!(
         s.told(),
-        [["R1 didn't load when the session started", body]]
+        [["R1 didn't reach the AI when the chat started", body]]
     );
     lines.extend(asks(&handoff.note));
     lines.push(said("assistant", "Still on it."));

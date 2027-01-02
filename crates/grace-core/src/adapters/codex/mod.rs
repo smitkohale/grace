@@ -424,7 +424,7 @@ impl Reader<'_> {
             let detail = json!({ "from_session": from, "via": via });
             self.p
                 .boundary(BoundaryKind::Resume, e, detail.clone(), sink)?;
-            let summary = format!("Continued from session {short} ({via})");
+            let summary = format!("Resumed from chat {short} ({via})");
             let forked = ev(EventKind::Resume, "session_meta/forked", summary, detail);
             self.p.push(forked, e, sink)?;
             // The model may have rules from there, which this file doesn't show.
@@ -455,7 +455,7 @@ impl Reader<'_> {
         self.p.state.info.compactions += 1;
         self.p
             .boundary(BoundaryKind::Compaction, e, json!({}), sink)?;
-        let summary = "Context compacted".to_string();
+        let summary = "Chat summarised".to_string();
         let compacted = ev(EventKind::Compaction, "compacted", summary, json!({}));
         self.p.push(compacted, e, sink)?;
         self.own.answered = false;

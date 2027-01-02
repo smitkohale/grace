@@ -62,9 +62,9 @@ const WINDOW_ORIGINS: [&str; 4] = [
     "http://localhost:5173",
 ];
 
-const WATCHING: &str = "Grace is watching your sessions";
-const PAUSED: &str = "Grace is paused";
-const FAILED: &str = "Grace couldn't check your sessions";
+const WATCHING: &str = "Grace is watching your chats";
+const PAUSED: &str = "Watching is paused";
+const FAILED: &str = "Grace couldn't check your chats";
 /// How often the status line is written again: "2 hours ago" goes out of date
 /// by itself. A check that failed is tried again as often.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
@@ -82,7 +82,7 @@ struct Status {
     /// so the line keeps naming it until a broken rule is open.
     lost: Arc<Mutex<Option<String>>>,
     /// How far looking for a moment is (spec §8.9). It costs money, so it
-    /// comes before the rest, also while Grace is paused.
+    /// comes before the rest, also while watching is paused.
     looking: Arc<Mutex<Option<String>>>,
     /// What the line says now.
     shown: Arc<Mutex<String>>,
@@ -91,7 +91,7 @@ struct Status {
 impl Status {
     /// Writes the line on the main thread, which owns the menu. Each update
     /// waits its turn there, so a check that ends just after a click on Pause
-    /// can't write over "Grace is paused".
+    /// can't write over "Watching is paused".
     fn show(&self, latest: Latest) {
         let status = self.clone();
         let app = self.item.app_handle();
@@ -260,11 +260,11 @@ fn check_and_notify(app: &AppHandle, discovery: &DiscoveryEnv, status: &Status) 
     if let Some(alert) = found.alerts.last()
         && let Ok(mut lost) = status.lost.lock()
     {
-        *lost = Some(format!("{} in {}", alert.title(), alert.project));
+        *lost = Some(alert.line());
     }
     status.failed.store(latest.is_err(), Ordering::SeqCst);
     status.show(latest.unwrap_or_else(|err| {
-        eprintln!("Grace couldn't check your sessions: {err:#}");
+        eprintln!("Grace couldn't check your chats: {err:#}");
         Latest::default()
     }));
 }
@@ -354,10 +354,12 @@ fn main() {
             // As soon as the page can ask for the API's address.
             open_window(app.handle());
 
-            // The tray (DESIGN §3): a status line, Open Grace, Pause Grace, Quit.
+            // The tray (DESIGN §3): a status line, Open Grace, Pause, Quit. What
+            // blocks and tells new chats where you left off are the AIs' own
+            // hooks, so pausing doesn't stop them, and the line says so.
             let open = MenuItem::with_id(app, "open", "Open Grace", true, None::<&str>)?;
-            let pause =
-                CheckMenuItem::with_id(app, "pause", "Pause Grace", true, false, None::<&str>)?;
+            let pause = "Pause watching (blocks and notes go on)";
+            let pause = CheckMenuItem::with_id(app, "pause", pause, true, false, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Grace", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&status.item, &separator, &open, &pause, &quit])?;
@@ -414,7 +416,7 @@ fn main() {
             let mut watcher = match watcher {
                 Ok(watcher) => Some(watcher),
                 Err(err) => {
-                    eprintln!("Grace can't watch for new sessions: {err:#}");
+                    eprintln!("Grace can't watch for new chats: {err:#}");
                     None
                 }
             };
@@ -429,7 +431,7 @@ fn main() {
                         && let Err(err) = session_folders(&retry_discovery)
                             .and_then(|folders| watcher.follow(&folders))
                     {
-                        eprintln!("Grace can't watch for new sessions: {err:#}");
+                        eprintln!("Grace can't watch for new chats: {err:#}");
                     }
                     if line.paused.load(Ordering::SeqCst) {
                         continue;

@@ -239,7 +239,7 @@ fn a_folder_without_git_says_so_instead_of_failing() {
         state["unavailable"]
             .as_str()
             .unwrap()
-            .contains("git repository")
+            .contains("git project")
     );
     let (status, refused) = server.post("/safe-stop", json!({ "on": true }));
     assert_eq!(status, 400, "{refused}");

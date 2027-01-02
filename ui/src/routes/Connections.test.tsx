@@ -134,7 +134,7 @@ describe("Who can ask Grace", () => {
         {
           file: "config.toml",
           path: "C:/Users/Test User/.codex/config.toml",
-          summary: "Add Grace to Codex's settings, so it can ask her",
+          summary: "Add Grace to Codex's settings, so it can look things up there",
           before: "",
           after: "[mcp_servers.grace]",
           optional: false,

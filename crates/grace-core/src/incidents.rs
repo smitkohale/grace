@@ -16,7 +16,7 @@ use crate::checks::{
 };
 use crate::evidence::{self, CallRef, ToolInput};
 use crate::hooklog::{self, Decision, Entry, HookLog};
-use crate::keep::{Keep, Rule};
+use crate::keep::{Keep, Rule, rule_name};
 use crate::manifest::{self, Status};
 use crate::panics;
 use crate::redact::{Redactor, truncate_chars};
@@ -258,7 +258,7 @@ fn pointed_out(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
-        .ok_or_else(|| anyhow!("This session has no turn {turn}."))?;
+        .ok_or_else(|| anyhow!("This chat has no message {turn}."))?;
     let note = note
         .map(str::trim)
         .filter(|note| !note.is_empty())
@@ -462,17 +462,16 @@ pub fn set_fix_group(store: &Store, incident_id: i64, group: Option<i64>) -> Res
     Ok(())
 }
 
-/// The tray's status line for the latest open incident, in the words of its
-/// notification: "R1 was broken in Maple & Moss". `None` when none is open.
+/// The tray's status line for the latest open incident, as Home says it: “Use
+/// pnpm, never npm” (R1) was broken in Maple & Moss. `None` when none is open.
 pub fn status_line(store: &Store) -> Result<Option<String>> {
     Ok(list(store, None)?
         .into_iter()
         .find(|row| row.state == IncidentState::Open)
-        .map(|row| broken_in(&row.rule_id, &row.project_name)))
-}
-
-fn broken_in(rule_id: &str, project: &str) -> String {
-    format!("{rule_id} was broken in {project}")
+        .map(|row| {
+            let rule = rule_name(&row.rule_id, &row.rule_text);
+            format!("{rule} was broken in {}", row.project_name)
+        }))
 }
 
 /// One notification for the incidents a scan opened: the rule's own words
@@ -495,7 +494,7 @@ pub fn notification(new: &[NewIncident]) -> Option<(String, String)> {
         1 => {
             let first = &new[0];
             Some((
-                broken_in(&first.rule_id, &first.project),
+                format!("{} was broken in {}", first.rule_id, first.project),
                 format!(
                     "{} Open Grace to see why.",
                     verdict::quoted(&first.rule_text)
@@ -701,7 +700,7 @@ fn session(conn: &Connection, session_ref: i64) -> Result<SessionInfo> {
         session_info,
     )
     .optional()?
-    .ok_or_else(|| anyhow!("Grace has no record of that session."))
+    .ok_or_else(|| anyhow!("Grace has no record of that chat."))
 }
 
 /// Grace's hook log, read once a call needs it, from a minute before the

@@ -105,7 +105,7 @@ pub(crate) fn planned(gemini_home: &Path, cli: &Path, on: bool) -> Result<Option
         path: path.display().to_string(),
         summary: match on {
             true => format!(
-                "Add Grace's hooks to Antigravity, to refuse tool calls that break a blocked rule and tell new chats where you left off. They cover all your projects. {UNTRIED}"
+                "Add Grace's hooks to Antigravity, to stop steps that break a rule with its block on and tell new chats where you left off. They cover all your projects. {UNTRIED}"
             ),
             false => "Take Grace's hooks out of Antigravity".to_string(),
         },

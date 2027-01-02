@@ -50,6 +50,26 @@ pub struct Decision {
     pub text: String,
 }
 
+/// About how much of a rule's own words names it.
+const NAME_CHARS: usize = 40;
+
+/// A rule by its own words, then its number (DESIGN §4): “Use pnpm, never npm”
+/// (R1). The app's `en.ts` cuts long ones the same way.
+pub fn rule_name(id: &str, text: &str) -> String {
+    let text = text.trim();
+    let text = text.strip_suffix('.').unwrap_or(text);
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= NAME_CHARS {
+        return format!("“{text}” ({id})");
+    }
+    // At the last whole word, unless there's hardly one.
+    let space = chars[..=NAME_CHARS].iter().rposition(|c| *c == ' ');
+    let end = space.filter(|at| *at > NAME_CHARS / 2);
+    let start: String = chars[..end.unwrap_or(NAME_CHARS)].iter().collect();
+    let start = start.trim_end_matches(|c: char| c.is_whitespace() || ",;:".contains(c));
+    format!("“{start}…” ({id})")
+}
+
 /// A rule found in an existing instruction file, before the user confirms it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImportedRule {
@@ -652,6 +672,27 @@ pub fn apply_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same examples as the app's, in `ui/src/strings/en.test.ts`.
+    #[test]
+    fn a_rule_goes_by_its_own_words() {
+        let long = "x".repeat(60);
+        let cut = format!("“{}…” (R1)", "x".repeat(40));
+        for (text, name) in [
+            ("Use pnpm, never npm.", "“Use pnpm, never npm” (R1)"),
+            (
+                "Never touch the migrations folder without asking me first",
+                "“Never touch the migrations folder…” (R1)",
+            ),
+            (
+                "Answer in Dutch, in short and plain words, always",
+                "“Answer in Dutch, in short and plain…” (R1)",
+            ),
+            (&long, &cut),
+        ] {
+            assert_eq!(rule_name("R1", text), name);
+        }
+    }
 
     fn rule(id: &str, text: &str) -> Rule {
         Rule {

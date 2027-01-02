@@ -1,13 +1,14 @@
 //! Live mode (spec §8.2): the desktop app watches session folders, re-reads
 //! what changed, re-checks rules, and alerts once when a pinned rule is lost
-//! after a context change, or any rule in a hand-off. Nothing here needs an AI.
+//! at a context change, or any rule in a hand-off. Nothing here needs an AI.
 
 use crate::config::Config;
 use crate::discover::DiscoveryEnv;
 use crate::incidents::{self, NewIncident};
-use crate::keep::Rule;
+use crate::keep::{Rule, rule_name};
 use crate::manifest::{self, Check, Status};
 use crate::store::{Store, project_name};
+use crate::verdict::changed_how;
 use crate::{
     BoundaryKind, Redactor, ToolId, briefs, handoff, listed, memory_watch, pages, scan, timefmt,
 };
@@ -18,8 +19,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
-/// A pinned rule lost after a context change, or all that a hand-off lost:
-/// worth one notification.
+/// An important (pinned) rule lost when a chat changed, or all that got lost
+/// when the person moved to another AI: worth one notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
     pub project: String,
@@ -35,17 +36,34 @@ pub struct Alert {
 impl Alert {
     /// One short line, saying what happened (DESIGN §4: no blame).
     pub fn title(&self) -> String {
-        let (what, was) = match self.rules.as_slice() {
-            [rule] => (rule.id.clone(), "was"),
-            rules => (format!("{} rules", rules.len()), "were"),
-        };
+        match self.rules.as_slice() {
+            [rule] => format!("{} {}", rule.id, self.happened("")),
+            rules => format!("{} rules {}", rules.len(), self.happened("")),
+        }
+    }
+
+    /// The same for the tray, as Home says it: a rule's own words first, and
+    /// the project.
+    pub fn line(&self) -> String {
+        let happened = self.happened(&format!(" in {}", self.project));
+        match self.rules.as_slice() {
+            [rule] => format!("{} {happened}", rule_name(&rule.id, &rule.text)),
+            rules => format!("{} rules {happened}", rules.len()),
+        }
+    }
+
+    /// What happened to the rules, `place` being where.
+    fn happened(&self, place: &str) -> String {
+        let was = if self.rules.len() == 1 { "was" } else { "were" };
         match self.kind.as_str() {
-            "compaction" => format!("{what} {was} lost after a compaction"),
-            "resume" => format!("{what} {was} lost when the session resumed"),
-            "model_switch" => format!("{what} {was} lost after a model switch"),
-            "instructions_changed" => format!("{what} {was} lost when AGENTS.md changed"),
-            "handoff" => format!("{what} {was} lost in a hand-off"),
-            _ => format!("{what} didn't load when the session started"),
+            "handoff" => {
+                let tool = self.tool.display_name();
+                format!("{was} lost{place} when you moved to {tool}")
+            }
+            kind => match changed_how(kind) {
+                Some(how) => format!("{was} lost{place} when the chat {how}"),
+                None => format!("didn't reach the AI{place} when the chat started"),
+            },
         }
     }
 
@@ -225,7 +243,7 @@ pub fn watch(
             let _ = sender.send(());
         }
     })
-    .context("couldn't start watching for new sessions")?;
+    .context("couldn't start watching for new chats")?;
     let mut watcher = Watcher {
         inner,
         watched: Vec::new(),

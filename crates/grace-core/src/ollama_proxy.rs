@@ -134,7 +134,7 @@ impl Seen {
             thousands(self.size.low),
             match too_long_for_any {
                 true => "Start a new chat.",
-                false => "Give the model a larger context window.",
+                false => "Let the model read more at once: raise its “context length”.",
             }
         ))
     }
@@ -1485,7 +1485,7 @@ mod tests {
         assert_eq!(at_risk(&seen), ["R1"]);
         assert_eq!(
             seen.warning().unwrap(),
-            "m won't get R1. It holds 1,000 tokens, and this chat has at least 1,516, so Ollama cuts the start. Give the model a larger context window."
+            "m won't get R1. It holds 1,000 tokens, and this chat has at least 1,516, so Ollama cuts the start. Let the model read more at once: raise its “context length”."
         );
     }
 

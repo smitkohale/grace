@@ -274,7 +274,7 @@ impl<'r> Parser<'r> {
         if let Some(mark) = handoff::mark_in(words) {
             let detail = json!({ "mark": mark });
             self.boundary(BoundaryKind::Handoff, e, detail.clone(), sink)?;
-            let summary = format!("Grace's note, hand-off {mark}");
+            let summary = format!("Grace's note, {mark}");
             let handed = ev(EventKind::Handoff, "user/handoff", summary, detail);
             self.push(handed, e, sink)?;
             asked = handoff::asked_in(words).map(Cow::Owned);

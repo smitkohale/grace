@@ -193,7 +193,7 @@ pub fn prepare(store: &Store, config: &Config, incident: i64, wanted: Wanted) ->
     points.each_part(|mut part| secrets += hide(&mut part, "", &redactor))?;
     let provider = provider(config).cloned();
     let needs = provider.is_none().then(|| {
-        "Grace asks the same model again, so she needs an API key from Anthropic. A Claude plan isn't one. Add it on Connections, under “Who writes my answers”. It works for this too.".to_string()
+        "Grace asks the same model again, so she needs an API key from Anthropic. A Claude plan isn't one. Add it in Settings, under “Who writes my answers”. It works for this too.".to_string()
     });
     let to = provider.as_ref().map(|provider| To {
         name: provider.name(),

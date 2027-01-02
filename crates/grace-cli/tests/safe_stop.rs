@@ -128,14 +128,14 @@ fn it_is_shown_then_turned_on_and_off_again() {
     let home = home();
     assert!(
         home.ok(&["safe-stop"])
-            .contains("Safe stop is off in Maple & Moss.")
+            .contains("Save points are off in Maple & Moss.")
     );
     let out = home.ok(&["safe-stop", "on"]);
     assert!(out.contains("Nothing was changed.") && out.contains("settings.local.json"));
     assert_eq!(home.claude(), "");
 
     let out = home.ok(&["safe-stop", "on", "--yes"]);
-    assert!(out.contains("Safe stop is on in Maple & Moss."), "{out}");
+    assert!(out.contains("Save points are on in Maple & Moss."), "{out}");
     assert!(out.contains("grace undo"), "{out}");
     assert!(home.claude().contains("safe-stop-for claude-code"));
     assert_eq!(home.checkpoints().len(), 1);
@@ -276,7 +276,7 @@ fn a_command_goes_ahead_when_git_hangs() {
     assert!(!alive.unwrap().status.success(), "git was left running");
     let state: Value = serde_json::from_str(&home.ok(&["safe-stop", "--json"])).unwrap();
     assert_eq!(state["missed"][0]["kind"], "missed");
-    assert!(home.ok(&["safe-stop"]).contains("without a checkpoint"));
+    assert!(home.ok(&["safe-stop"]).contains("without a save point"));
 }
 
 #[test]

@@ -574,7 +574,7 @@ fn flags_record_a_break_without_notifying() {
     assert!(
         one.verdict
             .sentence
-            .starts_with("You flagged turn 1 as breaking R1, “Use pnpm, never npm.”"),
+            .starts_with("You flagged message 1 as breaking R1, “Use pnpm, never npm.”"),
         "{}",
         one.verdict.sentence
     );
@@ -589,7 +589,7 @@ fn flags_record_a_break_without_notifying() {
     let err = incidents::flag(&mut s.store, session_ref, 1, "R9", None).unwrap_err();
     assert!(err.to_string().contains("R9"), "{err}");
     let err = incidents::flag(&mut s.store, session_ref, 99, "R1", None).unwrap_err();
-    assert!(err.to_string().contains("turn 99"), "{err}");
+    assert!(err.to_string().contains("message 99"), "{err}");
 
     let mut bare = session(&fixture("verdict_ignored.jsonl"));
     bare.scan();
@@ -653,8 +653,8 @@ fn incident_reopens_when_its_fix_is_undone() {
     );
 }
 
-/// The tray's status line names the latest open problem (DESIGN §3), in the
-/// words of its notification, and stops naming it once it's fixed.
+/// The tray's status line names the latest open problem (DESIGN §3), by the
+/// rule's own words, and stops naming it once it's fixed.
 #[test]
 fn the_tray_names_the_latest_open_problem() {
     let mut s = watched_r1(&fixture("verdict_ignored.jsonl"), false);
@@ -663,7 +663,7 @@ fn the_tray_names_the_latest_open_problem() {
     let id = s.find().new_incidents[0].id;
     assert_eq!(
         incidents::status_line(&s.store).unwrap().as_deref(),
-        Some("R1 was broken in Maple & Moss")
+        Some("“Use pnpm, never npm” (R1) was broken in Maple & Moss")
     );
 
     let group = changes::begin_group(&s.store, "Fix R1").unwrap();

@@ -268,9 +268,9 @@ pub(crate) fn planned(
     let app = ai.display_name();
     let mut summary = match on {
         true => format!(
-            "Add Safe stop's hooks to {app}, to keep your files as they are when a session starts and before a risky command, and to tell {app} when you went back"
+            "Let Grace make save points in {app} when a chat starts and before a risky command, and tell {app} when you went back"
         ),
-        false => format!("Take Safe stop's hooks out of {app}"),
+        false => format!("Stop Grace making save points in {app}"),
     };
     if on && ai == ToolId::Codex {
         summary += ". Codex has one list of hooks for all your projects, so it asks Grace before every command and with every message. That takes about a quarter of a second";

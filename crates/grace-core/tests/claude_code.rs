@@ -668,7 +668,7 @@ fn a_prompt_with_graces_note_is_a_hand_off() {
     assert_eq!(
         first,
         [
-            (EventKind::Handoff, Some(1), "Grace's note, hand-off 7K2F"),
+            (EventKind::Handoff, Some(1), "Grace's note, 7K2F"),
             (EventKind::UserMessage, Some(1), "Add a price to every item"),
         ]
     );

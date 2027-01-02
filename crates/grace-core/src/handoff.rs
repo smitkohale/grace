@@ -200,13 +200,13 @@ fn prepare(
     let Some(card) = resume::card_from(store, project.id, from)? else {
         let tool = from.map_or(String::new(), |from| format!("{} ", from.display_name()));
         bail!(
-            "There's no {tool}session in {} yet, so there's nothing to carry on from.",
+            "There's no {tool}chat in {} yet, so there's nothing to carry on from.",
             project.name
         );
     };
     if card.last_session.tool == to {
         bail!(
-            "You left off in {} already. Open your last session there to carry on.",
+            "You left off in {} already. Open your last chat there to carry on.",
             to.display_name()
         );
     }
@@ -432,7 +432,7 @@ fn save(store: &Store, mut handoff: Handoff, note: impl Fn(&str) -> String) -> R
             return Ok(handoff);
         }
     }
-    bail!("Grace has used every mark she has for a hand-off.")
+    bail!("Grace has used every mark she has for her notes.")
 }
 
 /// How to open the other AI's app with the note. Without one, the person

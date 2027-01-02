@@ -6,9 +6,9 @@ boundary session_start seq  0 line  1 {}
 boundary compaction    seq  2 line  3 {"trigger":"auto","pre_tokens":150000,"post_tokens":12000}
  0 L1  t1  user_message      user/prompt                        Build the level editor
  1 L2  t1  assistant_message assistant/text                     Starting with the grid.
- 2 L3  t1  compaction        system/compact_boundary            Context compacted (auto): 150k → 12k tokens
- 3 L4  t1  compaction        user/compact_summary               Compaction summary (103 characters)
- 4 L5  t1  compaction        attachment/compact_file_reference  Re-attached DESIGN.md after compaction
+ 2 L3  t1  compaction        system/compact_boundary            Chat summarised (auto): 150k → 12k tokens
+ 3 L4  t1  compaction        user/compact_summary               The summary of the chat so far (103 characters)
+ 4 L5  t1  compaction        attachment/compact_file_reference  Attached DESIGN.md again after the summary
  5 L7  t2  user_message      user/prompt                        Continue with the palette
  6 L8  t2  assistant_message assistant/text                     Palette done.
 info: title=Some("Build the level editor") turns=2 compactions=1 models=["claude-opus-5-5"]

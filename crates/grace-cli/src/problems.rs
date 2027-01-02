@@ -44,7 +44,7 @@ pub fn why(project: &Path, rule: &str, session: Option<String>, json: bool) -> R
     match detail {
         Some(detail) => print!("{}", output::why(&detail)),
         None => println!(
-            "Grace hasn't found {rule} broken in this session. If it was, flag the turn where it happened: grace flag {rule} --turn N \"what went wrong\""
+            "Grace hasn't found {rule} broken in this chat. If it was, say at which message it happened: grace flag {rule} --turn N \"what went wrong\""
         ),
     }
     Ok(())
@@ -71,7 +71,7 @@ pub fn flag(
         println!("{}", one.verdict.sentence);
         println!(
             "\nVerdict: {}. Run `grace why {rule}` for the evidence.",
-            one.verdict.label()
+            one.verdict.label(detail.row.tool)
         );
     }
     Ok(())

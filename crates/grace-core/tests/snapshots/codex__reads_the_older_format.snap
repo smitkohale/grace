@@ -20,7 +20,7 @@ boundary compaction    seq 16 line 26 {}
 13 L19 t1  tool_result       event/mcp_tool_call_end            mcp__notes__search result: No notes about prices.
 14 L21 t1  tool_call         event/web_search_end               web_search: price of masala chai
 15 L24 t1  assistant_message message/assistant                  Every item has a price.
-16 L26 t1  compaction        compacted                          Context compacted
+16 L26 t1  compaction        compacted                          Chat summarised
 17 L26 t1  instruction_load  compacted/agents_md                Loaded AGENTS.md (Project)
 18 L29 t1  tool_call         local_shell_call                   Bash: git status
 19 L30 t1  tool_result       function_call_output               Bash result: nothing to commit

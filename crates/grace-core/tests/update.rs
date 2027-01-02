@@ -232,6 +232,20 @@ impl Server {
     }
 }
 
+/// What Grace says in other words since 0.3.0, on purpose. A chat gets them
+/// once it's read again.
+const IN_OTHER_WORDS: [(&str, &str); 2] = [
+    ("Context compacted (", "Chat summarised ("),
+    ("Compaction summary (", "The summary of the chat so far ("),
+];
+
+/// What 0.3.0 said, as today's Grace says it.
+fn in_todays_words(said: &str) -> String {
+    let mut words = IN_OTHER_WORDS.iter();
+    let renamed = words.find_map(|(then, now)| Some(format!("{now}{}", said.strip_prefix(then)?)));
+    renamed.unwrap_or_else(|| said.to_string())
+}
+
 /// Where today's answer no longer has what 0.3.0 said. New fields are fine.
 fn lost(old: &Value, new: &Value, at: &str, found: &mut Vec<String>) {
     match (old, new) {
@@ -246,6 +260,7 @@ fn lost(old: &Value, new: &Value, at: &str, found: &mut Vec<String>) {
             }
         }
         _ if old == new => {}
+        (Value::String(old), Value::String(new)) if in_todays_words(old) == *new => {}
         // The note says when it was written.
         _ if at.ends_with("/brief.text") => {
             let rest = |text: &Value| {

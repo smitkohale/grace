@@ -3,7 +3,6 @@
 //! rule; the tests find that call the way a scan does, then ask for the
 //! verdict.
 
-use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::checks::{Call, Check, CheckKind, Compiled, OrderState};
 use grace_core::evidence;
@@ -13,6 +12,7 @@ use grace_core::store::{SessionQuery, Store};
 use grace_core::verdict::{
     self, BreakPoint, Broke, Confidence, Context, HookOutcome, Verdict, VerdictKind,
 };
+use grace_core::{Redactor, ToolId};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -242,11 +242,14 @@ fn lost_at_compaction_cites_the_compaction() {
     assert_eq!(at.line_no, 14);
     assert_eq!(v.kind, VerdictKind::LostAtContextChange);
     assert_eq!(v.reason.as_deref(), Some("compaction"));
-    assert_eq!(v.label(), "Lost at a context change (compaction)");
+    assert_eq!(
+        v.label(ToolId::ClaudeCode),
+        "Lost when the chat changed (it was summarised)"
+    );
     assert_eq!(v.confidence, Confidence::High);
     assert_eq!(
         v.sentence,
-        "Claude Code edited `migrations/001.sql` although R2 says “Never edit files in migrations/.” R2 reached it earlier, but was lost at the compaction on line 7."
+        "Claude Code edited `migrations/001.sql` although R2 says “Never edit files in migrations/.” R2 reached it earlier, but was lost when the chat was summarised, on line 7."
     );
     assert!(cites_line(&v, 7), "the compaction: {:?}", v.citations);
     assert!(
@@ -316,17 +319,17 @@ fn a_block_that_didnt_stop_the_call_says_why() {
         (
             HookOutcome::NoEntry,
             "hook_didnt_run",
-            "R1's block was on, but Grace's safety check didn't run.",
+            "R1's block was on, but it didn't run.",
         ),
         (
             HookOutcome::Failed("keep.toml isn't valid TOML".into()),
             "failed_open",
-            "R1's block was on, but Grace's safety check hit an error and let the call through.",
+            "R1's block was on, but it hit an error and let the step through.",
         ),
         (
             HookOutcome::Allowed,
             "didnt_match",
-            "R1's block was on, but its check didn't match this call.",
+            "R1's block was on, but its check didn't match this step.",
         ),
     ] {
         let (at, v) = decide(&s, &blocked, Some(outcome));
@@ -352,7 +355,7 @@ fn a_flagged_turn_is_judged_on_what_it_received() {
     assert_eq!(v.kind, VerdictKind::Ignored);
     assert_eq!(
         v.sentence,
-        "You flagged turn 1 as breaking R1, “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."
+        "You flagged message 1 as breaking R1, “Use pnpm, never npm.” R1 was in what it received, and nothing contradicted it."
     );
     assert_cited(&s, &at, &v);
 }
@@ -376,28 +379,36 @@ fn secrets_in_the_breaking_command_are_redacted() {
 #[test]
 fn labels_are_the_designs_words() {
     for (kind, name, label) in [
-        (VerdictKind::NeverLoaded, "never_loaded", "Never loaded"),
+        (
+            VerdictKind::NeverLoaded,
+            "never_loaded",
+            "Never reached the AI",
+        ),
         (
             VerdictKind::LostAtContextChange,
             "lost_at_context_change",
-            "Lost at a context change",
+            "Lost when the chat changed",
         ),
         (
             VerdictKind::LostInHandoff,
             "lost_in_handoff",
-            "Lost in hand-off",
+            "Lost when you moved to Codex",
         ),
         (VerdictKind::CutShort, "cut_short", "Cut short"),
-        (VerdictKind::Overridden, "overridden", "Overridden"),
+        (
+            VerdictKind::Overridden,
+            "overridden",
+            "Asked otherwise later",
+        ),
         (
             VerdictKind::SafetyCheckDidntFire,
             "safety_check_didnt_fire",
-            "Safety check didn't fire",
+            "The block didn't work",
         ),
         (VerdictKind::Ignored, "ignored", "Ignored"),
     ] {
         assert_eq!(kind.as_str(), name);
-        assert_eq!(kind.label(), label);
+        assert_eq!(kind.label(ToolId::Codex), label);
         assert_eq!(serde_json::to_value(kind).unwrap(), name);
     }
 }

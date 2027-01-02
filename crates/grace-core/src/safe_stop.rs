@@ -94,14 +94,14 @@ fn list_change(grace_home: &Path, project: &ProjectRow, on: bool) -> Result<Opti
     let (after, summary, structural) = match (text.lines().find(is_it), on) {
         (None, true) => (
             keep::append_line(&text, &project.path),
-            format!("Remember that Safe stop is on in {name}"),
+            format!("Remember that save points are on in {name}"),
             Structural::RemoveLine(project.path.clone()),
         ),
         (Some(line), false) => {
             let others = text.lines().filter(|line| !is_it(line));
             (
                 others.map(|line| format!("{line}\n")).collect(),
-                format!("Forget that Safe stop is on in {name}"),
+                format!("Forget that save points are on in {name}"),
                 Structural::AddLine(line.to_string()),
             )
         }
@@ -160,11 +160,9 @@ pub fn plan(hooks: &Hooks, project: &ProjectRow, on: bool) -> Result<SwitchPlan>
         on,
         summary: match on {
             true => format!(
-                "Keep {name}'s files as they are when a session starts and before a risky command, so that you can go back."
+                "Make a save point of {name} when a chat starts and before a risky command, so that you can go back."
             ),
-            false => format!(
-                "Stop keeping {name}'s files for Safe stop. The checkpoints that are there stay."
-            ),
+            false => format!("Stop making save points of {name}. The ones that are there stay."),
         },
         changes,
     })
@@ -448,7 +446,7 @@ fn tell(
         return Ok(fs::remove_file(&path)?);
     }
     if !is_on(grace_home, folder) {
-        bail!("Safe stop is off in this project, so no hook tells the AI.");
+        bail!("Save points are off in this project, so no hook tells the AI.");
     }
     let text = checkpoints::brief(folder, &restored.did, card, now_ms)?;
     files::save(&path, text.as_bytes())
@@ -592,7 +590,7 @@ pub fn ask(
     };
     let Some(folder) = folder_for(ToolId::ClaudeCode, &input, grace_home) else {
         return format!(
-            "Safe stop isn't on in this project, so Grace kept nothing. {STOP} They can turn Safe stop on in Grace."
+            "Safe stop isn't on in this project, so Grace kept nothing. {STOP} They can turn save points on in Grace."
         );
     };
     let made = checkpoints::make(&folder, Reason::Asked, now_ms);
@@ -690,7 +688,7 @@ impl Waiting {
             None => String::new(),
         };
         Notice {
-            title: format!("{who} asks you for Safe stop"),
+            title: format!("{who} asks you to step in"),
             body: format!("{}:{says} Open Grace to look.", project_name(&self.project)),
             page: project.map_or(pages::HOME.into(), |project| pages::safe_stop(project.id)),
             cloud_model: None,

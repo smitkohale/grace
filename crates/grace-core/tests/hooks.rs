@@ -172,11 +172,11 @@ fn a_block_goes_into_every_ai_that_grace_reads() {
     );
     assert_eq!(
         plan.summary,
-        "Give R1 Grace's suggested check, and refuse calls that break it before Claude Code or Codex runs them."
+        "Give R1 Grace's suggested check, and block steps that break it before Claude Code or Codex does them."
     );
     assert_eq!(
         plan.changes[2].summary,
-        "Add Grace's hook to Codex, to refuse tool calls that break a blocked rule. Codex has one list of hooks for all your projects, so it asks Grace before every command. That takes about a quarter of a second."
+        "Add Grace's hook to Codex, to stop steps that break a rule with its block on. Codex has one list of hooks for all your projects, so it asks Grace before every command. That takes about a quarter of a second."
     );
     let after = &plan.changes[2].after;
     assert_eq!(codex_settings::installed(after), CHECKS);
@@ -185,12 +185,12 @@ fn a_block_goes_into_every_ai_that_grace_reads() {
     let s = setup(&[ToolId::ClaudeCode]);
     let plan = s.plan("Maple & Moss", "R1", true);
     assert_eq!(files(&plan), ["keep.toml", "settings.local.json"]);
-    assert!(plan.summary.ends_with("before Claude Code runs them."));
+    assert!(plan.summary.ends_with("before Claude Code does them."));
 
     let s = setup(&[ToolId::Codex]);
     let plan = s.plan("Maple & Moss", "R1", true);
     assert_eq!(files(&plan), ["keep.toml", "hooks.json"]);
-    assert!(plan.summary.ends_with("before Codex runs them."));
+    assert!(plan.summary.ends_with("before Codex does them."));
 }
 
 /// Someone who used blocks before Grace read Codex: the block is on already,
@@ -311,12 +311,12 @@ fn one_switch_brings_the_note_to_both() {
     let plan = briefs::plan(&s.f.store, &s.hooks, &row, true).unwrap();
     assert_eq!(
         plan.summary,
-        "Tell each new Claude Code and Codex session in Maple & Moss where you left off."
+        "Tell each new Claude Code and Codex chat in Maple & Moss where you left off."
     );
     assert_eq!(files(&plan), ["settings.local.json", "hooks.json"]);
     assert_eq!(
         plan.changes[1].summary,
-        "Add Grace's hook to Codex, to tell new sessions where you left off"
+        "Add Grace's hook to Codex, to tell new chats where you left off"
     );
     let maple = s.note("Maple & Moss", true);
     assert_eq!(s.codex().1, NOTES);
@@ -340,7 +340,7 @@ fn the_note_works_with_codex_alone() {
     assert_eq!(files(&plan), ["note-projects.txt", "hooks.json"]);
     assert_eq!(
         plan.changes[0].summary,
-        "Remember that new sessions in Maple & Moss start with this note"
+        "Remember that new chats in Maple & Moss start with this note"
     );
     let maple = s.note("Maple & Moss", true);
     let fern = s.note("Fern & Fig", true);

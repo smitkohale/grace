@@ -139,7 +139,7 @@ fn found(message: &Message) -> String {
         return match message.by_grace {
             true => String::new(),
             false => {
-                "I found nothing about that in your sessions, tasks, rules or decisions.\n".into()
+                "I found nothing about that in your chats, tasks, rules or decisions.\n".into()
             }
         };
     }

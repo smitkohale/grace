@@ -5,10 +5,10 @@ use grace_core::Redactor;
 use grace_core::adapters::{Adapter, ClaudeCode};
 use grace_core::config::Config;
 use grace_core::discover::DiscoveryEnv;
-use grace_core::keep::Keep;
+use grace_core::keep::{Keep, Rule};
 use grace_core::scan::scan;
 use grace_core::store::{SessionQuery, Store};
-use grace_core::{live, manifest};
+use grace_core::{ToolId, live, manifest};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -83,7 +83,11 @@ fn alerts_once_for_a_lost_pinned_rule() {
         (alert.rules[0].id.as_str(), alert.project.as_str()),
         ("R2", "Maple & Moss")
     );
-    assert_eq!(alert.title(), "R2 was lost after a compaction");
+    assert_eq!(alert.title(), "R2 was lost when the chat was summarised");
+    assert_eq!(
+        alert.line(),
+        "“Never edit files in migrations/” (R2) was lost in Maple & Moss when the chat was summarised"
+    );
     assert_eq!(
         alert.body(),
         "Maple & Moss: “Never edit files in migrations/.” Open Grace to see why."
@@ -94,6 +98,57 @@ fn alerts_once_for_a_lost_pinned_rule() {
 
     // Once per problem: the same loss doesn't alert again.
     assert!(live::new_alerts(&s.store).unwrap().is_empty());
+}
+
+/// The tray says it like Home: the rule's own words first, and the project.
+#[test]
+fn an_alert_says_when_a_rule_got_lost() {
+    let rule = |id: &str| Rule {
+        id: id.into(),
+        text: "Use pnpm, never npm.".into(),
+        pinned: true,
+        applies_to: vec![],
+        check: None,
+    };
+    let alert = |kind: &str, ids: &[&str]| live::Alert {
+        project: "Maple & Moss".into(),
+        tool: ToolId::Codex,
+        kind: kind.into(),
+        rules: ids.iter().map(|id| rule(id)).collect(),
+        page: String::new(),
+    };
+    for (kind, happened) in [
+        (
+            "compaction",
+            "was lost in Maple & Moss when the chat was summarised",
+        ),
+        ("resume", "was lost in Maple & Moss when the chat resumed"),
+        (
+            "model_switch",
+            "was lost in Maple & Moss when the chat switched model",
+        ),
+        (
+            "instructions_changed",
+            "was lost in Maple & Moss when the chat got new rules",
+        ),
+        (
+            "handoff",
+            "was lost in Maple & Moss when you moved to Codex",
+        ),
+        (
+            "session_start",
+            "didn't reach the AI in Maple & Moss when the chat started",
+        ),
+    ] {
+        let one = alert(kind, &["R1"]);
+        assert_eq!(one.line(), format!("“Use pnpm, never npm” (R1) {happened}"));
+        let title = happened.replace(" in Maple & Moss", "");
+        assert_eq!(one.title(), format!("R1 {title}"));
+    }
+    assert_eq!(
+        alert("handoff", &["R1", "R2"]).line(),
+        "2 rules were lost in Maple & Moss when you moved to Codex"
+    );
 }
 
 /// The same fixture for a second project, checked before Maple & Moss
@@ -228,7 +283,7 @@ fn a_check_that_cannot_list_a_tool_fails() {
     let mut found = live::Found::default();
     let err = live::check(&mut s.store, &Config::default(), &env, &mut found).unwrap_err();
     let text = format!("{err:#}");
-    assert!(text.contains("Claude Code's sessions"), "{text}");
+    assert!(text.contains("Claude Code's chats"), "{text}");
     assert!(text.contains("couldn't list"), "{text}");
 }
 

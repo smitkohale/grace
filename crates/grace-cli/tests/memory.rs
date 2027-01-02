@@ -244,11 +244,7 @@ fn quick_check_says_why_it_cant() {
     let home = Home::new();
     let ran = home.run(&["quick-check"], "y\n");
     assert_eq!(ran.code, 2);
-    assert!(
-        ran.err.contains("hasn't seen any AI sessions"),
-        "{}",
-        ran.err
-    );
+    assert!(ran.err.contains("hasn't seen any AI chats"), "{}", ran.err);
     home.chat();
     let ran = home.run(&["quick-check"], "y\n");
     assert_eq!(ran.code, 2);

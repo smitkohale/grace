@@ -209,7 +209,7 @@ impl Server {
             &changes,
         )?;
         Ok(format!(
-            "Recorded as {id}: {text} The person can undo it in Grace, under Connections."
+            "Recorded as {id}: {text} The person can undo it in Grace, under Settings."
         ))
     }
 
@@ -242,7 +242,7 @@ impl Server {
         let Some(chat) = self.chat(&store, caller)? else {
             if !Config::load(&self.env.grace_home)?.tool_enabled(self.ai) {
                 bail!(
-                    "Grace isn't reading {app}'s chats, so she can't look into it. The person can turn that on in Grace, under Connections."
+                    "Grace isn't reading {app}'s chats, so she can't look into it. The person can turn that on in Grace, under Settings."
                 );
             }
             bail!("Grace couldn't find this chat, so she can't look into it. Tell the person.");

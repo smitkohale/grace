@@ -368,7 +368,7 @@ fn looks_into_a_rule_the_ai_says_it_broke() {
     );
     s.asking_chat();
     let told = s.call("report_violation", input.clone()).unwrap();
-    let says = "Claude Code reported that turn 2 broke R2, “Prices are in rupees.”";
+    let says = "Claude Code reported that it broke R2 at message 2, “Prices are in rupees.”";
     assert!(told.contains(says), "{told}");
     s.call("report_violation", input.clone()).unwrap();
     let store = s.store();
@@ -383,7 +383,7 @@ fn looks_into_a_rule_the_ai_says_it_broke() {
     assert!(
         s.call("report_violation", ago(1))
             .unwrap()
-            .contains("turn 1 broke R1")
+            .contains("broke R1 at message 1")
     );
     assert_eq!(
         s.call("report_violation", ago(2)).unwrap_err(),
@@ -399,7 +399,7 @@ fn looks_into_a_rule_the_ai_says_it_broke() {
     s.server.session_id = Some(ASKING.into());
     let meta = json!({ "claudecode/toolUseId": "toolu_later" });
     let told = s.call_with("report_violation", ago(0), meta).unwrap();
-    assert!(told.contains("turn 2 broke R1"), "{told}");
+    assert!(told.contains("broke R1 at message 2"), "{told}");
 }
 
 /// Claude Code numbers only what a person types: a chat that a program
@@ -426,7 +426,7 @@ fn takes_a_report_from_a_chat_that_a_program_started() {
     s.save(ASKING, &text);
     let input = |ago: u32| json!({ "rule": "R1", "what_happened": "I ran npm.", "turns_ago": ago });
     let told = s.call("report_violation", input(0)).unwrap();
-    assert!(told.contains("turn 1 broke R1"), "{told}");
+    assert!(told.contains("broke R1 at message 1"), "{told}");
     let err = s.call("report_violation", input(1)).unwrap_err();
     assert_eq!(err, "This chat has only 1 turn.");
 }

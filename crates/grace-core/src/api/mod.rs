@@ -562,7 +562,7 @@ fn run_scan(state: &AppState) {
         Err(err) => job.error = Some(format!("{err:#}")),
     }
     if let Some(error) = &job.error {
-        eprintln!("Grace couldn't check your sessions: {error}");
+        eprintln!("Grace couldn't check your chats: {error}");
     }
 }
 

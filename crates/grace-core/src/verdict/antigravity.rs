@@ -61,7 +61,7 @@ pub(super) fn found(judge: &Judge, at: &BreakPoint) -> Result<Found> {
                     VerdictKind::NotOnRecord,
                     None,
                     format!(
-                        "{id} wasn't in what it received. Antigravity doesn't keep what it sent before the compaction on step {}, so Grace can't tell whether {id} was lost there.",
+                        "{id} wasn't in what it received. Antigravity doesn't keep what it sent before the chat was summarised on step {}, so Grace can't tell whether {id} was lost there.",
                         change.line_no
                     ),
                 ));

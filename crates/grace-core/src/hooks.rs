@@ -80,7 +80,7 @@ impl Hooks {
     pub(crate) fn ready(&self) -> Result<()> {
         if self.cli.is_none() && !self.program().is_file() {
             bail!(
-                "Grace's safety check program isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
+                "The part of Grace that your AIs run isn't on this computer yet, so this wouldn't work. Open the Grace app once, then try again."
             );
         }
         Ok(())

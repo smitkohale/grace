@@ -91,13 +91,13 @@ impl fmt::Display for Stop {
         match self {
             Stop::NoGit => write!(
                 f,
-                "Git isn't installed on this computer, and Safe stop needs it."
+                "Git isn't installed on this computer, and save points need it."
             ),
             Stop::NotARepository => write!(
                 f,
-                "This folder isn't in a git repository, so Grace can't make checkpoints of it."
+                "This folder isn't in a git project, so Grace can't make save points in it."
             ),
-            Stop::Gone => write!(f, "This checkpoint isn't there any more."),
+            Stop::Gone => write!(f, "This save point isn't there any more."),
             Stop::OtherBranch { then, now } => {
                 let name = |branch: &Option<String>| match branch {
                     Some(branch) => format!("on the branch {branch}"),
@@ -105,7 +105,7 @@ impl fmt::Display for Stop {
                 };
                 write!(
                     f,
-                    "The checkpoint was made {}, and you're {} now. Switch back first, so that the two don't get mixed up.",
+                    "The save point was made {}, and you're {} now. Switch back first, so that the two don't get mixed up.",
                     name(then),
                     name(now)
                 )
@@ -124,7 +124,7 @@ impl fmt::Display for Stop {
             ),
             Stop::InTheWay(path) => write!(
                 f,
-                "Something that isn't in Grace's checkpoints is where {path} has to go. Move it away first. Nothing was changed."
+                "Something that isn't in Grace's save points is where {path} has to go. Move it away first. Nothing was changed."
             ),
             Stop::Changed => write!(
                 f,
@@ -144,7 +144,7 @@ impl fmt::Display for Stop {
             ),
             Stop::Halfway { undo, kept, why } => write!(
                 f,
-                "Grace couldn't go back, and some files are still missing or changed. Nothing is lost: everything from before is in the checkpoint {undo}, and the files she moved are in {}. {why}",
+                "Grace couldn't go back, and some files are still missing or changed. Nothing is lost: everything from before is in the save point {undo}, and the files she moved are in {}. {why}",
                 kept.display()
             ),
         }
@@ -1352,7 +1352,7 @@ impl Place {
         let hashes = files.iter().map(|(_, entry)| entry.hash.as_str());
         self.read_blobs(hashes, |n, bytes| {
             let (path, entry) = files[n];
-            let bytes = bytes.with_context(|| format!("{path} is missing from the checkpoint"))?;
+            let bytes = bytes.with_context(|| format!("{path} is missing from the save point"))?;
             let to = work.after(n);
             if entry.mode == LINK {
                 let mut target = Vec::new();
@@ -2010,7 +2010,7 @@ fn make_link(target: Vec<u8>, link: &Path) -> Result<()> {
 
 #[cfg(not(unix))]
 fn make_link(_target: Vec<u8>, _link: &Path) -> Result<()> {
-    bail!("the checkpoint holds a link, and Grace makes none on Windows")
+    bail!("the save point holds a link, and Grace makes none on Windows")
 }
 
 /// What the folder that Grace works in while going back is called, in a

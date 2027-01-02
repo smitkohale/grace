@@ -109,11 +109,11 @@ fn yours(record: Option<&Record>) -> Vec<String> {
     } else {
         lines.push("Rules that arrived: none checked yet".into());
     }
-    lines.push(format!("Sessions with a broken rule: {}", of(record.broke)));
+    lines.push(format!("Chats with a broken rule: {}", of(record.broke)));
     if record.lost.total > 0 {
-        lines.push(format!("Hand-offs that lost a rule: {}", of(record.lost)));
+        lines.push(format!("Moves that lost a rule: {}", of(record.lost)));
     } else {
-        lines.push("Hand-offs that lost a rule: no hand-offs yet".into());
+        lines.push("Moves that lost a rule: no moves yet".into());
     }
     lines
 }
@@ -145,8 +145,8 @@ mod tests {
             [
                 "Codex, the last 90 days",
                 "Rules that arrived: 212 of 220",
-                "Sessions with a broken rule: 1 of 9",
-                "Hand-offs that lost a rule: no hand-offs yet",
+                "Chats with a broken rule: 1 of 9",
+                "Moves that lost a rule: no moves yet",
             ]
         );
     }

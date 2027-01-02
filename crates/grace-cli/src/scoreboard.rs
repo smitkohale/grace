@@ -19,7 +19,7 @@ pub struct Options {
     /// How many days back to look.
     #[arg(long, default_value_t = DAYS, value_parser = clap::value_parser!(i64).range(1..=3650))]
     days: i64,
-    /// Print JSON, with every session, line and turn behind the numbers.
+    /// Print JSON, with every chat, line and message behind the numbers.
     #[arg(long)]
     json: bool,
 }
@@ -54,7 +54,7 @@ fn text(board: &Scoreboard, project: Option<&str>) -> String {
     };
     let mut out = format!("How your AIs kept your rules in {place}, {days}\n");
     if board.tools.is_empty() {
-        return out + "\nNo sessions in that time.\n";
+        return out + "\nNo chats in that time.\n";
     }
     for tool in &board.tools {
         out += &format!("\n{}\n", title(tool));
@@ -84,7 +84,7 @@ fn text(board: &Scoreboard, project: Option<&str>) -> String {
     for line in &board.method {
         out += &format!("  - {line}\n");
     }
-    out + "  - `grace scoreboard --json` lists every session, line and turn behind each number.\n"
+    out + "  - `grace scoreboard --json` lists every chat, line and message behind each number.\n"
 }
 
 fn named(row: &Row) -> &str {
@@ -94,11 +94,11 @@ fn named(row: &Row) -> &str {
 }
 
 fn title(row: &Row) -> String {
-    let sessions = match row.score.sessions {
-        1 => "1 session".to_string(),
-        many => format!("{many} sessions"),
+    let chats = match row.score.sessions {
+        1 => "1 chat".to_string(),
+        many => format!("{many} chats"),
     };
-    format!("{} ({sessions})", named(row))
+    format!("{} ({chats})", named(row))
 }
 
 fn of(of: Of) -> String {
@@ -127,28 +127,28 @@ fn measures(board: &Scoreboard, row: &Row, indent: &str, places: bool) -> String
         arrived,
         "Rules that arrived",
         format!(
-            "{}; every one did in {} sessions",
+            "{}; every one did in {} chats",
             of(arrived.all),
             of(arrived.fair)
         ),
-        "sessions with rules checked",
+        "chats with rules checked",
     );
     let broke = &score.broke;
     line(
         broke,
-        "Sessions with a broken rule",
+        "Chats with a broken rule",
         format!(
             "{}; checks caught one in {} they watched",
             of(broke.all),
             of(broke.fair)
         ),
-        "sessions with a check watching",
+        "chats with a check watching",
     );
     line(
         &score.lost,
-        "Hand-offs that lost a rule",
+        "Moves that lost a rule",
         of(score.lost.all),
-        "hand-offs with rules to bring",
+        "moves with rules to bring",
     );
     out
 }
@@ -170,7 +170,7 @@ fn cited(board: &Scoreboard, measure: &Measure, indent: &str) -> String {
     out
 }
 
-/// `R1 and R2: 1111.jsonl, session 1111, line 41, turn 3`.
+/// `R1 and R2: 1111.jsonl, chat 1111, line 41, message 3`.
 fn place(board: &Scoreboard, spot: &Spot) -> String {
     let rules: Vec<&str> = spot.rules.iter().map(String::as_str).collect();
     let mut parts = Vec::new();
@@ -179,15 +179,11 @@ fn place(board: &Scoreboard, spot: &Spot) -> String {
         place = evidence::place_in(&session.source_file);
         let file = session.source_file.rsplit(['/', '\\']).next();
         parts.push(file.unwrap_or_default().to_string());
-        parts.push(format!("session {}", session.session_id));
+        parts.push(format!("chat {}", session.session_id));
     }
     parts.extend(spot.line_no.map(|line| format!("{place} {line}")));
-    parts.extend(spot.turn.map(|turn| format!("turn {turn}")));
-    parts.extend(
-        spot.hand_off
-            .as_ref()
-            .map(|mark| format!("hand-off {mark}")),
-    );
+    parts.extend(spot.turn.map(|turn| format!("message {turn}")));
+    parts.extend(spot.hand_off.as_ref().map(|mark| format!("move {mark}")));
     format!("{}: {}", listed(&rules), parts.join(", "))
 }
 
@@ -204,9 +200,9 @@ fn full_name(ai: &Ai) -> String {
 
 fn compared(one: &Comparison) -> String {
     let measure = match one.measure {
-        Kind::Arrived => "Sessions where every rule arrived",
-        Kind::Broke => "Sessions where a check caught a broken rule",
-        Kind::Lost => "Hand-offs that lost a rule",
+        Kind::Arrived => "Chats where every rule arrived",
+        Kind::Broke => "Chats where a check caught a broken rule",
+        Kind::Lost => "Moves that lost a rule",
     };
     let luck = match one.luck * 100.0 {
         less if less < 1.0 => "less than 1%".to_string(),

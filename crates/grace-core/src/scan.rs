@@ -55,7 +55,7 @@ impl fmt::Display for Unread {
     /// Follows "couldn't read ".
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tool = self.tool.display_name();
-        write!(f, "all of {tool}'s sessions: {}", self.why)
+        write!(f, "all of {tool}'s chats: {}", self.why)
     }
 }
 

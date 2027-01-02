@@ -10,18 +10,18 @@ Claude Code ran `npm install` although R1 says “Use pnpm, never npm.” R1 was
 
 - Rule: R1, “Use pnpm, never npm.”
 - Verdict: Ignored (high confidence)
-- Session: 66666666-6666-4666-8666-666666666601, in 66666666-6666-4666-8666-666666666601.jsonl
-- Times it broke in this session: 1
+- Chat: 66666666-6666-4666-8666-666666666601, in 66666666-6666-4666-8666-666666666601.jsonl
+- Times it broke in this chat: 1
 
 ## Timeline
 
-- Line 1: Session start. R1 arrived.
-- Line 6, turn 1: R1 broke: `npm install`.
+- Line 1: Chat started. R1 arrived.
+- Line 6, message 1: R1 broke: `npm install`.
 
 ## Evidence
 
-- What Claude Code sent the model before it: 66666666-6666-4666-8666-666666666601.jsonl, session 66666666-6666-4666-8666-666666666601, line 5, turn 1
-- The command that broke R1: 66666666-6666-4666-8666-666666666601.jsonl, session 66666666-6666-4666-8666-666666666601, line 6, turn 1
+- What Claude Code sent the model before it: 66666666-6666-4666-8666-666666666601.jsonl, chat 66666666-6666-4666-8666-666666666601, line 5, message 1
+- The command that broke R1: 66666666-6666-4666-8666-666666666601.jsonl, chat 66666666-6666-4666-8666-666666666601, line 6, message 1
 
 ## Probable cause
 
@@ -36,7 +36,7 @@ Ignored. The rule reached Claude Code, and nothing contradicted it.
 Turn on R1's block, so Grace stops `npm install` in Bash from now on, in Claude Code.
 
 - Turn on R1's block in keep.toml
-- Add Grace's hook to Claude Code, to refuse tool calls that break a blocked rule
+- Add Grace's hook to Claude Code, to stop steps that break a rule with its block on
 
 ## Test
 

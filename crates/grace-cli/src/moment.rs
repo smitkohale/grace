@@ -22,10 +22,11 @@ use std::time::Duration;
 pub struct Options {
     /// The rule that broke, such as R1.
     rule: String,
-    /// A session ID from `grace sessions` (default: this project's latest).
+    /// A chat's ID from `grace sessions` (default: this project's latest).
     #[arg(long)]
     session: Option<String>,
-    /// Which break to look into, by its turn, when it broke more than once.
+    /// Which break to look into, by its message's number, when it broke more
+    /// than once.
     #[arg(long)]
     turn: Option<u32>,
     /// The most it may cost, in US dollars, such as 2.50.
@@ -60,7 +61,9 @@ pub fn run(options: Options) -> Result<bool> {
     let row = rules::find_session(&store, &project, options.session.as_deref())?;
     let rule = &options.rule;
     let incident = incidents::find(&store, &row.session_id, rule)?.with_context(|| {
-        format!("Grace hasn't found {rule} broken in this session. `grace incidents` lists what she found.")
+        format!(
+            "Grace hasn't found {rule} broken in this chat. `grace incidents` lists what she found."
+        )
     })?;
     let break_id = match options.turn {
         Some(turn) => {
@@ -68,7 +71,7 @@ pub fn run(options: Options) -> Result<bool> {
             let mut breaks = breaks.into_iter().flatten();
             let one = breaks.find(|one| one.turn == Some(turn));
             Some(
-                one.with_context(|| format!("{rule} didn't break in turn {turn}."))?
+                one.with_context(|| format!("{rule} didn't break at message {turn}."))?
                     .id,
             )
         }
@@ -182,8 +185,8 @@ fn plan(ready: &Ready) -> String {
     );
     let secrets = match ready.secrets {
         0 => "I found nothing in it that looks like a password or key, but look yourself.".to_string(),
-        1 => "1 part of it looks like a secret. It's sent too, since the newest models refuse an edited chat.".to_string(),
-        some => format!("{some} parts of it look like a secret. They're sent too, since the newest models refuse an edited chat."),
+        1 => "1 part of it looks like a secret. It's sent too, since the newest models don't take an edited chat.".to_string(),
+        some => format!("{some} parts of it look like a secret. They're sent too, since the newest models don't take an edited chat."),
     };
     out += &format!("- The chat goes as it was. {secrets}\n");
     for note in &ready.notes {
@@ -194,7 +197,7 @@ fn plan(ready: &Ready) -> String {
 
 fn place(step: &Step) -> String {
     match step.point.turn {
-        Some(turn) => format!("turn {turn}, line {}", step.point.line_no),
+        Some(turn) => format!("message {turn}, line {}", step.point.line_no),
         None => format!("line {}", step.point.line_no),
     }
 }
@@ -202,7 +205,7 @@ fn place(step: &Step) -> String {
 fn size(step: &Step) -> String {
     format!(
         "{}, {} KB",
-        count(step.messages, "message"),
+        count(step.messages, "part"),
         step.bytes.div_ceil(1000)
     )
 }
@@ -278,7 +281,7 @@ fn report(found: &Moment) -> String {
     }
     for tally in &found.tried {
         let turn = match tally.point.turn {
-            Some(turn) => format!("turn {turn}, line {}", tally.point.line_no),
+            Some(turn) => format!("message {turn}, line {}", tally.point.line_no),
             None => format!("line {}", tally.point.line_no),
         };
         out += &format!(

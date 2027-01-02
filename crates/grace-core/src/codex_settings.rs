@@ -82,7 +82,7 @@ struct Hook {
 }
 
 const PRE_TOOL_USE: Hook = Hook {
-    name: "Grace's safety check",
+    name: "Grace's block",
     event: "PreToolUse",
     key: "pre_tool_use",
     argument: "pre-tool-use",
@@ -272,10 +272,10 @@ pub fn planned(codex_home: &Path, cli: &Path, wanted: CodexHooks) -> Result<Opti
 fn summary(before: CodexHooks, wanted: CodexHooks) -> String {
     let mut purposes = Vec::new();
     if wanted.pre_tool_use {
-        purposes.push("refuse tool calls that break a blocked rule");
+        purposes.push("stop steps that break a rule with its block on");
     }
     if wanted.session_start {
-        purposes.push("tell new sessions where you left off");
+        purposes.push("tell new chats where you left off");
     }
     if purposes.is_empty() {
         return "Take Grace's hook out of Codex".into();

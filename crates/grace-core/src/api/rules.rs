@@ -290,7 +290,7 @@ struct CheckedSession {
 fn check(store: &Store, session: SessionRow) -> Result<SessionCheck, ApiError> {
     let Some(project_path) = session.project_path.clone() else {
         return Err(ApiError::BadRequest(
-            "This session isn't linked to a project folder.".into(),
+            "This chat isn't linked to a project folder.".into(),
         ));
     };
     let folder = PathBuf::from(project_path);
@@ -483,7 +483,7 @@ pub(super) async fn set_check(
             return Err(ApiError::Conflict(match check {
                 None => format!("{rule_id}'s block is on. Turn it off first, then remove the check."),
                 Some(_) => format!(
-                    "{rule_id}'s block is on, and this check looks at other tools, so Grace's safety check would have to change too. Turn the block off first, then change the check."
+                    "{rule_id}'s block is on, and this check looks at other kinds of steps, so Grace's hook would have to change too. Turn the block off first, then change the check."
                 ),
             }));
         }

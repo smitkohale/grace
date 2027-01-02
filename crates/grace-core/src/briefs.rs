@@ -73,7 +73,7 @@ pub(crate) fn listed(
     let (after, summary, structural) = match (line, on) {
         (None, true) => (
             keep::append_line(&text, &folder),
-            format!("Remember that new sessions in {name} start with this note"),
+            format!("Remember that new chats in {name} start with this note"),
             Structural::RemoveLine(folder.into_owned()),
         ),
         (Some(line), false) => (
@@ -81,7 +81,7 @@ pub(crate) fn listed(
                 .filter(|other| *other != line)
                 .map(|other| format!("{other}\n"))
                 .collect(),
-            format!("Forget that new sessions in {name} start with this note"),
+            format!("Forget that new chats in {name} start with this note"),
             Structural::AddLine(line.to_string()),
         ),
         _ => return Ok(None),
@@ -114,8 +114,8 @@ pub fn plan(store: &Store, hooks: &Hooks, project: &ProjectRow, on: bool) -> Res
     Ok(SwitchPlan {
         on,
         summary: match on {
-            true => format!("Tell each new {ais} session in {name} where you left off."),
-            false => format!("Stop telling new {ais} sessions in {name} where you left off."),
+            true => format!("Tell each new {ais} chat in {name} where you left off."),
+            false => format!("Stop telling new {ais} chats in {name} where you left off."),
         },
         changes: hooks.for_note(store, Path::new(&project.path), name, on)?,
     })
@@ -153,7 +153,7 @@ pub fn refresh_or_log(store: &Store, grace_home: &Path) {
 }
 
 fn log(err: &anyhow::Error) {
-    eprintln!("Grace couldn't write where you left off for new sessions: {err:#}");
+    eprintln!("Grace couldn't write where you left off for new chats: {err:#}");
 }
 
 /// Writes the brief of every project where it's on, as of now, and removes

@@ -471,7 +471,7 @@ fn a_checkpoint_that_fails_lets_the_command_go_and_is_noted() {
     s.starts("startup");
     let missed = s.state().missed;
     assert_eq!(missed.len(), 3);
-    assert!(missed[0].text.as_ref().unwrap().contains("git repository"));
+    assert!(missed[0].text.as_ref().unwrap().contains("git project"));
 }
 
 #[test]
@@ -578,7 +578,7 @@ fn going_back_while_it_is_off_says_that_the_ai_wont_hear() {
     s.write("menu.txt", "broken\n");
     let went = s.back(&on.checkpoint.unwrap().id);
     assert_eq!(s.read("menu.txt"), "tea\n");
-    assert!(went.problem.unwrap().contains("Safe stop is off"));
+    assert!(went.problem.unwrap().contains("Save points are off"));
     s.switch(true);
     assert_eq!(s.prompt(ToolId::ClaudeCode, &s.folder), None);
 }
@@ -797,7 +797,7 @@ fn the_person_hears_about_each_request_once() {
     let told = safe_stop::untold(s.home(), std::slice::from_ref(&row)).unwrap();
     assert_eq!(told[0].page, format!("/projects/{}/safe-stop", row.id));
     assert_eq!(told.len(), 1);
-    assert_eq!(told[0].title, "Codex asks you for Safe stop");
+    assert_eq!(told[0].title, "Codex asks you to step in");
     assert_eq!(
         told[0].body,
         "Maple & Moss: Codex says “Nothing works now.” Open Grace to look."

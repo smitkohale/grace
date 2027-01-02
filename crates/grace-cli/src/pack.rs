@@ -21,7 +21,7 @@ pub struct Options {
     /// The most tokens it may take (default: what suits that chat).
     #[arg(long)]
     budget: Option<usize>,
-    /// Don't read new session data first.
+    /// Don't read new chats first.
     #[arg(long)]
     no_scan: bool,
 }

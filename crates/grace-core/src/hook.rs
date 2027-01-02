@@ -169,7 +169,7 @@ pub fn self_test(ai: ToolId, project: &Path, installed: Installed) -> Result<Vec
                     tool: String::new(),
                     sample: String::new(),
                     refused: false,
-                    message: "Grace couldn't make a sample call from this check, so it can't show the block works.".into(),
+                    message: "Grace couldn't make a step to try from this check, so she can't show that the block works.".into(),
                 };
             };
             let (tool, tool_input) = match ai {
@@ -224,7 +224,7 @@ pub fn test_brief(ai: ToolId, project: &Path, command: &[String]) -> Result<Resu
     Ok(
         match reply["hookSpecificOutput"]["additionalContext"] == SAMPLE {
             true => Ok(()),
-            false => Err("Grace's hook ran, but didn't answer with the brief.".into()),
+            false => Err("Grace's hook ran, but didn't answer with the note.".into()),
         },
     )
 }
@@ -560,10 +560,10 @@ fn run_hook(ai: ToolId, command: &[String], input: &Value, grace_home: &Path) ->
         return (true, answer.stderr);
     }
     let why = if answer.status.success() {
-        "It let the call through.".to_string()
+        "The hook ran, and didn't stop it.".to_string()
     } else {
         format!(
-            "The hook failed ({}), so {} would let the call through.",
+            "The hook failed ({}), so {} would let the step through.",
             answer.status,
             ai.display_name()
         )

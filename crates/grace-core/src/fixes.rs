@@ -341,13 +341,13 @@ pub fn plan_block(
     let ais = hooks.names("or");
     let summary = match (on, &rule.check) {
         (true, None) => format!(
-            "Give {rule_id} Grace's suggested check, and refuse calls that break it before {ais} runs them."
+            "Give {rule_id} Grace's suggested check, and block steps that break it before {ais} does them."
         ),
         (true, Some(_)) => {
-            format!("Refuse calls that break {rule_id} before {ais} runs them.")
+            format!("Block steps that break {rule_id} before {ais} does them.")
         }
         (false, _) => {
-            format!("Stop refusing calls that break {rule_id}. Grace still notices when it breaks.")
+            format!("Stop blocking steps that break {rule_id}. Grace still notices when it breaks.")
         }
     };
     Ok(SwitchPlan {
@@ -481,7 +481,7 @@ fn build(
             if first.verdict.reason.as_deref() == Some("didnt_match") =>
         {
             advice(format!(
-                "Grace's safety check ran, but {id}'s check didn't match this call. Widen the check under Advanced on the Rules tab, so it catches calls like this one."
+                "{id}'s block ran, but its check didn't match this step. Widen the check under Advanced on the Rules tab, so it catches steps like this one."
             ))
         }
         VerdictKind::SafetyCheckDidntFire if codex => fix.repair_in_codex()?,
@@ -710,14 +710,14 @@ impl Fixer<'_> {
         };
         let (Some(change), Some(call)) = (self.antigravitys_hooks()?, call) else {
             return Ok(advice(format!(
-                "Grace's hook is in Antigravity's settings, but Antigravity ran the call without it. {} Until it has been, watch {id} under Problems.",
+                "Grace's hook is in Antigravity's settings, but Antigravity went ahead without it. {} Until it has been, watch {id} under Problems.",
                 antigravity_settings::UNTRIED
             )));
         };
         Ok(FixPlan {
             kind: FixKind::RepairHook,
             summary: format!(
-                "Put Grace's safety check in Antigravity's settings, then test that it refuses {id}'s sample call. {}",
+                "Put {id}'s block in Antigravity's settings, then try it on a step that breaks {id}. {}",
                 antigravity_settings::UNTRIED
             ),
             changes: vec![change],
@@ -730,14 +730,18 @@ impl Fixer<'_> {
         })
     }
 
-    /// Lost at a context change: pin the rule, and add the SessionStart hook
-    /// that re-sends pinned rules after a compaction.
+    /// Lost when the chat changed: pin the rule (Important), and add the
+    /// SessionStart hook that re-sends pinned rules after a compaction.
     fn pin_and_resend(&self) -> Result<FixPlan> {
         let id = self.id();
         let (mut keep, before) = self.keep()?;
         keep.update_rule(id, None, Some(true))?;
         let mut changes: Vec<PlannedChange> = self
-            .keep_change(&keep, before, format!("Pin {id} in keep.toml"))
+            .keep_change(
+                &keep,
+                before,
+                format!("Mark {id} as Important in keep.toml"),
+            )
             .into_iter()
             .collect();
         changes.extend(self.settings(&HookPlan {
@@ -747,7 +751,7 @@ impl Fixer<'_> {
         Ok(FixPlan {
             kind: FixKind::PinAndResend,
             summary: format!(
-                "Pin {id}, and have Grace re-send it to Claude Code after each compaction."
+                "Mark {id} as Important, and have Grace send it to Claude Code again each time a chat is summarised."
             ),
             changes,
             advice: None,
@@ -855,11 +859,11 @@ impl Fixer<'_> {
         let changes = self.settings(&self.hooks_for(&self.rules)?)?;
         let summary = if changes.is_empty() {
             format!(
-                "Grace's safety check is in Claude Code's settings now. Grace will test that it refuses {id}'s sample call."
+                "{id}'s block is in Claude Code's settings now. Grace will try it on a step that breaks {id}."
             )
         } else {
             format!(
-                "Repair Grace's safety check in Claude Code's settings, then test that it refuses {id}'s sample call."
+                "Repair {id}'s block in Claude Code's settings, then try it on a step that breaks {id}."
             )
         };
         Ok(FixPlan {
@@ -889,7 +893,7 @@ impl Fixer<'_> {
         })?;
         let summary = match (&change, self.hooks.states_in_codex().check_problem()) {
             (Some(_), _) => format!(
-                "Put Grace's safety check in Codex's settings, then test that it refuses {id}'s sample call. Codex runs it once you've pressed Trust for it there."
+                "Put {id}'s block in Codex's settings, then try it on a step that breaks {id}. Codex runs it once you've pressed Trust for it there."
             ),
             (None, Some(problem)) => {
                 return Ok(advice(format!(
@@ -905,7 +909,7 @@ impl Fixer<'_> {
                     " A chat that was open before goes on without it, so start a new one."
                 };
                 format!(
-                    "Grace's safety check is on in Codex now.{new_chat} Grace will test that it refuses {id}'s sample call."
+                    "{id}'s block is on in Codex now.{new_chat} Grace will try it on a step that breaks {id}."
                 )
             }
         };
@@ -927,7 +931,7 @@ impl Fixer<'_> {
         let on = self.rule.check.as_ref().is_some_and(|check| check.block);
         (!on).then(|| {
             advice(format!(
-                "{id}'s block is off now, so there's no safety check to repair. To turn it back on, use Advanced on the Rules tab."
+                "{id}'s block is off now, so there's nothing to repair. To turn it back on, use Advanced on the Rules tab."
             ))
         })
     }
@@ -940,7 +944,7 @@ impl Fixer<'_> {
             format!("To have Grace stop it, give {id} a check under Advanced on the Rules tab.");
         let Some(tool) = self.first.tool.clone() else {
             return Ok(advice(format!(
-                "You flagged this turn, and Grace can't tell from a flag which call to stop. {to_advanced}"
+                "You flagged this message, and Grace can't tell from a flag which step to stop. {to_advanced}"
             )));
         };
         let check = match (&self.rule.check, checks::suggest(&self.rule.text)) {
@@ -957,7 +961,7 @@ impl Fixer<'_> {
         };
         let Some(call) = self.blocked_call(tool, &check)? else {
             return Ok(advice(format!(
-                "{id}'s check wouldn't catch the call that broke it. {to_advanced}"
+                "{id}'s check wouldn't catch the step that broke it. {to_advanced}"
             )));
         };
         let (mut keep, before) = self.keep()?;

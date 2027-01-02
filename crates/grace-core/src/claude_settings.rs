@@ -363,13 +363,13 @@ fn try_brief(project: &Path, grace_home: &Path) -> Result<Option<Result<(), Stri
 fn summary(before: &HookPlan, plan: &HookPlan) -> String {
     let mut purposes = Vec::new();
     if plan.pre_tool_use.is_some() {
-        purposes.push("refuse tool calls that break a blocked rule");
+        purposes.push("stop steps that break a rule with its block on");
     }
     if plan.session_start_compact {
-        purposes.push("re-send pinned rules after a compaction");
+        purposes.push("send important rules again when a chat is summarised");
     }
     if plan.session_start_brief {
-        purposes.push("tell new sessions where you left off");
+        purposes.push("tell new chats where you left off");
     }
     if purposes.is_empty() {
         return "Take Grace's hooks out of Claude Code".into();

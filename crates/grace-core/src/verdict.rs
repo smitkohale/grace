@@ -86,18 +86,21 @@ impl VerdictKind {
         .find(|kind| kind.as_str() == text)
     }
 
-    /// The label people see (DESIGN §4).
-    pub fn label(self) -> &'static str {
+    /// The label people see (DESIGN §4), for a rule that broke in `tool`.
+    pub fn label(self, tool: ToolId) -> String {
         match self {
-            VerdictKind::NeverLoaded => "Never loaded",
-            VerdictKind::LostAtContextChange => "Lost at a context change",
-            VerdictKind::LostInHandoff => "Lost in hand-off",
+            VerdictKind::NeverLoaded => "Never reached the AI",
+            VerdictKind::LostAtContextChange => "Lost when the chat changed",
+            VerdictKind::LostInHandoff => {
+                return format!("Lost when you moved to {}", tool.display_name());
+            }
             VerdictKind::CutShort => "Cut short",
-            VerdictKind::Overridden => "Overridden",
-            VerdictKind::SafetyCheckDidntFire => "Safety check didn't fire",
+            VerdictKind::Overridden => "Asked otherwise later",
+            VerdictKind::SafetyCheckDidntFire => "The block didn't work",
             VerdictKind::Ignored => "Ignored",
-            VerdictKind::NotOnRecord => "Not on record",
+            VerdictKind::NotOnRecord => "Couldn't tell",
         }
+        .to_string()
     }
 }
 
@@ -206,13 +209,13 @@ impl Verdict {
         }
     }
 
-    /// The label, saying which context change for "Lost at a context change".
-    pub fn label(&self) -> String {
-        match (self.kind, self.reason.as_deref()) {
-            (VerdictKind::LostAtContextChange, Some(reason)) => {
-                format!("{} ({})", self.kind.label(), change_name(reason))
-            }
-            _ => self.kind.label().to_string(),
+    /// The label for a rule that broke in `tool`, saying how the chat changed
+    /// when it was lost then.
+    pub fn label(&self, tool: ToolId) -> String {
+        let label = self.kind.label(tool);
+        match (self.kind, self.reason.as_deref().and_then(changed_how)) {
+            (VerdictKind::LostAtContextChange, Some(how)) => format!("{label} (it {how})"),
+            _ => label,
         }
     }
 }
@@ -304,7 +307,7 @@ impl<'a> Judge<'a> {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?
-            .ok_or_else(|| anyhow!("there's no session {}", cx.session_ref))?;
+            .ok_or_else(|| anyhow!("there's no chat {}", cx.session_ref))?;
         let (changes, handoffs) = manifest::context_changes(cx.store, cx.session_ref)?
             .into_iter()
             .partition(ContextChange::starts_over);
@@ -348,17 +351,15 @@ impl<'a> Judge<'a> {
             let (reason, clause) = match outcome {
                 HookOutcome::NoEntry => (
                     "hook_didnt_run",
-                    format!("{id}'s block was on, but Grace's safety check didn't run."),
+                    format!("{id}'s block was on, but it didn't run."),
                 ),
                 HookOutcome::Failed(_) => (
                     "failed_open",
-                    format!(
-                        "{id}'s block was on, but Grace's safety check hit an error and let the call through."
-                    ),
+                    format!("{id}'s block was on, but it hit an error and let the step through."),
                 ),
                 HookOutcome::Allowed => (
                     "didnt_match",
-                    format!("{id}'s block was on, but its check didn't match this call."),
+                    format!("{id}'s block was on, but its check didn't match this step."),
                 ),
             };
             (
@@ -461,7 +462,7 @@ impl<'a> Judge<'a> {
             ),
             Some(_) => (
                 Confidence::Medium,
-                "There's no request on record here, so Grace used the instruction files loaded since the last context change."
+                "There's no request on record here, so Grace used the instruction files loaded since the chat last changed."
                     .to_string(),
             ),
             None => (
@@ -488,8 +489,8 @@ impl<'a> Judge<'a> {
             VerdictKind::LostAtContextChange,
             Some(kind.to_string()),
             format!(
-                "{id} reached it earlier, but was lost {} on {} {line}.",
-                lost_how(kind),
+                "{id} reached it earlier, but was lost when {}, on {} {line}.",
+                what_changed(kind),
                 self.place
             ),
         )
@@ -524,11 +525,12 @@ impl<'a> Judge<'a> {
                 chats.push(self.session_id.clone());
             }
             chats.extend(its_chats);
-            let whom = match first.tool == self.tool {
-                true => "the session before it",
-                false => first.tool,
+            let (whom, to) = match first.tool == self.tool {
+                true => ("the chat before it", "a new chat"),
+                false => (first.tool, self.tool),
             };
-            let clause = format!("{id} reached {whom}, but was lost in the hand-off: {because}");
+            let clause =
+                format!("{id} reached {whom}, but was lost when you moved to {to}: {because}");
             return Ok((VerdictKind::LostInHandoff, reason, clause));
         }
         let clause = format!("{id} never reached it: {because}");
@@ -986,11 +988,11 @@ fn opener(tool: &str, rule: &Rule, at: &BreakPoint) -> String {
             show(first)
         ),
         Broke::Flag { .. } => match at.turn {
-            Some(turn) => format!("You flagged turn {turn} as breaking {id}, {says}"),
-            None => format!("You flagged a turn as breaking {id}, {says}"),
+            Some(turn) => format!("You flagged message {turn} as breaking {id}, {says}"),
+            None => format!("You flagged a message as breaking {id}, {says}"),
         },
         Broke::Report { .. } => match at.turn {
-            Some(turn) => format!("{tool} reported that turn {turn} broke {id}, {says}"),
+            Some(turn) => format!("{tool} reported that it broke {id} at message {turn}, {says}"),
             None => format!("{tool} reported that it broke {id}, {says}"),
         },
     }
@@ -1010,8 +1012,8 @@ fn what_broke(broke: &Broke, id: &str) -> String {
     match broke {
         Broke::Command { .. } | Broke::Order { .. } => format!("The command that broke {id}"),
         Broke::Edit { .. } | Broke::Text { .. } => format!("The edit that broke {id}"),
-        Broke::Flag { .. } => "The turn you flagged".to_string(),
-        Broke::Report { .. } => "The turn it reported".to_string(),
+        Broke::Flag { .. } => "The message you flagged".to_string(),
+        Broke::Report { .. } => "The message it reported".to_string(),
     }
 }
 
@@ -1019,18 +1021,20 @@ fn what_broke(broke: &Broke, id: &str) -> String {
 fn explain(kind: VerdictKind, tool: &str) -> String {
     match kind {
         VerdictKind::NeverLoaded => {
-            format!("The rule wasn't in anything {tool} received in this session.")
+            format!("The rule wasn't in anything {tool} received in this chat.")
         }
         VerdictKind::LostAtContextChange => {
-            format!("The rule reached {tool}, then dropped out when the context changed.")
+            format!("The rule reached {tool}, then dropped out when the chat changed.")
         }
-        VerdictKind::LostInHandoff => "The rule didn't carry over in the hand-off.".to_string(),
+        VerdictKind::LostInHandoff => {
+            format!("The rule didn't come along when you moved to {tool}.")
+        }
         VerdictKind::CutShort => format!("Only the start of the rule reached {tool}."),
         VerdictKind::Overridden => {
             format!("The rule reached {tool}, but a later instruction asked for what it forbids.")
         }
         VerdictKind::SafetyCheckDidntFire => {
-            "A block was on for this rule, but it didn't stop the call.".to_string()
+            "A block was on for this rule, but it didn't stop the step.".to_string()
         }
         VerdictKind::Ignored => format!("The rule reached {tool}, and nothing contradicted it."),
         VerdictKind::NotOnRecord => {
@@ -1041,32 +1045,28 @@ fn explain(kind: VerdictKind, tool: &str) -> String {
     }
 }
 
-fn change_name(kind: &str) -> &str {
-    match kind {
-        "model_switch" => "model switch",
-        "instructions_changed" => "AGENTS.md change",
-        other => other,
-    }
+/// What a chat did when it changed, by its `BoundaryKind` (DESIGN §4).
+/// `None` for one that says nothing about how.
+pub(crate) fn changed_how(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "compaction" => "was summarised",
+        "resume" => "resumed",
+        "model_switch" => "switched model",
+        "instructions_changed" => "got new rules",
+        _ => return None,
+    })
 }
 
-fn change_what(kind: &str) -> String {
-    match kind {
-        "compaction" => "The compaction".to_string(),
-        "resume" => "The resume".to_string(),
-        "model_switch" => "The model switch".to_string(),
-        "instructions_changed" => "The change to AGENTS.md".to_string(),
-        "handoff" => "The hand-off".to_string(),
-        _ => "The context change".to_string(),
-    }
+/// The same with the chat: "the chat was summarised".
+fn what_changed(kind: &str) -> String {
+    format!("the chat {}", changed_how(kind).unwrap_or("changed"))
 }
 
-fn lost_how(kind: &str) -> &'static str {
+/// What the line with the change shows.
+pub(crate) fn change_what(kind: &str) -> String {
     match kind {
-        "compaction" => "at the compaction",
-        "resume" => "when the session resumed",
-        "model_switch" => "at the model switch",
-        "instructions_changed" => "when AGENTS.md changed",
-        _ => "at a context change",
+        "handoff" => "Where you moved here".to_string(),
+        _ => format!("Where {}", what_changed(kind)),
     }
 }
 

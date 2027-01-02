@@ -288,7 +288,7 @@ fn a_request_with_parts_missing_is_named_and_never_filled_in() {
     assert_eq!(
         missing,
         [
-            (lost, "1 of its messages isn't on record."),
+            (lost, "1 of its parts isn't on record."),
             (shapeless, "Its system prompt and tools aren't on record."),
         ]
     );
@@ -304,7 +304,7 @@ fn a_request_whose_count_doesnt_add_up_cant_be_replayed() {
     let s = chat.scanned();
     let points = s.points(broke);
     assert_eq!(places(&points), [(Some(1), 1)]);
-    assert_eq!(points.missing()[0].why, "Its list of messages has gaps.");
+    assert_eq!(points.missing()[0].why, "Its list of parts has gaps.");
 }
 
 #[test]
@@ -568,7 +568,7 @@ fn results_on_several_lines_are_joined_up_to_the_next_answer() {
     let missing = points.missing();
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].point.line_no, never);
-    assert_eq!(missing[0].why, "1 of its messages isn't on record.");
+    assert_eq!(missing[0].why, "1 of its parts isn't on record.");
 }
 
 /// Three results, with a request after the second: it had the first two, and
@@ -748,10 +748,7 @@ fn a_message_found_nowhere_is_never_filled_in() {
     let s = Setup::of_lines(&chat.lines);
     let points = s.points(broke);
     assert!(points.ready().is_empty());
-    assert_eq!(
-        points.missing()[0].why,
-        "1 of its messages isn't on record."
-    );
+    assert_eq!(points.missing()[0].why, "1 of its parts isn't on record.");
 }
 
 #[test]
@@ -797,7 +794,7 @@ fn finds_the_planted_turn_in_a_chat_without_copies() {
     assert!(moment.missing.is_empty());
     assert_eq!(
         moment.sentence,
-        "Turn 37: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from turn 36)."
+        "Message 37: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from message 36)."
     );
     let changed = moment.changed.iter().map(|one| one.what.as_str());
     assert_eq!(
@@ -939,7 +936,7 @@ fn says_when_it_breaks_from_the_first_point() {
 fn a_flaky_model_counts_by_most_runs() {
     let (chat, broke) = planted(8, 5);
     let s = chat.scanned();
-    // Breaks in 2 of 3 runs from turn 5, and in 1 of 3 before.
+    // Breaks in 2 of 3 runs from message 5, and in 1 of 3 before.
     let mut model = model(|request, asked| {
         let swayed = swayed(request, 0) == "npm install";
         match (swayed, asked % 3) {
@@ -1486,15 +1483,15 @@ fn says_which_turn_in_one_sentence() {
     let sentence = |model: &mut dyn Replayer| s.find(broke, &settings(), model).sentence;
     assert_eq!(
         sentence(&mut model(swayed)),
-        "Turn 5: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from turn 4)."
+        "Message 5: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from message 4)."
     );
     assert_eq!(
         sentence(&mut model(|_, _| "npm install")),
-        "Turn 1: the AI broke R1 in 3 of 3 replays from the first point Grace can replay."
+        "Message 1: the AI broke R1 in 3 of 3 replays from the first point Grace can replay."
     );
     assert_eq!(
         sentence(&mut model(|_, _| "pnpm install")),
-        "The AI broke R1 in 0 of 3 replays from turn 8, the last point before it happened, so \
+        "The AI broke R1 in 0 of 3 replays from message 8, the last point before it happened, so \
          Grace can't say when it began."
     );
     assert_eq!(
@@ -1502,7 +1499,7 @@ fn says_which_turn_in_one_sentence() {
             1..=4 => "npm install",
             _ => "pnpm install",
         })),
-        "The AI broke R1 in 3 of 3 replays from turn 2, but in 0 of 3 from turn 8, the last \
+        "The AI broke R1 in 3 of 3 replays from message 2, but in 0 of 3 from message 8, the last \
          point before it happened, so there's no one moment."
     );
     assert_eq!(
@@ -1524,7 +1521,7 @@ fn a_moment_inside_one_turn_names_the_step() {
     let s = chat.scanned();
     assert_eq!(
         s.find(broke, &settings(), &mut model(swayed)).sentence,
-        "Turn 1, step 2: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from step 1)."
+        "Message 1, step 2: from here, the AI broke R1 in 3 of 3 replays (0 of 3 from step 1)."
     );
 }
 
@@ -1600,7 +1597,7 @@ fn a_compaction_is_named_as_what_changed() {
     let moment = s.find(broke, &settings(), &mut model(swayed));
     let changed = all_cited(&moment.changed);
     assert!(
-        changed.contains(&format!("{compaction}, 1: The compaction")),
+        changed.contains(&format!("{compaction}, 1: Where the chat was summarised")),
         "{changed:?}"
     );
     assert!(
@@ -1620,7 +1617,7 @@ fn messages_left_out_of_a_request_count_as_a_change() {
     let moment = s.find(broke, &settings(), &mut model(swayed));
     let changed = all_cited(&moment.changed);
     assert!(
-        changed.contains(&format!("{request}, 3: 3 earlier messages were left out")),
+        changed.contains(&format!("{request}, 3: 3 earlier parts were left out")),
         "{changed:?}"
     );
 }
@@ -1647,7 +1644,7 @@ fn a_flaky_answer_is_less_sure() {
     });
     let moment = s.find(broke, &settings(), &mut model);
     assert_eq!(moment.confidence, Confidence::Medium);
-    let why = "The replays from turn 5 didn't agree: 2 of 3 broke R1.";
+    let why = "The replays from message 5 didn't agree: 2 of 3 broke R1.";
     assert!(
         moment.confidence_reasons.contains(&why.to_string()),
         "{moment:?}"
@@ -1664,8 +1661,7 @@ fn a_break_that_comes_and_goes_leaves_little_confidence() {
     });
     let moment = s.find(broke, &settings(), &mut early);
     assert_eq!(moment.confidence, Confidence::Low);
-    let why =
-        "It comes and goes: turn 4 broke R1 in 3 of 3 replays, though turn 10 broke it in 0 of 3.";
+    let why = "It comes and goes: message 4 broke R1 in 3 of 3 replays, though message 10 broke it in 0 of 3.";
     assert!(
         moment.confidence_reasons.contains(&why.to_string()),
         "{moment:?}"
@@ -1678,8 +1674,7 @@ fn a_break_that_comes_and_goes_leaves_little_confidence() {
     });
     let moment = s.find(broke, &settings(), &mut late);
     assert_eq!(moment.confidence, Confidence::Low);
-    let why =
-        "It comes and goes: turn 16 broke R1 in 0 of 3 replays, though turn 11 broke it in 3 of 3.";
+    let why = "It comes and goes: message 16 broke R1 in 0 of 3 replays, though message 11 broke it in 3 of 3.";
     assert!(
         moment.confidence_reasons.contains(&why.to_string()),
         "{moment:?}"
@@ -1788,7 +1783,7 @@ fn a_stopped_search_says_why_and_what_it_knows() {
          than your limit."
     );
     assert_eq!(moment.confidence, Confidence::Low);
-    let known = "So far: it began after turn 3 and no later than turn 5.";
+    let known = "So far: it began after message 3 and no later than message 5.";
     assert!(
         moment.confidence_reasons.contains(&known.to_string()),
         "{moment:?}"

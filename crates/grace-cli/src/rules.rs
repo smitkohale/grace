@@ -93,7 +93,7 @@ pub fn add(project: &Path, text: &str, pin: bool, check: Option<&str>) -> Result
     );
     if check.is_some() {
         println!(
-            "Grace will look for breaks of {id} in every scan. To block them before they run, turn on Block in the Grace app."
+            "Grace will look for breaks of {id} in every scan. To block the steps that break it, turn on Block in the Grace app."
         );
     }
     Ok(())
@@ -152,7 +152,7 @@ pub fn list(project: &Path, json: bool) -> Result<()> {
         println!("No rules yet. Add one with `grace keep add \"…\"`.");
     } else {
         for rule in &rules {
-            let pin = if rule.pinned { " (pinned)" } else { "" };
+            let pin = if rule.pinned { " (important)" } else { "" };
             println!("{}  {}{pin}", rule.id, rule.text);
         }
     }
@@ -261,14 +261,14 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
         println!("{}", serde_json::to_string_pretty(&found)?);
         return Ok(!lost.is_empty());
     }
-    let title = row.title.as_deref().unwrap_or("Untitled session");
+    let title = row.title.as_deref().unwrap_or("Untitled chat");
     println!(
-        "{title}: {} context {}, checked against {} {}",
+        "{title}: {} {} the chat changed, checked against {} {}",
         found.checks.len(),
         if found.checks.len() == 1 {
-            "change"
+            "time"
         } else {
-            "changes"
+            "times"
         },
         rules.len(),
         if rules.len() == 1 { "rule" } else { "rules" },
@@ -290,12 +290,12 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
     };
     for c in &found.checks {
         let label = match c.kind.as_str() {
-            "session_start" => "Session started",
-            "compaction" => "Context compacted",
-            "resume" => "Continued from an earlier session",
-            "model_switch" => "Model changed",
-            "instructions_changed" => "AGENTS.md changed",
-            "handoff" => "Handed off",
+            "session_start" => "Chat started",
+            "compaction" => "Chat summarised",
+            "resume" => "Resumed from an earlier chat",
+            "model_switch" => "Switched model",
+            "instructions_changed" => "Got new rules",
+            "handoff" => "Moved here from another chat",
             other => other,
         };
         match c.request_line {
@@ -328,15 +328,15 @@ pub fn manifest(project: &Path, session: Option<String>, json: bool) -> Result<b
                 Status::CutShort => "cut short",
                 Status::Changed => "changed",
                 Status::Lost => "lost",
-                Status::NotOnRecord => "couldn't check",
+                Status::NotOnRecord => "couldn't tell",
             };
-            let pin = if d.pinned { " (pinned)" } else { "" };
+            let pin = if d.pinned { " (important)" } else { "" };
             println!("  {}  {status}{pin}", d.rule_id);
         }
     }
     if !lost.is_empty() {
         println!(
-            "\nPinned {} lost after the latest context change: {}.",
+            "\nImportant {} lost when the chat last changed: {}.",
             if lost.len() == 1 { "rule" } else { "rules" },
             lost.join(", ")
         );
@@ -362,7 +362,7 @@ pub(crate) fn scanned_store() -> Result<(Store, PathBuf)> {
         eprintln!("Couldn't read {unread}");
     }
     for error in &report.errors {
-        eprintln!("Couldn't read a session: {error}");
+        eprintln!("Couldn't read a chat: {error}");
     }
     Ok((store, env.grace_home))
 }
@@ -403,7 +403,7 @@ pub(crate) fn find_session(
     };
     row.ok_or_else(|| {
         anyhow!(
-            "No session found{}. Pass --session with an ID from `grace sessions`.",
+            "No chat found{}. Pass --session with an ID from `grace sessions`.",
             if session.is_some() {
                 " with that ID"
             } else {

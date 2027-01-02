@@ -199,7 +199,7 @@ fn allowed(config: &Config, ai: ToolId) -> Result<()> {
         bail!("The Quick check works with Claude Code and Codex, not with {name}.");
     }
     if !config.tool_enabled(ai) {
-        bail!("{name} is switched off in Grace. Turn it on in the app, under Connections.");
+        bail!("{name} is switched off in Grace. Turn it on in the app, under Settings.");
     }
     Ok(())
 }

@@ -62,7 +62,7 @@ impl Missing {
     pub fn why(self) -> &'static str {
         match self {
             Missing::Parent => "The chat it continues isn't on this computer.",
-            Missing::Kept => "Codex didn't write down what it kept when it compacted this chat.",
+            Missing::Kept => "Codex didn't write down what it kept when it summarised this chat.",
         }
     }
 }

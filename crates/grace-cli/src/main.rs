@@ -42,31 +42,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show which AI tools are installed and where their sessions are. Read-only.
+    /// Show which AI tools are installed and where their chats are. Read-only.
     Doctor {
         /// Print JSON instead of a table.
         #[arg(long)]
         json: bool,
     },
-    /// List your AI sessions, most recent first.
+    /// List your AI chats, most recent first.
     Sessions {
-        /// Only sessions for this project folder.
+        /// Only chats in this project folder.
         #[arg(long)]
         project: Option<String>,
-        /// Only sessions whose title, prompts or project match this text.
+        /// Only chats whose title, project or what you asked matches this text.
         #[arg(long)]
         search: Option<String>,
-        /// How many sessions to show.
+        /// How many chats to show.
         #[arg(long, default_value_t = 20)]
         limit: u32,
         /// Print JSON instead of a table.
         #[arg(long)]
         json: bool,
-        /// Don't read new session data first.
+        /// Don't read new chats first.
         #[arg(long)]
         no_scan: bool,
     },
-    /// Ask Grace about your sessions, tasks, rules and decisions. An AI
+    /// Ask Grace about your chats, tasks, rules and decisions. An AI
     /// answers if you set one up in the app; otherwise you get what she found.
     Chat {
         /// The question. Leave it out to have a conversation.
@@ -77,7 +77,7 @@ enum Command {
         /// Look in all projects.
         #[arg(long, conflicts_with = "project")]
         all: bool,
-        /// Don't read new session data first.
+        /// Don't read new chats first.
         #[arg(long)]
         no_scan: bool,
     },
@@ -107,10 +107,11 @@ enum Command {
         #[command(subcommand)]
         action: KeepAction,
     },
-    /// Check that every rule reached Claude Code after each context change.
-    /// Exits with 1 when a pinned rule was lost, so it works in CI.
+    /// Check that every rule reached the AI each time the chat changed: when it
+    /// started, was summarised, resumed, switched model or got new rules. Exits
+    /// with 1 when an important rule was lost, so it works in CI.
     Manifest {
-        /// A session ID from `grace sessions` (default: this project's latest).
+        /// A chat's ID from `grace sessions` (default: this project's latest).
         #[arg(long)]
         session: Option<String>,
         /// Print JSON instead of a report.
@@ -142,7 +143,7 @@ enum Command {
         action: HookAction,
     },
     /// What an AI can ask Grace while it works. Claude Code and Codex start
-    /// this themselves, once you let them on Connections in the app.
+    /// this themselves, once you let them in the app's Settings.
     Mcp {
         /// claude-code, codex or antigravity.
         ai: String,
@@ -150,15 +151,15 @@ enum Command {
     /// Find the moment an AI was going to break a rule, by asking the same
     /// model again. Shows what it would send and cost, then asks you.
     Moment(moment::Options),
-    /// Why a rule broke in a session: the sentence, the verdict, its
-    /// confidence and the transcript lines it rests on.
+    /// Why a rule broke in a chat: the sentence, the verdict, its confidence
+    /// and the lines of the chat it rests on.
     Why {
         /// The rule, such as R1.
         rule: String,
-        /// This project's latest session (the default).
+        /// This project's latest chat (the default).
         #[arg(long, conflicts_with = "session")]
         last: bool,
-        /// A session ID from `grace sessions`.
+        /// A chat's ID from `grace sessions`.
         #[arg(long)]
         session: Option<String>,
         /// Print JSON instead of a report.
@@ -168,27 +169,28 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
-    /// Record that a turn broke a rule, when no check caught it, and see why.
+    /// Say at which message a rule broke, when no check caught it, and see why.
     Flag {
         /// The rule, such as R1.
         rule: String,
-        /// The turn where it broke, as `grace sessions` and the app show it.
+        /// The number of the message where it broke, as the app shows it: a
+        /// message is one of yours, with the AI's work on it.
         #[arg(long)]
         turn: u32,
         /// What went wrong, in plain words.
         note: Option<String>,
-        /// This project's latest session (the default).
+        /// This project's latest chat (the default).
         #[arg(long, conflicts_with = "session")]
         last: bool,
-        /// A session ID from `grace sessions`.
+        /// A chat's ID from `grace sessions`.
         #[arg(long)]
         session: Option<String>,
         /// The project folder (default: this folder).
         #[arg(long)]
         project: Option<PathBuf>,
     },
-    /// Where you left off in a project: the last session, what you last
-    /// asked, files changed, open tasks and problems, and a next step.
+    /// Where you left off in a project: the last chat, what you last asked,
+    /// files changed, open tasks and problems, and a next step.
     Resume {
         /// A project's name or folder (default: the project you're in, or
         /// the one you worked on last).
@@ -196,7 +198,7 @@ enum Command {
         /// Print JSON instead of a summary.
         #[arg(long)]
         json: bool,
-        /// Don't read new session data first.
+        /// Don't read new chats first.
         #[arg(long)]
         no_scan: bool,
     },
@@ -214,9 +216,10 @@ enum Command {
         #[command(subcommand)]
         action: proxy::Action,
     },
-    /// Whether Safe stop is on in a project, and going back to a checkpoint.
+    /// Whether save points are on in a project, and going back to one. A save
+    /// point is a copy of your files.
     SafeStop(safe_stop::Options),
-    /// The checkpoints that Safe stop made of a project, newest first.
+    /// A project's save points, newest first.
     Checkpoints {
         /// A project's name or folder (default: the project you're in, or
         /// the one you worked on last).
@@ -225,7 +228,7 @@ enum Command {
         /// Print JSON instead of a list.
         #[arg(long)]
         json: bool,
-        /// Don't read new session data first.
+        /// Don't read new chats first.
         #[arg(long)]
         no_scan: bool,
     },
@@ -242,13 +245,13 @@ enum Command {
         /// Print JSON instead of a list.
         #[arg(long)]
         json: bool,
-        /// Don't read new session data first.
+        /// Don't read new chats first.
         #[arg(long)]
         no_scan: bool,
     },
-    /// How well each AI kept your rules, counted from your own sessions.
+    /// How well each AI kept your rules, counted from your own chats.
     Scoreboard(scoreboard::Options),
-    /// A project's tasks: each AI session's task list, and yours.
+    /// A project's tasks: each AI chat's task list, and yours.
     Tasks {
         #[command(subcommand)]
         action: Option<TasksAction>,
@@ -259,7 +262,7 @@ enum Command {
         /// Print JSON instead of a list.
         #[arg(long)]
         json: bool,
-        /// Don't read new session data first.
+        /// Don't read new chats first.
         #[arg(long, global = true)]
         no_scan: bool,
     },
@@ -310,9 +313,9 @@ enum HookAction {
         #[arg(long)]
         yes: bool,
     },
-    /// Send a sample call for each rule with Block on through the hook, and
-    /// check that it's refused; and check that a new session gets where you
-    /// left off, when that's on. Exits with 1 when one doesn't work.
+    /// Try each rule's block on a step that breaks the rule; and check that a
+    /// new chat gets where you left off, when that's on. Exits with 1 when one
+    /// doesn't work.
     SelfTest {
         /// The project folder (default: this folder).
         #[arg(long)]
@@ -343,7 +346,8 @@ enum KeepAction {
     Add {
         /// The rule, such as \"Use pnpm, never npm.\"
         text: String,
-        /// Re-send this rule after compaction and notify when it's lost.
+        /// Mark it Important: Grace tells you when it gets lost, and it goes
+        /// first where there isn't room for all your rules.
         #[arg(long)]
         pin: bool,
         /// What counts as breaking the rule, watched in every scan:
@@ -624,9 +628,9 @@ fn sessions(
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else if rows.is_empty() && filtered {
-        println!("No sessions match.");
+        println!("No chats match.");
     } else if rows.is_empty() {
-        println!("No sessions yet. {}", left_off::how_to_start()?);
+        println!("No chats yet. {}", left_off::how_to_start()?);
     } else {
         print!("{}", output::sessions(&rows, grace_core::timefmt::now_ms()));
     }

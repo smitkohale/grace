@@ -414,7 +414,7 @@ fn the_next_step_is_an_open_problem_first() {
     assert_eq!(card.next_step, expected);
     assert_eq!(
         card.next_step.sentence(),
-        "Look at why R1 broke: “Use pnpm, never npm.”"
+        "Look at why “Use pnpm, never npm” (R1) broke."
     );
     resume::with_uncommitted(&mut card, Some(two_files()));
     assert_eq!(
@@ -491,7 +491,7 @@ fn the_next_step_is_uncommitted_changes_without_a_task_in_progress() {
     assert_eq!(card.next_step, NextStep::Uncommitted { files: 2 });
     assert_eq!(
         card.next_step.sentence(),
-        "Review the 2 uncommitted files, then commit them."
+        "Check the 2 changed files, then save them in git (commit)."
     );
     resume::with_uncommitted(&mut card, Some(Uncommitted { files: Vec::new() }));
     assert_eq!(card.next_step, asked, "nothing left to commit");

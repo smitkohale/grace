@@ -147,7 +147,7 @@ pub fn plan(env: &DiscoveryEnv, hooks: &Hooks, ai: ToolId, on: bool) -> Result<S
                     "Let {app} look up your rules and where you left off, and save a decision, a task or a broken rule.{untried}"
                 )
             }
-            false => format!("Stop letting {app} ask Grace."),
+            false => format!("Stop letting {app} look things up in Grace."),
         },
         changes: changed.then_some(change).into_iter().collect(),
     })
@@ -210,8 +210,8 @@ fn change_entry(
     };
     let app = ai.display_name();
     let what = match on {
-        true => format!("Let {app} ask Grace"),
-        false => format!("Stopped letting {app} ask Grace"),
+        true => format!("Let {app} look things up in Grace"),
+        false => format!("Stopped letting {app} look things up in Grace"),
     };
     let write = changes::Write {
         path: &path,
@@ -232,8 +232,8 @@ fn change_entry(
 fn change_summary(ai: ToolId, on: bool) -> String {
     let app = ai.display_name();
     match on {
-        true => format!("Add Grace to {app}'s settings, so it can ask her"),
-        false => format!("Take Grace out of {app}'s settings, so it can't ask her"),
+        true => format!("Add Grace to {app}'s settings, so it can look things up there"),
+        false => format!("Take Grace out of {app}'s settings, so it can't look things up there"),
     }
 }
 

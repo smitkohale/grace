@@ -22,10 +22,10 @@ pub struct Options {
     /// The AI to carry on in.
     #[arg(long, value_name = "AI", value_parser = ai())]
     to: ToolId,
-    /// Carry on from the last session with this AI.
+    /// Carry on from the last chat with this AI.
     #[arg(long, value_name = "AI", value_parser = ai())]
     from: Option<ToolId>,
-    /// Carry on from the last session (the default).
+    /// Carry on from the last chat (the default).
     #[arg(long)]
     last: bool,
     /// If some rules wouldn't arrive, put them where the other AI loads them.
@@ -38,7 +38,7 @@ pub struct Options {
     /// Only print the note. Nothing is copied or opened.
     #[arg(long)]
     print: bool,
-    /// Don't read new session data first.
+    /// Don't read new chats first.
     #[arg(long)]
     no_scan: bool,
 }
@@ -101,7 +101,7 @@ pub fn hand_off(options: Options) -> Result<bool> {
     }
     if !Config::load(&env.grace_home)?.tool_enabled(to) {
         say(&format!(
-            "\nGrace isn't reading {}'s sessions, so she can't check what arrives. You can turn that on in Grace.",
+            "\nGrace isn't reading {}'s chats, so she can't check what arrives. You can turn that on in Grace.",
             to.display_name()
         ));
     }
