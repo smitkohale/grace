@@ -490,9 +490,9 @@ Find the moment, from Why it broke, on `claude/sharp-darwin-ofhfab` (`docs/plans
 
 ## Security fixes (2027-01-02)
 
-All nine findings of the security review (`docs/plans/security-review-2027-01.md`) are fixed on `claude/charming-babbage-w7n7we`, which waits for a yes to go into `main`.
+All nine findings of the security review (`docs/plans/security-review-2027-01.md`) are fixed and in `main` (pull request 20).
 
-What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Two effects to know: the Quick check asks nothing in a project whose settings for the AI hold more than a short list of harmless names, and connecting a project stops when AGENTS.md or CLAUDE.md isn't UTF-8 text or is a link out of the repository. Redacting got about a third slower (853 KB of code and text: 0.3 to 0.4 s in a test that hits every rule).
+What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Two effects to know: the Quick check asks nothing in a project whose settings for the AI hold more than a short list of harmless names, and connecting a project stops when AGENTS.md or CLAUDE.md isn't UTF-8 text or is a link out of the repository. Redacting covers more ways to write a password, and is a third faster than before that (1 MB of code and text: 0.4 s).
 
 **Checked on Linux,** with pull requests 17, 18 and 19 in: 1,266 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too, and passes as another user. For Windows only the lint ran; GitHub's checks have still to run the tests there and on macOS.
 
