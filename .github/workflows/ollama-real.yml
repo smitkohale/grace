@@ -1,0 +1,78 @@
+# Grace's Ollama proxy against a real Ollama. Apart from CI, as it downloads
+# one: it runs when this trial's own files change, or when someone starts it.
+# What it found: docs/plans/ollama-real-try.md.
+name: Real Ollama
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/ollama-real.yml
+      - crates/grace-core/tests/ollama_real.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ollama-real-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  OLLAMA_VERSION: v0.40.26
+  OLLAMA_SHA256: af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d
+  # Apache-2.0, which a step below checks.
+  GRACE_REAL_MODEL: qwen3:0.6b
+
+jobs:
+  try:
+    name: The proxy and a real Ollama
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Ollama, from its release
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ollama.tar.zst" \
+            "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-linux-amd64.tar.zst"
+          echo "$OLLAMA_SHA256  $RUNNER_TEMP/ollama.tar.zst" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ollama"
+          # There's no graphics card here.
+          tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama" \
+            --exclude='*cuda*' --exclude='*vulkan*'
+          rm "$RUNNER_TEMP/ollama.tar.zst"
+          echo "$RUNNER_TEMP/ollama/bin" >> "$GITHUB_PATH"
+          echo "OLLAMA_MODELS=$RUNNER_TEMP/models" >> "$GITHUB_ENV"
+      - name: A small model, and its license
+        run: |
+          ollama serve > "$RUNNER_TEMP/pull.log" 2>&1 &
+          for _ in $(seq 30); do curl -fs 127.0.0.1:11434/api/version && break; sleep 1; done
+          ollama pull "$GRACE_REAL_MODEL" 2>&1 | tail -n 1
+          curl -fs 127.0.0.1:11434/api/tags
+          curl -fs 127.0.0.1:11434/api/show -d "{\"model\":\"$GRACE_REAL_MODEL\"}" > "$RUNNER_TEMP/show.json"
+          jq '{details, parameters, capabilities, serving_context_length}' "$RUNNER_TEMP/show.json"
+          jq -e '.license | test("Apache License")' "$RUNNER_TEMP/show.json"
+          kill %1
+      - name: Build the trial
+        run: cargo test -p grace-core --test ollama_real --no-run
+      - name: Try it, with no network but this computer's own
+        run: |
+          cat > "$RUNNER_TEMP/try.sh" <<'SH'
+          set -u
+          ip link set lo up
+          if curl -s -m 3 https://ollama.com > /dev/null; then echo "There is a network"; exit 1; fi
+          OLLAMA_DEBUG=1 OLLAMA_NUM_PARALLEL=1 ollama serve > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 30); do curl -fs 127.0.0.1:11434/api/version && break; sleep 1; done
+          cargo test --offline -p grace-core --test ollama_real -- --ignored --nocapture --test-threads=1
+          SH
+          sudo --preserve-env env "PATH=$PATH" "HOME=$HOME" unshare --net bash "$RUNNER_TEMP/try.sh"
+      - name: Give the build's files back to this user
+        if: always()
+        run: sudo chown -R "$USER" target "$HOME/.cargo"
+      - name: What Ollama wrote about it
+        if: always()
+        run: grep -iE "truncat|context|shift|search|cloud|dial|lookup|abort|cancel" "$RUNNER_TEMP/serve.log" | cut -c1-600 | tail -n 150 || true

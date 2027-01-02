@@ -64,9 +64,9 @@ Ollama runs some models on its own servers, through the same address as the ones
 Spec §7.6 and §8.7 say prompts are trimmed from the front, where the rules sit. In Ollama's chats (`/api/chat`, `/v1/…`) that isn't how it starts:
 
 1. Whole messages are dropped, oldest first. System messages and the last message always stay.
-2. Only if those alone don't fit is the prompt itself cut from the front.
+2. Only if those alone don't fit is the prompt itself cut from the front, and then only about half a window of it is kept.
 
-So rules in a system message survive a long chat, and rules in the first user message don't. Rules in either are lost when what stays is too big. Source: the comment on `chatPrompt` in Ollama's `server/prompt.go`, as web write-ups up to v0.40 quote it. Not tried on a real Ollama yet.
+So rules in a system message survive a long chat, and rules in the first user message don't. Rules in either are lost when what stays is too big. Source: the comment on `chatPrompt` in Ollama's `server/prompt.go`, and a real Ollama 0.40.26 (`docs/plans/ollama-real-try.md`).
 
 ### The model's real window
 
@@ -100,7 +100,7 @@ Rules are found as Grace writes them: `[R1] …` at the start of a line, in AGEN
 - **Ollama's own word** is all Grace has for where a model runs. If a later version names it in another way, and the model's name doesn't say so either, Grace won't notice. Look at this again with each large release of Ollama.
 - **With the default window, the report comes late.** It's only known for sure once the model is loaded, so the first report can arrive as the answer starts. An answer that doesn't stream with `keep_alive: 0` can have unloaded the model by then, and the window stays unknown.
 - **Rules without Grace's IDs** aren't found in a prompt.
-- Nothing was tried on a real Ollama. Before release: a long chat with rules in the first message, one with rules in the system message, and `ollama ps` beside what Grace reports.
+- **Tried on a real Ollama** since, but with a made-up model and no cloud model: `docs/plans/ollama-real-try.md`.
 
 ## Chats Grace keeps herself
 
