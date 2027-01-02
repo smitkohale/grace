@@ -1,7 +1,7 @@
 # Status
 
 **Current milestone:** everything up to M9 is built, and on `main` since 2027-01-02: M6 (Everywhere), M7 (Safety), M8 (Find the moment) and M9 (the Scoreboard, and Antigravity), with their screens (pull requests 17 and 18), the security review's fixes (20), and six smaller pieces (19, "The six pieces"). Next: try it all on the maintainer's Windows computer (Queue item 12), and fix what that shows. The engine parts of M6 to M8 are on `main` since 2027-01-01 (pull request 14), and the browser extension's store package since 2027-01-02 (pull request 16). Before it: M5, Ask Grace and Suggest an AI, on `main` since 2027-01-01 (pull requests 12 and 13), from the plan the maintainer approved that day (`docs/plans/m5.md`). Before it: M4, Hand-off, on `main` since 2027-01-01 (`docs/plans/m4.md`). Building comes first now: releases, signing, the website and testers wait until M9 is done (Decisions). Before it: M3, Where you left off, on `main` since 2026-12-29, from the plan the maintainer approved on 2026-12-17 (`docs/plans/m3.md`; its checkboxes show where it stands). `0.3.0` is public as an early preview since 2026-12-29. Before it: M2, Why it broke, tagged `v0.2.0` on 2026-12-11 (`docs/plans/m2-design.md`, `docs/plans/m2.md`); M1, Rules and delivery check, tagged `v0.1.0` on 2026-12-03 (`docs/plans/m1.md`). M0, M1 and M2 close with the maintainer's checks in the Queue.
-**Last session:** 2027-01-02. Six finished pieces were joined ("The six pieces"), and everything that was ready went into `main`. Before it, the same day: M8's screen was built, and fitted to the other screens ("M8's screen"). Before it, the same day: Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
+**Last session:** 2027-01-02. The real installers were tried on GitHub's Windows, macOS and Linux, and what that showed was fixed ("The real installers"). Before it, the same day: Six finished pieces were joined ("The six pieces"), and everything that was ready went into `main`. Before it, the same day: M8's screen was built, and fitted to the other screens ("M8's screen"). Before it, the same day: Seven finished branches were joined, looked at and reviewed ("The second join"). On 2027-01-01, the five branches with M6, M7 and M8's engine parts were joined ("M6, M7 and M8 progress"). The session before, the same day, built M5 from start to end ("M5 progress"). On 2026-12-31: M4's Tasks 0 to 8 are done on the branch: Codex's sessions, delivery and verdicts there, the hand-off, its screens, blocks in Codex, and letting the AIs ask Grace. Task 9's real story, speed limits and fresh review are done too. On `main` the same day: on Windows, crash reports now stay on the computer ("Before the public beta"). So is "About Grace", with the license of everything she's built with; the Linux AppImage didn't meet R16, so Grace no longer makes one. All of it goes out with the next release. Decisions from M1 are in `docs/HANDOFF.md`; the code map is `docs/ARCHITECTURE.md`.
 
 ## Done
 
@@ -496,6 +496,38 @@ What Grace does now is under "Security boundaries" in `docs/ARCHITECTURE.md`. Tw
 
 **Checked on Linux,** with pull requests 17, 18 and 19 in: 1,266 Rust tests, 348 UI tests, 67 end-to-end tests, the extension's 64 tests and 12 end to end, lint, licenses, and the desktop app's lint and tests. The one Rust test that fails for root fails here too, and passes as another user. GitHub's checks pass on Windows, macOS and Linux.
 
+## The real installers (2027-01-02)
+
+Pull request 24. `release.yml` builds the three installers, and now tries them too: when it's started by hand, or when a pull request changes them. Never for a tag, and nothing is published. The steps are scripts in `scripts/try-app/`, one for each system. Run them only on a computer you throw away.
+
+A made-up person uses the public 0.3.0 first. The new version then goes over it. Only the build that's tried gets a higher number, 0.3.1: the code still says 0.3.0.
+
+| System | What was tried |
+|---|---|
+| Windows Server 2025 | 0.3.0 from its installer, waiting in the tray. The new installer over it, with what it offers on every page. Then uninstalling, with the command that Windows' settings run |
+| macOS 15, Intel | 0.3.0, then the new app from its `.dmg` in its place. Opening her again after her window was closed. Quitting |
+| Ubuntu 22.04 | 0.3.0, then the new `.deb` over it with apt. Quitting from the tray, the system's own updates, and removing it |
+
+On all three she starts with her window, stays, and a second start ends by itself. Nothing she said before the update is lost, and no file in a project changes. The blocks refuse through the hooks that 0.3.0 wrote. On Windows that's Claude Code's in Git Bash. 0.3.0 doesn't know Codex, so its block was switched on after the update; it refuses in PowerShell and Command Prompt. After uninstalling on Windows, her hooks are out of both projects and of Codex's settings, other people's are as they were, and `~/.grace` is still there.
+
+**Found and fixed.** Each was seen going wrong first:
+- **Linux:** a system update put Ubuntu's own `grace`, a tool for charts, in our Grace's place, because its version number is higher. Our package is called `grace-app` now, and so will its file be: `grace-app_<version>_amd64.deb`. The README's link changes with the next release.
+- **Windows:** in the tray she didn't end when Windows asked her to, so an installer waited 30 seconds. She ends at once now. Updating from 0.3.0 still takes that long, because the old one has to end.
+- **Mac:** opening her again, from the Dock for example, did nothing once her window was closed. It brings her window back now.
+- **Linux mostly:** when one folder couldn't be watched, she checked once and never again, and the tray didn't say so. Now it does, she looks once a minute, and she watches again when there's room.
+- **While AIs write without a pause,** she checked nothing. Now she does after 30 seconds at the latest.
+- **When her window can't open,** a click on her did nothing. Now a notification says why, and what helps.
+
+The last four come from a code review. The trials or the engine's tests cover all of them from now on.
+
+**Good to know:**
+- On Linux, when 0.3.0 still runs during the update, opening Grace brings the old one back until she's quit. The README says to quit her first.
+- The Linux menu entry's file has a new name too, so an icon that was pinned with 0.3.0 may be gone.
+- While she can't watch a folder, the tray says "Grace couldn't check your sessions" and not what's new, though she does look once a minute.
+- On a Mac and on Linux, nothing takes her hooks out when she's removed. They go on refusing (Open questions).
+
+**Only a person can still check:** Queue item 12, "Installing".
+
 ## The six pieces (2027-01-02)
 
 Joined in pull request 19. They had no clashes.
@@ -505,7 +537,7 @@ Joined in pull request 19. They had no clashes.
 | Safe stop on Windows | GitHub's Windows computer tests most of what was to try by hand. Two fixes: when an AI named the project's folder in another way, a terminal command could work on the project used last; and turning Safe stop on there names every undo | `m7-safe-stop.md`, `m7-windows-by-hand.md` |
 | A real Ollama | Tried with 0.40.26, in a workflow of its own. One fix: which rules a cut prompt lost | `ollama-real-try.md` |
 | Notifications on a Mac | A click opens the page. Nobody has tried it on a Mac | `m6-screens.md` |
-| Updating from 0.3.0 | Checked with data that 0.3.0 itself made: nothing is lost, every change can be undone, its hooks keep working, and an update that's cut off leaves the data as it was. Left: the installer over 0.3.0 on Windows | `update-from-0-3-0.md` |
+| Updating from 0.3.0 | Checked with data that 0.3.0 itself made: nothing is lost, every change can be undone, its hooks keep working, and an update that's cut off leaves the data as it was. The installers over 0.3.0 were tried later ("The real installers") | `update-from-0-3-0.md` |
 | The user guide | `docs/guide/`, in everyday words, with pictures made from invented data | |
 | The Windows try-out | `scripts/tryout/` makes a throwaway folder, and the plan goes through it step by step | `windows-tryout.md` |
 
@@ -521,7 +553,7 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 **Close M0, M1 and M2**
 1. Maintainer: try Grace on Windows. [`v0.3.0`](https://github.com/smitkohale/grace/releases/tag/v0.3.0) is installed on this machine since 2026-12-29.
    - **Before you send the link to anyone:** done on 2026-12-18, except for the "unknown publisher" warning (M2 progress, "The Windows install check"). It found three things to fix first: a second copy of Grace, a slow window that starts white, and a hidden tray icon. `0.2.1` fixes them, except for the slow start.
-   - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; a broken rule's notification on screen; and uninstalling, which should take Grace's hook entries out of your projects.
+   - **Later, when you can:** reach the Sessions list in a fresh Windows account with no terminal (M0's done-when; the five testers cover this too); a notification after a compaction loses a pinned rule; and a broken rule's notification on screen. Uninstalling takes Grace's hook entries out of every project: tried on GitHub's Windows on 2027-01-02.
 2. Maintainer: compare live Grace with the master render and point out any differences.
 3. Done 2026-12-17: `v0.2.0` published as a pre-release, at your request before item 1 (M2 progress), and the README's download steps and problem form merged into `main`.
 4. Maintainer: free Windows signing. The application to the SignPath Foundation is ready, and nothing has been sent (`docs/plans/windows-signing.md`, 2026-12-29).
@@ -543,6 +575,12 @@ One piece at a time; nothing here is urgent. "Maintainer" marks the steps only y
 11. Linux only: rustls now marks `ring` as deprecated, because it can't protect against future quantum computers. Its usual encryption is sound. Decide before the public beta whether to move to `aws-lc-rs`: a new dependency, so check its license and what it adds to the CLI's 13.9 MB on Linux.
 
 12. Try everything from M6 to M9 on Windows. Follow `docs/plans/windows-tryout.md`: the kit in `scripts/tryout/` makes the throwaway folder. An agent does steps 1 to 7 alone, 8 to 18 take the maintainer about an hour, and the rest is optional. Copy `~/.grace` before the first update of the real Grace. Below is the whole list, also what the try-out leaves for later. **(M)** marks what only the maintainer can do: it needs their accounts, their own chats, or a yes because it costs money or sends something. An agent can do the rest on that computer.
+
+    **Installing.** GitHub's computers did the rest ("The real installers").
+    - On Windows: the warning for a downloaded installer, whether Smart App Control blocks it, the click on Uninstall in Windows' settings, and an account without administrator rights.
+    - On a Mac: **Open Anyway**, dragging her into Applications, and a Mac with an Apple chip.
+    - On Linux: the software installer, and her icon in a real desktop's tray.
+    - On all of them: how her window, her tray icon and her notifications look. And your own data: copy `~/.grace` before the first update. **(M)**
 
     **Look and click**
     1. Every new page with a screen reader (Narrator), and in the desktop window itself: Quick check, Safe stop, the Scoreboard, Connections, and the text for web chats.
@@ -639,7 +677,7 @@ To preview the web UI: `pnpm -C ui build`, then `cargo run -p grace-cli -- serve
 - Safe stop's limits: are 2 seconds, 50 checkpoints, 7 and 30 days, and 100 MB right?
 - Should Grace supply a free AI key of her own, with a limit, for certain users? Not decided on 2027-01-01, so nothing is built for it. In M5 each person connects their own key.
 - Name on registries: `grace-ai` or `getgrace`? (Not needed until the first published package.)
-- macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the public beta?
+- macOS and Linux have no uninstaller step, so removing the app there leaves Grace's hook entries in projects. They keep working while `~/.grace/bin` stays (tried on both on 2027-01-02). The README says to undo her changes first. If it's gone, Claude Code carries on without them, since a hook command that fails doesn't stop the call. Is `grace hook remove --all` plus a line on the download page enough, or should Settings get a "Remove Grace's hooks" button before the public beta?
 - Does a Claude Code session that's already running pick up a block turned on mid-session? The real-session check asked an idle session, which Claude Code started again after the block was on. If running sessions keep the hooks they started with, the Block switch and Fix it's block should say the block starts with the next session.
 - When a block was on and a message also asked for the call, the verdict says Overridden, as spec §8.3 orders them, so Fix it records a decision instead of repairing the hook. Should a failed block come first? (Raised by M2's review.)
 - Claude Code ran the spike's hooks through Git Bash. On a computer without Git Bash, does it run them through PowerShell, and does Grace's quoting still work there?

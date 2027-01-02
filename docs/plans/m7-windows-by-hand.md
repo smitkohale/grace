@@ -150,6 +150,8 @@ Now delete the throwaway folders. Their checkpoints go with them.
 
 ## What the tests do already
 
+Step 10 was done on GitHub's Windows on 2027-01-02, with Claude Code's hooks in two projects, Codex's settings, and other people's hooks in both (`scripts/try-app/windows.ps1`). Only the click in Windows' settings is left.
+
 You don't have to try these. `crates/grace-core/tests/safe_stop_files.rs` and `crates/grace-cli/tests/safe_stop_shells.rs` do it on a real Windows with every change to Grace:
 
 - a file that another program holds open or has locked, and a folder that a program works in;
